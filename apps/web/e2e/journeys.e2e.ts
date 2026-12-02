@@ -231,3 +231,43 @@ test("command palette: opens with both shortcuts, runs a command, Esc closes and
   await page.keyboard.press("Control+J"); // shortcut toggles it again
   await expect(page.getByRole("tab", { name: "Issues" })).toHaveCount(0);
 });
+
+test("palette: self-run command reopens it fresh; Ctrl+K and Ctrl+Shift+P are one entry", async ({ page }) => {
+  await page.goto("/app");
+  await expect(page.getByRole("tab", { name: "Welcome", selected: true })).toBeVisible();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const search = palette.getByRole("combobox", { name: "Search commands" });
+  await page.keyboard.press("Control+K");
+  await search.fill("palette");
+  await expect(palette.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await search.fill("all commands");
+  await expect(palette.getByRole("option")).toHaveCount(0);
+});
+
+test("mascot: opens, traps focus, Esc returns focus, runs a command by navigating", async ({ page }) => {
+  await page.goto("/app");
+  await expect(page.getByRole("tab", { name: "Welcome", selected: true })).toBeVisible();
+  const button = page.getByRole("button", { name: "Mascot assistant" });
+  const popover = page.getByRole("dialog", { name: "Mascot assistant" });
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  const input = popover.getByRole("textbox", { name: "Ask for a command" });
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Shift+Tab"); // wraps to the last control inside the popover
+  await expect(popover.getByRole("button").last()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(popover).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  await button.click();
+  await popover.getByRole("textbox", { name: "Ask for a command" }).fill("profile");
+  await popover.getByRole("button", { name: "File: Profile" }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(page).toHaveURL(/\/app\/profile$/);
+});

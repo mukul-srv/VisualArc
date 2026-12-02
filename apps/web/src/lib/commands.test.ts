@@ -47,3 +47,10 @@ test("commands run against the context", () => {
   COMMANDS.find((x) => x.id === "view.panel")!.run(c);
   expect(c.togglePanel).toHaveBeenCalled();
 });
+
+test("one palette entry; both Ctrl+K and Ctrl+Shift+P trigger it", () => {
+  expect(COMMANDS.filter((c) => c.title.toLowerCase().includes("palette") || c.title.toLowerCase().includes("all commands"))).toHaveLength(1);
+  const c = ctx();
+  expect(commandForKey(COMMANDS, c, key("k", { ctrlKey: true }), false)?.id).toBe("view.palette");
+  expect(commandForKey(COMMANDS, c, key("P", { ctrlKey: true, shiftKey: true }), true)?.id).toBe("view.palette");
+});
