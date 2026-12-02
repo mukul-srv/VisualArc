@@ -20,6 +20,8 @@ const enc0 = encodeURIComponent;
 /** URL builders for opening tabs; `tabFromUrl` reads them back. */
 export const hrefs = {
   welcome: WELCOME_HREF,
+  newProject: "/app/new",
+  profile: "/app/profile",
   project: (id: string, section?: Section) => `/app/projects/${enc0(id)}${section && section !== "floors" ? `?section=${section}` : ""}`,
   plan: (id: string, floor: string) => `/app/projects/${enc0(id)}/plan/${enc0(floor)}`,
   model: (id: string, floor?: string, version?: number) => {

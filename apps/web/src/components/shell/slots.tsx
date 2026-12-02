@@ -16,6 +16,11 @@ export function useInShell() {
   return shell !== null && tab !== null;
 }
 
+/** True only inside the shell and only for the active tab. */
+export function useTabActive() {
+  return useContext(TabContext)?.active ?? false;
+}
+
 /** Renders into the shell's inspector, but only while this tab is the active one (the inspector follows the active tab;
  *  hidden keep-alive tabs render nothing there). */
 export function InspectorPortal({ children }: { children: ReactNode }) {
