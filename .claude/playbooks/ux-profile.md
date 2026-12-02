@@ -14,3 +14,6 @@
 - Branches `ux/NN-slug` off main; implementer (Sonnet) + reviewer (Haiku) per `.claude/playbooks/orchestration.md`; merge only on green CI + review; never push main; never mark a user checkpoint verified.
 ## Constraints
 - Keep current CSS look; no new visual design. 3D/geometry logic untouched. No new deps beyond `@playwright/test`, `@axe-core/playwright`.
+## Workspace shell
+- The app lives in a VS Code-style shell under `/app` (`apps/web/src/components/shell/`); `/`, `/projects/:id`, `/new`, `/profile` redirect into it. `/viewer?share=` is the only standalone page.
+- Start screens at `/app`; tabs (welcome, project, plan, model, new, profile) are URL-synced and kept alive. Menus, palette (Ctrl+K / Ctrl+Shift+P) and shortcuts all come from `src/lib/commands.ts`; the mascot launcher (bottom-right) runs the same commands.

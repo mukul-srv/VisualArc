@@ -6,13 +6,9 @@ import { createProject, generateFixture } from "./helpers";
 const KNOWN_SUMMARY_SIZE = ["target-size"];
 const uid = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-test("dashboard: owner sees projects heading and main nav", async ({ page }) => {
+test("dashboard: owner sees projects heading", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "My projects", level: 1 })).toBeVisible();
-  const nav = page.getByRole("navigation", { name: "Main" });
-  await expect(nav.getByRole("link", { name: "Projects" })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "New project" })).toBeVisible();
-  await expect(nav.getByText("Account")).toBeVisible();
   await expectNoA11yViolations(page, KNOWN_SUMMARY_SIZE);
 });
 

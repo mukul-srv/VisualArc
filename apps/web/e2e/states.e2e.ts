@@ -19,10 +19,9 @@ test("project page: owner Share button opens the Sharing tab", async ({ page }) 
   await expectNoA11yViolations(page, KNOWN_SUMMARY_SIZE);
 });
 
-test("viewer: standalone generation shows the not-saved note and a Profile link", async ({ page }) => {
+test("viewer: standalone generation shows the not-saved note", async ({ page }) => {
   await generateFixture(page);
   await expect(page.getByRole("note").filter({ hasText: "This model is not saved to a project yet." })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Profile" })).toBeVisible();
 });
 
 test("dashboard: project list failure shows an alert and Try again recovers", async ({ page }) => {

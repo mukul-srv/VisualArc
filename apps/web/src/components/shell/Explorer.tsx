@@ -18,6 +18,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
   const [data, setData] = useState<ExplorerData>({ projects: null, floors: {}, unsaved: [] });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(INITIAL_EXPANDED));
   const [focus, setFocus] = useState<string>("g:projects");
+  const [current, setCurrent] = useState<string | null>(null); // the row last activated (opened), not merely focused
   const [selected, setSelected] = useState<string | null>(null); // the project the row actions apply to
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null); // bound to the project it started on
   const [confirming, setConfirming] = useState(false);
@@ -35,9 +36,14 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
     });
   }, []);
   const reload = useCallback(() => {
-    listProjects().then((r) => (r.ok ? (setListFailed(false), setData((d) => ({ ...d, projects: r.items }))) : setListFailed(true)));
+    listProjects().then((r) => {
+      if (!r.ok) return setListFailed(true);
+      setListFailed(false);
+      setData((d) => ({ ...d, projects: r.items }));
+      const ids = new Set(r.items.map((p) => p.id));
+      loaded.current.forEach((id) => (ids.has(id) ? loadFloors(id) : loaded.current.delete(id))); // refresh loaded floors; forget deleted projects
+    });
     recentGenerations().then((r) => r.ok && setData((d) => ({ ...d, unsaved: r.items })));
-    loaded.current.forEach(loadFloors); // refresh the floors already loaded
   }, [loadFloors]);
   useEffect(() => {
     queueMicrotask(reload);
@@ -57,6 +63,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
   };
   const activate = (r: Row) => {
     setFocus(r.id);
+    setCurrent(r.id);
     if (r.project) setSelected(r.project);
     if (r.expandable) toggle(r, !r.expanded);
     if (r.href) onOpen(r.href);
@@ -101,7 +108,8 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
             id={rowId(r.id)}
             role="treeitem"
             tabIndex={focus === r.id ? 0 : -1}
-            aria-selected={focus === r.id}
+            aria-selected={current === r.id}
+            aria-current={current === r.id ? "true" : undefined}
             aria-level={r.level}
             aria-posinset={r.posinset}
             aria-setsize={r.setsize}

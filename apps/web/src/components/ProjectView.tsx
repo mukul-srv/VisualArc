@@ -12,12 +12,9 @@ import { getProjectConventions, listConventions, putProjectConventions, type Con
 import { AccessPanel } from "./AccessPanel";
 import { HELP } from "../lib/help";
 import { BuildingPanel } from "./BuildingPanel";
-import { PlanEditor } from "./PlanEditor";
 import { TraceFloorForm } from "./TraceFloorForm";
 import { PlanOverlay } from "./PlanOverlay";
 import { ParametersPanel } from "./ParametersPanel";
-import { AppNav } from "./AppNav";
-import { Breadcrumbs } from "./Breadcrumbs";
 import { VersionList } from "./lists";
 import { can, FloorList, ProjectTabs, ProjectToolbar, tabsFor, type TabId } from "./ProjectParts";
 import { useTabTitle } from "./shell/slots";
@@ -29,7 +26,7 @@ type Outcome = { ok: boolean; message?: string };
 /** What the shell supplies so floors open as tabs instead of leaving the page. Without it the view behaves as a standalone page. */
 export type ProjectNav = { openPlan: (floorId: string) => void; openModel: (floorId?: string) => void; deleted: () => void; unsavedPlans: () => number };
 
-export function ProjectView({ id, section, nav }: { id: string; section?: TabId; nav?: ProjectNav }) {
+export function ProjectView({ id, section, nav }: { id: string; section?: TabId; nav: ProjectNav }) {
   const router = useRouter();
   const [manifest, setManifest] = useState<Manifest | null>(null);
   useTabTitle(manifest?.name);
@@ -44,7 +41,6 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<TabId>("floors");
-  const [editingPlan, setEditingPlan] = useState<string | null>(null); // floor id open in the plan editor
   const [convOpen, setConvOpen] = useState(false); // layer conventions fold, under Floors
   const [conv, setConv] = useState<ConventionsSpec | null>(null);
   const [convInfo, setConvInfo] = useState<{ presets: PresetInfo[]; roles: string[] } | null>(null);
@@ -102,13 +98,11 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
   if (!manifest)
     return (
       <main className={styles.page}>
-        <AppNav />
-        <Breadcrumbs trail={[{ label: "Dashboard", href: "/" }, { label: "Project" }]} />
         {notFound ? (
           <>
             <h1>Project not found</h1>
             <p role="alert">This project could not be found.</p>
-            <Link href="/">Back to projects</Link>
+            <Link href="/app">Back to projects</Link>
           </>
         ) : loadError ? (
           <div role="alert" className={styles.error}>
@@ -124,15 +118,13 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
   const shown: TabId = tabsFor(role).some((t) => t.id === tab) ? tab : "floors";
   return (
     <main className={styles.page}>
-      <AppNav />
-      <Breadcrumbs trail={[{ label: "Dashboard", href: "/" }, { label: manifest.name }]} />
       <div className={styles.row}>
         <h1>{manifest.name}</h1>
         {edit && <button type="button" disabled={busy} onClick={() => setRenaming(true)}>Rename</button>}
       </div>
       {!edit && <p>You have view-only access to this project.</p>}
       <ProjectToolbar id={id} role={role} floors={manifest.floors} busy={busy}
-        onOpenModel={nav ? () => nav.openModel(sortFloors(manifest.floors)[0]?.id) : undefined}
+        onOpenModel={() => nav.openModel(sortFloors(manifest.floors)[0]?.id)}
         onShare={() => { select("sharing"); setTimeout(() => document.querySelector<HTMLElement>("#panel-sharing h2")?.focus()); }} onDelete={() => setConfirming(true)} />
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {renaming && (
@@ -144,9 +136,9 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
       )}
       {confirming && manage && (
         <ConfirmDialog label="Confirm delete" confirmLabel="Confirm delete" busy={busy}
-          onConfirm={async () => { await run(() => deleteProject(id), () => { nav?.deleted(); router.push("/app?deleted=1"); }); setConfirming(false); }} onCancel={() => setConfirming(false)}>
+          onConfirm={async () => { await run(() => deleteProject(id), () => { nav.deleted(); router.push("/app?deleted=1"); }); setConfirming(false); }} onCancel={() => setConfirming(false)}>
           Delete &quot;{manifest.name}&quot;? It disappears from every list (collaborators lose access); stored files are kept.
-          {nav && nav.unsavedPlans() > 0 && ` ${nav.unsavedPlans()} open plan tab${nav.unsavedPlans() === 1 ? " has" : "s have"} unsaved edits that will be lost.`}
+          {nav.unsavedPlans() > 0 && ` ${nav.unsavedPlans()} open plan tab${nav.unsavedPlans() === 1 ? " has" : "s have"} unsaved edits that will be lost.`}
         </ConfirmDialog>
       )}
       {tab === "sharing" && !manage && <p role="status">Only the project owner can share.</p>}
@@ -156,15 +148,12 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
           <>
             <FloorList projectId={id} floors={manifest.floors} role={role} busy={busy}
               onRename={(fid, n) => run(() => renameFloor(id, fid, n), load)}
-              onRemove={(fid) => { setEditingPlan(null); run(() => removeFloor(id, fid), load); }}
-              onEditPlan={nav ? nav.openPlan : setEditingPlan} onOpenModel={nav ? nav.openModel : undefined} />
-            {!nav && editingPlan && manifest.floors.some((f) => f.id === editingPlan) && (
-              <PlanEditor key={editingPlan} projectId={id} floor={manifest.floors.find((f) => f.id === editingPlan)!} onSaved={load} onClose={() => setEditingPlan(null)} />
-            )}
+              onRemove={(fid) => { run(() => removeFloor(id, fid), load); }}
+              onEditPlan={nav.openPlan} onOpenModel={nav.openModel} />
             {edit && (
               <details>
                 <summary>Trace a floor from an image (scan or photo)</summary>
-                <TraceFloorForm projectId={id} onCreated={(fid) => { load().then(() => (nav ? nav.openPlan(fid) : setEditingPlan(fid))); }} />
+                <TraceFloorForm projectId={id} onCreated={(fid) => { load().then(() => nav.openPlan(fid)); }} />
               </details>
             )}
             <p><small>{edit ? "Use Edit plan on a floor to change its walls, doors, windows and room names, or fix the DXF and add it as a new floor." : "To change the geometry, fix the DXF and add it as a new floor."}</small></p>

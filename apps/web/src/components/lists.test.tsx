@@ -14,10 +14,10 @@ test("dashboard lists my projects with floors, version and updated", () => {
   expect(html).toContain("2026-05-01 10:20 UTC");
 });
 
-test("no projects: empty state links to /new", () => {
+test("no projects: empty state links to /app/new", () => {
   const html = renderToStaticMarkup(<ProjectList projects={[]} />);
   expect(html).toContain("No projects yet");
-  expect(html).toContain('href="/new"');
+  expect(html).toContain('href="/app/new"');
   expect(html).not.toContain("<table");
 });
 

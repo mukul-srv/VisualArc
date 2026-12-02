@@ -13,8 +13,6 @@ import { HELP } from "@/lib/help";
 import { focusSelector, type FixAction } from "@/lib/issues";
 import { buildSplitRequest, initialRows, type SplitRow } from "@/lib/split";
 import styles from "./dashboard.module.css";
-import { AppNav } from "./AppNav";
-import { Breadcrumbs } from "./Breadcrumbs";
 import { ConventionsPanel } from "./ConventionsPanel";
 import { IssueList } from "./IssueList";
 import { PdfScalePanel } from "./PdfScalePanel";
@@ -286,18 +284,13 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   if (missing)
     return (
       <main className={styles.page}>
-        <AppNav />
         <h1>Project not found</h1>
         <p role="alert">This project could not be found.</p>
-        <Link href="/">Back to projects</Link>
+        <Link href="/app">Back to projects</Link>
       </main>
     );
   return (
     <main style={{ maxWidth: 760, margin: "32px auto", padding: "0 16px", font: "15px system-ui" }}>
-      <AppNav />
-      <Breadcrumbs trail={addingTo
-        ? [{ label: "Dashboard", href: "/" }, { label: addingTo.name, href: `/projects/${addingTo.id}` }, { label: "Add floor" }]
-        : [{ label: "Dashboard", href: "/" }, { label: "New project" }]} />
       <h1>{addingTo ? `Add a floor to ${addingTo.name}` : "Turn a floor plan into a 3D model"}</h1>
       <p role="status"><strong>{uploadStep(pre !== null, busy, addingTo !== null, review !== null && !reviewStale(review.key, inputs))}</strong></p>
       <input type="file" aria-label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" autoComplete="off" disabled={busy} onChange={(e) => onFile(e.target.files?.[0])} />
