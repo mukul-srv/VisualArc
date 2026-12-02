@@ -76,7 +76,10 @@ export function Dashboard() {
           setError(null);
           const r = await saveAsProject(gid, name);
           setBusy(false);
-          if (r.ok) router.push(`/projects/${String(r.project_id)}`);
+          if (r.ok) {
+            emitProjectsChanged();
+            router.push(`/projects/${String(r.project_id)}`);
+          }
           else setError(r.message);
         }} />}
     </main>

@@ -90,7 +90,7 @@ export function Explorer({ onOpen, onProjectDeleted }: { onOpen: (href: string) 
       {listFailed && (
         <div role="alert">
           <p>Could not load projects.</p>
-          <button type="button" onClick={reload}>Try again</button>
+          <button type="button" onClick={reload}>Reload the project list</button>
         </div>
       )}
       <div role="tree" aria-label="Projects and models">
