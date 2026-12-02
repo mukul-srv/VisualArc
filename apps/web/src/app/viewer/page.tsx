@@ -1,10 +1,8 @@
-"use client";
+import { ViewerClient } from "./ViewerClient";
 
-import { ModelViewer } from "@/components/ModelViewer";
+// The viewer is client-only behind RequireAuth, so instant-navigation validation has nothing to render (same precedent as the /app marker pages).
+export const instant = false;
 
 export default function ViewerPage() {
-  // The query is read once on the client; the layout wraps this in RequireAuth allowShare.
-  const q = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
-  const g = (k: string) => q.get(k);
-  return <ModelViewer params={{ project: g("project"), floor: g("floor"), version: g("version"), generation: g("generation"), model: g("model"), share: g("share") }} />;
+  return <ViewerClient />;
 }
