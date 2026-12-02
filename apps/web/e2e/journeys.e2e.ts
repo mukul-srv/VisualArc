@@ -266,8 +266,17 @@ test("mascot: opens, traps focus, Esc returns focus, runs a command by navigatin
   await expect(button).toBeFocused();
 
   await button.click();
+  await page.keyboard.press("Enter"); // empty query runs nothing
+  await expect(popover).toBeVisible();
+  await expect(page).toHaveURL(/\/app$/);
+  await page.getByRole("heading").first().click(); // outside click closes and returns focus
+  await expect(popover).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  await button.click();
   await popover.getByRole("textbox", { name: "Ask for a command" }).fill("profile");
   await popover.getByRole("button", { name: "File: Profile" }).click();
   await expect(popover).toHaveCount(0);
+  await expect(button).toBeFocused();
   await expect(page).toHaveURL(/\/app\/profile$/);
 });

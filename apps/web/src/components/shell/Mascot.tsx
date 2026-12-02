@@ -20,9 +20,22 @@ export function Mascot({ ctx }: { ctx: CmdCtx }) {
   const run = (i: number) => {
     const cmd = items[i];
     if (!cmd) return;
-    close(false);
+    close(true);
     cmd.run(ctx);
   };
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery("");
+        btn.current?.focus();
+      }
+    };
+    document.addEventListener("click", onDown);
+    return () => document.removeEventListener("click", onDown);
+  }, [open]);
   useEffect(() => {
     if (open) pop.current?.querySelector("input")?.focus();
   }, [open]);
@@ -45,7 +58,7 @@ export function Mascot({ ctx }: { ctx: CmdCtx }) {
   };
 
   return (
-    <div className={styles.root}>
+    <div ref={root} className={styles.root}>
       {open && (
         <div ref={pop} role="dialog" aria-label="Mascot assistant" className={styles.popover} onKeyDown={onKeyDown}>
           <input
@@ -56,7 +69,7 @@ export function Mascot({ ctx }: { ctx: CmdCtx }) {
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                run(0);
+                if (query.trim()) run(0); // empty query must not fire the first command
               }
             }}
           />
