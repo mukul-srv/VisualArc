@@ -34,3 +34,9 @@
   .inspector { position: fixed; z-index: 10; top: 0; bottom: 0; right: 0; width: min(80vw, 320px); background: Canvas; color: CanvasText; }
   .splitV { display: none; }
 }
+.menubar { display: flex; gap: 8px; }
+.menuGroup { position: relative; }
+.menuList { position: absolute; top: 100%; left: 0; z-index: 40; min-width: 220px; display: flex; flex-direction: column; background: Canvas; color: CanvasText; border: 1px solid currentColor; }
+.menuList [role=menuitem] { text-align: left; border: 0; background: none; color: inherit; padding: 4px 8px; font: inherit; cursor: pointer; }
+.menuList [role=menuitem]:focus-visible, .menuList [role=menuitem]:hover { outline: 2px solid; outline-offset: -2px; }
+.menuList [role=menuitem][aria-disabled=true] { opacity: 0.5; cursor: default; }
