@@ -1,4 +1,5 @@
 import { API_BASE, send, type FloorParams, type GenerationParams, type Issue, type Failure, type Result } from "./api";
+import { finishJob, progressJob, startJob } from "./job-store";
 import type { OverlayData } from "./overlay";
 import type { Floor } from "./project";
 
@@ -26,7 +27,8 @@ const POLL_RETRIES = 4;
 const POLL_TIMEOUT_MS = 10 * 60 * 1000;
 const url = (p: string) => `${API_BASE}/api/v1/jobs${p}`;
 
-async function run<T>(
+async function poll<T>(
+  jobId: number,
   start: () => Promise<Response>,
   onProgress: ((p: JobProgress) => void) | undefined,
   f: Fetch,
@@ -49,6 +51,7 @@ async function run<T>(
       if ((code !== 0 && code < 500) || ++errors > POLL_RETRIES) return polled;
     } else {
       errors = 0;
+      progressJob(jobId, polled.stage, polled.progress);
       onProgress?.({ stage: polled.stage, progress: polled.progress });
       if (polled.status === "succeeded") return { ok: true, ...(polled.result as object) } as Result<T>;
       if (polled.status === "failed") {
@@ -62,18 +65,25 @@ async function run<T>(
   }
 }
 
+async function run<T>(label: string, start: () => Promise<Response>, onProgress: ((p: JobProgress) => void) | undefined, f: Fetch, intervalMs: number, timeoutMs = POLL_TIMEOUT_MS): Promise<Result<T>> {
+  const id = startJob(label);
+  const r = await poll<T>(id, start, onProgress, f, intervalMs, timeoutMs);
+  finishJob(id, r.ok ? null : r.message);
+  return r;
+}
+
 const startReq = (method: "POST" | "PUT") => (path: string, body: unknown, f: Fetch) => () =>
   f(url(path), { method, credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const startPost = startReq("POST");
 
 export const generateJob = (params: GenerationParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<{ generation_id: string; issues: Issue[] }>(startPost("/generations", params, f), onProgress, f, intervalMs);
+  run<{ generation_id: string; issues: Issue[] }>("Generate model", startPost("/generations", params, f), onProgress, f, intervalMs);
 
 export const changeParametersJob = (projectId: string, values: Record<string, number | string | null>, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<{ version: number; issues: Issue[] }>(startPost(`/projects/${projectId}/parameters`, values, f), onProgress, f, intervalMs);
+  run<{ version: number; issues: Issue[] }>("Change parameters", startPost(`/projects/${projectId}/parameters`, values, f), onProgress, f, intervalMs);
 
 export const addFloorJob = (projectId: string, params: FloorParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<{ floor: Floor; generation_id: string; issues: Issue[] }>(startPost(`/projects/${projectId}/floors`, params, f), onProgress, f, intervalMs);
+  run<{ floor: Floor; generation_id: string; issues: Issue[] }>("Add floor", startPost(`/projects/${projectId}/floors`, params, f), onProgress, f, intervalMs);
 
 // Guided review: nothing is stored; the result is per floor issues, stats and the plan overlay.
 export type DraftFloor = {
@@ -87,9 +97,9 @@ export type DraftResult = { floors: DraftFloor[]; blocking: boolean };
 export type DraftBody = Omit<GenerationParams, "upload_id"> & { floors?: unknown[]; conventions?: unknown };
 
 export const draftJob = (uploadId: string, body: DraftBody, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<DraftResult>(startPost(`/uploads/${uploadId}/draft`, body, f), onProgress, f, intervalMs);
+  run<DraftResult>("Review upload", startPost(`/uploads/${uploadId}/draft`, body, f), onProgress, f, intervalMs);
 
 /** Replace a floor's edits (the full ordered list) and regenerate that floor. A blocking edit comes back as a failed
  *  job with its issues (kind "blocked"); nothing is saved then. */
 export const saveEditsJob = (projectId: string, floorId: string, edits: unknown[], onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<{ version: number; issues: Issue[] }>(startReq("PUT")(`/projects/${projectId}/floors/${floorId}/edits`, { edits }, f), onProgress, f, intervalMs);
+  run<{ version: number; issues: Issue[] }>("Save plan edits", startReq("PUT")(`/projects/${projectId}/floors/${floorId}/edits`, { edits }, f), onProgress, f, intervalMs);

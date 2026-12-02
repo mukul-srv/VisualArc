@@ -17,7 +17,7 @@ test("toolbar: each role gets its own set of actions", () => {
   const owner = toolbar("owner");
   for (const t of ["Open in viewer", "Add floor", ">Share<", ">Delete<"]) expect(owner).toContain(t);
   expect(owner).toContain(`/viewer?project=${id}&amp;floor=floor-0`); // lowest floor
-  expect(owner).toContain(`/new?project=${id}`);
+  expect(owner).toContain(`/app/new?project=${id}`);
   const editor = toolbar("editor");
   expect(editor).toContain("Add floor");
   expect(editor).not.toContain(">Rename<"); // Rename sits next to the project title now (ProjectView)
@@ -64,9 +64,9 @@ test("dashboard rows: visible actions by role", () => {
   const rows = (role: string, floor_count = 2) =>
     renderToStaticMarkup(<ProjectList projects={[{ ...summary, role, floor_count }]} onDelete={() => {}} />);
   const owner = rows("owner");
-  expect(owner).toContain(`href="/viewer?project=${id}"`);
-  expect(owner).toContain(`/new?project=${id}`);
-  expect(owner).toContain(`/projects/${id}#sharing`);
+  expect(owner).toContain(`href="/app/projects/${id}/model"`);
+  expect(owner).toContain(`/app/new?project=${id}`);
+  expect(owner).toContain(`/app/projects/${id}?section=sharing`);
   expect(owner).toContain('aria-label="Delete House"');
   const editor = rows("editor");
   expect(editor).toContain("Add floor");

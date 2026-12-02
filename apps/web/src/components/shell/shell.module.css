@@ -13,12 +13,14 @@
 .activity { grid-area: activity; display: flex; flex-direction: column; gap: 4px; padding: 4px; border-right: 1px solid currentColor; }
 .side { grid-area: side; overflow: auto; padding: 8px; border-right: 1px solid currentColor; position: relative; }
 .editor { grid-area: editor; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.inspector { grid-area: inspector; overflow: auto; border-left: 1px solid currentColor; }
+.inspector { grid-area: inspector; overflow: auto; width: 300px; border-left: 1px solid currentColor; }
+.inspector:has(.inspectorRoot:empty) { display: none; } /* nothing to inspect in this tab */
 .bottom { grid-area: bottom; position: relative; overflow: auto; border-top: 1px solid currentColor; }
 .status { grid-area: status; padding: 2px 8px; border-top: 1px solid currentColor; font-size: 12px; }
 .strip { display: flex; overflow-x: auto; border-bottom: 1px solid currentColor; }
 .tabs { display: flex; }
 .tabs button { min-width: 24px; min-height: 24px; }
+.activity button { min-height: 24px; }
 .tabs [aria-selected="true"] { font-weight: 600; }
 .panel { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .panel[hidden] { display: none; }
@@ -29,5 +31,6 @@
 @media (max-width: 900px) {
   .shell { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "menu menu menu" "activity editor inspector" "activity bottom bottom" "status status status"; }
   .side { position: fixed; z-index: 10; top: 0; bottom: 0; left: 40px; width: min(80vw, 320px) !important; background: Canvas; color: CanvasText; }
+  .inspector { position: fixed; z-index: 10; top: 0; bottom: 0; right: 0; width: min(80vw, 320px); background: Canvas; color: CanvasText; }
   .splitV { display: none; }
 }

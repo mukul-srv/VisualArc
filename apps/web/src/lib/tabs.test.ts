@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activateTab, closeKeepingWelcome, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, restore, serialize, tabFromUrl, type Tab, type TabState } from "./tabs";
+import { activateTab, closeKeepingWelcome, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, restore, retitle, serialize, tabFromUrl, type Tab, type TabState } from "./tabs";
 
 const t = (path: string, search = "") => tabFromUrl(path, search) as Tab;
 
@@ -112,4 +112,14 @@ test("closing works on the latest state: tabs opened meanwhile survive", () => {
   const before = openTab(openTab(EMPTY, t("/app")), t("/app/new"));
   const later = openTab(before, t("/app/projects/p/model"));
   expect(closeKeepingWelcome(later, "new").tabs.map((x) => x.key)).toEqual(["welcome", "model:p::"]);
+});
+
+test("retitle renames a tab, survives reopening, ignores empty or unknown", () => {
+  let s = openTab(EMPTY, t("/app/projects/abc12345xyz"));
+  s = retitle(s, "project:abc12345xyz", "Villa");
+  expect(s.tabs[0].title).toBe("Villa");
+  expect(openTab(s, t("/app/projects/abc12345xyz", "?section=sharing")).tabs[0].title).toBe("Villa");
+  expect(retitle(s, "project:abc12345xyz", "")).toBe(s);
+  expect(retitle(s, "nope", "x")).toBe(s);
+  expect(retitle(s, "project:abc12345xyz", "Villa")).toBe(s);
 });

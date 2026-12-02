@@ -131,26 +131,58 @@ test("explorer and tabs: floor plan edit marks the tab, 3D and back keep it, clo
   await page.getByRole("button", { name: "Add wall", exact: true }).click();
   await canvas.click({ position: { x: 60, y: 60 } });
   await canvas.click({ position: { x: 200, y: 60 } });
-  await expect(page.getByRole("tab", { name: /^Plan.*unsaved changes/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /\(plan\).*unsaved changes/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: `${name} / ` })).toBeVisible(); // titled with the project and floor names
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await expect(inspector.getByText(/Select a wall, opening or room/)).toBeVisible(); // plan side controls live in the shell inspector
 
   await tree.getByRole("treeitem", { name: "3D model" }).click();
   await expect(page).toHaveURL(/\/model/);
   await expect(page.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("tab", { name: /^Plan/ }).click();
+  await expect(inspector.getByRole("button", { name: "Render / screenshot…" })).toBeVisible(); // the inspector follows the active tab
+  await expect(inspector.getByText(/Select a wall, opening or room/)).toHaveCount(0);
+  await page.getByRole("tab", { name: /\(plan\)/ }).click();
   await expect(page.getByRole("button", { name: /^Save \(1 change\)/ })).toBeVisible(); // the edit survived the switch
+  await expect(inspector.getByText(/Select a wall, opening or room/)).toBeVisible();
+  await expect(inspector.getByRole("button", { name: "Render / screenshot…" })).toHaveCount(0);
 
-  await page.getByRole("button", { name: /^Close Plan/ }).click();
+  await page.getByRole("button", { name: /^Close .*\(plan\)/ }).click();
   const dialog = page.getByRole("alertdialog", { name: "Confirm close" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("tab", { name: /^Plan/ })).toBeVisible();
-  await page.getByRole("button", { name: /^Close Plan/ }).click();
+  await expect(page.getByRole("tab", { name: /\(plan\)/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Close .*\(plan\)/ }).click();
   await page.getByRole("alertdialog", { name: "Confirm close" }).getByRole("button", { name: "Discard changes and close" }).click();
-  await expect(page.getByRole("tab", { name: /^Plan/ })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /\(plan\)/ })).toHaveCount(0);
 
   await page.reload(); // open tabs restore
-  await expect(page.getByRole("tab", { name: /^Model/ })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /^Project/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /\(3D\)/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
+});
+
+test("panel: a blocked plan save lists its issues and the failed job, and the status bar returns to Ready", async ({ page }) => {
+  test.setTimeout(120_000);
+  const name = uid();
+  await createProject(page, name);
+  const tree = page.getByRole("tree", { name: "Projects and models" });
+  await tree.getByRole("treeitem", { name }).click();
+  await tree.getByRole("treeitem", { level: 3, expanded: false }).click();
+  await tree.getByRole("treeitem", { name: "2D plan" }).click();
+  const canvas = page.getByLabel("Editable plan");
+  await expect(canvas).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Add wall", exact: true }).click();
+  await canvas.click({ position: { x: 60, y: 60 } });
+  await canvas.click({ position: { x: 200, y: 60 } });
+  await page.getByRole("button", { name: /^Save \(1 change\)/ }).click();
+  await expect(page.getByText("Nothing was saved:")).toBeVisible({ timeout: 90_000 }); // a lone wall blocks the save
+
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  await menu.getByText("View", { exact: true }).click();
+  await menu.getByRole("button", { name: "Toggle panel" }).click();
+  await expect(page.getByRole("tab", { name: /^Issues \(\d+\)/ })).toBeVisible(); // the active tab's issues
+  await page.getByRole("tab", { name: "Jobs" }).click();
+  await expect(page.getByRole("list", { name: "Jobs" }).getByText(/^Save plan edits: Failed/)).toBeVisible();
+  await expect(page.getByRole("contentinfo").getByRole("status")).toHaveText("Ready");
 });
 
 test("explorer: tree keys, unsaved models and tab arrows", async ({ page }) => {

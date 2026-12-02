@@ -1,21 +1,26 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { activateTab, closeKeepingWelcome, keysOfProject, openTab, restore, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
+import { activateTab, closeKeepingWelcome, keysOfProject, openTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
+import type { Issue } from "../../lib/api";
+import { useJobs } from "../../lib/job-store";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { BottomPanel, jobStatus } from "./BottomPanel";
 import { EditorArea } from "./EditorArea";
 import { Explorer } from "./Explorer";
 import { MenuBar } from "./MenuBar";
+import { ShellContext, type ShellSlots } from "./slots";
 import { Splitter } from "./Splitter";
 import styles from "./shell.module.css";
 
-type Layout = { side: number; sideOpen: boolean; bottom: number; bottomOpen: boolean };
+type Layout = { side: number; sideOpen: boolean; bottom: number; bottomOpen: boolean; inspectorOpen: boolean };
 const NARROW = "(max-width: 900px)";
+const NO_ISSUES: Issue[] = [];
 const layoutKey = (userId: string) => `va.layout.${userId}`;
 
 function loadLayout(userId: string): Layout {
-  const d: Layout = { side: 240, sideOpen: true, bottom: 160, bottomOpen: false };
+  const d: Layout = { side: 240, sideOpen: true, bottom: 160, bottomOpen: false, inspectorOpen: true };
   try {
     const o = JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "") as Partial<Layout>;
     return {
@@ -23,6 +28,7 @@ function loadLayout(userId: string): Layout {
       sideOpen: typeof o.sideOpen === "boolean" ? o.sideOpen : d.sideOpen,
       bottom: typeof o.bottom === "number" ? o.bottom : d.bottom,
       bottomOpen: typeof o.bottomOpen === "boolean" ? o.bottomOpen : d.bottomOpen,
+      inspectorOpen: typeof o.inspectorOpen === "boolean" ? o.inspectorOpen : d.inspectorOpen,
     };
   } catch {
     return d;
@@ -30,18 +36,24 @@ function loadLayout(userId: string): Layout {
 }
 
 // The URL names the active tab (back button, refresh and deep links work); the open-tab list and layout live in localStorage per user.
-export function Shell({ userId, inspector }: { userId: string; inspector?: ReactNode }) {
+export function Shell({ userId }: { userId: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams().toString();
   const [tabs, setTabs] = useState<TabState>(() => restore(localStorage.getItem(tabsStorageKey(userId))));
   const [layout, setLayout] = useState<Layout>(() => {
     const l = loadLayout(userId);
-    return window.matchMedia(NARROW).matches ? { ...l, sideOpen: false } : l; // the drawer starts closed on narrow screens
+    return window.matchMedia(NARROW).matches ? { ...l, sideOpen: false, inspectorOpen: false } : l; // the drawers start closed on narrow screens
   });
   const [welcomeKey, setWelcomeKey] = useState(""); // a new query on /app (e.g. ?deleted=1) remounts the dashboard so it re-reads it
   const [dirty, setDirtyKeys] = useState<ReadonlySet<string>>(new Set()); // tabs holding unsaved edits
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  const [inspectorEl, setInspectorEl] = useState<HTMLElement | null>(null);
+  const [issuesByTab, setIssuesByTab] = useState<Record<string, Issue[]>>({});
+  const jobs = useJobs();
+  const setIssues = useCallback((key: string, issues: Issue[] | null) => setIssuesByTab((m) => (issues ? { ...m, [key]: issues } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
+  const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), []);
+  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, setIssues, setTitle }), [inspectorEl, setIssues, setTitle]);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
@@ -92,11 +104,15 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
   };
 
   return (
+    <ShellContext.Provider value={slots}>
     <div className={styles.shell}>
-      <MenuBar onToggleSide={() => patch({ sideOpen: !layout.sideOpen })} onTogglePanel={() => patch({ bottomOpen: !layout.bottomOpen })} />
+      <MenuBar onToggleSide={() => patch({ sideOpen: !layout.sideOpen })} onTogglePanel={() => patch({ bottomOpen: !layout.bottomOpen })} onToggleInspector={() => patch({ inspectorOpen: !layout.inspectorOpen })} />
       <nav aria-label="Activity bar" className={styles.activity}>
         <button type="button" aria-expanded={layout.sideOpen} aria-controls="shell-side" onClick={() => patch({ sideOpen: !layout.sideOpen })}>
           Explorer
+        </button>
+        <button type="button" aria-expanded={layout.inspectorOpen} aria-controls="shell-inspector" onClick={() => patch({ inspectorOpen: !layout.inspectorOpen })}>
+          Inspector
         </button>
       </nav>
       {layout.sideOpen && (
@@ -113,22 +129,25 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
         </aside>
       )}
       <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} />
-      {inspector && (
-        <aside aria-label="Inspector" className={styles.inspector}>
-          {inspector}
-        </aside>
-      )}
+      {/* always mounted so the portal target exists; the element is hidden (not removed) when closed */}
+      <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen}>
+        <div ref={setInspectorEl} className={styles.inspectorRoot} />
+      </aside>
       {layout.bottomOpen && (
         <section aria-label="Panel" className={styles.bottom} style={{ height: layout.bottom }}>
           <Splitter label="Resize panel" orientation="horizontal" sign={-1} value={layout.bottom} min={80} max={480} onChange={(bottom) => patch({ bottom })} />
+          <BottomPanel issues={(tabs.active && issuesByTab[tabs.active]) || NO_ISSUES} />
         </section>
       )}
-      <footer className={styles.status}>Ready</footer>
+      <footer className={styles.status}>
+        <span role="status">{jobStatus(jobs) ?? "Ready"}</span>
+      </footer>
       {confirmClose && (
         <ConfirmDialog label="Confirm close" confirmLabel="Discard changes and close" onCancel={() => setConfirmClose(null)} onConfirm={() => { close(confirmClose); setConfirmClose(null); }}>
           {tabs.tabs.find((t) => t.key === confirmClose)?.title ?? "This tab"} has unsaved changes. Close it and lose them?
         </ConfirmDialog>
       )}
     </div>
+    </ShellContext.Provider>
   );
 }

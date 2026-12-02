@@ -6,6 +6,7 @@ import { Dashboard } from "../Dashboard";
 import { ProfileForm } from "../ProfileForm";
 import { ProjectView } from "../ProjectView";
 import { UploadFlow } from "../UploadFlow";
+import { TabContext } from "./slots";
 import { PlanTab } from "./PlanTab";
 import { hrefs, neighbour, SECTIONS, type Section, type Tab, type TabState } from "../../lib/tabs";
 import styles from "./shell.module.css";
@@ -98,7 +99,11 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
       </div>
       {state.tabs.map((t) => (
         <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>
-          {(seen.has(t.key) || t.key === state.active) && <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} actions={actions} />}
+          {(seen.has(t.key) || t.key === state.active) && (
+            <TabContext.Provider value={{ key: t.key, active: t.key === state.active }}>
+              <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} actions={actions} />
+            </TabContext.Provider>
+          )}
         </div>
       ))}
     </div>

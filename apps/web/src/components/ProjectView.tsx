@@ -20,6 +20,7 @@ import { AppNav } from "./AppNav";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { VersionList } from "./lists";
 import { can, FloorList, ProjectTabs, ProjectToolbar, tabsFor, type TabId } from "./ProjectParts";
+import { useTabTitle } from "./shell/slots";
 import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
 import styles from "./dashboard.module.css";
 
@@ -31,6 +32,7 @@ export type ProjectNav = { openPlan: (floorId: string) => void; openModel: (floo
 export function ProjectView({ id, section, nav }: { id: string; section?: TabId; nav?: ProjectNav }) {
   const router = useRouter();
   const [manifest, setManifest] = useState<Manifest | null>(null);
+  useTabTitle(manifest?.name);
   const [versions, setVersions] = useState<VersionInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null); // the project itself could not be loaded
