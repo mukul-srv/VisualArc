@@ -1,0 +1,32 @@
+.shell {
+  display: grid;
+  height: 100vh;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "menu menu menu menu"
+    "activity side editor inspector"
+    "activity side bottom bottom"
+    "status status status status";
+}
+.menu { grid-area: menu; display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-bottom: 1px solid currentColor; }
+.activity { grid-area: activity; display: flex; flex-direction: column; gap: 4px; padding: 4px; border-right: 1px solid currentColor; }
+.side { grid-area: side; overflow: auto; padding: 8px; border-right: 1px solid currentColor; position: relative; }
+.editor { grid-area: editor; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.inspector { grid-area: inspector; overflow: auto; border-left: 1px solid currentColor; }
+.bottom { grid-area: bottom; position: relative; overflow: auto; border-top: 1px solid currentColor; }
+.status { grid-area: status; padding: 2px 8px; border-top: 1px solid currentColor; font-size: 12px; }
+.strip { display: flex; overflow-x: auto; border-bottom: 1px solid currentColor; }
+.tab { display: flex; align-items: center; border-right: 1px solid currentColor; }
+.tab[aria-selected="true"] { font-weight: 600; }
+.panel { flex: 1; min-height: 0; overflow: auto; }
+.panel[hidden] { display: none; }
+.splitV { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; background: currentColor; opacity: 0.15; }
+.splitH { position: absolute; top: 0; left: 0; right: 0; height: 6px; cursor: row-resize; background: currentColor; opacity: 0.15; }
+.splitV:focus-visible, .splitH:focus-visible { opacity: 0.6; }
+
+@media (max-width: 900px) {
+  .shell { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "menu menu menu" "activity editor inspector" "activity bottom bottom" "status status status"; }
+  .side { position: fixed; z-index: 10; top: 0; bottom: 0; left: 40px; width: min(80vw, 320px) !important; background: Canvas; color: CanvasText; }
+  .splitV { display: none; }
+}

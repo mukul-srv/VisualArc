@@ -13,6 +13,9 @@ export const OAUTH_ERRORS: Record<string, string> = {
 
 const LABEL = { github: "GitHub", google: "Google" } as const;
 
+const DEFAULT_NEXT = "/app";
+const afterLogin = (n: string | null) => (n ? safeNext(n) : DEFAULT_NEXT);
+
 // Presentational: provider buttons only for configured providers.
 export function AuthFormView(props: {
   mode: "login" | "register";
@@ -30,7 +33,7 @@ export function AuthFormView(props: {
   }, [errors]);
   const title = mode === "login" ? "Log in" : "Create account";
   const other = mode === "login" ? "register" : "login";
-  const suffix = next === "/" ? "" : `?next=${encodeURIComponent(next)}`;
+  const suffix = next === DEFAULT_NEXT ? "" : `?next=${encodeURIComponent(next)}`;
   return (
     <main className={styles.card}>
       <h1>{title}</h1>
@@ -95,17 +98,17 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [providers, setProviders] = useState<Providers>({ github: false, google: false });
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [next, setNext] = useState("/");
+  const [next, setNext] = useState(DEFAULT_NEXT);
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from the URL
-    setNext(safeNext(q.get("next")));
+    setNext(afterLogin(q.get("next")));
     const oauthError = q.get("error");
     if (oauthError) setErrors([OAUTH_ERRORS[oauthError] ?? oauthError]);
     getProviders().then(setProviders);
     // already signed in: nothing to do here
-    me().then((r) => r.ok && router.replace(safeNext(q.get("next")))).catch(() => {});
+    me().then((r) => r.ok && router.replace(afterLogin(q.get("next")))).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
   }, []);
 

@@ -1,0 +1,81 @@
+"use client";
+
+import { Suspense } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Dashboard } from "../Dashboard";
+import { ProfileForm } from "../ProfileForm";
+import { ProjectView } from "../ProjectView";
+import { UploadFlow } from "../UploadFlow";
+import { viewerUrl } from "../../lib/project";
+import { uploadKey } from "../../lib/upload-state";
+import type { Tab, TabState } from "../../lib/tabs";
+import styles from "./shell.module.css";
+
+const tabId = (key: string) => `tab-${key}`;
+const panelId = (key: string) => `panel-${key}`;
+
+// UploadFlow reads the live URL, so it only mounts while its tab is the active one.
+function Keyed() {
+  return <UploadFlow key={uploadKey(useSearchParams().toString())} />;
+}
+
+function Body({ tab, active }: { tab: Tab; active: boolean }) {
+  const u = new URL(tab.href, "http://shell.local");
+  const id = decodeURIComponent(u.pathname.split("/")[3] ?? "");
+  switch (tab.kind) {
+    case "welcome":
+      return <Dashboard />;
+    case "profile":
+      return <ProfileForm />;
+    case "project":
+      return <ProjectView key={id} id={id} />;
+    case "new":
+      return active ? (
+        <Suspense fallback={null}>
+          <Keyed />
+        </Suspense>
+      ) : null;
+    case "plan":
+      return (
+        <main>
+          <h1>Plan editor</h1>
+          <p>The plan editor opens in a tab in a later step. For now, edit plans from the <Link href={`/app/projects/${encodeURIComponent(id)}`}>project page</Link>.</p>
+        </main>
+      );
+    case "model": {
+      const v = u.searchParams.get("version");
+      return (
+        <main>
+          <h1>Model</h1>
+          <p>The 3D model opens in a tab in a later step. <Link href={viewerUrl(id, u.searchParams.get("floor") ?? undefined, v ? Number(v) : undefined)}>Open the model viewer</Link>.</p>
+        </main>
+      );
+    }
+  }
+}
+
+// Keep-alive: every open tab stays mounted; only the active panel is shown, so edits and scenes survive tab switches.
+export function EditorArea({ state, onSelect, onClose }: { state: TabState; onSelect: (key: string) => void; onClose: (key: string) => void }) {
+  return (
+    <div className={styles.editor}>
+      <div role="tablist" aria-label="Open tabs" className={styles.strip}>
+        {state.tabs.map((t) => (
+          <div key={t.key} role="presentation" className={styles.tab}>
+            <button type="button" role="tab" id={tabId(t.key)} aria-selected={t.key === state.active} aria-controls={panelId(t.key)} onClick={() => onSelect(t.key)}>
+              {t.title}
+            </button>
+            <button type="button" aria-label={`Close ${t.title}`} onClick={() => onClose(t.key)}>
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+      {state.tabs.map((t) => (
+        <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>
+          <Body tab={t} active={t.key === state.active} />
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -8,6 +8,15 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  // Old URLs land in the workspace shell. `/` stays a redirect until a landing page exists. Query strings are kept.
+  async redirects() {
+    return [
+      { source: "/", destination: "/app", permanent: false },
+      { source: "/projects/:id", destination: "/app/projects/:id", permanent: false },
+      { source: "/new", destination: "/app/new", permanent: false },
+      { source: "/profile", destination: "/app/profile", permanent: false },
+    ];
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${API_TARGET}/api/:path*` }];
   },
