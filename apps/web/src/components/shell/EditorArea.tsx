@@ -20,12 +20,12 @@ function Keyed() {
   return <UploadFlow key={uploadKey(useSearchParams().toString())} />;
 }
 
-function Body({ tab, active }: { tab: Tab; active: boolean }) {
+function Body({ tab, active, welcomeKey }: { tab: Tab; active: boolean; welcomeKey: string }) {
   const u = new URL(tab.href, "http://shell.local");
   const id = decodeURIComponent(u.pathname.split("/")[3] ?? "");
   switch (tab.kind) {
     case "welcome":
-      return <Dashboard />;
+      return <Dashboard key={welcomeKey} />;
     case "profile":
       return <ProfileForm />;
     case "project":
@@ -56,7 +56,7 @@ function Body({ tab, active }: { tab: Tab; active: boolean }) {
 }
 
 // Keep-alive: every open tab stays mounted; only the active panel is shown, so edits and scenes survive tab switches.
-export function EditorArea({ state, onSelect, onClose }: { state: TabState; onSelect: (key: string) => void; onClose: (key: string) => void }) {
+export function EditorArea({ state, welcomeKey, onSelect, onClose }: { state: TabState; welcomeKey: string; onSelect: (key: string) => void; onClose: (key: string) => void }) {
   return (
     <div className={styles.editor}>
       <div className={styles.strip}>
@@ -78,7 +78,7 @@ export function EditorArea({ state, onSelect, onClose }: { state: TabState; onSe
       </div>
       {state.tabs.map((t) => (
         <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>
-          <Body tab={t} active={t.key === state.active} />
+          <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} />
         </div>
       ))}
     </div>

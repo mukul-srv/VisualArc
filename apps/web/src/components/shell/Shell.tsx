@@ -37,12 +37,14 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
     const l = loadLayout(userId);
     return window.matchMedia(NARROW).matches ? { ...l, sideOpen: false } : l; // the drawer starts closed on narrow screens
   });
+  const [welcomeKey, setWelcomeKey] = useState(""); // a new query on /app (e.g. ?deleted=1) remounts the dashboard so it re-reads it
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
     const tab = tabFromUrl(pathname, search);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the URL is the source of the active tab
     if (tab) setTabs((s) => openTab(s, tab));
+    if (tab?.kind === "welcome") setWelcomeKey(search);
   }, [pathname, search]);
   useEffect(() => localStorage.setItem(tabsStorageKey(userId), serialize(tabs)), [tabs, userId]);
   useEffect(() => localStorage.setItem(layoutKey(userId), JSON.stringify(layout)), [layout, userId]);
@@ -73,7 +75,7 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
           <Splitter label="Resize sidebar" value={layout.side} min={160} max={480} onChange={(side) => patch({ side })} />
         </aside>
       )}
-      <EditorArea state={tabs} onSelect={select} onClose={close} />
+      <EditorArea state={tabs} welcomeKey={welcomeKey} onSelect={select} onClose={close} />
       {inspector && (
         <aside aria-label="Inspector" className={styles.inspector}>
           {inspector}
