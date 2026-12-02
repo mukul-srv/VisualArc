@@ -12,7 +12,11 @@ function onMenuKeys(e: React.KeyboardEvent<HTMLElement>) {
   const t = e.target as HTMLElement;
   const titles = [...e.currentTarget.querySelectorAll<HTMLElement>("details > summary")];
   const menu = t.closest("details");
-  if (t.tagName === "SUMMARY") {
+  if (menu && e.key === "Escape") {
+    e.preventDefault();
+    menu.open = false;
+    menu.querySelector("summary")?.focus();
+  } else if (t.tagName === "SUMMARY") {
     const to = menuTarget(titles.indexOf(t), titles.length, e.key);
     if (to !== null) {
       e.preventDefault();
@@ -30,10 +34,6 @@ function onMenuKeys(e: React.KeyboardEvent<HTMLElement>) {
     const items = [...menu.querySelectorAll<HTMLElement>("button:not(:disabled)")];
     const i = items.indexOf(t);
     items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
-  } else if (menu && e.key === "Escape") {
-    e.preventDefault();
-    menu.open = false;
-    menu.querySelector("summary")?.focus();
   }
 }
 

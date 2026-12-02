@@ -18,7 +18,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
   const [data, setData] = useState<ExplorerData>({ projects: null, floors: {}, unsaved: [] });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(INITIAL_EXPANDED));
   const [focus, setFocus] = useState<string>("g:projects");
-  const [current, setCurrent] = useState<string | null>(null); // the row last activated (opened), not merely focused
+  const [current, setCurrent] = useState<string | null>(null); // the row last activated (opened or expanded/collapsed), not merely focused
   const [selected, setSelected] = useState<string | null>(null); // the project the row actions apply to
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null); // bound to the project it started on
   const [confirming, setConfirming] = useState(false);

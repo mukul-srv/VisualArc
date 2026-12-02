@@ -115,4 +115,10 @@ test("menu bar: arrows move between menus, Down opens, Esc closes", async ({ pag
   await page.keyboard.press("Escape");
   await expect(file).toBeFocused();
   await expect(menu.getByRole("button", { name: "New project" })).toBeHidden();
+  await page.keyboard.press("ArrowDown"); // Esc also closes from the menu title itself
+  await expect(menu.getByRole("button", { name: "New project" })).toBeFocused();
+  await file.focus();
+  await page.keyboard.press("Escape");
+  await expect(menu.getByRole("button", { name: "New project" })).toBeHidden();
+  await expect(file).toBeFocused();
 });

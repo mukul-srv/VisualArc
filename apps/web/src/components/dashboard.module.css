@@ -42,43 +42,11 @@
   color: #b00020;
 }
 
-.nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: center;
-  padding-bottom: 8px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid #ddd;
-}
-
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-}
-
-.crumbs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: center;
-  margin: 0 0 12px;
-  font-size: 14px;
-}
-
-.crumbList {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.crumbList li {
-  display: inline;
 }
 
 .more {
