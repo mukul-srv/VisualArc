@@ -88,7 +88,9 @@ test("keyboard only: menu bar, explorer, tabs, palette, mascot and a dialog", as
   // menu bar: Tab in, open, choose with Enter
   await tabTo(page, bar.getByRole("menuitem", { name: "File", exact: true }));
   await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menu", { name: "File" })).toBeVisible(); // wait for the menu before the next key
   await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Profile" })).toBeFocused();
   await page.keyboard.press("Enter"); // File > Profile
   await expect(page.getByRole("tab", { name: "Profile", selected: true })).toBeVisible(EXPECT);
 

@@ -115,7 +115,8 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
             aria-posinset={r.posinset}
             aria-setsize={r.setsize}
             aria-expanded={r.expandable ? r.expanded : undefined}
-            style={{ paddingLeft: (r.level - 1) * 12, cursor: r.href || r.expandable ? "pointer" : "default" }}
+            title={r.label}
+            style={{ paddingLeft: (r.level - 1) * 12, cursor: r.href || r.expandable ? "pointer" : "default", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
             onClick={() => activate(r)}
             onFocus={() => setFocus(r.id)}
             onKeyDown={(e) => onKeyDown(e, r)}

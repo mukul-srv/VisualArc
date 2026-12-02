@@ -32,7 +32,7 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.03;
   scene.add(hemi, sun, sun.target);
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   let dir = new THREE.Vector3(...SUN_LIGHT.dir).normalize();
   let frustum = { centre: new THREE.Vector3(), radius: 10 };
