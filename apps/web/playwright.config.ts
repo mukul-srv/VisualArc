@@ -8,6 +8,7 @@ const api = "uv run uvicorn api.main:app --port 8000 > ../../apps/web/e2e-result
 
 export default defineConfig({
   testDir: "./e2e",
+  timeout: 120_000, // upload flows (generate, save, cold dev-server route compiles) exceed the 30s default
   outputDir: "e2e-results/artifacts",
   reporter: [["line"], ["json", { outputFile: "e2e-results/results.json" }]],
   use: { baseURL: "http://localhost:3000", trace: "retain-on-failure", screenshot: "only-on-failure" },
