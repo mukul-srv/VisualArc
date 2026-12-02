@@ -46,7 +46,7 @@ test("deep tab URL reload keeps the active tab; back/forward walk the tab histor
   test.setTimeout(180_000);
   const { errors, failed } = watch(page);
   const name = uid();
-  const pid = await createProject(page, name);
+  await createProject(page, name);
   const tree = page.getByRole("tree", { name: "Projects and models" });
   await tree.getByRole("treeitem", { name }).click();
   await tree.getByRole("treeitem", { level: 3, expanded: false }).first().click();
@@ -57,6 +57,9 @@ test("deep tab URL reload keeps the active tab; back/forward walk the tab histor
   await expect(page).toHaveURL(deep);
   await expect(page.getByRole("tab", { name: /\(3D\)/, selected: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
+  // the reload cuts the old page's in-flight requests (the dev proxy logs them as 500 "socket hang up"): only count problems after it settles
+  errors.length = 0;
+  failed.length = 0;
   // history: Welcome -> deep tab, back returns, forward returns again
   await page.getByRole("tab", { name: "Welcome" }).click();
   await expect(page).toHaveURL(/\/app$/);
@@ -65,7 +68,6 @@ test("deep tab URL reload keeps the active tab; back/forward walk the tab histor
   await expect(page.getByRole("tab", { name: /\(3D\)/, selected: true })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(/\/app$/);
-  expect(pid).toBeTruthy();
   expect(errors, errors.join("\n")).toEqual([]);
   expect(failed, failed.join("\n")).toEqual([]);
 });
@@ -85,11 +87,10 @@ test("rapid tab churn: open and close many tabs, no crash, tab strip stays usabl
   const tabs = page.getByRole("tab");
   const n = await tabs.count();
   expect(n).toBeLessThanOrEqual(4); // opening an already-open tab must focus it, not duplicate it
-  for (const label of ["New project", "Profile"]) {
+  for (const label of ["Profile"]) {
     const close = page.getByRole("button", { name: new RegExp(`^Close ${label}`) });
-    if (await close.count()) {
-      await close.first().dblclick(); // double-click must not throw
-    }
+    await expect(close).toHaveCount(1);
+    await close.dblclick(); // double-click must not throw
   }
   await expect(page.getByRole("tab", { name: "Welcome" })).toBeVisible();
   expect(pageErrors, pageErrors.join("\n")).toEqual([]);
@@ -113,7 +114,8 @@ test("many open tabs: one row, each close button right after its tab", async ({ 
     ys.add(Math.round(t.y));
     const label = ((await tabs.nth(i).textContent()) ?? "").trim();
     const c = (await page.getByRole("button", { name: `Close ${label}`, exact: true }).boundingBox())!;
-    expect(Math.abs(c.x - (t.x + t.width))).toBeLessThan(12); // the × sits directly after its own tab
+    expect(c.x).toBeGreaterThanOrEqual(t.x); // the × sits inside its own tab's right edge
+    expect(c.x + c.width).toBeLessThanOrEqual(t.x + t.width + 1);
     expect(Math.abs(c.y - t.y)).toBeLessThan(4);
   }
   expect(ys.size).toBe(1); // one row, not wrapped
@@ -128,8 +130,7 @@ test("bad uploads give plain text, never a crash", async ({ page }) => {
   for (const f of bad) {
     await page.goto("/new");
     await page.getByLabel("Floor plan file").setInputFiles(f);
-    const check = page.getByRole("button", { name: "Check my plan", exact: true });
-    if (await check.isVisible()) await check.click(); // an empty file is rejected on pick, before the button appears
+    // the file is rejected on pick, before "Check my plan" is needed
     const msg = page.getByText(/rejected|could not|not a valid|cannot|can't/i).first();
     await expect(msg).toBeVisible({ timeout: 60_000 });
     const text = (await msg.textContent()) ?? "";
@@ -151,14 +152,13 @@ test("two-story house: blocked until units are chosen, then the floors are reada
   await page.goto("/new");
   await page.getByLabel("Floor plan file").setInputFiles(path.join(INPUT, "Two-story-house-410202.dxf"));
   await page.getByRole("button", { name: "Check my plan", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Review before saving" }).or(page.locator("#f-units"))).toBeVisible({ timeout: 90_000 });
-  const units = page.locator("#f-units");
-  if (await units.isVisible()) {
-    // header says inches but it is drawn in metres: the UI must let the user override
-    await expect(units).toBeVisible();
-    const opts = await units.locator("option").allTextContents();
-    expect(opts.length).toBeGreaterThan(2);
-  }
+  // header says inches but it is drawn in metres: the UI must offer the unit override
+  const units = page.getByRole("combobox", { name: /unit/i });
+  await expect(units).toBeVisible({ timeout: 90_000 });
+  await units.selectOption("m");
+  // choosing a unit re-checks the plan and opens the review by itself
+  await expect(page.getByRole("heading", { name: "Review before saving" })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/floors?/i).first()).toBeVisible();
 });
 
 test("odd project names: 200 chars and emoji keep the shell layout intact", async ({ page }) => {
@@ -168,14 +168,13 @@ test("odd project names: 200 chars and emoji keep the shell layout intact", asyn
   for (const name of [long, emoji]) {
     await createProject(page, name);
     await page.goto("/app");
-    const vp = page.viewportSize()!;
     const doc = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
     expect(doc.sw).toBeLessThanOrEqual(doc.cw + 1); // no page-wide horizontal overflow
     const tree = page.getByRole("tree", { name: "Projects and models" });
     const item = tree.getByRole("treeitem", { name: name.slice(0, 20) }).first();
     await expect(item).toBeVisible();
     const b = await item.boundingBox();
-    expect(b!.x + Math.min(b!.width, 10)).toBeLessThan(vp.width);
+    expect(b!.x + b!.width).toBeLessThanOrEqual((await page.getByRole("complementary", { name: "Explorer" }).boundingBox())!.x + (await page.getByRole("complementary", { name: "Explorer" }).boundingBox())!.width + 1); // the row stays inside the sidebar
   }
 });
 
@@ -192,8 +191,7 @@ test("console and network sweep: full upload, plan, 3D, panels, palette produce 
   await page.keyboard.press("Control+J");
   await page.goto("/app");
   await expect(page.getByRole("tab", { name: "Welcome" })).toBeVisible();
-  const real = errors.filter((e) => !/PCFSoftShadowMap/.test(e));
-  expect(real, real.join("\n")).toEqual([]);
+  expect(errors, errors.join("\n")).toEqual([]);
   expect(failed, failed.join("\n")).toEqual([]);
 });
 
@@ -202,12 +200,10 @@ test("share link opens logged out with no shell and no edit controls", async ({ 
   const name = uid();
   const pid = await createProject(page, name);
   await page.goto(`/app/projects/${pid}`);
-  await page.getByRole("button", { name: "Share" }).first().click().catch(() => {});
+  await page.getByRole("button", { name: "Share", exact: true }).click();
   // create the link through the Sharing UI
-  const create = page.getByRole("button", { name: /create .*link|share link|get link/i }).first();
-  await expect(create).toBeVisible({ timeout: 30_000 });
-  await create.click();
-  const link = page.getByRole("textbox", { name: /link/i }).or(page.locator('input[value*="/viewer?"]')).first();
+  await page.getByRole("button", { name: "Create read-only link" }).click();
+  const link = page.getByLabel("Share link");
   await expect(link).toBeVisible({ timeout: 30_000 });
   const href = await link.inputValue();
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });

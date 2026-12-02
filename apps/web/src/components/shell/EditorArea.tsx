@@ -81,7 +81,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
       <div className={styles.strip}>
         <div role="tablist" aria-label="Open tabs" className={styles.tabs} onKeyDown={onKeyDown}>
           {state.tabs.map((t, i) => (
-            <button key={t.key} type="button" role="tab" style={{ order: 2 * i }} id={tabId(t.key)} tabIndex={t.key === state.active ? 0 : -1} aria-selected={t.key === state.active} aria-controls={panelId(t.key)}
+            <button key={t.key} type="button" role="tab" style={{ gridColumn: i + 1, gridRow: 1, paddingRight: 28 }} id={tabId(t.key)} tabIndex={t.key === state.active ? 0 : -1} aria-selected={t.key === state.active} aria-controls={panelId(t.key)}
               aria-label={dirty.has(t.key) ? `${t.title} (unsaved changes)` : undefined} onClick={() => onSelect(t.key)}>
               {t.title}
               {dirty.has(t.key) && <span aria-hidden="true"> ●</span>}
@@ -91,7 +91,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
         {/* a tablist may only hold tabs, so the close buttons sit beside it */}
         <div role="group" aria-label="Close tabs" className={styles.tabs}>
           {state.tabs.map((t, i) => (
-            <button key={t.key} type="button" style={{ order: 2 * i + 1 }} aria-label={`Close ${t.title}`} onClick={() => onClose(t.key)}>
+            <button key={t.key} type="button" style={{ gridColumn: i + 1, gridRow: 1, justifySelf: "end", zIndex: 1 }} aria-label={`Close ${t.title}`} onClick={() => onClose(t.key)}>
               &times;
             </button>
           ))}
