@@ -110,12 +110,16 @@ test("menu bar: roles, arrows between and inside menus, Esc, Enter runs", async 
   await expect(item("Log out")).toBeFocused();
   await page.keyboard.press("ArrowRight"); // next menu, opened with focus on its first enabled item
   await expect(title("Edit")).toHaveAttribute("aria-expanded", "true");
+  await expect(title("Edit")).toBeFocused(EXPECT); // nothing enabled on the Welcome tab: focus stays on the title
   await page.keyboard.press("Escape");
   await expect(title("Edit")).toBeFocused();
   await expect(title("Edit")).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("Enter"); // Enter on a title opens it
+  await expect(title("File")).toBeFocused(EXPECT);
+  await page.keyboard.press("Enter"); // Enter on a title opens it and focuses the first item
+  await expect(item("New project")).toBeFocused(EXPECT);
   await page.keyboard.press("ArrowDown");
+  await expect(item("Profile")).toBeFocused(EXPECT);
   await page.keyboard.press("Enter"); // runs Profile
   await expect(page).toHaveURL(/\/app\/profile$/, EXPECT);
   await expect(bar.getByRole("menu")).toHaveCount(0);

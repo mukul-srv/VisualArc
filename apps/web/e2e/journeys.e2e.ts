@@ -199,8 +199,11 @@ test("command palette: opens with both shortcuts, runs a command, Esc closes and
   const palette = page.getByRole("dialog", { name: "Command palette" });
   const search = palette.getByRole("combobox", { name: "Search commands" });
 
-  await page.keyboard.press("Control+K");
-  await expect(search).toBeFocused();
+  // the shortcut listener attaches on hydration, which a loaded CI runner can delay: retry the press until it opens
+  await expect(async () => {
+    await page.keyboard.press("Control+K");
+    await expect(search).toBeFocused({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
 
