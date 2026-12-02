@@ -5,7 +5,7 @@ export default function NotFound() {
     <main>
       <h1>Page not found</h1>
       <p>This page does not exist or you do not have access.</p>
-      <Link href="/">Back to projects</Link>
+      <Link href="/app">Back to projects</Link>
     </main>
   );
 }

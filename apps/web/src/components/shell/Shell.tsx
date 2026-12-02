@@ -90,9 +90,11 @@ export function Shell({ userId }: { userId: string }) {
   });
   const close = (key: string) => {
     const cur = latest.current;
-    setTabs((s) => closeKeepingWelcome(s, key));
+    const next = closeKeepingWelcome(cur, key);
+    latest.current = next; // synchronously, so a second close before the next render builds on this one
+    setTabs(next);
     setDirtyKeys((d) => (d.has(key) ? new Set([...d].filter((k) => k !== key)) : d));
-    if (cur.active === key) go(closeKeepingWelcome(cur, key));
+    if (cur.active === key) go(next);
   };
   const requestClose = (key: string) => (dirty.has(key) ? setConfirmClose(key) : close(key));
   const actions = {

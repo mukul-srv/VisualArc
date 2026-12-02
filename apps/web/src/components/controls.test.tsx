@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { visibleControls } from "../lib/controls";
-import { AppNav } from "./AppNav";
 import { FloorList, ProjectTabs, ProjectToolbar } from "./ProjectParts";
 import { ProjectList, RecentList } from "./lists";
 import { ConventionsPanel } from "./ConventionsPanel";
@@ -9,8 +8,6 @@ import { UploadForm } from "./UploadForm";
 import { ViewerToolbar } from "./ViewerToolbar";
 import { Hint } from "./Hint";
 import { EMPTY_FORM, NO_TARGET } from "../lib/upload-state";
-
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => {} }) }));
 
 const id = "a".repeat(32);
 const floors = [
@@ -30,11 +27,10 @@ test("the counter ignores closed details but keeps their summary", () => {
 // (2 floors), upload form 4, conventions panel 1 + one select per unmapped layer, viewer toolbar 4 (now 3).
 // projectToolbar 3 -> 4: UX spec makes the owner Share action a visible toolbar button (was inside More).
 // Kept as upper bounds so the screens do not grow back; every control still exists, one click away.
-const MAX = { nav: 3, projectRow: 3, recentRow: 3, projectToolbar: 4, projectTabs: 4, uploadForm: 4, conventions: 1, viewerToolbar: 3, floorList: 4 };
+const MAX = { projectRow: 3, recentRow: 3, projectToolbar: 4, projectTabs: 4, uploadForm: 4, conventions: 1, viewerToolbar: 3, floorList: 4 };
 
 test("first-glance control counts stay low", () => {
   const counts = {
-    nav: visibleControls(renderToStaticMarkup(<AppNav />)),
     projectRow: visibleControls(renderToStaticMarkup(<ProjectList projects={[project]} onDelete={() => {}} />)),
     recentRow: visibleControls(renderToStaticMarkup(<RecentList items={[standalone]} onSave={() => {}} onDelete={() => {}} />)),
     projectToolbar: visibleControls(renderToStaticMarkup(<ProjectToolbar id={id} role="owner" floors={floors} onShare={() => {}} onDelete={() => {}} />)),
@@ -58,7 +54,6 @@ test("nothing was removed: every moved action is still in the markup, behind its
   const viewer = renderToStaticMarkup(<ViewerToolbar walking={false} top={false} measuring={false} roofPresent roofOn onWalk={() => {}} onRoof={() => {}} onTop={() => {}} onMeasure={() => {}} />);
   for (const t of ["Walk", "Roof", "Top-down", "Measure"]) expect(viewer).toContain(t);
   expect(viewer).not.toMatch(/Reset view|Full screen/);
-  expect(renderToStaticMarkup(<AppNav />)).toMatch(/Profile[\s\S]*Log out/);
 });
 
 test("tool labels never change; the state is aria-pressed", () => {

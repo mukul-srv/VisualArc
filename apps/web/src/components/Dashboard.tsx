@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { deleteGeneration, deleteProject, listProjects, recentGenerations, renameGeneration, saveAsProject, type ProjectSummary, type RecentGeneration } from "../lib/projects";
 import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
-import { AppNav } from "./AppNav";
 import { hrefs } from "../lib/tabs";
 import { ProjectList, RecentList } from "./lists";
 import styles from "./dashboard.module.css";
@@ -45,7 +44,6 @@ export function Dashboard() {
   }
   return (
     <main className={styles.page}>
-      <AppNav />
       <h1>My projects</h1>
       {deleted && <p role="status">Project deleted.</p>}
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}

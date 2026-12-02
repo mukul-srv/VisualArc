@@ -971,7 +971,7 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
         {failed ? (
           <main role="alert">
             <h1>{missing ? "This model could not be found." : `This model could not be shown: ${status.replace(/^error:\s*/, "")}`}</h1>
-            <Link href="/">Back to projects</Link>
+            <Link href="/app">Back to projects</Link>
           </main>
         ) : (
           <>

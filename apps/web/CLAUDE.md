@@ -22,3 +22,9 @@ Fresh worktree: don't `npm ci` unless the lockfile differs from main. If `apps/w
 - Every e2e and `playwright-cli` session starts logged in via `e2e/.auth/<role>.json`. A login page means the state expired: rerun `npx playwright test --project=setup`. Never type a password.
 - Selectors: getByRole/getByLabel/getByText/getByTestId only, never CSS classes. `pree2e` (`e2e/check-selectors.mjs`) enforces it. Specs are `*.e2e.ts` (vitest ignores them).
 - Browser: Playwright CLI only. Never Playwright MCP unless the user asks. API needs `DATABASE_URL` for a scratch DB (`visual_arc_agent`).
+
+## Workspace shell
+- Everything signed-in runs in the shell under `/app` (`(workspace)` route group, `components/shell/`): menu bar, activity bar, Explorer tree, editor tabs (keep-alive, URL-synced via `lib/tabs.ts`), inspector (panels portal in through `shell/slots.tsx`), bottom panel (Issues | Jobs), status bar, mascot launcher. `/`, `/projects/:id`, `/new`, `/profile` are redirects in `next.config.ts`; `/viewer?share=` stays a standalone page around `ModelViewer`.
+- One command registry (`lib/commands.ts`) feeds the menu bar, the palette, shortcuts and the mascot popover (no LLM). Add actions there, not in components.
+- The old per-page nav (`AppNav`, `Breadcrumbs`) is gone: do not add page-level navigation to tab content.
+- Menu bar keys (`lib/menu-keys.ts`): Left/Right/Home/End between menus, Down opens, Esc closes.
