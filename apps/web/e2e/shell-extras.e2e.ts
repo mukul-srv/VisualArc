@@ -117,6 +117,6 @@ test("menu bar: roles, arrows between and inside menus, Esc, Enter runs", async 
   await page.keyboard.press("Enter"); // Enter on a title opens it
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter"); // runs Profile
-  await expect(page).toHaveURL(/\/app\/profile$/);
+  await expect(page).toHaveURL(/\/app\/profile$/, EXPECT);
   await expect(bar.getByRole("menu")).toHaveCount(0);
 });

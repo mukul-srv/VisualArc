@@ -127,7 +127,7 @@ test("keyboard only: menu bar, explorer, tabs, palette, mascot and a dialog", as
   await page.keyboard.press("Enter");
   await page.keyboard.type("profile");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/app\/profile$/);
+  await expect(page).toHaveURL(/\/app\/profile$/, EXPECT);
   await expect(mascot).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
