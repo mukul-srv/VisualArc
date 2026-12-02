@@ -25,3 +25,19 @@ export async function createProject(page: Page, name: string) {
   await expect(page).toHaveURL(/\/projects\/[^/]+$/, { timeout: 30_000 }); // the first visit compiles the route in dev
   return page.url().split("/projects/")[1].split(/[?#]/)[0];
 }
+
+/** Pick a menu command through the menu bar (mouse). The menu closes after the click. */
+export async function menuItem(page: Page, group: string, item: string) {
+  const bar = page.getByRole("menubar", { name: "Menu" });
+  await bar.getByRole("menuitem", { name: group, exact: true }).click();
+  await page.getByRole("menu", { name: group }).getByRole("menuitem", { name: item }).click();
+}
+
+/** Expand the project in the Explorer and open its first floor's 2D plan (first floor row: the project may have several). */
+export async function openFirstPlan(page: Page, projectName: string) {
+  const tree = page.getByRole("tree", { name: "Projects and models" });
+  await tree.getByRole("treeitem", { name: projectName }).click();
+  await tree.getByRole("treeitem", { level: 3, expanded: false }).first().click();
+  await tree.getByRole("treeitem", { name: "2D plan" }).first().click();
+  return tree;
+}

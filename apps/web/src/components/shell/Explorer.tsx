@@ -51,6 +51,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
   }, [reload]);
 
   const rows = buildRows(data, expanded);
+  const tabStop = rows.some((r) => r.id === focus) ? focus : rows[0]?.id; // roving: the focused row, or the first when it was collapsed away
   const project = data.projects?.find((p) => p.id === selected) ?? null;
   const toggle = (r: Row, open: boolean) => {
     setExpanded((s) => {
@@ -107,7 +108,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
             key={r.id}
             id={rowId(r.id)}
             role="treeitem"
-            tabIndex={focus === r.id ? 0 : -1}
+            tabIndex={r.id === tabStop ? 0 : -1}
             aria-selected={current === r.id}
             aria-current={current === r.id ? "true" : undefined}
             aria-level={r.level}

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { createProject, generateFixture } from "./helpers";
+import { createProject, generateFixture, menuItem } from "./helpers";
 
 // Known axe finding on the untouched dashboard and project pages: <details> summaries are under 24px (WCAG 2.5.8 target-size).
 const KNOWN_SUMMARY_SIZE = ["target-size"];
@@ -86,9 +86,7 @@ test("shell: landmarks, tabs keep-alive, menu navigation, redirects", async ({ p
   await expect(page.getByRole("tab", { name: "Welcome", selected: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "My projects", level: 1 })).toBeVisible();
 
-  const menu = page.getByRole("navigation", { name: "Menu" });
-  await menu.getByText("File", { exact: true }).click();
-  await menu.getByRole("button", { name: "Profile" }).click();
+  await menuItem(page, "File", "Profile");
   await expect(page).toHaveURL(/\/app\/profile$/);
   await expect(page.getByRole("tab", { name: "Profile", selected: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Welcome" })).toBeVisible(); // the first tab stays open
@@ -120,7 +118,7 @@ test("explorer and tabs: floor plan edit marks the tab, 3D and back keep it, clo
   await createProject(page, name);
   const tree = page.getByRole("tree", { name: "Projects and models" });
   await tree.getByRole("treeitem", { name }).click(); // expands the project and opens its tab
-  await tree.getByRole("treeitem", { level: 3, expanded: false }).click(); // the floor
+  await tree.getByRole("treeitem", { level: 3, expanded: false }).first().click(); // the first floor
   await tree.getByRole("treeitem", { name: "2D plan" }).click();
   await expect(page).toHaveURL(/\/plan\//);
   const canvas = page.getByLabel("Editable plan");
@@ -163,8 +161,8 @@ test("panel: a blocked plan save lists its issues and the failed job, and the st
   await createProject(page, name);
   const tree = page.getByRole("tree", { name: "Projects and models" });
   await tree.getByRole("treeitem", { name }).click();
-  await tree.getByRole("treeitem", { level: 3, expanded: false }).click();
-  await tree.getByRole("treeitem", { name: "2D plan" }).click();
+  await tree.getByRole("treeitem", { level: 3, expanded: false }).first().click();
+  await tree.getByRole("treeitem", { name: "2D plan" }).first().click();
   const canvas = page.getByLabel("Editable plan");
   await expect(canvas).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "Add wall", exact: true }).click();
@@ -173,9 +171,7 @@ test("panel: a blocked plan save lists its issues and the failed job, and the st
   await page.getByRole("button", { name: /^Save \(1 change\)/ }).click();
   await expect(page.getByText("Nothing was saved:")).toBeVisible({ timeout: 90_000 }); // a lone wall blocks the save
 
-  const menu = page.getByRole("navigation", { name: "Menu" });
-  await menu.getByText("View", { exact: true }).click();
-  await menu.getByRole("button", { name: "Toggle panel" }).click();
+  await menuItem(page, "View", "Toggle panel");
   await expect(page.getByRole("tab", { name: /^Issues \(\d+\)/ })).toBeVisible(); // the active tab's issues
   await page.getByRole("tab", { name: "Jobs" }).click();
   await expect(page.getByRole("list", { name: "Jobs" }).getByText(/^Save plan edits: Failed/)).toBeVisible();
@@ -203,8 +199,11 @@ test("command palette: opens with both shortcuts, runs a command, Esc closes and
   const palette = page.getByRole("dialog", { name: "Command palette" });
   const search = palette.getByRole("combobox", { name: "Search commands" });
 
-  await page.keyboard.press("Control+K");
-  await expect(search).toBeFocused();
+  // the shortcut listener attaches on hydration, which a loaded CI runner can delay: retry the press until it opens
+  await expect(async () => {
+    await page.keyboard.press("Control+K");
+    await expect(search).toBeFocused({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
 

@@ -9,6 +9,7 @@ export function CommandPalette({ ctx, onClose }: { ctx: CmdCtx; onClose: () => v
   const ref = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [moved, setMoved] = useState(false); // an arrow key picked a row: only then may Enter run without a query
   const items = filterCommands(COMMANDS, ctx, query);
   const active = Math.min(index, Math.max(items.length - 1, 0));
 
@@ -29,10 +30,11 @@ export function CommandPalette({ ctx, onClose }: { ctx: CmdCtx; onClose: () => v
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      setMoved(true);
       if (items.length) setIndex((active + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
     } else if (e.key === "Enter" && items[active]) {
       e.preventDefault();
-      run(items[active]);
+      if (query.trim() || moved) run(items[active]);
     }
   };
   return (
@@ -49,6 +51,7 @@ export function CommandPalette({ ctx, onClose }: { ctx: CmdCtx; onClose: () => v
         onChange={(e) => {
           setQuery(e.target.value);
           setIndex(0);
+          setMoved(false);
         }}
         onKeyDown={onKeyDown}
       />
