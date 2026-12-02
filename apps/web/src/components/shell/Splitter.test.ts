@@ -16,3 +16,11 @@ test("arrow keys step, clamp, and ignore other keys", () => {
   expect(sizeForKey("End", 100, 50, 300, "vertical")).toBe(300);
   expect(sizeForKey("a", 100, 50, 300, "vertical")).toBeNull();
 });
+
+test("sign -1 (pane after the separator) reverses the arrows; Home and End stay min and max", () => {
+  expect(sizeForKey("ArrowUp", 100, 50, 300, "horizontal", -1)).toBe(100 + STEP);
+  expect(sizeForKey("ArrowDown", 100, 50, 300, "horizontal", -1)).toBe(100 - STEP);
+  expect(sizeForKey("ArrowDown", 55, 50, 300, "horizontal", -1)).toBe(50);
+  expect(sizeForKey("ArrowRight", 100, 50, 300, "vertical", -1)).toBe(100 - STEP);
+  expect(sizeForKey("Home", 100, 50, 300, "horizontal", -1)).toBe(50);
+});

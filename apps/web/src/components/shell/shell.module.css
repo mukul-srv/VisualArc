@@ -20,7 +20,7 @@
 .tabs { display: flex; }
 .tabs button { min-width: 24px; min-height: 24px; }
 .tabs [aria-selected="true"] { font-weight: 600; }
-.panel { flex: 1; min-height: 0; overflow: auto; }
+.panel { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .panel[hidden] { display: none; }
 .splitV { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; background: currentColor; opacity: 0.15; }
 .splitH { position: absolute; top: 0; left: 0; right: 0; height: 6px; cursor: row-resize; background: currentColor; opacity: 0.15; }

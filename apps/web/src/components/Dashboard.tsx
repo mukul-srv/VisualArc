@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { deleteGeneration, deleteProject, listProjects, recentGenerations, renameGeneration, saveAsProject, type ProjectSummary, type RecentGeneration } from "../lib/projects";
+import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
 import { AppNav } from "./AppNav";
 import { ProjectList, RecentList } from "./lists";
 import styles from "./dashboard.module.css";
@@ -26,14 +27,19 @@ export function Dashboard() {
   };
   useEffect(() => {
     queueMicrotask(reload);
+    const off = onProjectsChanged(reload);
     queueMicrotask(() => setDeleted(new URLSearchParams(window.location.search).has("deleted")));
+    return off;
   }, []);
   async function act(call: () => Promise<{ ok: boolean; message?: string }>, then: () => void) {
     setBusy(true);
     setError(null);
     const r = await call();
     setBusy(false);
-    if (r.ok) then();
+    if (r.ok) {
+      emitProjectsChanged(); // the Explorer lists the same projects
+      then();
+    }
     else setError(r.message ?? "failed");
   }
   return (
@@ -70,7 +76,10 @@ export function Dashboard() {
           setError(null);
           const r = await saveAsProject(gid, name);
           setBusy(false);
-          if (r.ok) router.push(`/projects/${String(r.project_id)}`);
+          if (r.ok) {
+            emitProjectsChanged();
+            router.push(`/projects/${String(r.project_id)}`);
+          }
           else setError(r.message);
         }} />}
     </main>

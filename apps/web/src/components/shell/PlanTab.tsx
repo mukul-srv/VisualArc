@@ -1,0 +1,46 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { getProject } from "../../lib/api";
+import { parseManifest, type Floor } from "../../lib/project";
+import { emitProjectsChanged } from "../../lib/shell-events";
+import { PlanEditor } from "../PlanEditor";
+
+/** One floor's plan editor as a tab body: loads the floor, reports unsaved edits, closes through the shell. */
+export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projectId: string; floorId: string; onDirtyChange: (dirty: boolean) => void; onClose: () => void }) {
+  const [floor, setFloor] = useState<Floor | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    const r = await getProject(projectId);
+    const m = r.ok ? parseManifest(r.manifest) : null;
+    if (!m) return setError(r.ok ? "Malformed project." : r.message);
+    const f = m.floors.find((x) => x.id === floorId);
+    if (!f) return setError("This floor no longer exists.");
+    setError(null);
+    setFloor(f);
+  }, [projectId, floorId]);
+  useEffect(() => {
+    queueMicrotask(load);
+  }, [load]);
+  if (error)
+    return (
+      <main>
+        <h1>Plan editor</h1>
+        <p role="alert">Could not open this plan. {error}</p>
+        <button type="button" onClick={load}>Try again</button>
+      </main>
+    );
+  if (!floor)
+    return (
+      <main>
+        <h1>Plan editor</h1>
+        <p role="status">Loading…</p>
+      </main>
+    );
+  return (
+    <main>
+      <h1>Edit plan: {floor.name}</h1>
+      <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={emitProjectsChanged} />
+    </main>
+  );
+}

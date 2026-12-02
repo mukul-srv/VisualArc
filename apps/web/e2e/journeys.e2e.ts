@@ -29,7 +29,7 @@ test("save as project, then project page for the owner", async ({ page }) => {
     await expect(page.getByRole("tab", { name: tab })).toBeVisible();
   }
   // one floor: the floor row opens the viewer (the toolbar no longer repeats it); Rename sits by the title, Share in the toolbar
-  await expect(page.getByRole("list", { name: "Floors" }).getByRole("link", { name: "View in 3D" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Floors" }).getByRole("button", { name: "View in 3D" })).toBeVisible();
   await expect(page.getByRole("toolbar", { name: "Project actions" }).getByRole("button", { name: "Delete" })).toBeVisible(); // no More menu: Delete is the only item
   await expect(page.getByRole("button", { name: "Share" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
@@ -116,4 +116,54 @@ test("shell: landmarks, tabs keep-alive, menu navigation, redirects", async ({ p
   await sep.focus();
   await page.keyboard.press("ArrowRight");
   await expect(sep).toHaveAttribute("aria-valuenow", String(before + 16));
+});
+
+test("explorer and tabs: floor plan edit marks the tab, 3D and back keep it, close confirms, reload restores", async ({ page }) => {
+  const name = uid();
+  await createProject(page, name);
+  const tree = page.getByRole("tree", { name: "Projects and models" });
+  await tree.getByRole("treeitem", { name }).click(); // expands the project and opens its tab
+  await tree.getByRole("treeitem", { level: 3, expanded: false }).click(); // the floor
+  await tree.getByRole("treeitem", { name: "2D plan" }).click();
+  await expect(page).toHaveURL(/\/plan\//);
+  const canvas = page.getByLabel("Editable plan");
+  await expect(canvas).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Add wall", exact: true }).click();
+  await canvas.click({ position: { x: 60, y: 60 } });
+  await canvas.click({ position: { x: 200, y: 60 } });
+  await expect(page.getByRole("tab", { name: /^Plan.*unsaved changes/ })).toBeVisible();
+
+  await tree.getByRole("treeitem", { name: "3D model" }).click();
+  await expect(page).toHaveURL(/\/model/);
+  await expect(page.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("tab", { name: /^Plan/ }).click();
+  await expect(page.getByRole("button", { name: /^Save \(1 change\)/ })).toBeVisible(); // the edit survived the switch
+
+  await page.getByRole("button", { name: /^Close Plan/ }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Confirm close" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("tab", { name: /^Plan/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Close Plan/ }).click();
+  await page.getByRole("alertdialog", { name: "Confirm close" }).getByRole("button", { name: "Discard changes and close" }).click();
+  await expect(page.getByRole("tab", { name: /^Plan/ })).toHaveCount(0);
+
+  await page.reload(); // open tabs restore
+  await expect(page.getByRole("tab", { name: /^Model/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Project/ })).toBeVisible();
+});
+
+test("explorer: tree keys, unsaved models and tab arrows", async ({ page }) => {
+  await page.goto("/"); // opens the Welcome tab first
+  await generateFixture(page);
+  const tree = page.getByRole("tree", { name: "Projects and models" });
+  await expect(tree.getByRole("treeitem", { name: "Unsaved models" })).toBeVisible();
+  await tree.getByRole("treeitem", { name: "Projects" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(tree.getByRole("treeitem", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("ArrowRight");
+  await expect(tree.getByRole("treeitem", { name: "Projects" })).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("tab", { name: /^Unsaved model/ }).focus();
+  await page.keyboard.press("Home");
+  await expect(page.getByRole("tab", { name: /^Welcome/ })).toHaveAttribute("aria-selected", "true");
 });

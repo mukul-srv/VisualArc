@@ -1,69 +1,87 @@
 "use client";
 
-import { Suspense } from "react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useState, type KeyboardEvent } from "react";
+import { ModelViewer } from "../ModelViewer";
 import { Dashboard } from "../Dashboard";
 import { ProfileForm } from "../ProfileForm";
 import { ProjectView } from "../ProjectView";
 import { UploadFlow } from "../UploadFlow";
-import { viewerUrl } from "../../lib/project";
-import { uploadKey } from "../../lib/upload-state";
-import type { Tab, TabState } from "../../lib/tabs";
+import { PlanTab } from "./PlanTab";
+import { hrefs, neighbour, SECTIONS, type Section, type Tab, type TabState } from "../../lib/tabs";
 import styles from "./shell.module.css";
 
 const tabId = (key: string) => `tab-${key}`;
 const panelId = (key: string) => `panel-${key}`;
 
-// UploadFlow reads the live URL, so it only mounts while its tab is the active one.
-function Keyed() {
-  return <UploadFlow key={uploadKey(useSearchParams().toString())} />;
-}
+export type TabActions = {
+  open: (href: string) => void;
+  close: (key: string) => void; // closes without asking (the caller has already confirmed or nothing is unsaved)
+  closeProject: (id: string) => void;
+  setDirty: (key: string, dirty: boolean) => void;
+};
 
-function Body({ tab, active, welcomeKey }: { tab: Tab; active: boolean; welcomeKey: string }) {
+function Body({ tab, active, welcomeKey, actions }: { tab: Tab; active: boolean; welcomeKey: string; actions: TabActions }) {
   const u = new URL(tab.href, "http://shell.local");
-  const id = decodeURIComponent(u.pathname.split("/")[3] ?? "");
+  const parts = u.pathname.split("/").map(decodeURIComponent); // ["", "app", "projects", id, "plan", floor] | ["", "app", "models", gid]
+  const id = parts[3] ?? "";
   switch (tab.kind) {
     case "welcome":
       return <Dashboard key={welcomeKey} />;
     case "profile":
       return <ProfileForm />;
-    case "project":
-      return <ProjectView key={id} id={id} />;
-    case "new":
-      return active ? (
-        <Suspense fallback={null}>
-          <Keyed />
-        </Suspense>
-      ) : null;
-    case "plan":
-      return (
-        <main>
-          <h1>Plan editor</h1>
-          <p>The plan editor opens in a tab in a later step. For now, edit plans from the <Link href={`/app/projects/${encodeURIComponent(id)}`}>project page</Link>.</p>
-        </main>
-      );
-    case "model": {
-      const v = u.searchParams.get("version");
-      return (
-        <main>
-          <h1>Model</h1>
-          <p>The 3D model opens in a tab in a later step. <Link href={viewerUrl(id, u.searchParams.get("floor") ?? undefined, v ? Number(v) : undefined)}>Open the model viewer</Link>.</p>
-        </main>
-      );
+    case "project": {
+      const s = u.searchParams.get("section") as Section | null;
+      const nav = {
+        openPlan: (f: string) => actions.open(hrefs.plan(id, f)),
+        openModel: (f?: string) => actions.open(hrefs.model(id, f)),
+        deleted: () => actions.closeProject(id),
+      };
+      return <ProjectView key={id} id={id} section={s && SECTIONS.includes(s) ? s : undefined} nav={nav} />;
     }
+    case "plan":
+      return <PlanTab projectId={id} floorId={parts[5] ?? ""} onDirtyChange={(d) => actions.setDirty(tab.key, d)} onClose={() => actions.close(tab.key)} />;
+    case "model": {
+      const gen = parts[2] === "models";
+      const params = { project: gen ? null : id, floor: u.searchParams.get("floor"), version: u.searchParams.get("version"), generation: gen ? parts[3] : null, model: null, share: null };
+      return <ModelViewer embedded active={active} params={params} />;
+    }
+    case "new":
+      return (
+        <UploadFlow
+          shell={{
+            project: u.searchParams.get("project"),
+            openModel: (m) => {
+              actions.close(tab.key);
+              actions.open("generation" in m ? hrefs.generation(m.generation) : hrefs.model(m.project, m.floor));
+            },
+          }}
+        />
+      );
   }
 }
 
-// Keep-alive: every open tab stays mounted; only the active panel is shown, so edits and scenes survive tab switches.
-export function EditorArea({ state, welcomeKey, onSelect, onClose }: { state: TabState; welcomeKey: string; onSelect: (key: string) => void; onClose: (key: string) => void }) {
+// Keep-alive: a tab mounts the first time it is shown and then stays mounted (hidden when inactive), so edits, forms and scenes
+// survive tab switches. Tabs restored from a previous visit mount only when first opened, so no hidden 3D scenes are created.
+export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClose }: { state: TabState; dirty: ReadonlySet<string>; welcomeKey: string; actions: TabActions; onSelect: (key: string) => void; onClose: (key: string) => void }) {
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  if (state.active && !seen.has(state.active)) setSeen(new Set(seen).add(state.active));
+  const onKeyDown = (e: KeyboardEvent) => {
+    const to = ({ ArrowLeft: "prev", ArrowRight: "next", Home: "first", End: "last" } as const)[e.key as "ArrowLeft"];
+    if (!to || !state.active) return;
+    e.preventDefault();
+    const key = neighbour(state, state.active, to);
+    onSelect(key);
+    document.getElementById(tabId(key))?.focus();
+  };
   return (
     <div className={styles.editor}>
       <div className={styles.strip}>
-        <div role="tablist" aria-label="Open tabs" className={styles.tabs}>
+        <div role="tablist" aria-label="Open tabs" className={styles.tabs} onKeyDown={onKeyDown}>
           {state.tabs.map((t) => (
-            <button key={t.key} type="button" role="tab" id={tabId(t.key)} aria-selected={t.key === state.active} aria-controls={panelId(t.key)} onClick={() => onSelect(t.key)}>
+            <button key={t.key} type="button" role="tab" id={tabId(t.key)} tabIndex={t.key === state.active ? 0 : -1} aria-selected={t.key === state.active} aria-controls={panelId(t.key)}
+              aria-label={dirty.has(t.key) ? `${t.title} (unsaved changes)` : undefined} onClick={() => onSelect(t.key)}>
               {t.title}
+              {dirty.has(t.key) && <span aria-hidden="true"> ●</span>}
             </button>
           ))}
         </div>
@@ -78,7 +96,7 @@ export function EditorArea({ state, welcomeKey, onSelect, onClose }: { state: Ta
       </div>
       {state.tabs.map((t) => (
         <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>
-          <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} />
+          {(seen.has(t.key) || t.key === state.active) && <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} actions={actions} />}
         </div>
       ))}
     </div>
