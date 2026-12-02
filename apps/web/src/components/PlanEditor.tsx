@@ -9,6 +9,7 @@ import {
   EDIT, EMPTY_HISTORY, addWallOp, dragOpeningOp, openingDims, applyOps, canAdd, constrain, dragEndpoint, dragged, isNoop, snapMove, endpointAt, hitTest, moveWall, nextId, push, pxToMm, redo,
   removeOpeningOp, removeWallOp, setOpeningOp, setWallOp, slideOpening, snap, toEditModel, undo, type AngleMode, type EditModel, type EditOp, type EditOpening, type EditWall, type Pt, type Selection,
 } from "../lib/plan-edit";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { IssueList } from "./IssueList";
 import { UnderlayPanel, type Calibrating } from "./UnderlayPanel";
 import { API_BASE } from "../lib/api";
@@ -70,6 +71,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange }
     return () => onDirtyChange?.(false); // an unmounted editor holds nothing unsaved
     // eslint-disable-next-line react-hooks/exhaustive-deps -- report changes of `dirty` only
   }, [dirty]);
+  const [asking, setAsking] = useState<"close" | "discard" | null>(null); // the discard question, as a dialog
   const under = data?.underlay ?? null;
   const needsScale = under !== null && under.calibration === null; // nothing can be traced before the scale is known
 
@@ -300,13 +302,12 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange }
     else setError(r.message);
   }
 
-  const discardOk = () => hist.done.length === 0 || window.confirm(`Discard ${hist.done.length} unsaved change${hist.done.length === 1 ? "" : "s"}?`);
   if (error && !data) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading the plan…</p>;
   if (!base || !committed || !now) return <p role="alert">This floor was made before editing was supported: add it again from its DXF to edit it.</p>;
   return (
     <section aria-label={`Edit plan: ${floor.name}`}>
-      <h3>Edit plan: {floor.name} <button type="button" onClick={() => discardOk() && onClose()} disabled={busy}>Close</button></h3>
+      <h3>Edit plan: {floor.name} <button type="button" onClick={() => (hist.done.length === 0 ? onClose() : setAsking("close"))} disabled={busy}>Close</button></h3>
       <p><small>Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version.</small></p>
       {under && (
         <UnderlayPanel underlay={under} opacity={opacity} setOpacity={setOpacity} hidden={hideImg} setHidden={setHideImg} locked={locked} setLocked={setLocked}
@@ -315,7 +316,20 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange }
       <EditorToolbar tool={tool} setTool={(t) => { setTool(t); setAnchor(null); }}
         height={height} setHeight={setHeight} sill={sill} setSill={setSill} thickness={thickness} setThickness={setThickness} mode={mode} setMode={setMode}
         canUndo={hist.done.length > 0} canRedo={hist.undone.length > 0} onUndo={() => setHist(undo(hist))} onRedo={() => setHist(redo(hist))}
-        pending={hist.done.length} busy={busy} onSave={save} onDiscard={() => { if (!discardOk()) return; setHist(EMPTY_HISTORY); setSel(null); setAnchor(null); }} />
+        pending={hist.done.length} busy={busy} onSave={save} onDiscard={() => setAsking("discard")} />
+      {asking && (
+        <ConfirmDialog label={asking === "close" ? "Confirm close" : "Confirm discard"} confirmLabel={asking === "close" ? "Discard changes and close" : "Discard changes"} onCancel={() => setAsking(null)}
+          onConfirm={() => {
+            const a = asking;
+            setAsking(null);
+            if (a === "close") return onClose();
+            setHist(EMPTY_HISTORY);
+            setSel(null);
+            setAnchor(null);
+          }}>
+          Discard {hist.done.length} unsaved change{hist.done.length === 1 ? "" : "s"}?
+        </ConfirmDialog>
+      )}
       {busy && <p role="status">{job ? `${STAGE_LABEL[job.stage] ?? job.stage} (${job.progress}%)` : "Saving…"}</p>}
       {error && <p role="alert" style={{ color: "#b00020" }}>{error}</p>}
       {saved && (

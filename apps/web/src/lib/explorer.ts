@@ -1,7 +1,6 @@
 // Pure logic of the Explorer tree: which rows are visible and what a key press does. No React.
-import { can } from "../components/ProjectParts";
 import { hrefs } from "./tabs";
-import { sortFloors, type Floor, type Role } from "./project";
+import { can, sortFloors, type Floor, type Role } from "./project";
 import type { ProjectSummary, RecentGeneration } from "./projects";
 
 export type FloorsState = Floor[] | "loading" | "error";

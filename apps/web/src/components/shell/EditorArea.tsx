@@ -17,6 +17,7 @@ export type TabActions = {
   open: (href: string) => void;
   close: (key: string) => void; // closes without asking (the caller has already confirmed or nothing is unsaved)
   closeProject: (id: string) => void;
+  unsavedPlans: (projectId: string) => number; // plan tabs of the project holding unsaved edits
   setDirty: (key: string, dirty: boolean) => void;
 };
 
@@ -35,6 +36,7 @@ function Body({ tab, active, welcomeKey, actions }: { tab: Tab; active: boolean;
         openPlan: (f: string) => actions.open(hrefs.plan(id, f)),
         openModel: (f?: string) => actions.open(hrefs.model(id, f)),
         deleted: () => actions.closeProject(id),
+        unsavedPlans: () => actions.unsavedPlans(id),
       };
       return <ProjectView key={id} id={id} section={s && SECTIONS.includes(s) ? s : undefined} nav={nav} />;
     }

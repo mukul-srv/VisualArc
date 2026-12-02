@@ -107,3 +107,9 @@ test("closing the last tab leaves Welcome open", () => {
   expect(closeKeepingWelcome(openTab(s, t("/app")), "profile").tabs.map((x) => x.key)).toEqual(["welcome"]);
   expect(closeKeepingWelcome(s, "nope")).toBe(s);
 });
+
+test("closing works on the latest state: tabs opened meanwhile survive", () => {
+  const before = openTab(openTab(EMPTY, t("/app")), t("/app/new"));
+  const later = openTab(before, t("/app/projects/p/model"));
+  expect(closeKeepingWelcome(later, "new").tabs.map((x) => x.key)).toEqual(["welcome", "model:p::"]);
+});

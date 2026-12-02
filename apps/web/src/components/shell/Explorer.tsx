@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { getProject } from "../../lib/api";
 import { buildRows, INITIAL_EXPANDED, keyAction, type ExplorerData, type Row } from "../../lib/explorer";
 import { parseManifest } from "../../lib/project";
@@ -9,24 +9,25 @@ import { emitProjectsChanged, onProjectsChanged } from "../../lib/shell-events";
 import { hrefs } from "../../lib/tabs";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { MoreMenu } from "../MoreMenu";
-import { can } from "../ProjectParts";
-import type { Role } from "../../lib/project";
+import { can, type Role } from "../../lib/project";
 
 const rowId = (id: string) => `explorer-${id}`;
 
 /** Project tree: projects > floors (2D plan / 3D model) and sections, plus unsaved models. Floors load when a project is expanded. */
-export function Explorer({ onOpen, onProjectDeleted }: { onOpen: (href: string) => void; onProjectDeleted: (id: string) => void }) {
+export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (href: string) => void; onProjectDeleted: (id: string) => void; unsavedPlans: (projectId: string) => number }) {
   const [data, setData] = useState<ExplorerData>({ projects: null, floors: {}, unsaved: [] });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(INITIAL_EXPANDED));
   const [focus, setFocus] = useState<string>("g:projects");
   const [selected, setSelected] = useState<string | null>(null); // the project the row actions apply to
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null); // bound to the project it started on
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listFailed, setListFailed] = useState(false);
 
+  const loaded = useRef(new Set<string>()); // projects whose floors were requested, to refresh them on change
   const loadFloors = useCallback((id: string) => {
+    loaded.current.add(id);
     setData((d) => ({ ...d, floors: { ...d.floors, [id]: d.floors[id] ?? "loading" } }));
     getProject(id).then((r) => {
       const m = r.ok ? parseManifest(r.manifest) : null;
@@ -36,7 +37,7 @@ export function Explorer({ onOpen, onProjectDeleted }: { onOpen: (href: string) 
   const reload = useCallback(() => {
     listProjects().then((r) => (r.ok ? (setListFailed(false), setData((d) => ({ ...d, projects: r.items }))) : setListFailed(true)));
     recentGenerations().then((r) => r.ok && setData((d) => ({ ...d, unsaved: r.items })));
-    setData((d) => (Object.keys(d.floors).forEach(loadFloors), d)); // refresh the floors already loaded
+    loaded.current.forEach(loadFloors); // refresh the floors already loaded
   }, [loadFloors]);
   useEffect(() => {
     queueMicrotask(reload);
@@ -117,14 +118,14 @@ export function Explorer({ onOpen, onProjectDeleted }: { onOpen: (href: string) 
       {project && (
         <div role="group" aria-label="Project actions">
           <MoreMenu label={`Actions for ${project.name}`}>
-            {edit && <button type="button" disabled={busy} onClick={() => setRenaming(project.name)}>Rename</button>}
+            {edit && <button type="button" disabled={busy} onClick={() => setRenaming({ id: project.id, name: project.name })}>Rename</button>}
             {edit && <button type="button" onClick={() => onOpen(hrefs.newFloor(project.id))}>Add floor</button>}
             {manage && <button type="button" disabled={busy} onClick={() => setConfirming(true)}>Delete</button>}
           </MoreMenu>
-          {renaming !== null && (
-            <form onSubmit={(e) => { e.preventDefault(); run(() => renameProject(project.id, renaming.trim()), () => setRenaming(null)); }}>
-              <label>Project name <input value={renaming} maxLength={100} onChange={(e) => setRenaming(e.target.value)} /></label>
-              <button disabled={busy || !renaming.trim() || renaming.trim() === project.name}>Save name</button>
+          {renaming !== null && renaming.id === project.id && (
+            <form onSubmit={(e) => { e.preventDefault(); run(() => renameProject(renaming.id, renaming.name.trim()), () => setRenaming(null)); }}>
+              <label>Project name <input value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: renaming.id, name: e.target.value })} /></label>
+              <button disabled={busy || !renaming.name.trim() || renaming.name.trim() === project.name}>Save name</button>
               <button type="button" onClick={() => setRenaming(null)}>Cancel</button>
             </form>
           )}
@@ -135,6 +136,7 @@ export function Explorer({ onOpen, onProjectDeleted }: { onOpen: (href: string) 
         <ConfirmDialog label="Confirm delete" confirmLabel="Confirm delete" busy={busy} onCancel={() => setConfirming(false)}
           onConfirm={() => run(() => deleteProject(project.id), () => { setConfirming(false); setSelected(null); onProjectDeleted(project.id); })}>
           Delete &quot;{project.name}&quot;? It disappears from every list (collaborators lose access); stored files are kept.
+          {unsavedPlans(project.id) > 0 && ` ${unsavedPlans(project.id)} open plan tab${unsavedPlans(project.id) === 1 ? " has" : "s have"} unsaved edits that will be lost.`}
         </ConfirmDialog>
       )}
     </div>

@@ -26,7 +26,7 @@ import styles from "./dashboard.module.css";
 type Outcome = { ok: boolean; message?: string };
 
 /** What the shell supplies so floors open as tabs instead of leaving the page. Without it the view behaves as a standalone page. */
-export type ProjectNav = { openPlan: (floorId: string) => void; openModel: (floorId?: string) => void; deleted: () => void };
+export type ProjectNav = { openPlan: (floorId: string) => void; openModel: (floorId?: string) => void; deleted: () => void; unsavedPlans: () => number };
 
 export function ProjectView({ id, section, nav }: { id: string; section?: TabId; nav?: ProjectNav }) {
   const router = useRouter();
@@ -144,6 +144,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
         <ConfirmDialog label="Confirm delete" confirmLabel="Confirm delete" busy={busy}
           onConfirm={async () => { await run(() => deleteProject(id), () => { nav?.deleted(); router.push("/app?deleted=1"); }); setConfirming(false); }} onCancel={() => setConfirming(false)}>
           Delete &quot;{manifest.name}&quot;? It disappears from every list (collaborators lose access); stored files are kept.
+          {nav && nav.unsavedPlans() > 0 && ` ${nav.unsavedPlans()} open plan tab${nav.unsavedPlans() === 1 ? " has" : "s have"} unsaved edits that will be lost.`}
         </ConfirmDialog>
       )}
       {tab === "sharing" && !manage && <p role="status">Only the project owner can share.</p>}
