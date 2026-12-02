@@ -59,17 +59,22 @@ function Body({ tab, active }: { tab: Tab; active: boolean }) {
 export function EditorArea({ state, onSelect, onClose }: { state: TabState; onSelect: (key: string) => void; onClose: (key: string) => void }) {
   return (
     <div className={styles.editor}>
-      <div role="tablist" aria-label="Open tabs" className={styles.strip}>
-        {state.tabs.map((t) => (
-          <div key={t.key} role="presentation" className={styles.tab}>
-            <button type="button" role="tab" id={tabId(t.key)} aria-selected={t.key === state.active} aria-controls={panelId(t.key)} onClick={() => onSelect(t.key)}>
+      <div className={styles.strip}>
+        <div role="tablist" aria-label="Open tabs" className={styles.tabs}>
+          {state.tabs.map((t) => (
+            <button key={t.key} type="button" role="tab" id={tabId(t.key)} aria-selected={t.key === state.active} aria-controls={panelId(t.key)} onClick={() => onSelect(t.key)}>
               {t.title}
             </button>
-            <button type="button" aria-label={`Close ${t.title}`} onClick={() => onClose(t.key)}>
-              Ã—
+          ))}
+        </div>
+        {/* a tablist may only hold tabs, so the close buttons sit beside it */}
+        <div role="group" aria-label="Close tabs" className={styles.tabs}>
+          {state.tabs.map((t) => (
+            <button key={t.key} type="button" aria-label={`Close ${t.title}`} onClick={() => onClose(t.key)}>
+              ×
             </button>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
       {state.tabs.map((t) => (
         <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>

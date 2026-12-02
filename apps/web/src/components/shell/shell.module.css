@@ -17,8 +17,8 @@
 .bottom { grid-area: bottom; position: relative; overflow: auto; border-top: 1px solid currentColor; }
 .status { grid-area: status; padding: 2px 8px; border-top: 1px solid currentColor; font-size: 12px; }
 .strip { display: flex; overflow-x: auto; border-bottom: 1px solid currentColor; }
-.tab { display: flex; align-items: center; border-right: 1px solid currentColor; }
-.tab[aria-selected="true"] { font-weight: 600; }
+.tabs { display: flex; }
+.tabs [aria-selected="true"] { font-weight: 600; }
 .panel { flex: 1; min-height: 0; overflow: auto; }
 .panel[hidden] { display: none; }
 .splitV { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; background: currentColor; opacity: 0.15; }
