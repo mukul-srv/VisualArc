@@ -17,9 +17,9 @@
 .inspector:has(.inspectorRoot:empty) { display: none; } /* nothing to inspect in this tab */
 .bottom { grid-area: bottom; position: relative; overflow: auto; border-top: 1px solid currentColor; }
 .status { grid-area: status; padding: 2px 8px; border-top: 1px solid currentColor; font-size: 12px; }
-.strip { display: flex; overflow-x: auto; border-bottom: 1px solid currentColor; }
-.tabs { display: flex; }
-.tabs button { min-width: 24px; min-height: 24px; }
+.strip { display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; overflow-x: auto; border-bottom: 1px solid currentColor; }
+.tabs { display: contents; } /* tab i and its × share grid cell i (× overlays the tab's right edge); DOM order stays tabs, then ×s */
+.tabs button { min-width: 24px; min-height: 24px; flex: none; }
 .activity button { min-height: 24px; }
 .tabs [aria-selected="true"] { font-weight: 600; }
 .panel { flex: 1; min-height: 0; overflow: auto; position: relative; }
