@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { createProject, generateFixture } from "./helpers";
@@ -145,6 +146,7 @@ test("bad uploads give plain text, never a crash", async ({ page }) => {
 });
 
 test("two-story house: blocked until units are chosen, then the floors are readable", async ({ page }) => {
+  test.skip(!fs.existsSync(path.join(INPUT, "Two-story-house-410202.dxf")), "licensed fixture is not in the repo");
   test.setTimeout(180_000);
   await page.goto("/new");
   await page.getByLabel("Floor plan file").setInputFiles(path.join(INPUT, "Two-story-house-410202.dxf"));
