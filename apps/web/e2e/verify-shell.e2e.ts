@@ -7,7 +7,7 @@ test("share link stays standalone, old project URL redirects, narrow sidebar is 
 
   // 8. old URL redirects into the shell
   await page.goto(`/projects/${id}`);
-  await expect(page).toHaveURL(new RegExp(`/app/projects/${id}$`));
+  await expect(page).toHaveURL((url) => url.pathname === `/app/projects/${id}`);
 
   // 7. share link opens standalone, signed out, no shell
   await page.getByRole("tab", { name: "Sharing" }).click();
