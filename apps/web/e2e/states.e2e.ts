@@ -105,7 +105,7 @@ test("upload: plain heading and button names; floor name is visible before the c
   await page.goto(`/new?project=${id}`);
   await page.getByLabel("Floor plan file").setInputFiles(path.resolve(__dirname, "../../../fixtures/input/fixture_a.dxf"));
   await expect(page.getByRole("button", { name: "Check my plan" })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByLabel("Floor name")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Floor name" })).toBeVisible();
   await expect(page.getByText("Project id (existing) or name (new)")).toHaveCount(0);
   await expect(page.getByText("More options")).toBeVisible();
 });
@@ -167,6 +167,6 @@ test("project Delete: plain button for the owner, confirm is a dialog (cancel ke
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   await del.click();
   await page.getByRole("alertdialog", { name: "Confirm delete" }).getByRole("button", { name: "Confirm delete" }).click();
-  await expect(page).toHaveURL(/\/\?deleted=1/);
+  await expect(page).toHaveURL(/\/app\?deleted=1/);
   await expect(page.getByText("Project deleted.")).toBeVisible();
 });

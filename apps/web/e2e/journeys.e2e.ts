@@ -79,3 +79,41 @@ test.describe("unauthenticated", () => {
     await expect(page).toHaveURL(/\/login/);
   });
 });
+
+test("shell: landmarks, tabs keep-alive, menu navigation, redirects", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.getByRole("banner")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Activity bar" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Explorer" })).toBeVisible();
+  await expect(page.getByRole("contentinfo")).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Welcome", selected: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My projects", level: 1 })).toBeVisible();
+
+  const menu = page.getByRole("navigation", { name: "Menu" });
+  await menu.getByText("File", { exact: true }).click();
+  await menu.getByRole("link", { name: "Profile" }).click();
+  await expect(page).toHaveURL(/\/app\/profile$/);
+  await expect(page.getByRole("tab", { name: "Profile", selected: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Welcome" })).toBeVisible(); // the first tab stays open
+
+  await page.getByRole("tab", { name: "Welcome" }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.getByRole("heading", { name: "My projects", level: 1 })).toBeVisible();
+
+  await page.reload(); // open tabs restore
+  await expect(page.getByRole("tab", { name: "Profile" })).toBeVisible();
+  await page.getByRole("button", { name: "Close Profile" }).click();
+  await expect(page.getByRole("tab", { name: "Profile" })).toHaveCount(0);
+
+  await page.goto("/profile");
+  await expect(page).toHaveURL(/\/app\/profile$/);
+  await page.goto("/new?project=abc");
+  await expect(page).toHaveURL(/\/app\/new\?project=abc$/);
+
+  const sep = page.getByRole("separator", { name: "Resize sidebar" });
+  const before = Number(await sep.getAttribute("aria-valuenow"));
+  await sep.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(sep).toHaveAttribute("aria-valuenow", String(before + 16));
+});
