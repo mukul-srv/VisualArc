@@ -71,7 +71,7 @@ export function EditorArea({ state, onSelect, onClose }: { state: TabState; onSe
         <div role="group" aria-label="Close tabs" className={styles.tabs}>
           {state.tabs.map((t) => (
             <button key={t.key} type="button" aria-label={`Close ${t.title}`} onClick={() => onClose(t.key)}>
-              ×
+              &times;
             </button>
           ))}
         </div>
