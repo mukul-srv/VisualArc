@@ -128,7 +128,7 @@ test("explorer and tabs: floor plan edit marks the tab, 3D and back keep it, clo
   await expect(page).toHaveURL(/\/plan\//);
   const canvas = page.getByLabel("Editable plan");
   await expect(canvas).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: "Wall", exact: true }).click();
+  await page.getByRole("button", { name: "Add wall", exact: true }).click();
   await canvas.click({ position: { x: 60, y: 60 } });
   await canvas.click({ position: { x: 200, y: 60 } });
   await expect(page.getByRole("tab", { name: /^Plan.*unsaved changes/ })).toBeVisible();
