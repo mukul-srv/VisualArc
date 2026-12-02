@@ -138,7 +138,7 @@ test("explorer and tabs: floor plan edit marks the tab, 3D and back keep it, clo
   await expect(inspector.getByText(/Select a wall, opening or room/)).toBeVisible(); // plan side controls live in the shell inspector
 
   await tree.getByRole("treeitem", { name: "3D model" }).click();
-  await expect(page).toHaveURL(/\/model/);
+  await expect(page).toHaveURL(/\/model/, { timeout: 30_000 }); // first visit compiles the route in dev
   await expect(page.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
   await expect(inspector.getByRole("button", { name: "Render / screenshot…" })).toBeVisible(); // the inspector follows the active tab
   await expect(inspector.getByText(/Select a wall, opening or room/)).toHaveCount(0);
