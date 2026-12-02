@@ -1,0 +1,71 @@
+.root {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.launcher {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+
+.launcher:hover {
+  transform: scale(1.08);
+}
+
+.popover {
+  width: min(320px, calc(100vw - 32px));
+  max-height: 50vh;
+  overflow: auto;
+  padding: 8px;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid;
+  border-radius: 8px;
+  animation: pop 0.12s ease-out;
+}
+
+.popover input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.popover ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.popover li button {
+  width: 100%;
+  text-align: left;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launcher,
+  .popover {
+    transition: none;
+    animation: none;
+  }
+  .launcher:hover {
+    transform: none;
+  }
+}

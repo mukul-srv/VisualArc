@@ -22,6 +22,8 @@ export type Command = {
   group: Group;
   /** e.g. "Mod+Shift+P": Mod is Ctrl (or Cmd on a Mac). Shown as a hint and matched by `matchesKey`. */
   keybinding?: string;
+  /** Extra shortcuts that run the same command (not shown as hints). */
+  alsoKeys?: string[];
   /** Fires even while typing in a text field (otherwise the shortcut is left to the field, e.g. text undo). */
   inInput?: boolean;
   enabled?: (c: CmdCtx) => boolean;
@@ -36,8 +38,7 @@ export const COMMANDS: Command[] = [
   { id: "file.logout", title: "Log out", group: "File", run: (c) => c.logout() },
   { id: "edit.undo", title: "Undo", group: "Edit", keybinding: "Mod+Z", enabled: inPlan, run: (c) => c.edit("undo") },
   { id: "edit.redo", title: "Redo", group: "Edit", keybinding: "Mod+Shift+Z", enabled: inPlan, run: (c) => c.edit("redo") },
-  { id: "view.palette", title: "Command palette", group: "View", keybinding: "Mod+K", inInput: true, run: (c) => c.openPalette() },
-  { id: "view.paletteAlt", title: "Show all commands", group: "View", keybinding: "Mod+Shift+P", inInput: true, run: (c) => c.openPalette() },
+  { id: "view.palette", title: "Command palette", group: "View", keybinding: "Mod+K", alsoKeys: ["Mod+Shift+P"], inInput: true, run: (c) => c.openPalette() },
   { id: "view.sidebar", title: "Toggle sidebar", group: "View", keybinding: "Mod+B", run: (c) => c.toggleSide() },
   { id: "view.panel", title: "Toggle panel", group: "View", keybinding: "Mod+J", run: (c) => c.togglePanel() },
   { id: "view.inspector", title: "Toggle inspector", group: "View", keybinding: "Mod+Alt+B", run: (c) => c.toggleInspector() },
@@ -73,7 +74,7 @@ export function matchesKey(binding: string, e: KeyLike): boolean {
 
 /** The command a keydown triggers: enabled, and not while typing in a field unless the command allows it. */
 export function commandForKey(cmds: Command[], c: CmdCtx, e: KeyLike, typing: boolean): Command | null {
-  return cmds.find((cmd) => cmd.keybinding && matchesKey(cmd.keybinding, e) && isEnabled(cmd, c) && (!typing || cmd.inInput)) ?? null;
+  return cmds.find((cmd) => [cmd.keybinding, ...(cmd.alsoKeys ?? [])].some((k) => k && matchesKey(k, e)) && isEnabled(cmd, c) && (!typing || cmd.inInput)) ?? null;
 }
 
 export const keyHint = (binding: string) => binding.replace("Mod", "Ctrl");

@@ -11,6 +11,7 @@ import { emitEditCommand } from "../../lib/shell-events";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { BottomPanel, jobStatus } from "./BottomPanel";
 import { CommandPalette } from "./CommandPalette";
+import { Mascot } from "./Mascot";
 import { EditorArea } from "./EditorArea";
 import { Explorer } from "./Explorer";
 import { MenuBar } from "./MenuBar";
@@ -103,13 +104,17 @@ export function Shell({ userId }: { userId: string }) {
     setDirty: (key: string, d: boolean) => setDirtyKeys((s) => (s.has(key) === d ? s : new Set(d ? [...s, key] : [...s].filter((k) => k !== key)))),
   };
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteKey, setPaletteKey] = useState(0); // new key = fresh palette (empty query) even when re-opened from inside it
   const ctx: CmdCtx = {
     activeKind: tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null,
     go: (href) => router.push(href),
     toggleSide: () => patch({ sideOpen: !layout.sideOpen }),
     togglePanel: () => patch({ bottomOpen: !layout.bottomOpen }),
     toggleInspector: () => patch({ inspectorOpen: !layout.inspectorOpen }),
-    openPalette: () => setPaletteOpen(true),
+    openPalette: () => {
+      setPaletteKey((k) => k + 1);
+      setPaletteOpen(true);
+    },
     edit: emitEditCommand,
     logout: async () => {
       await logout();
@@ -177,7 +182,8 @@ export function Shell({ userId }: { userId: string }) {
       <footer className={styles.status}>
         <span role="status">{jobStatus(jobs) ?? "Ready"}</span>
       </footer>
-      {paletteOpen && <CommandPalette ctx={ctx} onClose={() => setPaletteOpen(false)} />}
+      {paletteOpen && <CommandPalette key={paletteKey} ctx={ctx} onClose={() => setPaletteOpen(false)} />}
+      <Mascot ctx={ctx} />
       {confirmClose && (
         <ConfirmDialog label="Confirm close" confirmLabel="Discard changes and close" onCancel={() => setConfirmClose(null)} onConfirm={() => { close(confirmClose); setConfirmClose(null); }}>
           {tabs.tabs.find((t) => t.key === confirmClose)?.title ?? "This tab"} has unsaved changes. Close it and lose them?
