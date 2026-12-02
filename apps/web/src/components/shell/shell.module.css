@@ -18,6 +18,7 @@
 .status { grid-area: status; padding: 2px 8px; border-top: 1px solid currentColor; font-size: 12px; }
 .strip { display: flex; overflow-x: auto; border-bottom: 1px solid currentColor; }
 .tabs { display: flex; }
+.tabs button { min-width: 24px; min-height: 24px; }
 .tabs [aria-selected="true"] { font-weight: 600; }
 .panel { flex: 1; min-height: 0; overflow: auto; }
 .panel[hidden] { display: none; }
