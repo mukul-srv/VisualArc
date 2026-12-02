@@ -1,41 +1,24 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { logout } from "../../lib/auth";
+import { COMMANDS, GROUPS, isEnabled, keyHint, type CmdCtx } from "../../lib/commands";
 import { MoreMenu } from "../MoreMenu";
 import styles from "./shell.module.css";
 
-// Navigation-only menus for now (commands arrive with the registry). Same <details> pattern as AppNav.
-export function MenuBar({ onToggleSide, onTogglePanel, onToggleInspector }: { onToggleSide: () => void; onTogglePanel: () => void; onToggleInspector: () => void }) {
-  const router = useRouter();
+// Every item is a registry command, so the menus, the palette and the shortcuts cannot drift apart.
+export function MenuBar({ ctx }: { ctx: CmdCtx }) {
   return (
     <header className={styles.menu}>
       <nav aria-label="Menu" style={{ display: "flex", gap: 8 }}>
-        <MoreMenu label="File">
-          <Link href="/app/new">New project</Link>
-          <Link href="/app/profile">Profile</Link>
-          <button
-            type="button"
-            onClick={async () => {
-              await logout();
-              router.replace("/login");
-            }}
-          >
-            Log out
-          </button>
-        </MoreMenu>
-        <MoreMenu label="Edit">
-          <span>No actions yet.</span>
-        </MoreMenu>
-        <MoreMenu label="View">
-          <button type="button" onClick={onToggleSide}>Toggle sidebar</button>
-          <button type="button" onClick={onTogglePanel}>Toggle panel</button>
-          <button type="button" onClick={onToggleInspector}>Toggle inspector</button>
-        </MoreMenu>
-        <MoreMenu label="Project">
-          <Link href="/app">All projects</Link>
-        </MoreMenu>
+        {GROUPS.map((g) => (
+          <MoreMenu key={g} label={g}>
+            {COMMANDS.filter((c) => c.group === g).map((c) => (
+              <button key={c.id} type="button" disabled={!isEnabled(c, ctx)} onClick={() => c.run(ctx)}>
+                {c.title}
+                {c.keybinding && <small> {keyHint(c.keybinding)}</small>}
+              </button>
+            ))}
+          </MoreMenu>
+        ))}
         <MoreMenu label="Help">
           <span>No help topics yet.</span>
         </MoreMenu>

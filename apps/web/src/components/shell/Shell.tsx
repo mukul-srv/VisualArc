@@ -5,8 +5,12 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { activateTab, closeKeepingWelcome, keysOfProject, openTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
 import type { Issue } from "../../lib/api";
 import { useJobs } from "../../lib/job-store";
+import { logout } from "../../lib/auth";
+import { COMMANDS, commandForKey, type CmdCtx } from "../../lib/commands";
+import { emitEditCommand } from "../../lib/shell-events";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { BottomPanel, jobStatus } from "./BottomPanel";
+import { CommandPalette } from "./CommandPalette";
 import { EditorArea } from "./EditorArea";
 import { Explorer } from "./Explorer";
 import { MenuBar } from "./MenuBar";
@@ -98,6 +102,37 @@ export function Shell({ userId }: { userId: string }) {
     closeProject: (id: string) => setTabs((s) => keysOfProject(s, id).reduce(closeKeepingWelcome, s)),
     setDirty: (key: string, d: boolean) => setDirtyKeys((s) => (s.has(key) === d ? s : new Set(d ? [...s, key] : [...s].filter((k) => k !== key)))),
   };
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const ctx: CmdCtx = {
+    activeKind: tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null,
+    go: (href) => router.push(href),
+    toggleSide: () => patch({ sideOpen: !layout.sideOpen }),
+    togglePanel: () => patch({ bottomOpen: !layout.bottomOpen }),
+    toggleInspector: () => patch({ inspectorOpen: !layout.inspectorOpen }),
+    openPalette: () => setPaletteOpen(true),
+    edit: emitEditCommand,
+    logout: async () => {
+      await logout();
+      router.replace("/login");
+    },
+  };
+  const latestCtx = useRef(ctx);
+  useEffect(() => {
+    latestCtx.current = ctx;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (paletteOpen || e.defaultPrevented) return; // the palette handles its own keys
+      const t = e.target as HTMLElement | null;
+      const typing = !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+      const cmd = commandForKey(COMMANDS, latestCtx.current, e, typing);
+      if (!cmd) return;
+      e.preventDefault();
+      cmd.run(latestCtx.current);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [paletteOpen]);
   const openFromExplorer = (href: string) => {
     router.push(href);
     if (window.matchMedia(NARROW).matches) patch({ sideOpen: false }); // the drawer gets out of the way
@@ -106,7 +141,7 @@ export function Shell({ userId }: { userId: string }) {
   return (
     <ShellContext.Provider value={slots}>
     <div className={styles.shell}>
-      <MenuBar onToggleSide={() => patch({ sideOpen: !layout.sideOpen })} onTogglePanel={() => patch({ bottomOpen: !layout.bottomOpen })} onToggleInspector={() => patch({ inspectorOpen: !layout.inspectorOpen })} />
+      <MenuBar ctx={ctx} />
       <nav aria-label="Activity bar" className={styles.activity}>
         <button type="button" aria-expanded={layout.sideOpen} aria-controls="shell-side" onClick={() => patch({ sideOpen: !layout.sideOpen })}>
           Explorer
@@ -142,6 +177,7 @@ export function Shell({ userId }: { userId: string }) {
       <footer className={styles.status}>
         <span role="status">{jobStatus(jobs) ?? "Ready"}</span>
       </footer>
+      {paletteOpen && <CommandPalette ctx={ctx} onClose={() => setPaletteOpen(false)} />}
       {confirmClose && (
         <ConfirmDialog label="Confirm close" confirmLabel="Discard changes and close" onCancel={() => setConfirmClose(null)} onConfirm={() => { close(confirmClose); setConfirmClose(null); }}>
           {tabs.tabs.find((t) => t.key === confirmClose)?.title ?? "This tab"} has unsaved changes. Close it and lose them?

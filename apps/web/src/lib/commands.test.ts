@@ -1,0 +1,49 @@
+import { expect, test, vi } from "vitest";
+import { COMMANDS, commandForKey, filterCommands, matchesKey, type CmdCtx } from "./commands";
+
+const ctx = (o: Partial<CmdCtx> = {}): CmdCtx => ({ activeKind: "welcome", go: vi.fn(), toggleSide: vi.fn(), togglePanel: vi.fn(), toggleInspector: vi.fn(), openPalette: vi.fn(), edit: vi.fn(), logout: vi.fn(), ...o });
+const key = (k: string, o: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
+
+test("ids are unique and every menu action has a command", () => {
+  expect(new Set(COMMANDS.map((c) => c.id)).size).toBe(COMMANDS.length);
+  const titles = COMMANDS.map((c) => c.title);
+  for (const t of ["New project", "Profile", "Log out", "Undo", "Redo", "Toggle sidebar", "Toggle panel", "Toggle inspector", "All projects"]) expect(titles).toContain(t);
+});
+
+test("filter: every word must match group or title, case-insensitive; empty lists all enabled", () => {
+  const c = ctx({ activeKind: "plan" });
+  expect(filterCommands(COMMANDS, c, "").length).toBe(COMMANDS.length);
+  expect(filterCommands(COMMANDS, c, "TOGGLE pan").map((x) => x.id)).toEqual(["view.panel"]);
+  expect(filterCommands(COMMANDS, c, "edit undo").map((x) => x.id)).toEqual(["edit.undo"]);
+  expect(filterCommands(COMMANDS, c, "zzz")).toEqual([]);
+});
+
+test("undo and redo are enabled only on a plan tab", () => {
+  expect(filterCommands(COMMANDS, ctx({ activeKind: "welcome" }), "undo")).toEqual([]);
+  expect(filterCommands(COMMANDS, ctx({ activeKind: "plan" }), "undo")).toHaveLength(1);
+});
+
+test("keybinding match is exact on modifiers; Cmd counts as Mod", () => {
+  expect(matchesKey("Mod+K", key("k", { ctrlKey: true }))).toBe(true);
+  expect(matchesKey("Mod+K", key("K", { metaKey: true }))).toBe(true);
+  expect(matchesKey("Mod+K", key("k"))).toBe(false);
+  expect(matchesKey("Mod+K", key("k", { ctrlKey: true, shiftKey: true }))).toBe(false);
+  expect(matchesKey("Mod+Shift+P", key("P", { ctrlKey: true, shiftKey: true }))).toBe(true);
+  expect(matchesKey("Mod+Z", key("z", { ctrlKey: true, shiftKey: true }))).toBe(false);
+});
+
+test("shortcuts: typing in a field only lets inInput commands through; disabled commands never fire", () => {
+  const c = ctx({ activeKind: "plan" });
+  expect(commandForKey(COMMANDS, c, key("k", { ctrlKey: true }), true)?.id).toBe("view.palette");
+  expect(commandForKey(COMMANDS, c, key("z", { ctrlKey: true }), true)).toBeNull(); // native text undo
+  expect(commandForKey(COMMANDS, c, key("z", { ctrlKey: true }), false)?.id).toBe("edit.undo");
+  expect(commandForKey(COMMANDS, ctx(), key("z", { ctrlKey: true }), false)).toBeNull();
+});
+
+test("commands run against the context", () => {
+  const c = ctx();
+  COMMANDS.find((x) => x.id === "file.profile")!.run(c);
+  expect(c.go).toHaveBeenCalledWith("/app/profile");
+  COMMANDS.find((x) => x.id === "view.panel")!.run(c);
+  expect(c.togglePanel).toHaveBeenCalled();
+});

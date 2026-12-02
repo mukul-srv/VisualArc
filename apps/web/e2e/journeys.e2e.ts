@@ -92,7 +92,7 @@ test("shell: landmarks, tabs keep-alive, menu navigation, redirects", async ({ p
 
   const menu = page.getByRole("navigation", { name: "Menu" });
   await menu.getByText("File", { exact: true }).click();
-  await menu.getByRole("link", { name: "Profile" }).click();
+  await menu.getByRole("button", { name: "Profile" }).click();
   await expect(page).toHaveURL(/\/app\/profile$/);
   await expect(page.getByRole("tab", { name: "Profile", selected: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Welcome" })).toBeVisible(); // the first tab stays open
@@ -199,4 +199,35 @@ test("explorer: tree keys, unsaved models and tab arrows", async ({ page }) => {
   await page.getByRole("tab", { name: /^Unsaved model/ }).focus();
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: /^Welcome/ })).toHaveAttribute("aria-selected", "true");
+});
+
+test("command palette: opens with both shortcuts, runs a command, Esc closes and returns focus", async ({ page }) => {
+  await page.goto("/app");
+  await expect(page.getByRole("tab", { name: "Welcome", selected: true })).toBeVisible();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const search = palette.getByRole("combobox", { name: "Search commands" });
+
+  await page.keyboard.press("Control+K");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+
+  await page.keyboard.press("Control+Shift+P");
+  await expect(palette).toBeVisible();
+  await search.fill("profile");
+  await expect(palette.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(palette).toHaveCount(0);
+  await expect(page).toHaveURL(/\/app\/profile$/);
+
+  await page.keyboard.press("Control+K"); // arrows move the selection, Edit commands need a plan tab
+  await search.fill("undo");
+  await expect(palette.getByRole("option")).toHaveCount(0);
+  await search.fill("toggle");
+  await page.keyboard.press("ArrowDown");
+  await expect(palette.getByRole("option", { selected: true })).toContainText("Toggle panel");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tab", { name: "Issues" })).toBeVisible();
+  await page.keyboard.press("Control+J"); // shortcut toggles it again
+  await expect(page.getByRole("tab", { name: "Issues" })).toHaveCount(0);
 });
