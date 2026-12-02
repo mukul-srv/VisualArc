@@ -11,6 +11,12 @@ export type Floor = {
   offset?: { x: number; y: number; unit: "mm"; source: "user_provided" | "defaulted" }; // manual plan offset (building assembly)
 };
 export type Role = "owner" | "editor" | "viewer";
+
+/** Which actions a role gets: viewers read, editors change content, only the owner shares/deletes. */
+export const can = (role: Role) => ({
+  edit: role !== "viewer",
+  manage: role === "owner",
+});
 export type Manifest = { id: string; name: string; floors: Floor[]; role?: Role; materials?: Record<string, string>; lighting?: SiteLighting; lightingDropped?: number }; // materials: "<floor>/<element>" -> library id
 
 const HEX32 = /^[0-9a-f]{32}$/;

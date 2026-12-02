@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { sortFloors, viewerUrl, type Floor, type Role } from "../lib/project";
+import { can, sortFloors, viewerUrl, type Floor, type Role } from "../lib/project";
 import { HELP } from "../lib/help";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MoreMenu } from "./MoreMenu";
@@ -11,11 +11,7 @@ import styles from "./dashboard.module.css";
 
 export type TabId = "floors" | "parameters" | "versions" | "sharing";
 
-/** Which actions a role gets: viewers read, editors change content, only the owner shares/deletes. */
-export const can = (role: Role) => ({
-  edit: role !== "viewer",
-  manage: role === "owner",
-});
+export { can };
 
 // Layer conventions are not a tab: they only matter for floors you add, so they sit under Floors.
 export const tabsFor = (role: Role): { id: TabId; label: string; help: string }[] => [

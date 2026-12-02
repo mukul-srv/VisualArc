@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { activateTab, closeKeepingWelcome, keysOfProject, openTab, restore, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -66,17 +66,23 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
     setTabs(next);
     go(next);
   };
+  // Callers can be stale (an upload finishing minutes later closes its tab): update from the latest state, never from a captured copy.
+  const latest = useRef(tabs);
+  useEffect(() => {
+    latest.current = tabs;
+  });
   const close = (key: string) => {
-    const next = closeKeepingWelcome(tabs, key);
-    setTabs(next);
+    const cur = latest.current;
+    setTabs((s) => closeKeepingWelcome(s, key));
     setDirtyKeys((d) => (d.has(key) ? new Set([...d].filter((k) => k !== key)) : d));
-    if (tabs.active === key) go(next);
+    if (cur.active === key) go(closeKeepingWelcome(cur, key));
   };
   const requestClose = (key: string) => (dirty.has(key) ? setConfirmClose(key) : close(key));
   const actions = {
     open: (href: string) => router.push(href),
     close,
     // tabs of a deleted project go; the caller navigates (to Welcome)
+    unsavedPlans: (id: string) => keysOfProject(tabs, id).filter((k) => dirty.has(k)).length,
     closeProject: (id: string) => setTabs((s) => keysOfProject(s, id).reduce(closeKeepingWelcome, s)),
     setDirty: (key: string, d: boolean) => setDirtyKeys((s) => (s.has(key) === d ? s : new Set(d ? [...s, key] : [...s].filter((k) => k !== key)))),
   };
@@ -97,6 +103,7 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
         <aside id="shell-side" aria-label="Explorer" className={styles.side} style={{ width: layout.side }}>
           <Explorer
             onOpen={openFromExplorer}
+            unsavedPlans={actions.unsavedPlans}
             onProjectDeleted={(id) => {
               actions.closeProject(id);
               router.push("/app?deleted=1");
