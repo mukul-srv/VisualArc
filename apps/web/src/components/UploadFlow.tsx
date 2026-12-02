@@ -22,8 +22,16 @@ import type { PdfBody } from "@/lib/pdf-scale";
 import { ReviewPanel } from "./ReviewPanel";
 import { UploadForm } from "./UploadForm";
 
-export function UploadFlow() {
+/** What the shell supplies: the project a tab adds floors to (instead of reading the URL) and what to do with the finished model
+ *  (open it as a tab instead of navigating to the viewer page). Without it the flow behaves as a standalone page. */
+export type UploadShell = { project: string | null; openModel: (m: { project: string; floor?: string } | { generation: string }) => void };
+
+export function UploadFlow({ shell }: { shell?: UploadShell }) {
   const router = useRouter();
+  const done = (m: { project: string; floor?: string } | { generation: string }) => {
+    if (shell) return shell.openModel(m);
+    router.push("generation" in m ? `/viewer?generation=${m.generation}` : viewerUrl(m.project, m.floor));
+  };
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState<JobProgress | null>(null);
   const [pre, setPre] = useState<Preflight | null>(null);
@@ -57,7 +65,7 @@ export function UploadFlow() {
   const [missing, setMissing] = useState(false); // /new?project= names a project that does not exist
   const [addingTo, setAddingTo] = useState<{ id: string; name: string } | null>(null);
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("project");
+    const id = shell ? shell.project : new URLSearchParams(window.location.search).get("project");
     if (!id) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- URL read once on mount
     if (!isGenerationId(id)) return setMissing(true);
@@ -68,6 +76,7 @@ export function UploadFlow() {
       setAddingTo({ id, name: m.name });
       setProj((p) => ({ ...p, on: true, target: id }));
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once on mount
   }, []);
 
   // An existing project target brings its saved conventions along (also for a new file).
@@ -144,7 +153,7 @@ export function UploadFlow() {
     setBusy(true);
     const r = await splitUpload(pre.upload_id, { ...req.body, conventions: conv });
     setBusy(false);
-    if (r.ok) router.push(`/viewer?project=${r.project_id}`);
+    if (r.ok) done({ project: r.project_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
   }
@@ -170,7 +179,7 @@ export function UploadFlow() {
     setBusy(true);
     const r = await importIfc(pre.upload_id, projectName.trim());
     setBusy(false);
-    if (r.ok) router.push(`/viewer?project=${r.project_id}`);
+    if (r.ok) done({ project: r.project_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
   }
@@ -221,7 +230,7 @@ export function UploadFlow() {
     } else r = await generateJob({ ...req.params, conventions: conv }, setJob);
     setBusy(false);
     setJob(null);
-    if (r.ok) router.push("floor" in r ? viewerUrl(target, (r.floor as Floor).id) : `/viewer?generation=${r.generation_id}`);
+    if (r.ok) done("floor" in r ? { project: target, floor: (r.floor as Floor).id } : { generation: r.generation_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
   }

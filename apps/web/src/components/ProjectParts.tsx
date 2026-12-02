@@ -32,17 +32,18 @@ export function ProjectToolbar(p: {
   busy?: boolean;
   onShare: () => void;
   onDelete: () => void;
+  onOpenModel?: () => void; // in the shell: opens a model tab instead of leaving for the viewer page
 }) {
   const { edit, manage } = can(p.role);
   const first = sortFloors(p.floors)[0];
   return (
     <div role="toolbar" aria-label="Project actions" className={styles.row}>
       {p.floors.length >= 2 ? (
-        <Link href={viewerUrl(p.id, first.id)}>Open in viewer</Link>
+        p.onOpenModel ? <button type="button" onClick={p.onOpenModel}>Open in viewer</button> : <Link href={viewerUrl(p.id, first.id)}>Open in viewer</Link>
       ) : p.floors.length === 1 ? null : ( // one floor: its row already has "View in 3D"
         <span title="Add a floor first" aria-disabled="true">Open in viewer (no floors yet)</span>
       )}
-      {edit && <Link href={`/new?project=${p.id}`}>Add floor</Link>}
+      {edit && <Link href={`/app/new?project=${p.id}`}>Add floor</Link>}
       {manage && <button type="button" onClick={p.onShare}>Share</button>}
       {manage && <button type="button" disabled={p.busy} onClick={p.onDelete}>Delete</button>}
     </div>
@@ -75,12 +76,13 @@ export function FloorList(p: {
   onRename: (floorId: string, name: string) => void;
   onRemove: (floorId: string) => void;
   onEditPlan?: (floorId: string) => void; // editors and the owner: opens the 2D plan editor
+  onOpenModel?: (floorId: string) => void; // in the shell: opens a model tab instead of leaving for the viewer page
 }) {
   const { edit } = can(p.role);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   if (p.floors.length === 0)
-    return <p>No floors yet.{edit && <> <Link href={`/new?project=${p.projectId}`}>Add the first floor</Link>.</>}</p>;
+    return <p>No floors yet.{edit && <> <Link href={`/app/new?project=${p.projectId}`}>Add the first floor</Link>.</>}</p>;
   return (
     <ul aria-label="Floors">
       {sortFloors(p.floors).map((f) => (
@@ -94,7 +96,7 @@ export function FloorList(p: {
           ) : (
             <>
               <span>{f.name} at {f.elevation.value} mm</span>
-              <Link href={viewerUrl(p.projectId, f.id)}>View in 3D</Link>
+              {p.onOpenModel ? <button type="button" onClick={() => p.onOpenModel!(f.id)}>View in 3D</button> : <Link href={viewerUrl(p.projectId, f.id)}>View in 3D</Link>}
               {edit && p.onEditPlan && <button type="button" disabled={p.busy} onClick={() => p.onEditPlan!(f.id)}>Edit plan</button>}
               {edit && (
                 <MoreMenu title={HELP.more}>

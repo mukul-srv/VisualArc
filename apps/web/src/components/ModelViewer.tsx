@@ -50,7 +50,9 @@ export type ModelViewerParams = {
   share: string | null;
 };
 
-export function ModelViewer({ params, active = true }: { params: ModelViewerParams; active?: boolean }) {
+// `embedded`: shown inside a shell tab (fills its positioned parent, leaves the URL alone) instead of the standalone full-screen page.
+export function ModelViewer({ params, active = true, embedded = false }: { params: ModelViewerParams; active?: boolean; embedded?: boolean }) {
+  const embeddedRef = useRef(embedded);
   const paramsRef = useRef(params);
   const activeRef = useRef(active);
   const setLoop = useRef<(on: boolean) => void>(() => {});
@@ -779,6 +781,9 @@ export function ModelViewer({ params, active = true }: { params: ModelViewerPara
       rig.resize(el.clientWidth, el.clientHeight);
     };
     window.addEventListener("resize", onResize);
+    // a tab that was hidden has no size until it is shown, and the sidebar can be resized: follow the container
+    const ro = new ResizeObserver(() => el.clientWidth > 0 && el.clientHeight > 0 && onResize());
+    ro.observe(el);
     return () => {
       disposed = true;
       applyView.current = () => {};
@@ -786,6 +791,7 @@ export function ModelViewer({ params, active = true }: { params: ModelViewerPara
       applyLighting.current = () => {};
       renderApi.current.reset();
       renderApi.current = { start() {}, stop() {}, shot() {}, reset() {} };
+      ro.disconnect();
       window.removeEventListener("resize", onResize);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
@@ -857,12 +863,12 @@ export function ModelViewer({ params, active = true }: { params: ModelViewerPara
     setPanel(null);
     setView((v) => ({ ...v, activeId: f.id }));
     applyView.current({ ...viewRef.current, activeId: f.id }, true);
-    if (viewRef.current.mode === "isolate") window.history.replaceState(null, "", viewerUrl(manifest.id, f.id, viewing ?? undefined, share.current));
+    if (viewRef.current.mode === "isolate" && !embeddedRef.current) window.history.replaceState(null, "", viewerUrl(manifest.id, f.id, viewing ?? undefined, share.current));
   };
   const changeView = (v: View, reframe: boolean) => {
     setView(v);
     applyView.current(v, reframe);
-    if (manifest && v.activeId && v.mode === "isolate") window.history.replaceState(null, "", viewerUrl(manifest.id, v.activeId, viewing ?? undefined, share.current));
+    if (manifest && v.activeId && v.mode === "isolate" && !embeddedRef.current) window.history.replaceState(null, "", viewerUrl(manifest.id, v.activeId, viewing ?? undefined, share.current));
   };
   const activeFloor = building?.floors.find((f) => f.id === floorId);
   const canEdit = !!manifest && viewing === null && shared === false && (manifest.role === "owner" || manifest.role === "editor");
@@ -895,7 +901,7 @@ export function ModelViewer({ params, active = true }: { params: ModelViewerPara
   const failed = status.startsWith("error");
   const exportTarget = viewing !== null ? null : manifest ? { project: manifest.id } : generationId ? { generation: generationId } : null;
   return (
-    <div style={{ position: "fixed", inset: 0 }}>
+    <div style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
       <div ref={mount} style={{ width: "100%", height: "100%" }} />
       <div style={{ position: "absolute", top: 12, left: 12, color: "#eee", font: "14px monospace" }}>
         {failed ? (

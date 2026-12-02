@@ -3,14 +3,14 @@ import { expect, type Page } from "@playwright/test";
 
 const FIXTURE = path.resolve(__dirname, "../../../fixtures/input/fixture_a.dxf");
 
-/** Upload fixture_a.dxf through the UI and land in the viewer (a standalone generation). */
+/** Upload fixture_a.dxf through the UI and land in its model tab (a standalone generation). */
 export async function generateFixture(page: Page) {
   await page.goto("/new");
   await page.getByLabel("Floor plan file").setInputFiles(FIXTURE);
   await page.getByRole("button", { name: "Check my plan", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Review before saving" })).toBeVisible({ timeout: 90_000 });
   await page.getByRole("button", { name: "Create 3D model" }).click();
-  await expect(page).toHaveURL(/\/viewer/, { timeout: 90_000 });
+  await expect(page).toHaveURL(/\/app\/models\//, { timeout: 90_000 });
 }
 
 /** Generate, then save the newest standalone model as a uniquely named project; returns its id. */

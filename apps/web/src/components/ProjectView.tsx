@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getProject } from "../lib/api";
-import { parseManifest, type Manifest } from "../lib/project";
+import { parseManifest, sortFloors, type Manifest } from "../lib/project";
 import { deleteProject, listVersions, removeFloor, renameFloor, renameProject, restoreVersion, type VersionInfo } from "../lib/projects";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ConventionsPanel } from "./ConventionsPanel";
@@ -20,11 +20,15 @@ import { AppNav } from "./AppNav";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { VersionList } from "./lists";
 import { can, FloorList, ProjectTabs, ProjectToolbar, tabsFor, type TabId } from "./ProjectParts";
+import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
 import styles from "./dashboard.module.css";
 
 type Outcome = { ok: boolean; message?: string };
 
-export function ProjectView({ id }: { id: string }) {
+/** What the shell supplies so floors open as tabs instead of leaving the page. Without it the view behaves as a standalone page. */
+export type ProjectNav = { openPlan: (floorId: string) => void; openModel: (floorId?: string) => void; deleted: () => void };
+
+export function ProjectView({ id, section, nav }: { id: string; section?: TabId; nav?: ProjectNav }) {
   const router = useRouter();
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [versions, setVersions] = useState<VersionInfo[]>([]);
@@ -61,6 +65,11 @@ export function ProjectView({ id }: { id: string }) {
   useEffect(() => {
     queueMicrotask(load);
   }, [load]);
+  useEffect(() => onProjectsChanged(load), [load]); // another tab or the Explorer changed this project
+  // the shell opens the project at a section (Explorer leaves)
+  useEffect(() => {
+    if (section) queueMicrotask(() => setTab(section));
+  }, [section]);
   // /projects/<id>#sharing (the dashboard's Share button) opens that section directly
   useEffect(() => {
     const t = window.location.hash.slice(1);
@@ -82,8 +91,10 @@ export function ProjectView({ id }: { id: string }) {
     setError(null);
     const r = await call();
     setBusy(false);
-    if (r.ok) await then();
-    else setError(r.message ?? "failed");
+    if (r.ok) {
+      emitProjectsChanged();
+      await then();
+    } else setError(r.message ?? "failed");
   }
 
   if (!manifest)
@@ -119,6 +130,7 @@ export function ProjectView({ id }: { id: string }) {
       </div>
       {!edit && <p>You have view-only access to this project.</p>}
       <ProjectToolbar id={id} role={role} floors={manifest.floors} busy={busy}
+        onOpenModel={nav ? () => nav.openModel(sortFloors(manifest.floors)[0]?.id) : undefined}
         onShare={() => { select("sharing"); setTimeout(() => document.querySelector<HTMLElement>("#panel-sharing h2")?.focus()); }} onDelete={() => setConfirming(true)} />
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {renaming && (
@@ -130,7 +142,7 @@ export function ProjectView({ id }: { id: string }) {
       )}
       {confirming && manage && (
         <ConfirmDialog label="Confirm delete" confirmLabel="Confirm delete" busy={busy}
-          onConfirm={async () => { await run(() => deleteProject(id), () => router.push("/?deleted=1")); setConfirming(false); }} onCancel={() => setConfirming(false)}>
+          onConfirm={async () => { await run(() => deleteProject(id), () => { nav?.deleted(); router.push("/app?deleted=1"); }); setConfirming(false); }} onCancel={() => setConfirming(false)}>
           Delete &quot;{manifest.name}&quot;? It disappears from every list (collaborators lose access); stored files are kept.
         </ConfirmDialog>
       )}
@@ -142,14 +154,14 @@ export function ProjectView({ id }: { id: string }) {
             <FloorList projectId={id} floors={manifest.floors} role={role} busy={busy}
               onRename={(fid, n) => run(() => renameFloor(id, fid, n), load)}
               onRemove={(fid) => { setEditingPlan(null); run(() => removeFloor(id, fid), load); }}
-              onEditPlan={setEditingPlan} />
-            {editingPlan && manifest.floors.some((f) => f.id === editingPlan) && (
+              onEditPlan={nav ? nav.openPlan : setEditingPlan} onOpenModel={nav ? nav.openModel : undefined} />
+            {!nav && editingPlan && manifest.floors.some((f) => f.id === editingPlan) && (
               <PlanEditor key={editingPlan} projectId={id} floor={manifest.floors.find((f) => f.id === editingPlan)!} onSaved={load} onClose={() => setEditingPlan(null)} />
             )}
             {edit && (
               <details>
                 <summary>Trace a floor from an image (scan or photo)</summary>
-                <TraceFloorForm projectId={id} onCreated={(fid) => { load().then(() => setEditingPlan(fid)); }} />
+                <TraceFloorForm projectId={id} onCreated={(fid) => { load().then(() => (nav ? nav.openPlan(fid) : setEditingPlan(fid))); }} />
               </details>
             )}
             <p><small>{edit ? "Use Edit plan on a floor to change its walls, doors, windows and room names, or fix the DXF and add it as a new floor." : "To change the geometry, fix the DXF and add it as a new floor."}</small></p>

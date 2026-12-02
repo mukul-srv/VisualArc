@@ -5,12 +5,32 @@ export type TabKind = "welcome" | "project" | "plan" | "model" | "new" | "profil
 export type Tab = { key: string; kind: TabKind; title: string; href: string };
 export type TabState = { tabs: Tab[]; active: string | null };
 
+/** Sections of a project tab (the project page's own tabs). */
+export const SECTIONS = ["floors", "parameters", "versions", "sharing"] as const;
+export type Section = (typeof SECTIONS)[number];
+
 export const EMPTY: TabState = { tabs: [], active: null };
 export const WELCOME_HREF = "/app";
 export const tabsStorageKey = (userId: string) => `va.tabs.${userId}`;
 
 const short = (id: string) => id.slice(0, 8);
 const enc = encodeURIComponent;
+
+const enc0 = encodeURIComponent;
+/** URL builders for opening tabs; `tabFromUrl` reads them back. */
+export const hrefs = {
+  welcome: WELCOME_HREF,
+  project: (id: string, section?: Section) => `/app/projects/${enc0(id)}${section && section !== "floors" ? `?section=${section}` : ""}`,
+  plan: (id: string, floor: string) => `/app/projects/${enc0(id)}/plan/${enc0(floor)}`,
+  model: (id: string, floor?: string, version?: number) => {
+    const sp = new URLSearchParams();
+    if (floor) sp.set("floor", floor);
+    if (version) sp.set("version", String(version));
+    return `/app/projects/${enc0(id)}/model${sp.size ? `?${sp}` : ""}`;
+  },
+  generation: (gid: string) => `/app/models/${enc0(gid)}`,
+  newFloor: (id: string) => `/app/new?project=${enc0(id)}`,
+};
 
 /** Tab for an app URL, or null when the URL is not a tab (unknown path, malformed). */
 export function tabFromUrl(pathname: string, search = ""): Tab | null {
@@ -26,6 +46,10 @@ export function tabFromUrl(pathname: string, search = ""): Tab | null {
       ? { key: `new:${project}`, kind: "new", title: "Add floor", href: `/app/new?project=${enc(project)}` }
       : { key: "new", kind: "new", title: "New project", href: "/app/new" };
   }
+  if (rest[0] === "models" && rest.length === 2) {
+    const g = decodeURIComponent(rest[1]);
+    return g ? { key: `model:gen:${g}`, kind: "model", title: "Unsaved model", href: hrefs.generation(g) } : null;
+  }
   if (rest[0] !== "projects" || rest.length < 2) return null;
   let id: string;
   let floor: string | null = null;
@@ -36,7 +60,10 @@ export function tabFromUrl(pathname: string, search = ""): Tab | null {
     return null;
   }
   if (!id) return null;
-  if (rest.length === 2) return { key: `project:${id}`, kind: "project", title: `Project ${short(id)}`, href: `/app/projects/${enc(id)}` };
+  if (rest.length === 2) {
+    const sec = q.get("section") as Section | null;
+    return { key: `project:${id}`, kind: "project", title: `Project ${short(id)}`, href: hrefs.project(id, sec && SECTIONS.includes(sec) ? sec : undefined) };
+  }
   if (rest.length === 4 && rest[2] === "plan" && floor) {
     return { key: `plan:${id}:${floor}`, kind: "plan", title: `Plan ${short(id)}`, href: `/app/projects/${enc(id)}/plan/${enc(floor)}` };
   }
@@ -52,20 +79,42 @@ export function tabFromUrl(pathname: string, search = ""): Tab | null {
   return null;
 }
 
-/** Add the tab if its key is new (dedupe by key), then activate it. */
+/** Add the tab if its key is new (dedupe by key), then activate it. An open tab keeps its place but takes the new href
+ *  (opening a project at another section). */
 export function openTab(s: TabState, tab: Tab): TabState {
-  return { tabs: s.tabs.some((t) => t.key === tab.key) ? s.tabs : [...s.tabs, tab], active: tab.key };
+  const have = s.tabs.some((t) => t.key === tab.key);
+  return { tabs: have ? s.tabs.map((t) => (t.key === tab.key ? tab : t)) : [...s.tabs, tab], active: tab.key };
 }
+
+/** The tab one step left/right of `key` (wrapping), or the first/last for "home"/"end"; the key itself when unknown. */
+export function neighbour(s: TabState, key: string, to: "prev" | "next" | "first" | "last"): string {
+  const n = s.tabs.length;
+  const i = s.tabs.findIndex((t) => t.key === key);
+  if (n === 0 || i < 0) return key;
+  const j = to === "first" ? 0 : to === "last" ? n - 1 : (i + (to === "next" ? 1 : n - 1)) % n;
+  return s.tabs[j].key;
+}
+
+/** Keys of the tabs that belong to a project (its project, plan and model tabs), for closing them when it is deleted. */
+export const keysOfProject = (s: TabState, id: string): string[] =>
+  s.tabs.filter((t) => t.key === `project:${id}` || t.key.startsWith(`plan:${id}:`) || t.key.startsWith(`model:${id}:`) || t.key === `new:${id}`).map((t) => t.key);
 
 export const activateTab = (s: TabState, key: string): TabState => (s.tabs.some((t) => t.key === key) ? { ...s, active: key } : s);
 
-/** Remove a tab. Closing the active tab activates its right neighbour, else the left one, else none. */
+/** Remove a tab. Closing the active tab activates its right neighbour, else the left one, else none.
+ *  The shell treats "none" as "open Welcome" (a workspace is never empty): that is a shell rule, not part of this store. */
 export function closeTab(s: TabState, key: string): TabState {
   const i = s.tabs.findIndex((t) => t.key === key);
   if (i < 0) return s;
   const tabs = s.tabs.filter((t) => t.key !== key);
   if (s.active !== key) return { tabs, active: s.active };
   return { tabs, active: (tabs[i] ?? tabs[i - 1])?.key ?? null };
+}
+
+/** `closeTab`, but a workspace is never empty: closing the last tab leaves Welcome open and active. */
+export function closeKeepingWelcome(s: TabState, key: string): TabState {
+  const next = closeTab(s, key);
+  return next.tabs.length > 0 ? next : openTab(EMPTY, tabFromUrl(WELCOME_HREF) as Tab);
 }
 
 export const serialize = (s: TabState): string => JSON.stringify(s);

@@ -2,8 +2,10 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { activateTab, closeTab, openTab, restore, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
+import { activateTab, closeKeepingWelcome, keysOfProject, openTab, restore, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { EditorArea } from "./EditorArea";
+import { Explorer } from "./Explorer";
 import { MenuBar } from "./MenuBar";
 import { Splitter } from "./Splitter";
 import styles from "./shell.module.css";
@@ -38,6 +40,8 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
     return window.matchMedia(NARROW).matches ? { ...l, sideOpen: false } : l; // the drawer starts closed on narrow screens
   });
   const [welcomeKey, setWelcomeKey] = useState(""); // a new query on /app (e.g. ?deleted=1) remounts the dashboard so it re-reads it
+  const [dirty, setDirtyKeys] = useState<ReadonlySet<string>>(new Set()); // tabs holding unsaved edits
+  const [confirmClose, setConfirmClose] = useState<string | null>(null);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
@@ -49,6 +53,13 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
   useEffect(() => localStorage.setItem(tabsStorageKey(userId), serialize(tabs)), [tabs, userId]);
   useEffect(() => localStorage.setItem(layoutKey(userId), JSON.stringify(layout)), [layout, userId]);
 
+  useEffect(() => {
+    if (dirty.size === 0) return;
+    const guard = (e: BeforeUnloadEvent) => e.preventDefault(); // the browser shows its own "leave site?" prompt
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [dirty]);
+
   const go = (s: TabState) => router.push(s.tabs.find((t) => t.key === s.active)?.href ?? WELCOME_HREF);
   const select = (key: string) => {
     const next = activateTab(tabs, key);
@@ -56,9 +67,22 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
     go(next);
   };
   const close = (key: string) => {
-    const next = closeTab(tabs, key);
+    const next = closeKeepingWelcome(tabs, key);
     setTabs(next);
+    setDirtyKeys((d) => (d.has(key) ? new Set([...d].filter((k) => k !== key)) : d));
     if (tabs.active === key) go(next);
+  };
+  const requestClose = (key: string) => (dirty.has(key) ? setConfirmClose(key) : close(key));
+  const actions = {
+    open: (href: string) => router.push(href),
+    close,
+    // tabs of a deleted project go; the caller navigates (to Welcome)
+    closeProject: (id: string) => setTabs((s) => keysOfProject(s, id).reduce(closeKeepingWelcome, s)),
+    setDirty: (key: string, d: boolean) => setDirtyKeys((s) => (s.has(key) === d ? s : new Set(d ? [...s, key] : [...s].filter((k) => k !== key)))),
+  };
+  const openFromExplorer = (href: string) => {
+    router.push(href);
+    if (window.matchMedia(NARROW).matches) patch({ sideOpen: false }); // the drawer gets out of the way
   };
 
   return (
@@ -71,11 +95,17 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
       </nav>
       {layout.sideOpen && (
         <aside id="shell-side" aria-label="Explorer" className={styles.side} style={{ width: layout.side }}>
-          <p>Projects will be listed here.</p>
+          <Explorer
+            onOpen={openFromExplorer}
+            onProjectDeleted={(id) => {
+              actions.closeProject(id);
+              router.push("/app?deleted=1");
+            }}
+          />
           <Splitter label="Resize sidebar" value={layout.side} min={160} max={480} onChange={(side) => patch({ side })} />
         </aside>
       )}
-      <EditorArea state={tabs} welcomeKey={welcomeKey} onSelect={select} onClose={close} />
+      <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} />
       {inspector && (
         <aside aria-label="Inspector" className={styles.inspector}>
           {inspector}
@@ -87,6 +117,11 @@ export function Shell({ userId, inspector }: { userId: string; inspector?: React
         </section>
       )}
       <footer className={styles.status}>Ready</footer>
+      {confirmClose && (
+        <ConfirmDialog label="Confirm close" confirmLabel="Discard changes and close" onCancel={() => setConfirmClose(null)} onConfirm={() => { close(confirmClose); setConfirmClose(null); }}>
+          {tabs.tabs.find((t) => t.key === confirmClose)?.title ?? "This tab"} has unsaved changes. Close it and lose them?
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

@@ -39,7 +39,7 @@ function dragOp(d: Drag, committed: EditModel, id: string, scale: number, mode: 
 }
 
 /** 2D plan editor for one floor: walls, doors/windows and room names. The server re-derives everything on save. */
-export function PlanEditor({ projectId, floor, onSaved, onClose }: { projectId: string; floor: Floor; onSaved: () => void; onClose: () => void }) {
+export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange }: { projectId: string; floor: Floor; onSaved: () => void; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
   const [data, setData] = useState<OverlayData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hist, setHist] = useState(EMPTY_HISTORY);
@@ -64,6 +64,12 @@ export function PlanEditor({ projectId, floor, onSaved, onClose }: { projectId: 
   const [locked, setLocked] = useState(true);
   const [calib, setCalib] = useState<Calibrating | null>(null);
   const [calibError, setCalibError] = useState<string | null>(null);
+  const dirty = hist.done.length > 0;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false); // an unmounted editor holds nothing unsaved
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- report changes of `dirty` only
+  }, [dirty]);
   const under = data?.underlay ?? null;
   const needsScale = under !== null && under.calibration === null; // nothing can be traced before the scale is known
 

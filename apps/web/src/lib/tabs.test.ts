@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activateTab, closeTab, EMPTY, openTab, restore, serialize, tabFromUrl, type Tab, type TabState } from "./tabs";
+import { activateTab, closeKeepingWelcome, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, restore, serialize, tabFromUrl, type Tab, type TabState } from "./tabs";
 
 const t = (path: string, search = "") => tabFromUrl(path, search) as Tab;
 
@@ -62,4 +62,48 @@ test("restore is tolerant of bad input", () => {
   const good = t("/app/profile");
   const raw = JSON.stringify({ tabs: [good, good, { key: 1 }, { ...good, key: "x", href: "https://evil.example" }], active: "gone" });
   expect(restore(raw)).toEqual({ tabs: [good], active: "profile" });
+});
+
+test("hrefs round trip through tabFromUrl, including project sections and generations", () => {
+  const back = (href: string) => {
+    const [path, search = ""] = href.split("?");
+    return tabFromUrl(path, search ? `?${search}` : "")?.href;
+  };
+  for (const h of [hrefs.project("p"), hrefs.project("p", "versions"), hrefs.plan("p", "f"), hrefs.model("p", "f", 2), hrefs.model("p"), hrefs.generation("g1"), hrefs.newFloor("p")]) {
+    expect(back(h)).toBe(h);
+  }
+  expect(t("/app/models/g1")).toMatchObject({ kind: "model", key: "model:gen:g1" });
+  expect(tabFromUrl("/app/models")).toBeNull();
+  expect(t("/app/projects/p", "?section=bogus").href).toBe("/app/projects/p");
+});
+
+test("opening an open tab again updates its href in place", () => {
+  let s = openTab(EMPTY, t("/app/projects/p"));
+  s = openTab(s, t("/app"));
+  s = openTab(s, t("/app/projects/p", "?section=sharing"));
+  expect(s.tabs.map((x) => x.key)).toEqual(["project:p", "welcome"]);
+  expect(s.tabs[0].href).toBe("/app/projects/p?section=sharing");
+  expect(s.active).toBe("project:p");
+});
+
+test("neighbour wraps and handles home/end", () => {
+  const s = ["/app", "/app/profile", "/app/new"].reduce((a, p) => openTab(a, t(p)), EMPTY);
+  expect(neighbour(s, "welcome", "prev")).toBe("new");
+  expect(neighbour(s, "new", "next")).toBe("welcome");
+  expect(neighbour(s, "profile", "first")).toBe("welcome");
+  expect(neighbour(s, "profile", "last")).toBe("new");
+  expect(neighbour(s, "zzz", "next")).toBe("zzz");
+  expect(neighbour(EMPTY, "x", "next")).toBe("x");
+});
+
+test("keysOfProject collects the project's own tabs only", () => {
+  const s = ["/app", "/app/projects/p", "/app/projects/p/plan/f", "/app/projects/p/model", "/app/projects/q", "/app/models/g"].reduce((a, p) => openTab(a, t(p)), EMPTY);
+  expect(keysOfProject(s, "p")).toEqual(["project:p", "plan:p:f", "model:p::"]);
+});
+
+test("closing the last tab leaves Welcome open", () => {
+  const s = openTab(EMPTY, t("/app/profile"));
+  expect(closeKeepingWelcome(s, "profile")).toMatchObject({ tabs: [{ key: "welcome" }], active: "welcome" });
+  expect(closeKeepingWelcome(openTab(s, t("/app")), "profile").tabs.map((x) => x.key)).toEqual(["welcome"]);
+  expect(closeKeepingWelcome(s, "nope")).toBe(s);
 });
