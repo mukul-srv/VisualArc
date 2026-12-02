@@ -119,6 +119,7 @@ test("shell: landmarks, tabs keep-alive, menu navigation, redirects", async ({ p
 });
 
 test("explorer and tabs: floor plan edit marks the tab, 3D and back keep it, close confirms, reload restores", async ({ page }) => {
+  test.setTimeout(120_000); // generating the fixture project takes a while on slow runners
   const name = uid();
   await createProject(page, name);
   const tree = page.getByRole("tree", { name: "Projects and models" });

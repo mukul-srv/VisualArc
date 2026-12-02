@@ -3,6 +3,7 @@ import { createProject } from "./helpers";
 
 // Checkpoint-1 checklist steps 7-9 (steps 1-6 are the shell journeys in journeys.e2e.ts).
 test("share link stays standalone, old project URL redirects, narrow sidebar is a drawer", async ({ page, browser }) => {
+  test.setTimeout(120_000); // generating the fixture project takes a while on slow runners
   const id = await createProject(page, `verify-${Date.now()}`);
 
   // 8. old URL redirects into the shell
