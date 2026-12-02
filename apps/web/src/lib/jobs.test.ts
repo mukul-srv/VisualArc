@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { addFloorJob, generateJob, saveEditsJob } from "./jobs";
+import { getJobs, resetJobs } from "./job-store";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const seq = (...rs: Response[]) => vi.fn(async () => rs.shift()!) as unknown as typeof fetch;
@@ -56,4 +57,11 @@ test("saving edits PUTs the full list to the floor's edits URL; a blocking edit 
   expect(put[1].method).toBe("PUT");
   expect(JSON.parse(put[1].body as string)).toEqual({ edits: [{ op: "remove_wall", id: "e1" }] });
   expect(r).toMatchObject({ ok: false, kind: "blocked", issues: [{ code: "opening_exceeds_wall_height" }] });
+});
+
+test("a throwing progress callback rethrows and does not leave the job running", async () => {
+  resetJobs();
+  const f = seq(json({ job_id: "j" }, 202), json({ status: "running", stage: "parsing", progress: 10, error: null, result: null }));
+  await expect(generateJob({ upload_id: "u" }, () => { throw new Error("cb broke"); }, f, 0)).rejects.toThrow("cb broke");
+  expect(getJobs()[0]).toMatchObject({ state: "failed", error: "cb broke" });
 });

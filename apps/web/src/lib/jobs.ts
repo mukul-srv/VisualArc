@@ -67,9 +67,14 @@ async function poll<T>(
 
 async function run<T>(label: string, start: () => Promise<Response>, onProgress: ((p: JobProgress) => void) | undefined, f: Fetch, intervalMs: number, timeoutMs = POLL_TIMEOUT_MS): Promise<Result<T>> {
   const id = startJob(label);
-  const r = await poll<T>(id, start, onProgress, f, intervalMs, timeoutMs);
-  finishJob(id, r.ok ? null : r.message);
-  return r;
+  try {
+    const r = await poll<T>(id, start, onProgress, f, intervalMs, timeoutMs);
+    finishJob(id, r.ok ? null : r.message);
+    return r;
+  } catch (e) {
+    finishJob(id, e instanceof Error ? e.message : "job failed"); // a throw must not leave the job "running" forever
+    throw e;
+  }
 }
 
 const startReq = (method: "POST" | "PUT") => (path: string, body: unknown, f: Fetch) => () =>
