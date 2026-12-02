@@ -79,11 +79,17 @@ export function tabFromUrl(pathname: string, search = ""): Tab | null {
   return null;
 }
 
-/** Add the tab if its key is new (dedupe by key), then activate it. An open tab keeps its place but takes the new href
- *  (opening a project at another section). */
+/** Add the tab if its key is new (dedupe by key), then activate it. An open tab keeps its place and its (possibly
+ *  renamed) title but takes the new href (opening a project at another section). */
 export function openTab(s: TabState, tab: Tab): TabState {
   const have = s.tabs.some((t) => t.key === tab.key);
-  return { tabs: have ? s.tabs.map((t) => (t.key === tab.key ? tab : t)) : [...s.tabs, tab], active: tab.key };
+  return { tabs: have ? s.tabs.map((t) => (t.key === tab.key ? { ...tab, title: t.title } : t)) : [...s.tabs, tab], active: tab.key };
+}
+
+/** Set a tab's title (project or floor name once known). Same state object when nothing changes. */
+export function retitle(s: TabState, key: string, title: string): TabState {
+  const t = s.tabs.find((x) => x.key === key);
+  return !t || !title || t.title === title ? s : { ...s, tabs: s.tabs.map((x) => (x.key === key ? { ...x, title } : x)) };
 }
 
 /** The tab one step left/right of `key` (wrapping), or the first/last for "home"/"end"; the key itself when unknown. */

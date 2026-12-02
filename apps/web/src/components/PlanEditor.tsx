@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import type { Issue } from "../lib/api";
 import { saveEditsJob, STAGE_LABEL, type JobProgress } from "../lib/jobs";
 import { fit, getPlanOverlay, overlayBounds, panBy, toPlan, toScreen, wallCorners, zoomAt, type Fit, type OverlayData } from "../lib/overlay";
@@ -14,6 +14,7 @@ import { IssueList } from "./IssueList";
 import { UnderlayPanel, type Calibrating } from "./UnderlayPanel";
 import { API_BASE } from "../lib/api";
 import { calibrationScale, imageRect, planToPx, putCalibration, pxToPlan } from "../lib/underlay";
+import { InspectorPortal, useInShell, useReportIssues } from "./shell/slots";
 import { EditorToolbar, PlanInspector, type Tool } from "./PlanEditorParts";
 
 const W = 720;
@@ -302,14 +303,17 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange }
     else setError(r.message);
   }
 
+  const inShell = useInShell();
+  useReportIssues(blocked ?? saved);
   if (error && !data) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading the plan…</p>;
   if (!base || !committed || !now) return <p role="alert">This floor was made before editing was supported: add it again from its DXF to edit it.</p>;
+  const side = (el: ReactNode) => (inShell ? <InspectorPortal>{el}</InspectorPortal> : el); // in the shell the side controls live in its inspector
   return (
     <section aria-label={`Edit plan: ${floor.name}`}>
       <h3>Edit plan: {floor.name} <button type="button" onClick={() => (hist.done.length === 0 ? onClose() : setAsking("close"))} disabled={busy}>Close</button></h3>
       <p><small>Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version.</small></p>
-      {under && (
+      {under && side(
         <UnderlayPanel underlay={under} opacity={opacity} setOpacity={setOpacity} hidden={hideImg} setHidden={setHideImg} locked={locked} setLocked={setLocked}
           calib={calib} setCalib={(c) => { setCalib(c); setCalibError(null); }} onSaveCalibration={saveCalibration} busy={busy} error={calibError} />
       )}
@@ -348,7 +352,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange }
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
         <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "#fff", maxWidth: "100%", border: "1px solid #ccc", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
-        <PlanInspector base={base} committed={committed} now={now} sel={sel} allOps={allOps} onOp={commit} disabled={busy} />
+        {side(<PlanInspector base={base} committed={committed} now={now} sel={sel} allOps={allOps} onOp={commit} disabled={busy} />)}
       </div>
     </section>
   );

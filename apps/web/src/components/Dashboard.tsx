@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { deleteGeneration, deleteProject, listProjects, recentGenerations, renameGeneration, saveAsProject, type ProjectSummary, type RecentGeneration } from "../lib/projects";
 import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
 import { AppNav } from "./AppNav";
+import { hrefs } from "../lib/tabs";
 import { ProjectList, RecentList } from "./lists";
 import styles from "./dashboard.module.css";
 
@@ -78,7 +79,7 @@ export function Dashboard() {
           setBusy(false);
           if (r.ok) {
             emitProjectsChanged();
-            router.push(`/projects/${String(r.project_id)}`);
+            router.push(hrefs.project(String(r.project_id))); // straight into the shell tab, no redirect hop
           }
           else setError(r.message);
         }} />}

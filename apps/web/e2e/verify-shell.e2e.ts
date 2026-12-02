@@ -3,6 +3,7 @@ import { createProject } from "./helpers";
 
 // Checkpoint-1 checklist steps 7-9 (steps 1-6 are the shell journeys in journeys.e2e.ts).
 test("share link stays standalone, old project URL redirects, narrow sidebar is a drawer", async ({ page, browser }) => {
+  test.setTimeout(120_000); // generating the fixture project takes a while on slow runners
   const id = await createProject(page, `verify-${Date.now()}`);
 
   // 8. old URL redirects into the shell
@@ -18,6 +19,7 @@ test("share link stays standalone, old project URL redirects, narrow sidebar is 
   await guest.goto(link);
   await expect(guest).toHaveURL(/\/viewer\?/);
   await expect(guest.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
+  await expect(guest.getByRole("button", { name: "Render / screenshot…" })).toBeVisible(); // panels stay inline without the shell
   await expect(guest.getByRole("navigation", { name: "Activity bar" })).toHaveCount(0);
   await expect(guest.getByRole("complementary", { name: "Explorer" })).toHaveCount(0);
   await anon.close();
@@ -32,4 +34,8 @@ test("share link stays standalone, old project URL redirects, narrow sidebar is 
   await expect(drawer).toBeVisible();
   await toggle.click();
   await expect(drawer).toHaveCount(0);
+  const inspector = page.getByRole("button", { name: "Inspector", exact: true });
+  await expect(inspector).toHaveAttribute("aria-expanded", "false"); // the inspector drawer starts closed too
+  await inspector.click();
+  await expect(inspector).toHaveAttribute("aria-expanded", "true");
 });

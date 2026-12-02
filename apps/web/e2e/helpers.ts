@@ -21,6 +21,6 @@ export async function createProject(page: Page, name: string) {
   await newest.getByRole("button", { name: "Save as project" }).click();
   await page.getByLabel("Project name").fill(name);
   await page.getByRole("button", { name: "Create project" }).click();
-  await expect(page).toHaveURL(/\/projects\/[^/]+$/);
+  await expect(page).toHaveURL(/\/projects\/[^/]+$/, { timeout: 30_000 }); // the first visit compiles the route in dev
   return page.url().split("/projects/")[1].split(/[?#]/)[0];
 }

@@ -26,6 +26,7 @@ import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
+import { ActiveOnly, InspectorPortal, useInShell, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
 import { createRig } from "@/lib/rig";
@@ -52,6 +53,7 @@ export type ModelViewerParams = {
 
 // `embedded`: shown inside a shell tab (fills its positioned parent, leaves the URL alone) instead of the standalone full-screen page.
 export function ModelViewer({ params, active = true, embedded = false }: { params: ModelViewerParams; active?: boolean; embedded?: boolean }) {
+  const inShell = useInShell(); // in the shell the side panels render into its inspector, not over the scene
   const embeddedRef = useRef(embedded);
   const paramsRef = useRef(params);
   const activeRef = useRef(active);
@@ -900,73 +902,9 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
   // exports are the current state, so not offered while looking at an older version
   const failed = status.startsWith("error");
   const exportTarget = viewing !== null ? null : manifest ? { project: manifest.id } : generationId ? { generation: generationId } : null;
-  return (
-    <div style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
-      <div ref={mount} style={{ width: "100%", height: "100%" }} />
-      <div style={{ position: "absolute", top: 12, left: 12, color: "#eee", font: "14px monospace" }}>
-        {failed ? (
-          <main role="alert">
-            <h1>{missing ? "This model could not be found." : `This model could not be shown: ${status.replace(/^error:\s*/, "")}`}</h1>
-            <Link href="/">Back to projects</Link>
-          </main>
-        ) : (
-          <>
-        <ViewerToolbar
-          walking={walking}
-          walkBlocked={walkable ? null : "Walking needs a floor outline; this model has none."}
-          top={top}
-          measuring={measuring}
-          roofPresent={roofPresent}
-          roofOn={roofOn}
-          onWalk={() => toggleWalk.current()}
-          onRoof={() => {
-            setRoofOn(!roofOn);
-            setRoof.current(!roofOn);
-          }}
-          onTop={() => {
-            setTopState(!top);
-            setTop.current(!top);
-          }}
-          onMeasure={() => toggleMeasure.current()}
-          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
-        />
-        <span role="heading" aria-level={1}>{walking ? "WASD/arrows move, drag to look, E opens a door" : status}</span>
-        {hint && <div role="status" style={{ color: "#ffcc66" }}>{hint}</div>}
-        <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} />
-        {building && building.floors.length > 1 && (
-          <BuildingControls view={view} disabled={walking} onChange={changeView} />
-        )}
-        {floors.length > 0 && (
-          <div role="group" aria-label="Floors" style={{ marginTop: 6 }}>
-            {floors.map((f) => (
-              <div key={f.id}>
-                <button disabled={walking} aria-pressed={f.id === floorId} onClick={() => selectFloor(f)}>
-                  {f.id === floorId ? "▶ " : ""}
-                  {f.name}: {Number(f.elevation.value.toFixed(3))} mm [{PROVENANCE_LABEL[f.elevation.source]}]
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </>)}
-      </div>
-      <div
-        className="viewer-panel"
-        hidden={failed}
-        style={{
-          position: "absolute",
-          top: 12,
-          right: 12,
-          maxWidth: 380,
-          maxHeight: "calc(100vh - 24px)", // taller than the window: scroll the panel, not the page
-          overflowY: "auto",
-          boxSizing: "border-box",
-          padding: 10,
-          background: "rgba(20,20,24,0.9)",
-          color: "#eee",
-          font: "13px monospace",
-        }}
-      >
+  useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : null);
+  const panelBody = (
+    <>
         {current && (
           <div style={{ marginBottom: 8 }}>
             <b>{current.name}</b> <code>{current.id}</code>: elevation {Number(current.elevation.value.toFixed(3))} mm [
@@ -1024,8 +962,83 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
             )}
           </div>
         )}
+    </>
+  );
+  return (
+    <div style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
+      <div ref={mount} style={{ width: "100%", height: "100%" }} />
+      <div style={{ position: "absolute", top: 12, left: 12, color: "#eee", font: "14px monospace" }}>
+        {failed ? (
+          <main role="alert">
+            <h1>{missing ? "This model could not be found." : `This model could not be shown: ${status.replace(/^error:\s*/, "")}`}</h1>
+            <Link href="/">Back to projects</Link>
+          </main>
+        ) : (
+          <>
+        <ViewerToolbar
+          walking={walking}
+          walkBlocked={walkable ? null : "Walking needs a floor outline; this model has none."}
+          top={top}
+          measuring={measuring}
+          roofPresent={roofPresent}
+          roofOn={roofOn}
+          onWalk={() => toggleWalk.current()}
+          onRoof={() => {
+            setRoofOn(!roofOn);
+            setRoof.current(!roofOn);
+          }}
+          onTop={() => {
+            setTopState(!top);
+            setTop.current(!top);
+          }}
+          onMeasure={() => toggleMeasure.current()}
+          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
+        />
+        <span role="heading" aria-level={1}>{walking ? "WASD/arrows move, drag to look, E opens a door" : status}</span>
+        {hint && <div role="status" style={{ color: "#ffcc66" }}>{hint}</div>}
+        <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} />
+        {building && building.floors.length > 1 && (
+          <BuildingControls view={view} disabled={walking} onChange={changeView} />
+        )}
+        {floors.length > 0 && (
+          <div role="group" aria-label="Floors" style={{ marginTop: 6 }}>
+            {floors.map((f) => (
+              <div key={f.id}>
+                <button disabled={walking} aria-pressed={f.id === floorId} onClick={() => selectFloor(f)}>
+                  {f.id === floorId ? "▶ " : ""}
+                  {f.name}: {Number(f.elevation.value.toFixed(3))} mm [{PROVENANCE_LABEL[f.elevation.source]}]
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </>)}
       </div>
+      {inShell ? (
+        !failed && <InspectorPortal>{panelBody}</InspectorPortal>
+      ) : (
+        <div
+          className="viewer-panel"
+          hidden={failed}
+          style={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            maxWidth: 380,
+            maxHeight: "calc(100vh - 24px)", // taller than the window: scroll the panel, not the page
+            overflowY: "auto",
+            boxSizing: "border-box",
+            padding: 10,
+            background: "rgba(20,20,24,0.9)",
+            color: "#eee",
+            font: "13px monospace",
+          }}
+        >
+          {panelBody}
+        </div>
+      )}
       {renderOpen && (
+        <ActiveOnly>
         <RenderPanel
           state={renderState}
           settings={traceSettings}
@@ -1038,6 +1051,7 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
             setRenderOpen(false);
           }}
         />
+        </ActiveOnly>
       )}
     </div>
   );

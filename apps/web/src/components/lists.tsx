@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { shortDate, type ProjectSummary, type RecentGeneration, type VersionInfo } from "../lib/projects";
-import { count, viewerUrl, type Role } from "../lib/project";
+import { count, type Role } from "../lib/project";
+import { hrefs } from "../lib/tabs";
 import { can } from "./ProjectParts";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MoreMenu } from "./MoreMenu";
@@ -39,18 +40,18 @@ export function ProjectList({ projects, onDelete, busy }: { projects: ProjectSum
           const { edit, manage } = can(role);
           return (
             <tr key={p.id}>
-              <td><Link href={`/projects/${p.id}`}>{p.name}</Link>{role !== "owner" ? ` (shared: ${role})` : ""}</td>
+              <td><Link href={hrefs.project(p.id)}>{p.name}</Link>{role !== "owner" ? ` (shared: ${role})` : ""}</td>
               <td>{p.floor_count}</td>
               <td>v{p.version}</td>
               <td>{shortDate(p.updated_at)}</td>
               <td>
                 <span className={styles.actions}>
-                  {p.floor_count > 0 ? <a href={viewerUrl(p.id)}>Open</a> : <span title="Add a floor first" aria-disabled="true">Open (no floors)</span>}
-                  {edit && !manage && <Link href={`/new?project=${p.id}`}>Add floor</Link>}
+                  {p.floor_count > 0 ? <Link href={hrefs.model(p.id)}>Open</Link> : <span title="Add a floor first" aria-disabled="true">Open (no floors)</span>}
+                  {edit && !manage && <Link href={hrefs.newFloor(p.id)}>Add floor</Link>}
                   {manage && (
                     <MoreMenu title={HELP.more}>
-                      {edit && <Link href={`/new?project=${p.id}`}>Add floor</Link>}
-                      {manage && <Link href={`/projects/${p.id}#sharing`}>Share</Link>}
+                      {edit && <Link href={hrefs.newFloor(p.id)}>Add floor</Link>}
+                      {manage && <Link href={hrefs.project(p.id, "sharing")}>Share</Link>}
                       {manage && onDelete && (
                         <button type="button" disabled={busy} aria-label={`Delete ${p.name}`} onClick={() => setConfirming(p.id)}>Delete</button>
                       )}
@@ -96,9 +97,9 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
     <ul aria-label="Unsaved models">
       {items.map((g) => (
         <li key={g.generation_id}>
-          <a href={g.project_id ? viewerUrl(g.project_id, g.floor_id ?? undefined) : `/viewer?generation=${g.generation_id}`}>
+          <Link href={g.project_id ? hrefs.model(g.project_id, g.floor_id ?? undefined) : hrefs.generation(g.generation_id)}>
             {recentLabel(g)}
-          </a>{" "}
+          </Link>{" "}
           <small>{shortDate(g.created_at)}</small>
           {!g.project_id && (
             <>
@@ -152,7 +153,7 @@ export function VersionList({ projectId, versions, onRestore, busy, readOnly }: 
       {versions.map((v) => (
         <li key={v.number} value={v.number}>
           <strong>Version {v.number}</strong>: {v.message} ({count(v.floor_count, "floor")}, {shortDate(v.created_at)}){" "}
-          <a href={viewerUrl(projectId, undefined, v.number)}>View</a>{" "}
+          <Link href={hrefs.model(projectId, undefined, v.number)}>View</Link>{" "}
           {readOnly ? null : v.number === latest ? (
             <em>current</em>
           ) : (

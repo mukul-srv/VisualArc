@@ -62,7 +62,7 @@ export function PlanInspector(p: {
 }) {
   const { sel, committed } = p;
   const [error, setError] = useState<string | null>(null);
-  if (!sel) return <aside aria-label="Inspector"><p>Select a wall, opening or room to see and change its values.</p></aside>;
+  if (!sel) return <section aria-label="Selection"><p>Select a wall, opening or room to see and change its values.</p></section>;
   const rows: InspectorRow[] = inspectorRows(p.base, p.now, sel);
   const id = nextId(p.allOps);
   const wall = sel.kind === "wall" ? committed.walls.find((w) => w.id === sel.id) : undefined;
@@ -70,7 +70,7 @@ export function PlanInspector(p: {
   const room = sel.kind === "room" ? committed.rooms.find((r) => r.id === sel.id) : undefined;
   const key = `${sel.kind}:${sel.id}:${p.allOps.length}`; // fields start again from the model after every change
   return (
-    <aside aria-label="Inspector">
+    <section aria-label="Selection">
       <h3>{sel.kind} <code>{sel.id}</code></h3>
       <table>
         <thead><tr><th>Field</th><th>Source</th><th>Edited</th></tr></thead>
@@ -108,7 +108,7 @@ export function PlanInspector(p: {
         </div>
       )}
       {error && <p role="alert" style={{ color: "#b00020" }}>{error}</p>}
-    </aside>
+    </section>
   );
 }
 

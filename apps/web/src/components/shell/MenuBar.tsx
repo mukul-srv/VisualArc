@@ -7,7 +7,7 @@ import { MoreMenu } from "../MoreMenu";
 import styles from "./shell.module.css";
 
 // Navigation-only menus for now (commands arrive with the registry). Same <details> pattern as AppNav.
-export function MenuBar({ onToggleSide, onTogglePanel }: { onToggleSide: () => void; onTogglePanel: () => void }) {
+export function MenuBar({ onToggleSide, onTogglePanel, onToggleInspector }: { onToggleSide: () => void; onTogglePanel: () => void; onToggleInspector: () => void }) {
   const router = useRouter();
   return (
     <header className={styles.menu}>
@@ -31,6 +31,7 @@ export function MenuBar({ onToggleSide, onTogglePanel }: { onToggleSide: () => v
         <MoreMenu label="View">
           <button type="button" onClick={onToggleSide}>Toggle sidebar</button>
           <button type="button" onClick={onTogglePanel}>Toggle panel</button>
+          <button type="button" onClick={onToggleInspector}>Toggle inspector</button>
         </MoreMenu>
         <MoreMenu label="Project">
           <Link href="/app">All projects</Link>

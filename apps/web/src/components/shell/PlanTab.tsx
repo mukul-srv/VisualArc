@@ -5,11 +5,14 @@ import { getProject } from "../../lib/api";
 import { parseManifest, type Floor } from "../../lib/project";
 import { emitProjectsChanged } from "../../lib/shell-events";
 import { PlanEditor } from "../PlanEditor";
+import { useTabTitle } from "./slots";
 
 /** One floor's plan editor as a tab body: loads the floor, reports unsaved edits, closes through the shell. */
 export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projectId: string; floorId: string; onDirtyChange: (dirty: boolean) => void; onClose: () => void }) {
   const [floor, setFloor] = useState<Floor | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [projectName, setProjectName] = useState<string | null>(null);
+  useTabTitle(floor && projectName ? `${projectName} / ${floor.name} (plan)` : null);
   const load = useCallback(async () => {
     const r = await getProject(projectId);
     const m = r.ok ? parseManifest(r.manifest) : null;
@@ -17,6 +20,7 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
     const f = m.floors.find((x) => x.id === floorId);
     if (!f) return setError("This floor no longer exists.");
     setError(null);
+    setProjectName(m.name);
     setFloor(f);
   }, [projectId, floorId]);
   useEffect(() => {

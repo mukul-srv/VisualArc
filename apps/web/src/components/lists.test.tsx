@@ -7,7 +7,7 @@ const project = { id: "a".repeat(32), name: "House", floor_count: 2, version: 3,
 
 test("dashboard lists my projects with floors, version and updated", () => {
   const html = renderToStaticMarkup(<ProjectList projects={[project]} />);
-  expect(html).toContain(`href="/projects/${project.id}"`);
+  expect(html).toContain(`href="/app/projects/${project.id}"`);
   expect(html).toContain(">House<");
   expect(html).toContain("<td>2</td>");
   expect(html).toContain("v3");
@@ -26,9 +26,9 @@ test("recent buildings link to the project floor or the standalone model", () =>
   const html = renderToStaticMarkup(
     <RecentList items={[{ ...g, project_id: project.id, project_name: "House", floor_id: "floor-0", floor_name: "Ground" }, g]} />,
   );
-  expect(html).toContain(`/viewer?project=${project.id}&amp;floor=floor-0`);
+  expect(html).toContain(`/app/projects/${project.id}/model?floor=floor-0`);
   expect(html).toContain("House / Ground");
-  expect(html).toContain(`/viewer?generation=${g.generation_id}`);
+  expect(html).toContain(`/app/models/${g.generation_id}`);
   expect(renderToStaticMarkup(<RecentList items={[]} />)).toContain("No buildings generated yet");
 });
 
@@ -42,7 +42,7 @@ test("version list: newest is current, older ones can be viewed read-only or res
   expect(html).not.toContain('aria-label="Restore version 3"');
   expect(html).toContain('aria-label="Restore version 2"');
   expect(html).toContain('aria-label="Restore version 1"');
-  expect(html).toContain(`/viewer?project=${project.id}&amp;version=2`);
+  expect(html).toContain(`/app/projects/${project.id}/model?version=2`);
 });
 
 test("shortDate is locale independent", () => {
