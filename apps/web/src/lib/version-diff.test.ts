@@ -33,4 +33,5 @@ test("only project, plan and model tabs of a project name one", () => {
   expect(of("/app/models/g1")).toBeNull();
   expect(of("/app")).toBeNull();
   expect(projectOfTab(undefined)).toBeNull();
+  expect(projectOfTab({ key: "project:x", kind: "project", title: "x", href: "/app/projects/%E0%A4%A" })).toBeNull();
 });

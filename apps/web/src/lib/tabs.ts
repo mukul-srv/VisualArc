@@ -132,7 +132,12 @@ export function neighbour(s: TabState, key: string, to: "prev" | "next" | "first
 /** The project a project, plan or model tab belongs to; null for any other tab (a standalone model has none). */
 export function projectOfTab(t: Tab | undefined): string | null {
   const m = t && /^\/app\/projects\/([^/?]+)/.exec(t.href);
-  return m ? decodeURIComponent(m[1]) : null;
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null; // a restored tab can hold any href; a bad escape must not break the shell's render
+  }
 }
 
 /** Keys of the tabs that belong to a project (its project, plan and model tabs), for closing them when it is deleted. */
