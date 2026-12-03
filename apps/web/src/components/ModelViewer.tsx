@@ -15,6 +15,7 @@ import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manif
 import { resolveStem } from "@/lib/model-stem";
 import { ViewerNav } from "@/components/ViewerNav";
 import { MetadataPanel } from "@/components/MetadataPanel";
+import { ProvenancePanel, useCanonical } from "@/components/ProvenancePanel";
 import { MaterialPicker } from "@/components/MaterialPicker";
 import { applyMaterials, materialKey, putMaterials, textureCache, type MaterialMap } from "@/lib/materials";
 import { RoomList } from "@/components/RoomList";
@@ -82,6 +83,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [missing, setMissing] = useState(false); // the id is malformed or the API says 404: "not found", other errors show their reason
   const [panel, setPanel] = useState<Panel | null>(null);
   const [rooms, setRooms] = useState<RoomData[]>([]);
+  const [panelFloor, setPanelFloor] = useState<string | null>(null); // the floor of the selection shown in `panel`
   // the room list's selection; it counts only while its own panel is the one shown (any other pick replaces the panel)
   const [pickedRoom, setPickedRoom] = useState<{ panel: Panel; name: string; floor: string | null } | null>(null);
   const [roofPresent, setRoofPresent] = useState(false);
@@ -374,6 +376,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       clearSelection();
       if (!pick) return setPanel(null);
       const ud = pick.mesh.userData as ElementData;
+      setPanelFloor((rootOf(pick.mesh)?.userData.floorId as string | null) ?? null);
       if (pick.opening) {
         // opening selected: overlay only, so the host wall is not shown as selected too
         showOpening(pick.opening, ud.thickness?.value ?? 0, pick.baseY, pick.shift);
@@ -927,6 +930,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         }
       : null,
   );
+  // the issues come from the canonical model of the selection's own floor (API models only)
+  const panelUrl = panel ? (target?.loads.find((l) => l.id === panelFloor) ?? target?.loads[0])?.url : undefined;
+  const canonical = useCanonical(inShell && panelUrl?.includes("/artifacts/glb") ? canonicalUrl(panelUrl) : null);
   const panelBody = (
     <>
         {current && (
@@ -941,6 +947,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           onSelect={(r) => {
             const p = describeRoom(r, current?.id);
             setPickedRoom({ panel: p, name: r.name, floor: floorId });
+            setPanelFloor(floorId);
             setPanel(p);
           }}
         />
@@ -1046,7 +1053,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       </>)}
       </div>
       {inShell ? (
-        !failed && <InspectorPortal>{panelBody}</InspectorPortal>
+        !failed && (
+          <>
+            <InspectorPortal>{panelBody}</InspectorPortal>
+            <InspectorPortal slot="provenance">
+              <ProvenancePanel panel={panel} issues={canonical && canonical.issues} />
+            </InspectorPortal>
+          </>
+        )
       ) : (
         <div
           className="viewer-panel"

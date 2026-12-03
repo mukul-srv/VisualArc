@@ -12,11 +12,13 @@ import {
 import { ConfirmDialog } from "./ConfirmDialog";
 import { IssueList } from "./IssueList";
 import { UnderlayPanel, type Calibrating } from "./UnderlayPanel";
-import { API_BASE } from "../lib/api";
+import { API_BASE, canonicalUrl, glbUrl } from "../lib/api";
 import { calibrationScale, imageRect, planToPx, putCalibration, pxToPlan } from "../lib/underlay";
 import { onEditCommand } from "../lib/shell-events";
 import { InspectorPortal, useInShell, useReportIssues, useTabFocused } from "./shell/slots";
 import { EditorToolbar, PlanInspector, type Tool } from "./PlanEditorParts";
+import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
+import { planElement } from "../lib/provenance-why";
 
 const W = 720;
 const H = 520;
@@ -316,12 +318,19 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     return onEditCommand((k) => setHist((h) => (k === "undo" ? undo(h) : redo(h)))); // Edit menu, palette and shortcuts
   }, [tabFocused, busy]);
   useReportIssues(blocked ?? saved);
+  const canonical = useCanonical(inShell ? canonicalUrl(glbUrl(floor.generation_id)) : null);
   if (error && !data) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading the plan…</p>;
   if (!base || !committed || !now) return <p role="alert">This floor was made before editing was supported: add it again from its DXF to edit it.</p>;
   const side = (el: ReactNode) => (inShell ? <InspectorPortal>{el}</InspectorPortal> : el); // in the shell the side controls live in its inspector
+  // provenance comes from the saved model, not the local preview
+  const record = sel && canonical ? planElement(canonical.floor, sel) : null;
+  const noRecord = !sel ? undefined : canonical === undefined ? "Loading the saved model…" : canonical === null ? "The saved model could not be loaded, so provenance cannot be shown." : "The saved model has no record of this element (it is not saved yet).";
   return (
     <section aria-label={`Edit plan: ${floor.name}`}>
+      <InspectorPortal slot="provenance">
+        <ProvenancePanel panel={record} issues={canonical && canonical.issues} empty={noRecord} note={hist.done.length > 0 ? "Shows the saved model: unsaved changes are not included." : undefined} />
+      </InspectorPortal>
       <h3>Edit plan: {floor.name} <button type="button" onClick={() => (hist.done.length === 0 ? onClose() : setAsking("close"))} disabled={busy}>Close</button></h3>
       <p><small>Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version.</small></p>
       {under && side(
