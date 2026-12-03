@@ -4,6 +4,9 @@ import { moveToOther, stepTab, type Split, type Workspace } from "./panes";
 import { hrefs, setPinned, type TabKind, type TabState } from "./tabs";
 
 export type CmdCtx = {
+  commands: Command[]; // the registry with the user's shortcuts applied
+  saveLayout: () => void;
+  loadLayout: () => void;
   activeKind: TabKind | null;
   tabs: TabState;
   updateTabs: (change: (s: TabState) => TabState) => void;
@@ -53,6 +56,7 @@ const moveBy = (step: -1 | 1) => (s: TabState, key: string, split: Split | null)
 export const COMMANDS: Command[] = [
   { id: "file.newProject", title: "New project", group: "File", run: (c) => c.go(hrefs.newProject) },
   { id: "file.profile", title: "Profile", group: "File", run: (c) => c.go(hrefs.profile) },
+  { id: "file.keys", title: "Keyboard shortcuts", group: "File", run: (c) => c.go(hrefs.keys) },
   { id: "file.logout", title: "Log out", group: "File", run: (c) => c.logout() },
   { id: "edit.undo", title: "Undo", group: "Edit", keybinding: "Mod+Z", enabled: inPlan, run: (c) => c.edit("undo") },
   { id: "edit.redo", title: "Redo", group: "Edit", keybinding: "Mod+Shift+Z", enabled: inPlan, run: (c) => c.edit("redo") },
@@ -68,6 +72,8 @@ export const COMMANDS: Command[] = [
   { id: "view.openToSide", title: "Open to the side", group: "View", enabled: (c) => c.sideHref !== null, run: (c) => c.openSide() },
   { id: "view.moveToGroup", title: "Move to other group", group: "View", enabled: (c) => !c.narrow && c.tabs.tabs.length > 1, run: (c) => c.updateWorkspace(moveToOther) },
   { id: "view.closeSplit", title: "Close split", group: "View", enabled: (c) => c.split !== null, run: (c) => c.updateWorkspace((w) => ({ ...w, split: null })) },
+  { id: "view.saveLayout", title: "Save layout as…", group: "View", run: (c) => c.saveLayout() },
+  { id: "view.loadLayout", title: "Load layout", group: "View", run: (c) => c.loadLayout() },
   { id: "project.all", title: "All projects", group: "Project", run: (c) => c.go(hrefs.welcome) },
   { id: "project.star", title: "Star or unstar project", group: "Project", enabled: (c) => c.projectId !== null, run: (c) => c.projectId && c.toggleStar(c.projectId) },
 ];
@@ -84,7 +90,7 @@ export function filterCommands(cmds: Command[], c: CmdCtx, query: string): Comma
   });
 }
 
-type KeyLike = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
+export type KeyLike = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
 
 /** True when the event is exactly the binding (no extra modifiers). */
 export function matchesKey(binding: string, e: KeyLike): boolean {
@@ -104,4 +110,5 @@ export function commandForKey(cmds: Command[], c: CmdCtx, e: KeyLike, typing: bo
   return cmds.find((cmd) => [cmd.keybinding, ...(cmd.alsoKeys ?? [])].some((k) => k && matchesKey(k, e)) && isEnabled(cmd, c) && (!typing || cmd.inInput)) ?? null;
 }
 
-export const keyHint = (binding: string) => binding.replace("Mod", "Ctrl");
+const onMac = () => typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+export const keyHint = (binding: string, mac = onMac()) => binding.replace("Mod", mac ? "Cmd" : "Ctrl");

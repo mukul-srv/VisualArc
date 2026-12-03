@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { COMMANDS, filterCommands, type CmdCtx } from "../../lib/commands";
+import { filterCommands, type CmdCtx } from "../../lib/commands";
 import styles from "./mascot.module.css";
 
 /** Floating mascot launcher + popover. v0 has no LLM: typing filters the command registry and Enter/click runs one. */
@@ -10,7 +10,7 @@ export function Mascot({ ctx }: { ctx: CmdCtx }) {
   const [query, setQuery] = useState("");
   const btn = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
-  const items = open ? filterCommands(COMMANDS, ctx, query) : [];
+  const items = open ? filterCommands(ctx.commands, ctx, query) : [];
 
   const close = (refocus: boolean) => {
     setOpen(false);

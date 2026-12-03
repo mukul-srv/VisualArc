@@ -9,8 +9,12 @@ import type { Crumb } from "../../lib/crumbs";
 import type { Anchor } from "../../lib/comments";
 import { useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
-import { COMMANDS, commandForKey, type CmdCtx } from "../../lib/commands";
+import { commandForKey, type CmdCtx } from "../../lib/commands";
 import { emitEditCommand, onProjectsChanged } from "../../lib/shell-events";
+import { applyOverrides, cleanOverrides, keysKey } from "../../lib/keys";
+import { loadLayouts, layoutsKey, pruneWorkspace, putLayout, type SavedLayout } from "../../lib/layouts";
+import { listProjects } from "../../lib/projects";
+import { LayoutDialog } from "./LayoutDialog";
 import { createSearchIndex } from "../../lib/search";
 import { loadStars, loadVisits, recentKey, save, starsKey, toggleStar, visit } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -45,20 +49,33 @@ function loadWorkspace(userId: string): Workspace {
 }
 
 function loadLayout(userId: string): Layout {
-  const d: Layout = { side: 240, sideOpen: true, bottom: 160, bottomOpen: false, inspectorOpen: true, inspectorTab: "Properties" };
   try {
-    const o = JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "") as Partial<Layout>;
-    return {
+    return parseLayout(JSON.parse(localStorage.getItem(layoutKey(userId)) ?? ""));
+  } catch {
+    return parseLayout(null);
+  }
+}
+
+function loadKeys(userId: string) {
+  try {
+    return cleanOverrides(JSON.parse(localStorage.getItem(keysKey(userId)) ?? "{}"));
+  } catch {
+    return {};
+  }
+}
+
+/** Tolerant: for the saved workspace and for named layouts. */
+function parseLayout(raw: unknown): Layout {
+  const d: Layout = { side: 240, sideOpen: true, bottom: 160, bottomOpen: false, inspectorOpen: true, inspectorTab: "Properties" };
+  const o = (raw ?? {}) as Partial<Layout>;
+  return {
       side: typeof o.side === "number" ? o.side : d.side,
       sideOpen: typeof o.sideOpen === "boolean" ? o.sideOpen : d.sideOpen,
       bottom: typeof o.bottom === "number" ? o.bottom : d.bottom,
       bottomOpen: typeof o.bottomOpen === "boolean" ? o.bottomOpen : d.bottomOpen,
       inspectorOpen: typeof o.inspectorOpen === "boolean" ? o.inspectorOpen : d.inspectorOpen,
       inspectorTab: inspectorTabOf(o.inspectorTab),
-    };
-  } catch {
-    return d;
-  }
+  };
 }
 
 // The URL names the focused group's active tab (back button, refresh and deep links work); the open-tab list, the layout and
@@ -126,20 +143,58 @@ export function Shell({ userId }: { userId: string }) {
     if (next.tabs.active !== tabs.active) go(next.tabs);
   };
   // Callers can be stale (an upload finishing minutes later closes its tab): update from the latest state, never from a captured copy.
-  const latest = useRef({ ws, narrow });
+  const latest = useRef({ ws, narrow, dirty });
   useEffect(() => {
-    latest.current = { ws, narrow };
+    latest.current = { ws, narrow, dirty };
   });
   const close = (key: string) => {
     const { ws: cur, narrow: one } = latest.current;
     const next = one ? change(cur, (s) => closeKeepingWelcome(s, key)) : closeInGroup(cur, key);
-    latest.current = { ws: next, narrow: one }; // synchronously, so a second close before the next render builds on this one
+    latest.current = { ...latest.current, ws: next }; // synchronously, so a second close before the next render builds on this one
     setWs(next);
     setDirtyKeys((d) => (d.has(key) ? new Set([...d].filter((k) => k !== key)) : d));
     if (cur.tabs.active === key) go(next.tabs);
   };
   const requestClose = (key: string) => (dirty.has(key) ? setConfirmClose(key) : close(key));
+  const [keys, setKeys] = useState(() => loadKeys(userId));
+  useEffect(() => save(keysKey(userId), keys), [keys, userId]);
+  const commands = useMemo(() => applyOverrides(keys), [keys]);
+  const [layouts, setLayouts] = useState(() => loadLayouts(userId));
+  useEffect(() => save(layoutsKey(userId), layouts), [layouts, userId]);
+  const [layoutDialog, setLayoutDialog] = useState<"save" | "load" | null>(null);
+  const layoutRun = useRef(0); // closing the dialog drops a load still waiting for the project list
+  const [pending, setPending] = useState<{ view: unknown; workspace: Workspace; note: string | null } | null>(null); // a load that would lose unsaved edits
+  const [notice, setNotice] = useState<string | null>(null);
+  const closeLayouts = () => {
+    layoutRun.current++;
+    setLayoutDialog(null);
+  };
+  const lostBy = (w: Workspace, unsaved: ReadonlySet<string>) => [...unsaved].filter((k) => !w.tabs.tabs.some((t) => t.key === k));
+  const applyLayout = ({ view, workspace, note }: NonNullable<typeof pending>) => {
+    const l = parseLayout(view);
+    setLayout(latest.current.narrow ? { ...l, sideOpen: false, inspectorOpen: false } : l);
+    setWs(workspace);
+    setDirtyKeys((d) => new Set([...d].filter((k) => workspace.tabs.tabs.some((t) => t.key === k))));
+    setNotice(note);
+    setPending(null);
+    go(workspace.tabs);
+  };
+  const loadSaved = async (saved: SavedLayout) => {
+    const run = ++layoutRun.current;
+    const r = await listProjects();
+    if (run !== layoutRun.current) return;
+    const { workspace, dropped } = pruneWorkspace(saved.workspace, r.ok ? new Set(r.items.map((p) => p.id)) : null);
+    const note = !r.ok
+      ? `Layout loaded; could not check which projects still exist (${r.message})`
+      : dropped ? `Layout loaded without ${dropped} tab${dropped === 1 ? "" : "s"} of projects no longer available` : null;
+    const next = { view: saved.view, workspace, note };
+    setLayoutDialog(null);
+    if (lostBy(workspace, latest.current.dirty).length) setPending(next);
+    else applyLayout(next);
+  };
   const actions = {
+    keys,
+    setKeys,
     open: (href: string) => router.push(href),
     close,
     // tabs of a deleted project go; the caller navigates (to Welcome)
@@ -179,6 +234,9 @@ export function Shell({ userId }: { userId: string }) {
     setPaletteOpen(true);
   };
   const ctx: CmdCtx = {
+    commands,
+    saveLayout: () => setLayoutDialog("save"),
+    loadLayout: () => setLayoutDialog("load"),
     activeKind,
     tabs,
     updateTabs: setTabs,
@@ -211,23 +269,23 @@ export function Shell({ userId }: { userId: string }) {
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || layoutDialog) return;
       if (paletteOpen) {
         // the palette handles its own keys, but its own shortcuts must not fall through to the browser (Ctrl+K: search bar)
-        const id = commandForKey(COMMANDS, latestCtx.current, e, true)?.id;
+        const id = commandForKey(latestCtx.current.commands, latestCtx.current, e, true)?.id;
         if (id === "view.palette" || id === "view.search") e.preventDefault();
         return;
       }
       const t = e.target as HTMLElement | null;
       const typing = !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
-      const cmd = commandForKey(COMMANDS, latestCtx.current, e, typing);
+      const cmd = commandForKey(latestCtx.current.commands, latestCtx.current, e, typing);
       if (!cmd) return;
       e.preventDefault();
       cmd.run(latestCtx.current);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [paletteOpen]);
+  }, [paletteOpen, layoutDialog]);
   const openFromExplorer = (href: string) => {
     router.push(href);
     if (window.matchMedia(NARROW).matches) patch({ sideOpen: false }); // the drawer gets out of the way
@@ -274,10 +332,28 @@ export function Shell({ userId }: { userId: string }) {
         </section>
       )}
       <footer className={styles.status}>
-        <span role="status">{jobStatus(jobs) ?? "Ready"}</span>
+        <span role="status">{jobStatus(jobs) ?? notice ?? "Ready"}</span>
       </footer>
       {paletteOpen && <CommandPalette key={paletteKey} ctx={ctx} search={paletteMode === "search" ? searchIndex : null} onClose={() => setPaletteOpen(false)} />}
       <Mascot ctx={ctx} />
+      {layoutDialog && (
+        <LayoutDialog
+          mode={layoutDialog}
+          layouts={layouts}
+          onSave={(name) => {
+            setLayouts((list) => putLayout(list, { name, view: layout, workspace: ws }));
+            closeLayouts();
+          }}
+          onLoad={loadSaved}
+          onDelete={(name) => setLayouts((list) => list.filter((l) => l.name !== name))}
+          onClose={closeLayouts}
+        />
+      )}
+      {pending && (
+        <ConfirmDialog label="Confirm load layout" confirmLabel="Discard changes and load" onCancel={() => setPending(null)} onConfirm={() => applyLayout(pending)}>
+          {lostBy(pending.workspace, dirty).map((k) => tabs.tabs.find((t) => t.key === k)?.title ?? "A tab").join(", ")}: unsaved changes. Load the layout and lose them?
+        </ConfirmDialog>
+      )}
       {confirmClose && (
         <ConfirmDialog label="Confirm close" confirmLabel="Discard changes and close" onCancel={() => setConfirmClose(null)} onConfirm={() => { close(confirmClose); setConfirmClose(null); }}>
           {tabs.tabs.find((t) => t.key === confirmClose)?.title ?? "This tab"} has unsaved changes. Close it and lose them?

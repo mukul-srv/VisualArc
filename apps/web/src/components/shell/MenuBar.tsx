@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { COMMANDS, GROUPS, isEnabled, keyHint, type CmdCtx } from "../../lib/commands";
+import { GROUPS, isEnabled, keyHint, type CmdCtx } from "../../lib/commands";
 import { menuTarget } from "../../lib/menu-keys";
 import styles from "./shell.module.css";
 
@@ -17,7 +17,7 @@ export function MenuBar({ ctx }: { ctx: CmdCtx }) {
   const menus: Menu[] = [
     ...GROUPS.map((g) => ({
       label: g,
-      items: COMMANDS.filter((c) => c.group === g).map((c) => ({ id: c.id, title: c.title, hint: c.keybinding && keyHint(c.keybinding), enabled: isEnabled(c, ctx), run: () => c.run(ctx) })),
+      items: ctx.commands.filter((c) => c.group === g).map((c) => ({ id: c.id, title: c.title, hint: c.keybinding && keyHint(c.keybinding), enabled: isEnabled(c, ctx), run: () => c.run(ctx) })),
     })),
     { label: "Help", items: [{ id: "help.none", title: "No help topics yet.", enabled: false }] },
   ];

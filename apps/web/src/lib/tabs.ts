@@ -1,7 +1,7 @@
 // Pure tab store for the workspace shell, plus the URL <-> tab mapping. No React, no storage access
 // except through the strings that serialize/restore exchange.
 
-export type TabKind = "welcome" | "project" | "plan" | "model" | "new" | "profile";
+export type TabKind = "welcome" | "project" | "plan" | "model" | "new" | "profile" | "keys";
 export type Tab = { key: string; kind: TabKind; title: string; href: string; pinned?: boolean };
 export type TabState = { tabs: Tab[]; active: string | null };
 
@@ -22,6 +22,7 @@ export const hrefs = {
   welcome: WELCOME_HREF,
   newProject: "/app/new",
   profile: "/app/profile",
+  keys: "/app/keys",
   project: (id: string, section?: Section) => `/app/projects/${enc0(id)}${section && section !== "floors" ? `?section=${section}` : ""}`,
   plan: (id: string, floor: string) => `/app/projects/${enc0(id)}/plan/${enc0(floor)}`,
   model: (id: string, floor?: string, version?: number) => {
@@ -42,6 +43,7 @@ export function tabFromUrl(pathname: string, search = ""): Tab | null {
   const rest = parts.slice(1);
   if (rest.length === 0) return { key: "welcome", kind: "welcome", title: "Welcome", href: WELCOME_HREF };
   if (rest.length === 1 && rest[0] === "profile") return { key: "profile", kind: "profile", title: "Profile", href: "/app/profile" };
+  if (rest.length === 1 && rest[0] === "keys") return { key: "keys", kind: "keys", title: "Keyboard shortcuts", href: hrefs.keys };
   if (rest.length === 1 && rest[0] === "new") {
     const project = q.get("project");
     return project
@@ -173,7 +175,7 @@ export function closeOthers(s: TabState, key: string): TabState {
 
 export const serialize = (s: TabState): string => JSON.stringify(s);
 
-const KINDS: TabKind[] = ["welcome", "project", "plan", "model", "new", "profile"];
+const KINDS: TabKind[] = ["welcome", "project", "plan", "model", "new", "profile", "keys"];
 const isTab = (t: unknown): t is Tab => {
   const o = t as Tab;
   return !!o && typeof o.key === "string" && typeof o.title === "string" && typeof o.href === "string" && KINDS.includes(o.kind) && o.href.startsWith("/app");

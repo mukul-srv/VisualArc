@@ -10,6 +10,8 @@ import { UploadFlow } from "../UploadFlow";
 import { TabContext } from "./slots";
 import { clampSize, Splitter } from "./Splitter";
 import { groupOf, groupTabs, stepTab, type Group, type Split } from "../../lib/panes";
+import { KeysSettings } from "./KeysSettings";
+import type { Overrides } from "../../lib/keys";
 import { PlanTab } from "./PlanTab";
 import type { Crumb } from "../../lib/crumbs";
 import { hrefs, neighbour, SECTIONS, setPinned, tabFromUrl, type Section, type Tab, type TabState } from "../../lib/tabs";
@@ -25,6 +27,8 @@ export type TabActions = {
   closeProject: (id: string) => void;
   unsavedPlans: (projectId: string) => number; // plan tabs of the project holding unsaved edits
   setDirty: (key: string, dirty: boolean) => void;
+  keys: Overrides;
+  setKeys: (o: Overrides) => void;
 };
 
 function Body({ tab, active, focused, welcomeKey, actions, focusTabOf }: { tab: Tab; active: boolean; focused: boolean; welcomeKey: string; actions: TabActions; focusTabOf: (href: string) => void }) {
@@ -43,6 +47,8 @@ function Body({ tab, active, focused, welcomeKey, actions, focusTabOf }: { tab: 
           }}
         />
       );
+    case "keys":
+      return <KeysSettings overrides={actions.keys} onChange={actions.setKeys} />;
     case "profile":
       return <ProfileForm />;
     case "project": {
