@@ -16,11 +16,13 @@ function read(key: string, storage?: Storage): unknown {
   }
 }
 
-export function save(key: string, value: unknown, storage?: Storage) {
+/** False when the browser refused: the caller says so, or the choice would just vanish later. */
+export function save(key: string, value: unknown, storage?: Storage): boolean {
   try {
     (storage ?? localStorage).setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* full or blocked: the choice lasts until the page closes */
+    return false; // full or blocked
   }
 }
 

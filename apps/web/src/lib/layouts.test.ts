@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { layoutsKey, loadLayouts, pruneWorkspace, putLayout } from "./layouts";
+import { freshLayouts, layoutsKey, loadLayouts, pruneWorkspace, putLayout } from "./layouts";
 import { EMPTY, openTab, tabFromUrl, type Tab } from "./tabs";
 
 const tab = (path: string, search = "") => tabFromUrl(path, search) as Tab;
@@ -8,10 +8,15 @@ const saved = { name: "a", view: {}, workspace: { tabs: { ...tabs, active: "proj
 const store = (v: string) => ({ getItem: (k: string) => (k === layoutsKey("u1") ? v : null) }) as Storage;
 
 test("layouts load per user and survive junk or blocked storage", () => {
-  expect(loadLayouts("u1", store(JSON.stringify([saved, { name: 1 }, null]))).map((l) => l.name)).toEqual(["a"]);
+  expect(loadLayouts("u1", store(JSON.stringify([{ name: "b" }, saved, { name: 1 }, null, { name: "c", workspace: null }]))).map((l) => l.name)).toEqual(["a"]);
   expect(loadLayouts("u2", store(JSON.stringify([saved])))).toEqual([]);
   for (const bad of ["{", "{}", "3"]) expect(loadLayouts("u1", store(bad))).toEqual([]);
   expect(loadLayouts("u1", { getItem: () => { throw new Error("blocked"); } } as unknown as Storage)).toEqual([]);
+});
+
+test("changes start from what is stored, so another browser tab's layouts are kept", () => {
+  expect(freshLayouts("u1", [], store(JSON.stringify([saved]))).map((l) => l.name)).toEqual(["a"]);
+  expect(freshLayouts("u1", [saved], { getItem: () => { throw new Error("blocked"); } } as unknown as Storage)).toEqual([saved]);
 });
 
 test("same name replaces; tabs of missing projects are dropped", () => {

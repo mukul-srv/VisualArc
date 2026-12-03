@@ -11,8 +11,8 @@ import { useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
 import { emitEditCommand, onProjectsChanged } from "../../lib/shell-events";
-import { applyOverrides, cleanOverrides, keysKey } from "../../lib/keys";
-import { loadLayouts, layoutsKey, pruneWorkspace, putLayout, type SavedLayout } from "../../lib/layouts";
+import { applyOverrides, cleanOverrides, keysKey, type Overrides } from "../../lib/keys";
+import { freshLayouts, loadLayouts, layoutsKey, pruneWorkspace, putLayout, type SavedLayout } from "../../lib/layouts";
 import { listProjects } from "../../lib/projects";
 import { LayoutDialog } from "./LayoutDialog";
 import { createSearchIndex } from "../../lib/search";
@@ -156,15 +156,25 @@ export function Shell({ userId }: { userId: string }) {
     if (cur.tabs.active === key) go(next.tabs);
   };
   const requestClose = (key: string) => (dirty.has(key) ? setConfirmClose(key) : close(key));
-  const [keys, setKeys] = useState(() => loadKeys(userId));
-  useEffect(() => save(keysKey(userId), keys), [keys, userId]);
+  const [keys, setKeyState] = useState(() => loadKeys(userId));
+  const setKeys = (next: Overrides) => {
+    setKeyState(next);
+    persist(keysKey(userId), next, "shortcuts");
+  };
   const commands = useMemo(() => applyOverrides(keys), [keys]);
   const [layouts, setLayouts] = useState(() => loadLayouts(userId));
-  useEffect(() => save(layoutsKey(userId), layouts), [layouts, userId]);
+  const changeLayouts = (f: (list: SavedLayout[]) => SavedLayout[]) => {
+    const next = f(freshLayouts(userId, layouts));
+    setLayouts(next);
+    persist(layoutsKey(userId), next, "layouts");
+  };
+  const openLayouts = (mode: "save" | "load") => {
+    setLayouts((list) => freshLayouts(userId, list));
+    setLayoutDialog(mode);
+  };
   const [layoutDialog, setLayoutDialog] = useState<"save" | "load" | null>(null);
   const layoutRun = useRef(0); // closing the dialog drops a load still waiting for the project list
   const [pending, setPending] = useState<{ view: unknown; workspace: Workspace; note: string | null } | null>(null); // a load that would lose unsaved edits
-  const [notice, setNotice] = useState<string | null>(null);
   const closeLayouts = () => {
     layoutRun.current++;
     setLayoutDialog(null);
@@ -204,14 +214,24 @@ export function Shell({ userId }: { userId: string }) {
   };
   const [stars, setStars] = useState(() => loadStars(userId));
   const [visits, setVisits] = useState(() => loadVisits(userId));
-  useEffect(() => save(starsKey(userId), stars), [stars, userId]);
-  useEffect(() => save(recentKey(userId), visits), [visits, userId]);
+  useEffect(() => {
+    save(recentKey(userId), visits); // only an ordering hint: a refused write is not worth a notice
+  }, [visits, userId]);
+  const [notice, setNotice] = useState<string | null>(null);
+  // written when the user changes something, never from an effect, so merely loading cannot overwrite what is stored
+  const persist = (key: string, value: unknown, what: string) => {
+    if (!save(key, value)) setNotice(`Could not save ${what} in this browser; the change lasts until the page closes`);
+  };
   const activeProject = projectOfTab(tabs.tabs.find((t) => t.key === tabs.active));
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- records when a project is opened
     if (activeProject) setVisits((v) => visit(v, activeProject, Date.now()));
   }, [activeProject]);
-  const star = (id: string) => setStars((s) => toggleStar(s, id));
+  const star = (id: string) => {
+    const next = toggleStar(stars, id);
+    setStars(next);
+    persist(starsKey(userId), next, "stars");
+  };
   const [searchIndex] = useState(() => createSearchIndex());
   useEffect(() => onProjectsChanged(searchIndex.clear), [searchIndex]);
   const [paletteMode, setPaletteMode] = useState<"commands" | "search">("commands");
@@ -235,8 +255,8 @@ export function Shell({ userId }: { userId: string }) {
   };
   const ctx: CmdCtx = {
     commands,
-    saveLayout: () => setLayoutDialog("save"),
-    loadLayout: () => setLayoutDialog("load"),
+    saveLayout: () => openLayouts("save"),
+    loadLayout: () => openLayouts("load"),
     activeKind,
     tabs,
     updateTabs: setTabs,
@@ -269,7 +289,7 @@ export function Shell({ userId }: { userId: string }) {
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || layoutDialog) return;
+      if (e.defaultPrevented || layoutDialog || pending) return;
       if (paletteOpen) {
         // the palette handles its own keys, but its own shortcuts must not fall through to the browser (Ctrl+K: search bar)
         const id = commandForKey(latestCtx.current.commands, latestCtx.current, e, true)?.id;
@@ -285,7 +305,7 @@ export function Shell({ userId }: { userId: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [paletteOpen, layoutDialog]);
+  }, [paletteOpen, layoutDialog, pending]);
   const openFromExplorer = (href: string) => {
     router.push(href);
     if (window.matchMedia(NARROW).matches) patch({ sideOpen: false }); // the drawer gets out of the way
@@ -341,11 +361,11 @@ export function Shell({ userId }: { userId: string }) {
           mode={layoutDialog}
           layouts={layouts}
           onSave={(name) => {
-            setLayouts((list) => putLayout(list, { name, view: layout, workspace: ws }));
+            changeLayouts((list) => putLayout(list, { name, view: layout, workspace: ws }));
             closeLayouts();
           }}
           onLoad={loadSaved}
-          onDelete={(name) => setLayouts((list) => list.filter((l) => l.name !== name))}
+          onDelete={(name) => changeLayouts((list) => list.filter((l) => l.name !== name))}
           onClose={closeLayouts}
         />
       )}

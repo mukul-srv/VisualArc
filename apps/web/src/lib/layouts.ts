@@ -18,6 +18,16 @@ export function loadLayouts(userId: string, storage?: Storage): SavedLayout[] {
   }
 }
 
+/** What storage holds now (another browser tab may have written since), or `current` when it cannot be read. */
+export function freshLayouts(userId: string, current: SavedLayout[], storage?: Storage): SavedLayout[] {
+  try {
+    (storage ?? localStorage).getItem(layoutsKey(userId));
+  } catch {
+    return current;
+  }
+  return loadLayouts(userId, storage);
+}
+
 export const putLayout = (list: SavedLayout[], l: SavedLayout): SavedLayout[] => [...list.filter((x) => x.name !== l.name), l].sort((a, b) => a.name.localeCompare(b.name));
 
 const projectOf = (t: Tab) => (t.key.startsWith("new:") ? t.key.slice(4) : projectOfTab(t));
