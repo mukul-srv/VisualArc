@@ -443,10 +443,15 @@ def _by_id(items) -> dict | None:
     return keyed if len(keyed) == len(items) else None
 
 
+def _canon(v) -> str:
+    """JSON text, so a type change is a difference (`True == 1` and `1 == 1.0` in Python)."""
+    return json.dumps(v, sort_keys=True)
+
+
 def _diff(a, b, path: tuple = ()) -> list[dict]:
     """Every difference between two JSON values, whatever the fields are. Objects and id lists are
     walked; any other value that differs is reported whole."""
-    if a == b:
+    if _canon(a) == _canon(b):
         return []
     if isinstance(a, dict) and isinstance(b, dict):
         out = []

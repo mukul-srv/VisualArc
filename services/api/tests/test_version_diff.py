@@ -25,6 +25,12 @@ def test_diff_walks_objects_and_id_lists_and_keeps_unknown_fields():
     assert _diff(a, a) == []
 
 
+def test_diff_reports_type_only_changes_also_nested():
+    a = {"t": True, "z": 0, "deep": {"x": [{"y": 1}]}, "floors": [{"id": "f0", "roof": 1}], "n": 1, "same": {"b": 1, "a": 2}}
+    b = {"t": 1, "z": False, "deep": {"x": [{"y": True}]}, "floors": [{"id": "f0", "roof": True}], "n": 1.0, "same": {"a": 2, "b": 1}}
+    assert [c["path"] for c in _diff(a, b)] == [["t"], ["z"], ["deep", "x"], ["floors", "f0", "roof"], ["n"]]
+
+
 def test_endpoint_compares_two_versions():
     c = TestClient(app)
     pid = c.post(P, json={"name": "D"}).json()["project_id"]
