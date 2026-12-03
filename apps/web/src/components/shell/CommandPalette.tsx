@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { COMMANDS, filterCommands, keyHint, type CmdCtx } from "../../lib/commands";
 import { listProjects, type ProjectSummary } from "../../lib/projects";
-import { searchGaps, searchHits, type ProjectIndex, type SearchIndex } from "../../lib/search";
+import { searchGaps, searchHits, SESSION_ENDED, type ProjectIndex, type SearchIndex } from "../../lib/search";
 
 type Item = { id: string; label: string; hint?: string; run: () => void };
 const MAX = 50;
@@ -26,7 +26,7 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
     listProjects().then((r) => {
       if (!live) return;
       if (r.ok) setProjects(r.items);
-      else setListError(r.kind === "unauthorized" ? "Your session has ended. Sign in again." : r.message);
+      else setListError(r.kind === "unauthorized" ? SESSION_ENDED : r.message);
     });
     return () => {
       live = false;
@@ -36,6 +36,8 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
   useEffect(() => {
     if (!search || !projects || !typed) return;
     let live = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new run is not finished yet
+    setDone(false);
     search.fill(projects, (id, data) => setIndex((i) => ({ ...i, [id]: data })), () => live).then(() => live && setDone(true));
     return () => {
       live = false;

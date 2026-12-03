@@ -9,8 +9,12 @@ export type FloorRooms = { id: string; name: string; rooms: { id: string; name: 
 export type ProjectIndex = { floors: FloorRooms[]; error?: string };
 export type Hit = { id: string; label: string; href: string };
 
+export const SESSION_ENDED = "Your session has ended. Sign in again.";
+
 type Fetch = typeof fetch;
-type Loaded = ProjectIndex & { status?: number };
+type Loaded = ProjectIndex & { status?: number; retry?: boolean };
+const final = (status: number) => status === 403 || status === 404; // asking again would not help
+const why = (status: number, message: string) => (status === 401 ? SESSION_ENDED : message);
 
 async function read<T>(call: (f: Fetch) => Promise<Result<T>>, f: Fetch) {
   let status = 0; // `send` drops it, and 401 and 429 must stop the whole search
@@ -25,7 +29,7 @@ async function read<T>(call: (f: Fetch) => Promise<Result<T>>, f: Fetch) {
 async function load(id: string, f: Fetch): Promise<Loaded> {
   const { r, status } = await read((g) => getProject(id, g), f);
   const m = r.ok ? parseManifest(r.manifest) : null;
-  if (!m) return { floors: [], status, error: r.ok ? "Malformed project." : r.message };
+  if (!m) return { floors: [], status, retry: !final(status), error: r.ok ? "Malformed project." : why(status, r.message) };
   const out: Loaded = { floors: sortFloors(m.floors).map((x) => ({ id: x.id, name: x.name, rooms: null })) };
   for (const floor of sortFloors(m.floors)) {
     const c = await read(
@@ -37,7 +41,8 @@ async function load(id: string, f: Fetch): Promise<Loaded> {
       f,
     );
     if (!c.r.ok) {
-      out.error = c.r.message;
+      out.error = why(c.status, c.r.message);
+      out.retry ||= !final(c.status);
       out.status = c.status;
       if (c.status === 401 || c.status === 429) break;
       continue;
@@ -55,7 +60,7 @@ export function createSearchIndex(f?: Fetch) {
     clear: () => {
       cache = new Map(); // loads still in flight write to the old map
     },
-    /** Reads the projects one by one, reporting after each. Failures are reported but not cached, so they are retried. */
+    /** Reads the projects one by one, reporting after each. 403/404 are cached with their gap; other failures are retried. */
     async fill(projects: ProjectSummary[], onProject: (id: string, data: ProjectIndex) => void, alive: () => boolean = () => true) {
       const into = cache;
       for (const p of projects) {
@@ -65,8 +70,8 @@ export function createSearchIndex(f?: Fetch) {
           onProject(p.id, hit.data);
           continue;
         }
-        const { status, ...data } = await load(p.id, f ?? fetch);
-        if (!data.error) into.set(p.id, { stamp: p.updated_at, data });
+        const { status, retry, ...data } = await load(p.id, f ?? fetch);
+        if (!retry) into.set(p.id, { stamp: p.updated_at, data });
         if (!alive()) return;
         onProject(p.id, data);
         if (status === 401 || status === 429) return; // signed out or rate limited: stop asking
@@ -97,6 +102,8 @@ export function searchHits(projects: ProjectSummary[], index: Record<string, Pro
 export function searchGaps(projects: ProjectSummary[], index: Record<string, ProjectIndex>): string | null {
   const failed = projects.filter((p) => index[p.id]?.error);
   if (!failed.length) return null;
+  const errors = failed.map((p) => index[p.id].error);
   const unread = projects.filter((p) => !index[p.id]).length;
-  return `Results are incomplete: ${failed.length + unread} of ${projects.length} projects could not be fully searched (${index[failed[0].id].error}).`;
+  const skipped = unread ? ` Not searched: ${unread}.` : "";
+  return `Results are incomplete: ${failed.length} of ${projects.length} projects could not be fully searched (${errors.includes(SESSION_ENDED) ? SESSION_ENDED : errors[0]}).${skipped}`;
 }

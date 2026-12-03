@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { createSearchIndex, searchGaps, searchHits, type ProjectIndex } from "./search";
+import { createSearchIndex, searchGaps, searchHits, SESSION_ENDED, type ProjectIndex } from "./search";
 import type { ProjectSummary } from "./projects";
 
 const p = (id: string, updated_at = "1") => ({ id, name: `House ${id}`, floor_count: 1, version: 1, updated_at, thumbnail: null }) as ProjectSummary;
@@ -40,17 +40,33 @@ test("failures are labelled and retried; 401 and 429 stop the search", async () 
     const index = createSearchIndex(f);
     const got = await run(index, [p("a"), p("b")]);
     expect(searchGaps([p("a"), p("b")], got)).toContain(`1 of 2 projects could not be fully searched (no ${code})`);
-    await run(index, [p("a"), p("b")]);
-    expect(f).toHaveBeenCalledTimes(4); // a twice (not cached), b manifest + rooms once
+    const again = await run(index, [p("a"), p("b")]);
+    expect(f).toHaveBeenCalledTimes(code === 503 ? 4 : 3); // only a transient failure is asked again
+    expect(searchGaps([p("a"), p("b")], again)).toContain(`(no ${code})`);
   }
   for (const code of [401, 429]) {
     const f = server({ canonical: code });
     const got = await run(createSearchIndex(f), [p("a"), p("b")]);
     expect(f).toHaveBeenCalledTimes(2);
-    expect(searchGaps([p("a"), p("b")], got)).toContain("2 of 2");
+    expect(searchGaps([p("a"), p("b")], got)).toContain("1 of 2 projects could not be fully searched");
+    expect(searchGaps([p("a"), p("b")], got)).toContain("Not searched: 1.");
+    if (code === 401) expect(got.a.error).toBe(SESSION_ENDED);
   }
   const offline = await run(createSearchIndex(vi.fn(async () => { throw new Error("down"); })), [p("a")]);
   expect(offline.a.error).toContain("Cannot reach the API");
+});
+
+test("a transient floor failure is retried even when a later floor is gone for good", async () => {
+  const two = { ...manifest("a"), floors: ["b", "c"].map((c) => ({ ...manifest("a").floors[0], id: c, generation_id: c.repeat(32) })) };
+  const f = vi.fn(async (url: string | URL | Request) => {
+    const u = String(url);
+    if (!u.includes("/canonical")) return new Response(JSON.stringify(two));
+    return new Response("{}", { status: u.includes("b".repeat(32)) ? 503 : 404 });
+  });
+  const index = createSearchIndex(f);
+  await run(index, [p("a")]);
+  await run(index, [p("a")]);
+  expect(f).toHaveBeenCalledTimes(6);
 });
 
 test("a load that finishes after a clear does not refill the cache", async () => {
