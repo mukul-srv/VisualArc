@@ -271,7 +271,7 @@ def project_from_generation(req: FromGeneration, user: CurrentUser):
     extended). One floor whose name and elevation (with its provenance) are those recorded in the
     model's own canonical data, so nothing is restated; the model itself is not regenerated."""
     with session() as db, db.begin():
-        g = owned(db, GenerationRow, req.generation_id, user.id, "unknown generation")
+        g = owned(db, GenerationRow, req.generation_id, user.id, "unknown generation", lock=True)  # serialises concurrent saves of one model
         used = db.scalar(select(ProjectVersionRow.id).where(
             ProjectVersionRow.snapshot["generation_ids"].contains([g.id])).limit(1))
         if used is not None:

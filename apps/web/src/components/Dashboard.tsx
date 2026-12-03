@@ -8,7 +8,8 @@ import { hrefs } from "../lib/tabs";
 import { ProjectList, RecentList } from "./lists";
 import styles from "./dashboard.module.css";
 
-export function Dashboard() {
+/** `onSaved`: the shell swaps the unsaved model's tab for the new project's. */
+export function Dashboard({ onSaved }: { onSaved?: (generationId: string, projectId: string) => void } = {}) {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [recent, setRecent] = useState<RecentGeneration[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -75,11 +76,15 @@ export function Dashboard() {
           setError(null);
           const r = await saveAsProject(gid, name);
           setBusy(false);
-          if (r.ok) {
-            emitProjectsChanged();
-            router.push(hrefs.project(String(r.project_id))); // straight into the shell tab, no redirect hop
+          if (!r.ok) {
+            setError(r.message);
+            return false;
           }
-          else setError(r.message);
+          emitProjectsChanged();
+          const pid = String(r.project_id);
+          if (onSaved) onSaved(gid, pid);
+          else router.push(hrefs.project(pid)); // straight into the shell tab, no redirect hop
+          return true;
         }} />}
     </main>
   );

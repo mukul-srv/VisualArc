@@ -80,3 +80,13 @@ def test_a_model_cannot_be_attached_to_two_projects(client):
     pid = client.get("/api/v1/projects").json()[0]["id"]
     _change(client, pid, wall_height=3000)
     assert client.post(f"{P}/from-generation", json={"generation_id": gid, "name": "C"}).status_code == 409
+
+
+def test_concurrent_saves_of_one_model_make_one_project(client):
+    from concurrent.futures import ThreadPoolExecutor
+
+    gid = client.post("/api/v1/generations", json={"upload_id": _upload(client)}).json()["generation_id"]
+    with ThreadPoolExecutor(4) as ex:
+        codes = list(ex.map(lambda i: client.post(f"{P}/from-generation", json={"generation_id": gid, "name": f"N{i}"}).status_code, range(4)))
+    assert sorted(codes) == [201, 409, 409, 409]
+    assert len(client.get(P).json()) == 1

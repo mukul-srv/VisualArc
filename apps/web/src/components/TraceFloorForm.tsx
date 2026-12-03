@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { emitProjectsChanged } from "../lib/shell-events";
 import { createTraceFloor } from "../lib/underlay";
 
 /** Add an empty floor with a picture (PNG, JPEG or a PDF scan) to trace over. Nothing is detected from the picture. */
@@ -23,6 +24,7 @@ export function TraceFloorForm({ projectId, onCreated }: { projectId: string; on
       setFile(null);
       setName("");
       setElevation("");
+      emitProjectsChanged(); // the Explorer lists the floor
       onCreated(r.floor.id);
     } else setError(r.message);
   }

@@ -36,6 +36,7 @@ test("shortcuts: typing in a field only lets inInput commands through; disabled 
   const c = ctx({ activeKind: "plan" });
   expect(commandForKey(COMMANDS, c, key("k", { ctrlKey: true }), true)?.id).toBe("view.palette");
   expect(commandForKey(COMMANDS, c, key("z", { ctrlKey: true }), true)).toBeNull(); // native text undo
+  expect(commandForKey(COMMANDS, c, key("b", { ctrlKey: true }), true)?.id).toBe("view.sidebar"); // layout toggles work from fields
   expect(commandForKey(COMMANDS, c, key("z", { ctrlKey: true }), false)?.id).toBe("edit.undo");
   expect(commandForKey(COMMANDS, ctx(), key("z", { ctrlKey: true }), false)).toBeNull();
 });

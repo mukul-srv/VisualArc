@@ -134,7 +134,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
           </MoreMenu>
           {renaming !== null && renaming.id === project.id && (
             <form onSubmit={(e) => { e.preventDefault(); run(() => renameProject(renaming.id, renaming.name.trim()), () => setRenaming(null)); }}>
-              <label>Project name <input value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: renaming.id, name: e.target.value })} /></label>
+              <label>Project name <input autoFocus value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: renaming.id, name: e.target.value })} /></label>
               <button disabled={busy || !renaming.name.trim() || renaming.name.trim() === project.name}>Save name</button>
               <button type="button" onClick={() => setRenaming(null)}>Cancel</button>
             </form>

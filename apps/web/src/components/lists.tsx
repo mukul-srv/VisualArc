@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { shortDate, type ProjectSummary, type RecentGeneration, type VersionInfo } from "../lib/projects";
 import { count, type Role } from "../lib/project";
 import { hrefs } from "../lib/tabs";
@@ -84,7 +84,7 @@ export const recentLabel = (g: RecentGeneration) =>
 
 export function RecentList({ items, onSave, onRename, onDelete, busy }: {
   items: RecentGeneration[];
-  onSave?: (generationId: string, name: string) => void;
+  onSave?: (generationId: string, name: string) => void | Promise<boolean>; // false = failed, keep the form
   onRename?: (generationId: string, name: string) => void;
   onDelete?: (generationId: string) => void;
   busy?: boolean;
@@ -92,6 +92,17 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
   const [saving, setSaving] = useState<{ id: string; name: string } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const inFlight = useRef(false); // a ref, so a second submit before the next render is dropped too
+  const [pending, setPending] = useState(false);
+  async function submitSave(generationId: string, name: string) {
+    if (!onSave || inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    const ok = await onSave(generationId, name);
+    inFlight.current = false;
+    setPending(false);
+    if (ok !== false) setSaving(null);
+  }
   if (items.length === 0) return <p>No buildings generated yet. Choose New project, upload a DXF floor plan and generate it; it will appear here.</p>;
   return (
     <ul aria-label="Unsaved models">
@@ -108,10 +119,10 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
                 <button type="button" disabled={busy} onClick={() => setSaving({ id: g.generation_id, name: "" })}>Save as project</button>
               )}
               {onSave && saving?.id === g.generation_id && (
-                <form style={{ display: "inline" }} onSubmit={(e) => { e.preventDefault(); onSave(g.generation_id, saving.name.trim()); setSaving(null); }}>
-                  <input aria-label="Project name" placeholder="Project name" value={saving.name} maxLength={100} onChange={(e) => setSaving({ id: g.generation_id, name: e.target.value })} />{" "}
-                  <button disabled={busy || !saving.name.trim()} title={saving.name.trim() ? undefined : "Enter a project name"}>Create project</button>{" "}
-                  <button type="button" onClick={() => setSaving(null)}>Cancel</button>
+                <form style={{ display: "inline" }} onSubmit={(e) => { e.preventDefault(); submitSave(g.generation_id, saving.name.trim()); }}>
+                  <input autoFocus aria-label="Project name" placeholder="Project name" value={saving.name} maxLength={100} readOnly={pending} onChange={(e) => setSaving({ id: g.generation_id, name: e.target.value })} />{" "}
+                  <button disabled={busy || pending || !saving.name.trim()} title={saving.name.trim() ? undefined : "Enter a project name"}>{pending ? "Creating…" : "Create project"}</button>{" "}
+                  <button type="button" disabled={pending} onClick={() => setSaving(null)}>Cancel</button>
                 </form>
               )}
               {(onRename || onDelete) && (
@@ -121,7 +132,7 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
               )}
               {onRename && renaming?.id === g.generation_id && (
                 <form style={{ display: "inline" }} onSubmit={(e) => { e.preventDefault(); onRename(g.generation_id, renaming.name.trim()); setRenaming(null); }}>
-                  <input aria-label="Model name" value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: g.generation_id, name: e.target.value })} />{" "}
+                  <input autoFocus aria-label="Model name" value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: g.generation_id, name: e.target.value })} />{" "}
                   <button disabled={busy || !renaming.name.trim()}>Save name</button>{" "}
                   <button type="button" onClick={() => setRenaming(null)}>Cancel</button>
                 </form>
