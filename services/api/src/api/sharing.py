@@ -47,12 +47,13 @@ class GrantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str
     role: Literal["viewer", "editor"]
+    can_comment: bool | None = None  # None: keep what is stored (new: allowed)
 
     _email = field_validator("email")(lambda cls, v: _norm_email(v))
 
 
 def _view(db, pid: str) -> dict:
-    grants = db.execute(select(ProjectGrantRow.role, UserRow).join(
+    grants = db.execute(select(ProjectGrantRow.role, ProjectGrantRow.can_comment, UserRow).join(
         UserRow, UserRow.id == ProjectGrantRow.user_id).where(ProjectGrantRow.project_id == pid)
         .order_by(UserRow.email)).all()
     invites = db.scalars(select(ProjectInviteRow).where(ProjectInviteRow.project_id == pid)
@@ -60,8 +61,9 @@ def _view(db, pid: str) -> dict:
     link = db.get(ShareLinkRow, pid)
     return {
         "collaborators": [{"user_id": u.id, "email": u.email, "display_name": u.display_name,
-                           "role": role} for role, u in grants],
-        "invites": [{"email": i.email, "role": i.role} for i in invites],
+                           "role": role, "can_comment": can} for role, can, u in grants],
+        "invites": [{"email": i.email, "role": i.role, "can_comment": i.can_comment} for i in invites],
+        "comments_enabled": db.get(ProjectRow, pid).comments_enabled,
         "link_token": link.token if link else None,
         "max_collaborators": MAX_COLLABORATORS,
     }
@@ -88,10 +90,15 @@ def put_access(pid: str, req: GrantRequest, user: CurrentUser):
         target = db.scalar(select(UserRow).where(UserRow.email == req.email))
         existing = (db.get(ProjectGrantRow, (pid, target.id)) if target
                     else db.get(ProjectInviteRow, (pid, req.email)))
-        if target and (stale := db.get(ProjectInviteRow, (pid, req.email))):
+        stale = db.get(ProjectInviteRow, (pid, req.email)) if target else None
+        # the stored switch survives a role change and a not-yet-claimed invite
+        kept = existing or stale
+        can = req.can_comment if req.can_comment is not None else kept.can_comment if kept else True
+        if stale:
             db.delete(stale)  # invite left from before the account registered
         if existing is not None:
             existing.role = req.role
+            existing.can_comment = can
         else:
             used = (db.scalar(select(func.count()).select_from(ProjectGrantRow)
                               .where(ProjectGrantRow.project_id == pid))
@@ -100,8 +107,9 @@ def put_access(pid: str, req: GrantRequest, user: CurrentUser):
             if used >= MAX_COLLABORATORS:
                 raise HTTPException(
                     422, f"a project can have at most {MAX_COLLABORATORS} collaborators and invites")
-            db.add(ProjectGrantRow(project_id=pid, user_id=target.id, role=req.role) if target
-                   else ProjectInviteRow(project_id=pid, email=req.email, role=req.role))
+            db.add(ProjectGrantRow(project_id=pid, user_id=target.id, role=req.role, can_comment=can)
+                   if target else
+                   ProjectInviteRow(project_id=pid, email=req.email, role=req.role, can_comment=can))
         db.flush()
         return _view(db, pid)
 
@@ -121,6 +129,20 @@ def delete_access(pid: str, email: str, user: CurrentUser):
         if row is None:
             raise HTTPException(404, "no such collaborator")
         db.delete(row)
+        db.flush()
+        return _view(db, pid)
+
+
+class CommentSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+@router.put("/projects/{pid}/comment-settings")
+def put_comment_settings(pid: str, req: CommentSettings, user: CurrentUser):
+    """Turn new comments on or off for everyone; existing comments stay readable."""
+    with session() as db, db.begin():
+        _owner_project(db, pid, user).comments_enabled = req.enabled
         db.flush()
         return _view(db, pid)
 

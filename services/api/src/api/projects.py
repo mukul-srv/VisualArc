@@ -21,11 +21,13 @@ from sqlalchemy.orm import Session
 from api.access import owned, project_role
 from api.auth import CurrentUser, current_user
 from api.db import (
+    CommentRow,
     GenerationRow,
     ProjectConventionsRow,
     ProjectGrantRow,
     ProjectRow,
     ProjectVersionRow,
+    UserRow,
     session,
 )
 from api.engine.adapters.dxf.split import FloorScope
@@ -497,6 +499,96 @@ def restore_version(pid: str, number: int, user: CurrentUser):
                     "materials": old.snapshot.get("materials", {}),
                     "lighting": old.snapshot.get("lighting", NO_LIGHTING)}
         return _info(_version(db, row, user.id, f"Restored version {number}"))
+
+
+class CommentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    body: str = Field(min_length=1, max_length=2000, pattern=r"^[^\x00]*$")
+    floor_id: str | None = Field(None, max_length=100)
+    element_id: str | None = Field(None, min_length=1, max_length=200)
+    # the floor's generation the author was looking at; a mismatch is refused, not re-anchored
+    generation_id: str | None = Field(None, max_length=32)
+
+
+def _comment_block(db: Session, row: ProjectRow, user_id: str) -> str | None:
+    """Why this member may not comment: 'project_off', 'user_off' (viewers only) or None."""
+    if not row.comments_enabled:
+        return "project_off"
+    if project_role(db, row, user_id) == "viewer" and not db.get(ProjectGrantRow, (row.id, user_id)).can_comment:
+        return "user_off"
+    return None
+
+
+def _comment(c: CommentRow, author: str, floors: dict) -> dict:
+    f = floors.get(c.floor_id)
+    state = ("current" if c.floor_id is None or (f and f["generation_id"] == c.generation_id)
+             else "floor_changed" if f else "floor_removed")
+    return {"id": c.id, "author": author, "body": c.body, "created_at": c.created_at.isoformat(),
+            "floor_id": c.floor_id, "floor_name": c.floor_name, "element_id": c.element_id,
+            "anchor_state": state}
+
+
+def _element_ids(db: Session, generation_id: str) -> set[str]:
+    """Ids a viewer can select in a generation's canonical model."""
+    g = db.get(GenerationRow, generation_id)
+    try:
+        canon = json.loads(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
+    except (AttributeError, OSError, ValueError) as e:
+        raise HTTPException(503, "this floor's model data could not be read; try again later") from e
+    ids: set[str] = set()
+    todo = [canon]
+    while todo:
+        v = todo.pop()
+        if isinstance(v, dict):
+            if isinstance(v.get("id"), str):
+                ids.add(v["id"])
+                if v.get("type") == "balcony":
+                    ids.add(f"{v['id']}-railing")  # its own selectable mesh (exporters/glb.py)
+            todo += v.values()
+        elif isinstance(v, list):
+            todo += v
+    return ids
+
+
+# session only (no share link): comments are for members of the project
+@router.get("/projects/{pid}/comments")
+def list_comments(pid: str, user: CurrentUser):
+    with session() as db:
+        row = owned(db, ProjectRow, pid, user.id, "unknown project", need="viewer")
+        floors = {f["id"]: f for f in row.data["floors"]}
+        # shortcut: no pagination; add it when a project collects thousands of comments
+        found = db.execute(select(CommentRow, UserRow.display_name).join(
+            UserRow, UserRow.id == CommentRow.author_id).where(CommentRow.project_id == pid)
+            .order_by(CommentRow.created_at, CommentRow.id)).all()
+        return {"comments": [_comment(c, name, floors) for c, name in found],
+                "blocked_reason": _comment_block(db, row, user.id),
+                "can_manage": project_role(db, row, user.id) == "owner"}
+
+
+@router.post("/projects/{pid}/comments", status_code=201)
+def post_comment(pid: str, req: CommentRequest, user: CurrentUser):
+    """Any member may comment unless commenting is off (see `_comment_block`)."""
+    with session() as db, db.begin():
+        # the row lock orders this against the owner switching comments off
+        row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="viewer")
+        blocked = _comment_block(db, row, user.id)
+        if blocked:
+            raise HTTPException(403, "comments are turned off for this project" if blocked == "project_off"
+                                else "commenting is turned off for your access to this project")
+        if req.element_id is not None and req.floor_id is None:
+            raise HTTPException(422, "an element comment needs its floor_id")
+        f = None if req.floor_id is None else _floor(row, req.floor_id)
+        if f and req.generation_id is not None and req.generation_id != f["generation_id"]:
+            raise HTTPException(409, "this floor changed since you opened it; reopen it and post again")
+        if req.element_id is not None and req.element_id not in _element_ids(db, f["generation_id"]):
+            raise HTTPException(422, "that element is not in the floor's current model")
+        c = CommentRow(id=new_id(), project_id=pid, author_id=user.id, body=req.body,
+                       floor_id=req.floor_id, floor_name=f and f["name"],
+                       generation_id=f and f["generation_id"], element_id=req.element_id)
+        db.add(c)
+        db.flush()
+        db.refresh(c)
+        return _comment(c, user.display_name, {f["id"]: f} if f else {})
 
 
 class ParametersRequest(ParamFields):

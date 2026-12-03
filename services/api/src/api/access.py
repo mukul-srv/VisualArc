@@ -79,5 +79,6 @@ def owned(db: Session, model, id: str, who: "str | Who", what: str, lock: bool =
 def claim_invites(db: Session, user: UserRow) -> None:
     """Turn pending invites for the user's VERIFIED email (OAuth only) into grants. Caller commits."""
     for inv in db.scalars(select(ProjectInviteRow).where(ProjectInviteRow.email == user.email)).all():
-        db.add(ProjectGrantRow(project_id=inv.project_id, user_id=user.id, role=inv.role))
+        db.add(ProjectGrantRow(project_id=inv.project_id, user_id=user.id, role=inv.role,
+                               can_comment=inv.can_comment))
         db.delete(inv)
