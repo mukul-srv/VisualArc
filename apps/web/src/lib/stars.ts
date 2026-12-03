@@ -16,12 +16,24 @@ function read(key: string, storage?: Storage): unknown {
   }
 }
 
-export function save(key: string, value: unknown, storage?: Storage) {
+/** False when the browser refused: the caller says so, or the choice would just vanish later. */
+export function save(key: string, value: unknown, storage?: Storage): boolean {
   try {
     (storage ?? localStorage).setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* full or blocked: the choice lasts until the page closes */
+    return false; // full or blocked
   }
+}
+
+/** What storage holds now (another browser tab may have written since), or `current` when it cannot be read. */
+export function fresh<T>(key: string, current: T, load: () => T, storage?: Storage): T {
+  try {
+    (storage ?? localStorage).getItem(key);
+  } catch {
+    return current;
+  }
+  return load();
 }
 
 export function loadStars(userId: string, storage?: Storage): string[] {

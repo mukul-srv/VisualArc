@@ -725,6 +725,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             scene, camera, settings, size: sz, accuracy: lightState.current.quality === "accuracy", skyStrength: lastSky,
             hide: [grid, axes, rig.hemi, fill],
             isCancelled: cancelled,
+            isPaused: () => !activeRef.current,
             onStatus: (status) => setRenderState((r) => (r.phase === "building" || r.phase === "running" ? { ...r, phase: "running", status } : r)),
           });
           still = st;

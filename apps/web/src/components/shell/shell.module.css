@@ -1,12 +1,13 @@
 .shell {
   display: grid;
   height: 100vh;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   grid-template-areas:
     "menu menu menu menu"
     "activity side editor inspector"
     "activity side bottom bottom"
+    "toasts toasts toasts toasts"
     "status status status status";
 }
 .menu { grid-area: menu; display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-bottom: 1px solid currentColor; }
@@ -41,11 +42,18 @@
 .splitV:focus-visible, .splitH:focus-visible { opacity: 0.6; }
 
 @media (max-width: 900px) {
-  .shell { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "menu menu menu" "activity editor inspector" "activity bottom bottom" "status status status"; }
+  .shell { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "menu menu menu" "activity editor inspector" "activity bottom bottom" "toasts toasts toasts" "status status status"; }
   .side { position: fixed; z-index: 10; top: 0; bottom: 0; left: 40px; width: min(80vw, 320px) !important; background: Canvas; color: CanvasText; }
   .inspector { position: fixed; z-index: 10; top: 0; bottom: 0; right: 0; width: min(80vw, 320px); background: Canvas; color: CanvasText; }
   .splitV { display: none; }
 }
+/* right padding keeps clear of the mascot launcher */
+.toasts { grid-area: toasts; max-height: 30vh; overflow: auto; padding-right: 76px; }
+.toast { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 8px; border-top: 1px solid currentColor; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .toast { animation: toast-in 0.15s ease-out; }
+}
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 .menubar { display: flex; gap: 8px; }
 .menuGroup { position: relative; }
 .menuList { position: absolute; top: 100%; left: 0; z-index: 40; min-width: 220px; display: flex; flex-direction: column; background: Canvas; color: CanvasText; border: 1px solid currentColor; }

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 // Log of generation jobs started from this page, fed by lib/jobs.ts: the shell's Jobs panel and status bar read it.
-export type JobEntry = { id: number; label: string; stage: string; progress: number; state: "running" | "succeeded" | "failed"; error: string | null };
+export type JobEntry = { id: number; label: string; stage: string; progress: number; state: "running" | "succeeded" | "failed"; error: string | null; toastDismissed?: boolean };
 
 const MAX = 20;
 let jobs: JobEntry[] = []; // newest first; replaced (never mutated) so useSyncExternalStore sees changes
@@ -29,6 +29,17 @@ export const resetJobs = () => {
   jobs = [];
   emit();
 };
+
+/** Finished jobs still to be announced. Dismissal lives here, so a remounted shell does not announce one twice. */
+export const toastsOf = (list: readonly JobEntry[]) => list.filter((j) => j.state !== "running" && !j.toastDismissed);
+export const dismissToast = (id: number) => update(id, { toastDismissed: true });
+
+let owner: string | null = null;
+/** Another user signing in on this page must not see the previous one's jobs. */
+export function claimJobs(userId: string) {
+  if (owner !== null && owner !== userId) resetJobs();
+  owner = userId;
+}
 
 export const getJobs = (): readonly JobEntry[] => jobs;
 const subscribe = (cb: () => void) => {

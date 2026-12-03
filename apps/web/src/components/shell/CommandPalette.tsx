@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { COMMANDS, filterCommands, keyHint, type CmdCtx } from "../../lib/commands";
+import { filterCommands, keyHint, type CmdCtx } from "../../lib/commands";
 import { listProjects, type ProjectSummary } from "../../lib/projects";
 import { searchGaps, searchHits, SESSION_ENDED, type ProjectIndex, type SearchIndex } from "../../lib/search";
 
@@ -44,7 +44,7 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
     };
   }, [search, projects, typed]);
 
-  const commands: Item[] = filterCommands(COMMANDS, ctx, query).map((c) => ({ id: c.id, label: `${c.group}: ${c.title}`, hint: c.keybinding && keyHint(c.keybinding), run: () => c.run(ctx) }));
+  const commands: Item[] = filterCommands(ctx.commands, ctx, query).map((c) => ({ id: c.id, label: `${c.group}: ${c.title}`, hint: c.keybinding ? keyHint(c.keybinding) : undefined, run: () => c.run(ctx) }));
   const found: Item[] = search ? searchHits(projects ?? [], index, query).map((h) => ({ id: h.id, label: h.label, run: () => ctx.go(h.href) })) : [];
   // search lists results first; an empty search box shows the projects only
   const all = search ? [...found, ...(typed ? commands : [])] : commands;
