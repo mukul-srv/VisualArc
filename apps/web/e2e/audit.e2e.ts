@@ -76,6 +76,7 @@ test("deep tab URL reload keeps the active tab; back/forward walk the tab histor
 
 test("rapid tab churn: open and close many tabs, no crash, tab strip stays usable", async ({ page }) => {
   await page.goto("/app");
+  await expect(page.getByRole("tab", { name: "Welcome" })).toBeVisible(); // keys pressed before the shell hydrates are lost
   const pageErrors: string[] = [];
   page.on("pageerror", (e) => pageErrors.push(e.message));
   for (let i = 0; i < 5; i++) {
