@@ -16,12 +16,13 @@ import { CommandPalette } from "./CommandPalette";
 import { Mascot } from "./Mascot";
 import { EditorArea } from "./EditorArea";
 import { Explorer } from "./Explorer";
+import { Inspector, inspectorTabOf, type InspectorTab } from "./Inspector";
 import { MenuBar } from "./MenuBar";
 import { ShellContext, type ShellSlots } from "./slots";
 import { Splitter } from "./Splitter";
 import styles from "./shell.module.css";
 
-type Layout = { side: number; sideOpen: boolean; bottom: number; bottomOpen: boolean; inspectorOpen: boolean };
+type Layout = { side: number; sideOpen: boolean; bottom: number; bottomOpen: boolean; inspectorOpen: boolean; inspectorTab: InspectorTab };
 const NARROW = "(max-width: 900px)";
 const NO_ISSUES: Issue[] = [];
 const layoutKey = (userId: string) => `va.layout.${userId}`;
@@ -41,7 +42,7 @@ function loadWorkspace(userId: string): Workspace {
 }
 
 function loadLayout(userId: string): Layout {
-  const d: Layout = { side: 240, sideOpen: true, bottom: 160, bottomOpen: false, inspectorOpen: true };
+  const d: Layout = { side: 240, sideOpen: true, bottom: 160, bottomOpen: false, inspectorOpen: true, inspectorTab: "Properties" };
   try {
     const o = JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "") as Partial<Layout>;
     return {
@@ -50,6 +51,7 @@ function loadLayout(userId: string): Layout {
       bottom: typeof o.bottom === "number" ? o.bottom : d.bottom,
       bottomOpen: typeof o.bottomOpen === "boolean" ? o.bottomOpen : d.bottomOpen,
       inspectorOpen: typeof o.inspectorOpen === "boolean" ? o.inspectorOpen : d.inspectorOpen,
+      inspectorTab: inspectorTabOf(o.inspectorTab),
     };
   } catch {
     return d;
@@ -226,7 +228,7 @@ export function Shell({ userId }: { userId: string }) {
         split={split} onFocusPane={focusPane} onDropTab={(key, onto) => apply((w) => (split ? dropTab(w, key, onto) : { ...w, tabs: dropTab({ tabs: w.tabs, split: null }, key, onto).tabs }))} onResize={(size) => setWs((w) => (w.split ? { ...w, split: { ...w.split, size } } : w))} />
       {/* always mounted so the portal target exists; the element is hidden (not removed) when closed */}
       <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen}>
-        <div ref={setInspectorEl} className={styles.inspectorRoot} />
+        <Inspector tab={layout.inspectorTab} onTab={(inspectorTab) => patch({ inspectorTab })} rootRef={setInspectorEl} />
       </aside>
       {layout.bottomOpen && (
         <section aria-label="Panel" className={styles.bottom} style={{ height: layout.bottom }}>
