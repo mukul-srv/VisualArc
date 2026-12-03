@@ -318,14 +318,14 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     return onEditCommand((k) => setHist((h) => (k === "undo" ? undo(h) : redo(h)))); // Edit menu, palette and shortcuts
   }, [tabFocused, busy]);
   useReportIssues(blocked ?? saved);
-  const canonical = useCanonical(inShell ? canonicalUrl(glbUrl(floor.generation_id)) : null);
+  const canonical = useCanonical(inShell && tabFocused ? canonicalUrl(glbUrl(floor.generation_id)) : null);
   if (error && !data) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading the plan…</p>;
   if (!base || !committed || !now) return <p role="alert">This floor was made before editing was supported: add it again from its DXF to edit it.</p>;
   const side = (el: ReactNode) => (inShell ? <InspectorPortal>{el}</InspectorPortal> : el); // in the shell the side controls live in its inspector
   // provenance comes from the saved model, not the local preview
   const record = sel && canonical ? planElement(canonical.floor, sel) : null;
-  const noRecord = !sel ? undefined : canonical === undefined ? "Loading the saved model…" : canonical === null ? "The saved model could not be loaded, so provenance cannot be shown." : "The saved model has no record of this element (it is not saved yet).";
+  const noRecord = !sel ? undefined : canonical === undefined ? "Loading the saved model…" : canonical === null ? "The saved model could not be loaded, so provenance cannot be shown." : "There is no record of this element in the saved model.";
   return (
     <section aria-label={`Edit plan: ${floor.name}`}>
       <InspectorPortal slot="provenance">

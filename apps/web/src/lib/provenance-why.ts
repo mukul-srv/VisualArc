@@ -7,10 +7,10 @@ import type { Selection } from "./plan-edit";
 
 const WHY: Record<Provenance, string> = {
   source_extracted: "Read from the source file.",
-  user_provided: "Supplied by a person (a form value or setting), not read from the source file.",
-  defaulted: "The source file did not give this, so a preset value was used.",
-  inferred: "Not stated in the source file: the engine derived it from other geometry or values.",
-  user_modified: "Changed in the plan editor, so it differs from the source file.",
+  user_provided: "Supplied by a person, not read from the source file.",
+  defaulted: "A default value was used.",
+  inferred: "Inferred by the engine, not read from the source file.",
+  user_modified: "Changed by a user in the editor.",
 };
 
 export const whySource = (tag: string): string => (Object.hasOwn(WHY, tag) ? WHY[tag as Provenance] : `Unknown source tag "${tag}": no explanation available.`);
