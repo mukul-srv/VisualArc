@@ -58,7 +58,7 @@ test("checkpoint 2+3: panels follow the tab, jobs show while running, palette re
   await page.getByRole("tab", { name: /\(plan\)/ }).click();
   await page.keyboard.press("Control+K");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  const listed = COMMANDS.filter((c) => c.id !== "view.unpinTab"); // on this unpinned plan tab, between two others, only Unpin is disabled
+  const listed = COMMANDS.filter((c) => !["view.unpinTab", "view.closeSplit"].includes(c.id)); // unpinned plan tab between two others, no split: only these are disabled
   await expect(palette.getByRole("option")).toHaveCount(listed.length, EXPECT);
   for (const c of listed) await expect(palette.getByRole("option", { name: `${c.group}: ${c.title}` })).toBeVisible();
   await page.keyboard.press("Escape");
