@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { SKY_LIGHT } from "./lighting";
-import { browserSchedule, checkpoint, startTrace, type TraceStatus } from "./pathtrace";
+import { browserSchedule, checkpoint, gated, startTrace, type TraceStatus } from "./pathtrace";
 import { MAX_TRIANGLES, type TraceSettings } from "./render-settings";
 
 // WebGL side of the render panel: the path-traced still (three-gpu-pathtracer's WebGLPathTracer on its own
@@ -60,6 +60,7 @@ export type StillArgs = {
   skyStrength: number; // 0..1 from the sun's elevation
   hide: THREE.Object3D[]; // helpers and lights the tracer must not see (grid, axes, hemisphere, fill)
   onStatus: (s: TraceStatus) => void;
+  isPaused: () => boolean; // the tab is hidden: keep what has been traced, add nothing
   isCancelled: () => boolean; // the panel was closed: stop building, restore the scene, throw CANCELLED
 };
 export type Still = {
@@ -131,7 +132,16 @@ export async function beginStill(a: StillArgs): Promise<Still> {
         const t = side > 2500 ? 3 : side > 1200 ? 2 : 1;
         pt.tiles.set(t, t);
         pt.setScene(a.scene, cam);
-        return { tracer: pt, free: dispose };
+        // one sample in flight at a time: the next waits until the GPU has finished the last
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        let fence: WebGLSync | null = null;
+        const idle = () => !fence || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED;
+        const submitted = () => {
+          gl.deleteSync(fence);
+          fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl.flush();
+        };
+        return { tracer: gated(pt, () => !a.isPaused() && idle(), submitted), free: dispose };
       },
       a.settings,
       browserSchedule,

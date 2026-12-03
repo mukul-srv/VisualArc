@@ -7,6 +7,22 @@ export type Tracer = {
   readonly isCompiling?: boolean;
   renderSample(): void;
 };
+/** Samples only while `ready`, so a hidden panel does no work and a slow GPU never has samples queued up ahead of the
+ *  page's own tasks (on software GL that queue starved clicks and navigation). */
+export const gated = (t: Tracer, ready: () => boolean, submitted: () => void): Tracer => ({
+  get samples() {
+    return t.samples;
+  },
+  get isCompiling() {
+    return t.isCompiling;
+  },
+  renderSample() {
+    if (!ready()) return;
+    t.renderSample();
+    submitted();
+  },
+});
+
 export type TraceStatus = { samples: number; elapsedMs: number; progress: number; compiling: boolean };
 export type Schedule = { now: () => number; request: (cb: () => void) => number; cancel: (id: number) => void };
 
