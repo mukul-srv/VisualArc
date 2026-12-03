@@ -100,7 +100,7 @@ export function VersionDiffPanel({ projectId }: { projectId: string }) {
               <h3>{g.title}</h3>
               <ul aria-label={g.title} style={{ paddingLeft: 18 }}>
                 {g.items.map((c) => (
-                  <li key={c.path.join("/")} style={{ marginBottom: 6 }}>
+                  <li key={JSON.stringify(c.path)} style={{ marginBottom: 6 }}>
                     <b>{c.label}</b>: {c.kind}
                     {"before" in c && <div>Before: {showValue(c.before)}</div>}
                     {"after" in c && <div>After: {showValue(c.after)}</div>}
