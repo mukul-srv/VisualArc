@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { COMMANDS, keyHint } from "../src/lib/commands";
 
 const FIXTURE = path.resolve(__dirname, "../../../fixtures/input/fixture_a.dxf");
 
@@ -30,7 +31,10 @@ export async function createProject(page: Page, name: string) {
 export async function menuItem(page: Page, group: string, item: string) {
   const bar = page.getByRole("menubar", { name: "Menu" });
   await bar.getByRole("menuitem", { name: group, exact: true }).click();
-  await page.getByRole("menu", { name: group }).getByRole("menuitem", { name: item }).click();
+  // exact, so "Pin tab" is not "Unpin tab"; an item with a shortcut has its hint in the accessible name
+  const binding = COMMANDS.find((c) => c.title === item)?.keybinding;
+  const name = binding ? `${item} ${keyHint(binding)}` : item;
+  await page.getByRole("menu", { name: group }).getByRole("menuitem", { name, exact: true }).click();
 }
 
 /** Expand the project in the Explorer and open its first floor's 2D plan (first floor row: the project may have several). */
