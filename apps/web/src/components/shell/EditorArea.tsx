@@ -28,7 +28,15 @@ function Body({ tab, active, welcomeKey, actions }: { tab: Tab; active: boolean;
   const id = parts[3] ?? "";
   switch (tab.kind) {
     case "welcome":
-      return <Dashboard key={welcomeKey} />;
+      return (
+        <Dashboard
+          key={welcomeKey}
+          onSaved={(gid, pid) => {
+            actions.close(`model:gen:${gid}`);
+            actions.open(hrefs.project(pid));
+          }}
+        />
+      );
     case "profile":
       return <ProfileForm />;
     case "project": {

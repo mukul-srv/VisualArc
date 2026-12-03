@@ -12,6 +12,7 @@ import { changeTarget, EMPTY_FORM, NO_TARGET, resetForNewFile, restoredFromCache
 import { HELP } from "@/lib/help";
 import { focusSelector, type FixAction } from "@/lib/issues";
 import { buildSplitRequest, initialRows, type SplitRow } from "@/lib/split";
+import { emitProjectsChanged } from "@/lib/shell-events";
 import styles from "./dashboard.module.css";
 import { ConventionsPanel } from "./ConventionsPanel";
 import { IssueList } from "./IssueList";
@@ -27,6 +28,7 @@ export type UploadShell = { project: string | null; openModel: (m: { project: st
 export function UploadFlow({ shell }: { shell?: UploadShell }) {
   const router = useRouter();
   const done = (m: { project: string; floor?: string } | { generation: string }) => {
+    emitProjectsChanged(); // Explorer, Welcome and open project tabs list the new project, floor or model
     if (shell) return shell.openModel(m);
     router.push("generation" in m ? `/viewer?generation=${m.generation}` : viewerUrl(m.project, m.floor));
   };
@@ -214,6 +216,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
           return setFailure(c);
         }
         pid = c.project_id;
+        emitProjectsChanged(); // the project exists even if a later step fails
         setProj((p) => targetAfterCreate(p, pid)); // a retry joins this project, it does not create another
       }
       target = pid;
