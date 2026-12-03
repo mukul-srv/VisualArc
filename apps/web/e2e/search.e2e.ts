@@ -35,7 +35,7 @@ test("star a project from the keyboard, see it in Recent, and find its floors an
   await expect(box).toBeInViewport();
   await room.click();
   await expect(dialog).toHaveCount(0);
-  await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/model\\?floor=`), SLOW);
+  await expect(page).toHaveURL((url) => url.pathname === `/app/projects/${id}/model` && url.searchParams.has("floor"), SLOW);
 
   await page.keyboard.press("Control+Shift+F");
   await page.keyboard.press("Escape");
