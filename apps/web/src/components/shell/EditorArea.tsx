@@ -8,7 +8,7 @@ import { ProjectView } from "../ProjectView";
 import { UploadFlow } from "../UploadFlow";
 import { TabContext } from "./slots";
 import { PlanTab } from "./PlanTab";
-import { hrefs, neighbour, SECTIONS, type Section, type Tab, type TabState } from "../../lib/tabs";
+import { hrefs, neighbour, SECTIONS, tabFromUrl, type Section, type Tab, type TabState } from "../../lib/tabs";
 import styles from "./shell.module.css";
 
 const tabId = (key: string) => `tab-${key}`;
@@ -22,7 +22,7 @@ export type TabActions = {
   setDirty: (key: string, dirty: boolean) => void;
 };
 
-function Body({ tab, active, welcomeKey, actions, onSaved }: { tab: Tab; active: boolean; welcomeKey: string; actions: TabActions; onSaved: (projectId: string) => void }) {
+function Body({ tab, active, welcomeKey, actions, focusTabOf }: { tab: Tab; active: boolean; welcomeKey: string; actions: TabActions; focusTabOf: (href: string) => void }) {
   const u = new URL(tab.href, "http://shell.local");
   const parts = u.pathname.split("/").map(decodeURIComponent); // ["", "app", "projects", id, "plan", floor] | ["", "app", "models", gid]
   const id = parts[3] ?? "";
@@ -32,7 +32,7 @@ function Body({ tab, active, welcomeKey, actions, onSaved }: { tab: Tab; active:
         <Dashboard
           key={welcomeKey}
           onSaved={(gid, pid) => {
-            onSaved(pid);
+            focusTabOf(hrefs.project(pid));
             actions.close(`model:gen:${gid}`);
             actions.open(hrefs.project(pid));
           }}
@@ -63,8 +63,10 @@ function Body({ tab, active, welcomeKey, actions, onSaved }: { tab: Tab; active:
           shell={{
             project: u.searchParams.get("project"),
             openModel: (m) => {
+              const href = "generation" in m ? hrefs.generation(m.generation) : hrefs.model(m.project, m.floor);
+              focusTabOf(href);
               actions.close(tab.key);
-              actions.open("generation" in m ? hrefs.generation(m.generation) : hrefs.model(m.project, m.floor));
+              actions.open(href);
             },
           }}
         />
@@ -77,14 +79,17 @@ function Body({ tab, active, welcomeKey, actions, onSaved }: { tab: Tab; active:
 export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClose }: { state: TabState; dirty: ReadonlySet<string>; welcomeKey: string; actions: TabActions; onSelect: (key: string) => void; onClose: (key: string) => void }) {
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   if (state.active && !seen.has(state.active)) setSeen(new Set(seen).add(state.active));
-  // after a save the focused button is gone: put keyboard focus on the new project's tab once it is the active one
+  // after a save or an upload the focused button is gone: put keyboard focus on the tab it led to once that is active
   const focusNext = useRef<string | null>(null);
   useEffect(() => {
     if (!state.active || focusNext.current !== state.active) return;
     focusNext.current = null;
     document.getElementById(tabId(state.active))?.focus();
   }, [state.active]);
-  const saved = (projectId: string) => (focusNext.current = `project:${projectId}`);
+  const focusTabOf = (href: string) => {
+    const u = new URL(href, "http://shell.local");
+    focusNext.current = tabFromUrl(u.pathname, u.search)?.key ?? null;
+  };
   const onKeyDown = (e: KeyboardEvent) => {
     const to = ({ ArrowLeft: "prev", ArrowRight: "next", Home: "first", End: "last" } as const)[e.key as "ArrowLeft"];
     if (!to || !state.active) return;
@@ -118,7 +123,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
         <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>
           {(seen.has(t.key) || t.key === state.active) && (
             <TabContext.Provider value={{ key: t.key, active: t.key === state.active }}>
-              <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} actions={actions} onSaved={saved} />
+              <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} actions={actions} focusTabOf={focusTabOf} />
             </TabContext.Provider>
           )}
         </div>
