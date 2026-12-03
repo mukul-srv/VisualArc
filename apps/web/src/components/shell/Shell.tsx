@@ -77,13 +77,14 @@ export function Shell({ userId }: { userId: string }) {
   const [dirty, setDirtyKeys] = useState<ReadonlySet<string>>(new Set()); // tabs holding unsaved edits
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
   const [inspectorEl, setInspectorEl] = useState<HTMLElement | null>(null);
+  const [provenanceEl, setProvenanceEl] = useState<HTMLElement | null>(null);
   const [issuesByTab, setIssuesByTab] = useState<Record<string, Issue[]>>({});
   const [crumbsByTab, setCrumbsByTab] = useState<Record<string, Crumb[]>>({});
   const jobs = useJobs();
   const setIssues = useCallback((key: string, issues: Issue[] | null) => setIssuesByTab((m) => (issues ? { ...m, [key]: issues } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), [setTabs]);
   const setCrumbs = useCallback((key: string, crumbs: Crumb[] | null) => setCrumbsByTab((m) => (crumbs ? { ...m, [key]: crumbs } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
-  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, setIssues, setTitle, setCrumbs }), [inspectorEl, setIssues, setTitle, setCrumbs]);
+  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs }), [inspectorEl, provenanceEl, setIssues, setTitle, setCrumbs]);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
@@ -145,8 +146,17 @@ export function Shell({ userId }: { userId: string }) {
   const [paletteKey, setPaletteKey] = useState(0); // new key = fresh palette (empty query) even when re-opened from inside it
   const crumbs = (tabs.active && crumbsByTab[tabs.active]) || null;
   const side = !narrow ? sideHref(tabs.tabs.find((t) => t.key === tabs.active), crumbs?.[1]?.href) : null;
+  const activeKind = tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null;
+  const inspectable = activeKind === "project" || activeKind === "plan" || activeKind === "model"; // elsewhere there is nothing to inspect
+  // narrow: the inspector drawer covers the editor tab strip, so it closes on becoming narrow and on every tab change
+  const drawerFor = narrow ? tabs.active : null;
+  const [closedFor, setClosedFor] = useState(drawerFor);
+  if (closedFor !== drawerFor) {
+    setClosedFor(drawerFor);
+    if (drawerFor) patch({ inspectorOpen: false });
+  }
   const ctx: CmdCtx = {
-    activeKind: tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null,
+    activeKind,
     tabs,
     updateTabs: setTabs,
     split,
@@ -227,8 +237,8 @@ export function Shell({ userId }: { userId: string }) {
       <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} onChange={setTabs} crumbs={crumbs}
         split={split} onFocusPane={focusPane} onDropTab={(key, onto) => apply((w) => (split ? dropTab(w, key, onto) : { ...w, tabs: dropTab({ tabs: w.tabs, split: null }, key, onto).tabs }))} onResize={(size) => setWs((w) => (w.split ? { ...w, split: { ...w.split, size } } : w))} />
       {/* always mounted so the portal target exists; the element is hidden (not removed) when closed */}
-      <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen}>
-        <Inspector tab={layout.inspectorTab} onTab={(inspectorTab) => patch({ inspectorTab })} rootRef={setInspectorEl} />
+      <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen || !inspectable}>
+        <Inspector tab={layout.inspectorTab} onTab={(inspectorTab) => patch({ inspectorTab })} rootRef={setInspectorEl} provenanceRef={setProvenanceEl} />
       </aside>
       {layout.bottomOpen && (
         <section aria-label="Panel" className={styles.bottom} style={{ height: layout.bottom }}>

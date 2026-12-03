@@ -7,7 +7,7 @@ import { crumbTrail, type Crumb, type CrumbInfo } from "../../lib/crumbs";
 
 // What the shell offers to the tab bodies: the inspector element, plus ways to report issues and a title. A tab body outside
 // the shell (standalone /viewer, tests) finds no context and renders its panels inline instead.
-export type ShellSlots = { inspector: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void; setCrumbs: (key: string, crumbs: Crumb[] | null) => void };
+export type ShellSlots = { inspector: HTMLElement | null; provenance: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void; setCrumbs: (key: string, crumbs: Crumb[] | null) => void };
 export const ShellContext = createContext<ShellSlots | null>(null);
 // `active`: on screen (two tabs can be when the editor is split). `focused`: the one in the focused group, which owns the
 // inspector, issues, breadcrumbs, undo and window keys.
@@ -26,10 +26,11 @@ export function useTabFocused() {
 
 /** Renders into the shell's inspector, but only while this tab has focus (the inspector follows the focused group;
  *  other tabs render nothing there). */
-export function InspectorPortal({ children }: { children: ReactNode }) {
+export function InspectorPortal({ children, slot = "inspector" }: { children: ReactNode; slot?: "inspector" | "provenance" }) {
   const shell = useContext(ShellContext);
   const tab = useContext(TabContext);
-  return shell?.inspector && tab?.focused ? createPortal(children, shell.inspector) : null;
+  const el = shell?.[slot];
+  return el && tab?.focused ? createPortal(children, el) : null;
 }
 
 /** Children only while this tab is active (always outside the shell): a modal of a hidden keep-alive tab must not cover the workspace. */

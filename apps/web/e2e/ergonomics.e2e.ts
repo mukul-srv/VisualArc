@@ -1,22 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { createProject, menuItem, openFirstPlan } from "./helpers";
+import { clickUntil, createProject, menuItem, openFirstPlan } from "./helpers";
 
 const uid = () => `ergo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const SLOW = { timeout: 60_000 }; // the dev server compiles routes slowly under load
-
-/** Click across the plan canvas until `found` is true (no fixture coordinates). */
-async function clickUntil(page: Page, found: () => Promise<boolean>) {
-  const canvas = page.getByLabel("Editable plan");
-  await expect(canvas).toBeVisible(SLOW);
-  const box = (await canvas.boundingBox())!;
-  for (let y = 0.2; y < 0.9; y += 0.1)
-    for (let x = 0.2; x < 0.9; x += 0.1) {
-      await canvas.click({ position: { x: box.width * x, y: box.height * y } });
-      if (await found()) return;
-    }
-  throw new Error("nothing on the canvas matched");
-}
 
 test("tabs: pin, unpin, reorder by mouse, keyboard and menu; order and pin survive a reload", async ({ page }) => {
   test.setTimeout(180_000);

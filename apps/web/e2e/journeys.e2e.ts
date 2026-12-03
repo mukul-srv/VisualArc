@@ -22,7 +22,7 @@ test("save as project, then project page for the owner", async ({ page }) => {
   await createProject(page, name);
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   for (const tab of ["Floors", "Parameters", "Versions", "Sharing"]) {
-    await expect(page.getByRole("tab", { name: tab })).toBeVisible();
+    await expect(page.getByRole("tablist", { name: "Project sections" }).getByRole("tab", { name: tab })).toBeVisible();
   }
   // one floor: the floor row opens the viewer (the toolbar no longer repeats it); Rename sits by the title, Share in the toolbar
   await expect(page.getByRole("list", { name: "Floors" }).getByRole("button", { name: "View in 3D" })).toBeVisible();

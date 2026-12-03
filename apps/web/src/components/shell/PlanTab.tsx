@@ -28,6 +28,13 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
   useEffect(() => {
     queueMicrotask(load);
   }, [load]);
+  // a save makes a new generation: re-read the floor so provenance follows it (a failed read keeps the editor as it is)
+  const onSaved = async () => {
+    emitProjectsChanged();
+    const r = await getProject(projectId);
+    const f = r.ok ? parseManifest(r.manifest)?.floors.find((x) => x.id === floorId) : undefined;
+    if (f) setFloor(f);
+  };
   if (error)
     return (
       <main>
@@ -46,7 +53,7 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
   return (
     <main>
       <h1>Edit plan: {floor.name}</h1>
-      <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={emitProjectsChanged} onRoomChange={setRoom} />
+      <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={onSaved} onRoomChange={setRoom} />
     </main>
   );
 }

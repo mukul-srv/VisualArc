@@ -159,6 +159,8 @@ const CATALOG: Record<string, Entry> = {
   wall_role_inferred: { title: "Wall roles inferred", help: "No role layer was found, so exterior/interior was worked out from the geometry. Use role layers to be exact.", info: true },
 };
 
+export const catalogEntry = (code: string): { title: string; help: string } | undefined => (Object.hasOwn(CATALOG, code) ? CATALOG[code] : undefined);
+
 const humanize = (code: string) => {
   const t = code.replace(/_/g, " ");
   return t.charAt(0).toUpperCase() + t.slice(1);

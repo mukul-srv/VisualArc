@@ -6,15 +6,15 @@ const TABS = ["Properties", "Provenance", "Versions", "Comments"] as const;
 export type InspectorTab = (typeof TABS)[number];
 export const inspectorTabOf = (v: unknown): InspectorTab => TABS.find((t) => t === v) ?? "Properties";
 
-const EMPTY_TEXT: Record<Exclude<InspectorTab, "Properties">, string> = {
-  Provenance: "The provenance view is not available yet.",
+const LATER = ["Versions", "Comments"] as const;
+const EMPTY_TEXT: Record<(typeof LATER)[number], string> = {
   Versions: "Version comparison is not available here yet.",
   Comments: "Comments are not available yet.",
 };
 
-/** The inspector's tabs. Tab bodies portal their panels into `rootRef` (Properties), which stays mounted and is only hidden,
- *  so the panels keep their state while another inspector tab is shown. */
-export function Inspector({ tab, onTab, rootRef }: { tab: InspectorTab; onTab: (t: InspectorTab) => void; rootRef: Ref<HTMLDivElement> }) {
+/** The inspector's tabs. Tab bodies portal into `rootRef` (Properties) and `provenanceRef`; both stay mounted and are only
+ *  hidden, so the panels keep their state while another inspector tab is shown. An empty slot shows its fallback text. */
+export function Inspector({ tab, onTab, rootRef, provenanceRef }: { tab: InspectorTab; onTab: (t: InspectorTab) => void; rootRef: Ref<HTMLDivElement>; provenanceRef: Ref<HTMLDivElement> }) {
   const onKeyDown = (e: KeyboardEvent) => {
     const i = menuTarget(TABS.indexOf(tab), TABS.length, e.key);
     if (i === null || e.altKey) return;
@@ -32,10 +32,17 @@ export function Inspector({ tab, onTab, rootRef }: { tab: InspectorTab; onTab: (
           </button>
         ))}
       </div>
-      <div ref={rootRef} className={styles.inspectorRoot} {...panel("Properties")} />
-      {TABS.slice(1).map((t) => (
+      <div {...panel("Properties")}>
+        <div ref={rootRef} className={styles.slot} />
+        <p>No properties for this view.</p>
+      </div>
+      <div {...panel("Provenance")} tabIndex={0}>
+        <div ref={provenanceRef} className={styles.slot} />
+        <p>No element can be selected in this view.</p>
+      </div>
+      {LATER.map((t) => (
         <div key={t} {...panel(t)} tabIndex={0}>
-          <p>{EMPTY_TEXT[t as keyof typeof EMPTY_TEXT]}</p>
+          <p>{EMPTY_TEXT[t]}</p>
         </div>
       ))}
     </>
