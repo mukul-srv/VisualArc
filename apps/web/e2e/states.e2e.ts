@@ -27,7 +27,7 @@ test("viewer: standalone generation shows the not-saved note", async ({ page }) 
 test("dashboard: project list failure shows an alert and Try again recovers", async ({ page }) => {
   let fail = true;
   await page.route("**/api/v1/projects", (route) => (fail && route.request().method() === "GET" ? route.abort() : route.continue()));
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.getByRole("alert").filter({ hasText: "Could not load your projects." })).toBeVisible();
   fail = false;
   await page.getByRole("button", { name: "Try again" }).first().click();
@@ -42,7 +42,7 @@ test("signed in: /login redirects to next or the dashboard", async ({ page }) =>
 });
 
 test("document titles name the page and the product", async ({ page }) => {
-  for (const [path, title] of [["/", "My projects | Visual Arc"], ["/new", "New project | Visual Arc"], ["/profile", "Profile | Visual Arc"]]) {
+  for (const [path, title] of [["/app", "My projects | Visual Arc"], ["/new", "New project | Visual Arc"], ["/profile", "Profile | Visual Arc"]]) {
     await page.goto(path);
     await expect(page).toHaveTitle(title);
   }
@@ -118,7 +118,7 @@ test("project page: Rename is visible by the title; Share moves focus to the Sha
 
 test("dashboard: an unsaved model is listed under Unsaved models", async ({ page }) => {
   await generateFixture(page);
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.getByRole("heading", { name: "Unsaved models" })).toBeVisible();
   await expect(page.getByText("Save one to keep it and share it.")).toBeVisible();
   await expect(page.getByRole("list", { name: "Unsaved models" }).getByRole("button", { name: "Save as project" }).first()).toBeVisible();

@@ -18,14 +18,21 @@ export function RetryNotice({ message, onRetry }: { message: string; onRetry: ()
   );
 }
 
-// `allowShare`: a `?share=<token>` link opens the page without sign-in (the API checks the token).
+// A share link (the API checks the token), or `?model=` alone: a static file under /models, public anyway.
+// `project`/`generation` win over `model` in the viewer, so those still need sign-in.
+export function isPublicView(search: string) {
+  const q = new URLSearchParams(search);
+  return q.has("share") || (q.has("model") && !q.has("project") && !q.has("generation"));
+}
+
+// `allowShare`: public views of the page open without sign-in.
 export function RequireAuth({ children, onUser, allowShare }: { children: ReactNode; onUser?: (u: User) => void; allowShare?: boolean }) {
   const router = useRouter();
   const [ok, setOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (allowShare && new URLSearchParams(window.location.search).has("share")) return queueMicrotask(() => setOk(true));
+    if (allowShare && isPublicView(window.location.search)) return queueMicrotask(() => setOk(true));
     me().then((r) => {
       if (r.ok) {
         onUser?.(r);

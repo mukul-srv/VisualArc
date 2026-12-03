@@ -38,6 +38,18 @@ cd apps/web && npm ci && npm test                # web tests (builds fixtures vi
 cd apps/web && npm run lint && npm run build     # type-check, lint, production build
 ```
 
+## Static demo (Vercel)
+The online demo is the web app alone: landing page plus the viewer on one committed sample
+(`apps/web/public/models/demo_openings.glb`). No API, accounts or uploads. To deploy on Vercel
+(Hobby plan: non-commercial use only):
+1. Import the repository and set **Root Directory** to `apps/web`.
+2. Set the environment variable `NEXT_PUBLIC_DEMO_ONLY=1` before the first build.
+3. Deploy. `/app`, `/login`, `/register` and the old `/new`, `/profile`, `/projects/*` paths redirect to `/`.
+
+Rebuild the sample after an engine change:
+`uv run api build ../../fixtures/input/fixture_openings.dxf --wall-height 3000 --ceiling-height 3000 --out <dir>`
+(from `services/api`), then copy the GLB over `demo_openings.glb`.
+
 ## Supported drawing convention (summary)
 A restricted convention; everything else is listed as an issue.
 - **Units:** from the DXF `$INSUNITS` header (mm, cm, m, in, ft). If missing, pass `--units`;
@@ -76,7 +88,7 @@ cd services/api && uv run uvicorn api.main:app --reload     # http://127.0.0.1:8
 # terminal 2
 cd apps/web && npm run dev                                  # http://localhost:3000
 ```
-Open http://localhost:3000, choose a DXF, review the preflight issues (blocking vs
+Open http://localhost:3000, sign in and open the workspace, choose a DXF, review the preflight issues (blocking vs
 warnings), enter wall height (and units if the DXF has none), then Generate. The viewer
 opens at `/viewer?generation=<id>`: orbit with the mouse, **click** a wall, junction, floor
 or opening to see its dimensions, provenance and source entities.

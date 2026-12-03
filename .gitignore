@@ -17,7 +17,9 @@ out/
 
 # generated artifacts
 services/api/out/
-apps/web/public/models/
+apps/web/public/models/*
+# except the committed sample for the public demo
+!apps/web/public/models/demo_openings.glb
 
 # obsidian machine state
 .obsidian/workspace*.json
