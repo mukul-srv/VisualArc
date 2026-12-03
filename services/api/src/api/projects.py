@@ -431,6 +431,59 @@ def get_version(pid: str, number: int, user: CurrentUser):
         return {**_info(v), "snapshot": v.snapshot}
 
 
+# absent in old snapshots; `_manifest` reads them as these, so they are not differences
+_SNAPSHOT_DEFAULTS = {"params": {}, "parameters": {}, "pairings": [], "materials": {}, "lighting": NO_LIGHTING}
+
+
+def _by_id(items) -> dict | None:
+    """A list of objects with unique ids (floors, lights) keyed by id; None for any other list."""
+    if not isinstance(items, list) or not all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in items):
+        return None
+    keyed = {x["id"]: x for x in items}
+    return keyed if len(keyed) == len(items) else None
+
+
+def _canon(v) -> str:
+    """JSON text, so a type change is a difference (`True == 1` and `1 == 1.0` in Python)."""
+    return json.dumps(v, sort_keys=True)
+
+
+def _diff(a, b, path: tuple = ()) -> list[dict]:
+    """Every difference between two JSON values, whatever the fields are. Objects and id lists are
+    walked; any other value that differs is reported whole."""
+    if _canon(a) == _canon(b):
+        return []
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = []
+        for k in dict.fromkeys([*a, *b]):
+            if k not in b:
+                out.append({"path": [*path, k], "kind": "removed", "before": a[k]})
+            elif k not in a:
+                out.append({"path": [*path, k], "kind": "added", "after": b[k]})
+            else:
+                out += _diff(a[k], b[k], (*path, k))
+        return out
+    ka, kb = _by_id(a), _by_id(b)
+    if ka is not None and kb is not None:
+        out = _diff(ka, kb, path)
+        before, after = [i for i in ka if i in kb], [i for i in kb if i in ka]
+        if before != after:
+            out.append({"path": [*path, "(order)"], "kind": "changed", "before": list(ka), "after": list(kb)})
+        return out
+    return [{"path": list(path), "kind": "changed", "before": a, "after": b}]
+
+
+@router.get("/projects/{pid}/versions/{a}/diff/{b}")
+def diff_versions(pid: str, a: int, b: int, user: CurrentUser):
+    """What version `b` records differently from `a` (the snapshots only: the canonical models in the
+    generation blobs are not compared)."""
+    with session() as db:
+        owned(db, ProjectRow, pid, user.id, "unknown project", need="viewer")
+        old, new = _version_row(db, pid, a), _version_row(db, pid, b)
+        return {"from": _info(old), "to": _info(new), "changes": _diff(
+            {**_SNAPSHOT_DEFAULTS, **old.snapshot}, {**_SNAPSHOT_DEFAULTS, **new.snapshot})}
+
+
 @router.post("/projects/{pid}/versions/{number}/restore", status_code=201)
 def restore_version(pid: str, number: int, user: CurrentUser):
     """New version copying an old snapshot; history is never rewritten."""

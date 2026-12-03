@@ -39,6 +39,12 @@ export const getParameters = (pid: string, f: Fetch = fetch) => call("GET", `/pr
 export const listProjects = (f: Fetch = fetch) => listOf<ProjectSummary>("/projects", f);
 export const recentGenerations = (f: Fetch = fetch) => listOf<RecentGeneration>("/generations/recent", f);
 export const listVersions = (pid: string, f: Fetch = fetch) => listOf<VersionInfo>(`/projects/${pid}/versions`, f);
+export type VersionSnapshot = { floors: { id: string; name: string }[] } & Record<string, unknown>;
+export type VersionChange = { path: string[]; kind: "added" | "removed" | "changed"; before?: unknown; after?: unknown };
+export const getVersion = (pid: string, n: number, f: Fetch = fetch) =>
+  send<VersionInfo & { snapshot: VersionSnapshot }>(() => f(url(`/projects/${pid}/versions/${n}`), { credentials: "include" }));
+export const diffVersions = (pid: string, a: number, b: number, f: Fetch = fetch) =>
+  send<{ from: VersionInfo; to: VersionInfo; changes: VersionChange[] }>(() => f(url(`/projects/${pid}/versions/${a}/diff/${b}`), { credentials: "include" }));
 export const restoreVersion = (pid: string, n: number, f: Fetch = fetch) => call("POST", `/projects/${pid}/versions/${n}/restore`, f);
 export const renameProject = (pid: string, name: string, f: Fetch = fetch) => call("PATCH", `/projects/${pid}`, f, { name });
 export const renameFloor = (pid: string, floorId: string, name: string, f: Fetch = fetch) =>
