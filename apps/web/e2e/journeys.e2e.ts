@@ -7,7 +7,7 @@ const KNOWN_SUMMARY_SIZE = ["target-size"];
 const uid = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 test("dashboard: owner sees projects heading", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.getByRole("heading", { name: "My projects", level: 1 })).toBeVisible();
   await expectNoA11yViolations(page, KNOWN_SUMMARY_SIZE);
 });
@@ -77,7 +77,7 @@ test.describe("unauthenticated", () => {
 });
 
 test("shell: landmarks, tabs keep-alive, menu navigation, redirects", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.getByRole("banner")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Activity bar" })).toBeVisible();
@@ -179,7 +179,7 @@ test("panel: a blocked plan save lists its issues and the failed job, and the st
 });
 
 test("explorer: tree keys, unsaved models and tab arrows", async ({ page }) => {
-  await page.goto("/"); // opens the Welcome tab first
+  await page.goto("/app"); // opens the Welcome tab first
   await generateFixture(page);
   const tree = page.getByRole("tree", { name: "Projects and models" });
   await expect(tree.getByRole("treeitem", { name: "Unsaved models" })).toBeVisible();

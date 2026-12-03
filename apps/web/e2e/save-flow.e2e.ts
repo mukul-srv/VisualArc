@@ -16,7 +16,7 @@ const unsavedItem = (page: Page, gid: string) =>
 test("first save: one project, project tab active, model tab gone, Explorer and dashboard update without reload", async ({ page }) => {
   const name = uid();
   const gid = await generateFixture(page);
-  await page.goto("/");
+  await page.goto("/app");
   const tabs = page.getByRole("tablist", { name: "Open tabs" });
   const tree = page.getByRole("tree", { name: "Projects and models" });
   await expect(tree.getByRole("treeitem", { name: "Unsaved models" })).toBeVisible(EXPECT);
@@ -39,7 +39,7 @@ test("first save: one project, project tab active, model tab gone, Explorer and 
 test("double-clicking Create project makes one project", async ({ page }) => {
   const name = uid();
   const gid = await generateFixture(page);
-  await page.goto("/");
+  await page.goto("/app");
   await unsavedItem(page, gid).getByRole("button", { name: "Save as project" }).click();
   await page.getByLabel("Project name").fill(name);
   await page.getByRole("button", { name: "Create project" }).click({ clickCount: 2, delay: 10 });
@@ -51,7 +51,7 @@ test("double-clicking Create project makes one project", async ({ page }) => {
 test("a failed save keeps the form and the typed name", async ({ page }) => {
   const name = uid();
   const gid = await generateFixture(page);
-  await page.goto("/");
+  await page.goto("/app");
   await page.route("**/api/v1/projects/from-generation", (route) => route.fulfill({ status: 500, json: { detail: "boom" } }));
   await unsavedItem(page, gid).getByRole("button", { name: "Save as project" }).click();
   await page.getByLabel("Project name").fill(name);
@@ -64,7 +64,7 @@ test("a failed save keeps the form and the typed name", async ({ page }) => {
 test("keyboard only: Save as project, type a name, Enter (twice) creates one project and lands on it", async ({ page }) => {
   const name = uid();
   const gid = await generateFixture(page);
-  await page.goto("/");
+  await page.goto("/app");
   const save = unsavedItem(page, gid).getByRole("button", { name: "Save as project" });
   await save.focus();
   await page.keyboard.press("Enter");
@@ -136,7 +136,7 @@ test("shortcuts work with focus in the 3D canvas", async ({ page }) => {
 test("keyboard: Esc closes a More menu back to its button; upload leaves focus on the model tab", async ({ page }) => {
   const gid = await generateFixture(page);
   await expect(page.getByRole("tab", { name: "Unsaved model", selected: true })).toBeFocused();
-  await page.goto("/");
+  await page.goto("/app");
   const item = unsavedItem(page, gid);
   const more = item.getByText("More", { exact: true });
   await more.focus();

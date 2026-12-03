@@ -18,7 +18,7 @@ export async function generateFixture(page: Page) {
 /** Generate, then save that model (not just the newest: parallel tests share the account) as a uniquely named project; returns its id. */
 export async function createProject(page: Page, name: string) {
   const gid = await generateFixture(page);
-  await page.goto("/");
+  await page.goto("/app");
   const mine = page.getByRole("list", { name: "Unsaved models" }).getByRole("listitem").filter({ has: page.locator(`a[href$="/app/models/${gid}"]`) });
   await mine.getByRole("button", { name: "Save as project" }).click();
   await page.getByLabel("Project name").fill(name);
