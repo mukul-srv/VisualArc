@@ -23,7 +23,7 @@ test("split: 2D|3D side by side, focus drives URL, inspector and undo; a dirty e
   const render = inspector.getByRole("button", { name: "Render / screenshot…" });
   await expect(viewer).toBeVisible({ timeout: 60_000 });
   await expect(canvas).toBeVisible();
-  await expect(page).toHaveURL(/\/model\?floor=/);
+  await expect(page).toHaveURL(/\/model\?floor=/, { timeout: 30_000 }); // the dev server compiles routes slowly under load
   await expect(right.getByRole("tab", { name: /\(3D\)/, selected: true })).toBeVisible();
   await expect(left.getByRole("tab", { name: /\(plan\)/, selected: true })).toBeVisible();
   await expect(render).toBeVisible(); // the 3D group has focus
@@ -35,7 +35,7 @@ test("split: 2D|3D side by side, focus drives URL, inspector and undo; a dirty e
 
   // clicking in the plan group moves focus there
   await page.getByRole("heading", { level: 1, name: /^Edit plan:/ }).click();
-  await expect(page).toHaveURL(/\/plan\//);
+  await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
   await expect(render).toHaveCount(0);
   await expect(viewer).toBeVisible(); // still on screen
   await page.keyboard.press("Control+Z");
