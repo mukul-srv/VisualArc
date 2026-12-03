@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vitest";
-import { COMMANDS, commandForKey, filterCommands, matchesKey, type CmdCtx } from "./commands";
+import { COMMANDS, commandForKey, filterCommands, isEnabled, matchesKey, type CmdCtx } from "./commands";
+import { EMPTY, openTab, tabFromUrl, type Tab, type TabState } from "./tabs";
 
-const ctx = (o: Partial<CmdCtx> = {}): CmdCtx => ({ activeKind: "welcome", go: vi.fn(), toggleSide: vi.fn(), togglePanel: vi.fn(), toggleInspector: vi.fn(), openPalette: vi.fn(), edit: vi.fn(), logout: vi.fn(), ...o });
+const ctx = (o: Partial<CmdCtx> = {}): CmdCtx => ({ activeKind: "welcome", tabs: EMPTY, updateTabs: vi.fn(), go: vi.fn(), toggleSide: vi.fn(), togglePanel: vi.fn(), toggleInspector: vi.fn(), openPalette: vi.fn(), edit: vi.fn(), logout: vi.fn(), ...o });
 const key = (k: string, o: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
 
 test("ids are unique and every menu action has a command", () => {
@@ -12,7 +13,7 @@ test("ids are unique and every menu action has a command", () => {
 
 test("filter: every word must match group or title, case-insensitive; empty lists all enabled", () => {
   const c = ctx({ activeKind: "plan" });
-  expect(filterCommands(COMMANDS, c, "").length).toBe(COMMANDS.length);
+  expect(filterCommands(COMMANDS, c, "").length).toBe(COMMANDS.filter((x) => !x.id.includes("Tab")).length); // no tabs open
   expect(filterCommands(COMMANDS, c, "TOGGLE pan").map((x) => x.id)).toEqual(["view.panel"]);
   expect(filterCommands(COMMANDS, c, "edit undo").map((x) => x.id)).toEqual(["edit.undo"]);
   expect(filterCommands(COMMANDS, c, "zzz")).toEqual([]);
@@ -54,4 +55,18 @@ test("one palette entry; both Ctrl+K and Ctrl+Shift+P trigger it", () => {
   const c = ctx();
   expect(commandForKey(COMMANDS, c, key("k", { ctrlKey: true }), false)?.id).toBe("view.palette");
   expect(commandForKey(COMMANDS, c, key("P", { ctrlKey: true, shiftKey: true }), true)?.id).toBe("view.palette");
+});
+
+test("pin and move commands act on the active tab and are enabled only when they would change something", () => {
+  let tabs: TabState = ["/app", "/app/profile"].reduce((s, p) => openTab(s, tabFromUrl(p) as Tab), EMPTY);
+  const c = (): CmdCtx => ctx({ tabs, updateTabs: (f) => (tabs = f(tabs)) });
+  const cmd = (id: string) => COMMANDS.find((x) => x.id === id)!;
+  const on = () => ["view.pinTab", "view.unpinTab", "view.moveTabLeft", "view.moveTabRight"].filter((id) => isEnabled(cmd(id), c()));
+  expect(on()).toEqual(["view.pinTab", "view.moveTabLeft"]);
+  cmd("view.moveTabLeft").run(c());
+  expect(tabs.tabs.map((t) => t.key)).toEqual(["profile", "welcome"]);
+  expect(on()).toEqual(["view.pinTab", "view.moveTabRight"]);
+  cmd("view.pinTab").run(c());
+  expect(tabs.tabs[0]).toMatchObject({ key: "profile", pinned: true });
+  expect(on()).toEqual(["view.unpinTab"]);
 });

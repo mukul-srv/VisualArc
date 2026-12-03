@@ -109,6 +109,8 @@ export function Shell({ userId }: { userId: string }) {
   const [paletteKey, setPaletteKey] = useState(0); // new key = fresh palette (empty query) even when re-opened from inside it
   const ctx: CmdCtx = {
     activeKind: tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null,
+    tabs,
+    updateTabs: setTabs,
     go: (href) => router.push(href),
     toggleSide: () => patch({ sideOpen: !layout.sideOpen }),
     togglePanel: () => patch({ bottomOpen: !layout.bottomOpen }),
@@ -175,7 +177,7 @@ export function Shell({ userId }: { userId: string }) {
           <Splitter label="Resize sidebar" value={layout.side} min={160} max={480} onChange={(side) => patch({ side })} />
         </aside>
       )}
-      <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} />
+      <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} onChange={setTabs} />
       {/* always mounted so the portal target exists; the element is hidden (not removed) when closed */}
       <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen}>
         <div ref={setInspectorEl} className={styles.inspectorRoot} />
