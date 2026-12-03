@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activateTab, closeKeepingWelcome, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, restore, retitle, serialize, tabFromUrl, type Tab, type TabState } from "./tabs";
+import { activateTab, closeKeepingWelcome, closeOthers, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, reorder, restore, retitle, serialize, setPinned, tabFromUrl, type Tab, type TabState } from "./tabs";
 
 const t = (path: string, search = "") => tabFromUrl(path, search) as Tab;
 
@@ -122,4 +122,55 @@ test("retitle renames a tab, survives reopening, ignores empty or unknown", () =
   expect(retitle(s, "project:abc12345xyz", "")).toBe(s);
   expect(retitle(s, "nope", "x")).toBe(s);
   expect(retitle(s, "project:abc12345xyz", "Villa")).toBe(s);
+});
+
+const four = (): TabState => ["/app", "/app/profile", "/app/new", "/app/projects/p"].reduce((a, p) => openTab(a, t(p)), EMPTY);
+const keys = (s: TabState) => s.tabs.map((x) => x.key);
+
+test("pinned tabs sort first; unpinning puts the tab at the start of the rest", () => {
+  let s = setPinned(four(), "new", true);
+  expect(keys(s)).toEqual(["new", "welcome", "profile", "project:p"]);
+  s = setPinned(s, "project:p", true);
+  expect(keys(s)).toEqual(["new", "project:p", "welcome", "profile"]);
+  expect(s.active).toBe("project:p");
+  expect(setPinned(s, "new", true)).toBe(s);
+  expect(setPinned(s, "welcome", false)).toBe(s);
+  expect(setPinned(s, "nope", true)).toBe(s);
+  s = setPinned(s, "new", false);
+  expect(keys(s)).toEqual(["project:p", "new", "welcome", "profile"]);
+  expect(s.tabs[1]).not.toHaveProperty("pinned");
+});
+
+test("reopening a pinned tab keeps the pin", () => {
+  const s = openTab(setPinned(four(), "project:p", true), t("/app/projects/p", "?section=sharing"));
+  expect(s.tabs[0]).toMatchObject({ pinned: true, href: "/app/projects/p?section=sharing" });
+});
+
+test("reorder moves a tab but never across the pinned boundary", () => {
+  const s = setPinned(setPinned(four(), "welcome", true), "profile", true);
+  expect(keys(reorder(s, "project:p", 2))).toEqual(["welcome", "profile", "project:p", "new"]);
+  expect(keys(reorder(s, "project:p", 0))).toEqual(["welcome", "profile", "project:p", "new"]);
+  expect(keys(reorder(s, "welcome", 9))).toEqual(["profile", "welcome", "new", "project:p"]);
+  expect(keys(reorder(s, "profile", -1))).toEqual(["profile", "welcome", "new", "project:p"]);
+  expect(reorder(s, "project:p", 9)).toBe(s);
+  expect(reorder(s, "welcome", 0)).toBe(s);
+  expect(reorder(s, "nope", 0)).toBe(s);
+  expect(reorder(s, "new", 3).active).toBe(s.active);
+});
+
+test("closeOthers keeps the given tab and pinned ones", () => {
+  const s = setPinned(four(), "welcome", true);
+  expect(closeOthers(s, "new")).toMatchObject({ tabs: [{ key: "welcome" }, { key: "new" }], active: "new" });
+  expect(closeOthers(activateTab(s, "welcome"), "new").active).toBe("welcome");
+  expect(closeOthers(s, "nope")).toBe(s);
+  const done = closeOthers(s, "new");
+  expect(closeOthers(done, "new")).toBe(done);
+});
+
+test("pins survive serialize and restore; old or bad saved state is tolerated", () => {
+  const s = setPinned(four(), "new", true);
+  expect(restore(serialize(s))).toEqual(s);
+  const [a, b, c] = ["/app", "/app/profile", "/app/new"].map((p) => t(p));
+  const raw = JSON.stringify({ tabs: [{ ...a, pinned: "yes" }, { ...b, pinned: false }, { ...c, pinned: true }], active: "gone" });
+  expect(restore(raw)).toEqual({ tabs: [{ ...c, pinned: true }, a, b], active: "new" });
 });
