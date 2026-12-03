@@ -44,7 +44,7 @@ The online demo is the web app alone: landing page plus the viewer on one commit
 (Hobby plan: non-commercial use only):
 1. Import the repository and set **Root Directory** to `apps/web`.
 2. Set the environment variable `NEXT_PUBLIC_DEMO_ONLY=1` before the first build.
-3. Deploy. `/app`, `/login` and `/register` redirect to `/`.
+3. Deploy. `/app`, `/login`, `/register` and the old `/new`, `/profile`, `/projects/*` paths redirect to `/`.
 
 Rebuild the sample after an engine change:
 `uv run api build ../../fixtures/input/fixture_openings.dxf --wall-height 3000 --ceiling-height 3000 --out <dir>`
