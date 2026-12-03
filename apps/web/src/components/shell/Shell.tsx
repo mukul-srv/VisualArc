@@ -11,12 +11,12 @@ import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
 import { emitEditCommand, onProjectsChanged } from "../../lib/shell-events";
-import { applyOverrides, cleanOverrides, keysKey, type Overrides } from "../../lib/keys";
+import { applyOverrides, cleanOverrides, keysKey, mergeOverrides, type Overrides } from "../../lib/keys";
 import { freshLayouts, loadLayouts, layoutsKey, pruneWorkspace, putLayout, type SavedLayout } from "../../lib/layouts";
 import { listProjects } from "../../lib/projects";
 import { LayoutDialog } from "./LayoutDialog";
 import { createSearchIndex } from "../../lib/search";
-import { loadStars, loadVisits, recentKey, save, starsKey, toggleStar, visit } from "../../lib/stars";
+import { fresh, loadStars, loadVisits, recentKey, save, starsKey, toggleStar, visit } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { BottomPanel, jobStatus, type PanelTab } from "./BottomPanel";
 import { JobToasts } from "./JobToasts";
@@ -160,7 +160,8 @@ export function Shell({ userId }: { userId: string }) {
   };
   const requestClose = (key: string) => (dirty.has(key) ? setConfirmClose(key) : close(key));
   const [keys, setKeyState] = useState(() => loadKeys(userId));
-  const setKeys = (next: Overrides) => {
+  const setKeys = (wanted: Overrides) => {
+    const next = mergeOverrides(fresh(keysKey(userId), keys, () => loadKeys(userId)), keys, wanted);
     setKeyState(next);
     persist(keysKey(userId), next, "shortcuts");
   };
@@ -217,9 +218,6 @@ export function Shell({ userId }: { userId: string }) {
   };
   const [stars, setStars] = useState(() => loadStars(userId));
   const [visits, setVisits] = useState(() => loadVisits(userId));
-  useEffect(() => {
-    save(recentKey(userId), visits); // only an ordering hint: a refused write is not worth a notice
-  }, [visits, userId]);
   const [notice, setNotice] = useState<string | null>(null);
   // written when the user changes something, never from an effect, so merely loading cannot overwrite what is stored
   const persist = (key: string, value: unknown, what: string) => {
@@ -227,11 +225,19 @@ export function Shell({ userId }: { userId: string }) {
   };
   const activeProject = projectOfTab(tabs.tabs.find((t) => t.key === tabs.active));
   useEffect(() => {
+    if (!activeProject) return;
+    const key = recentKey(userId);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- records when a project is opened
-    if (activeProject) setVisits((v) => visit(v, activeProject, Date.now()));
-  }, [activeProject]);
+    setVisits((v) => {
+      const next = visit(fresh(key, v, () => loadVisits(userId)), activeProject, Date.now());
+      save(key, next); // only an ordering hint: a refused write is not worth a notice
+      return next;
+    });
+  }, [activeProject, userId]);
   const star = (id: string) => {
-    const next = toggleStar(stars, id);
+    const stored = fresh(starsKey(userId), stars, () => loadStars(userId));
+    // the button showed this tab's state: do what it said, even if another tab already did
+    const next = stored.includes(id) === stars.includes(id) ? toggleStar(stored, id) : stored;
     setStars(next);
     persist(starsKey(userId), next, "stars");
   };
@@ -370,6 +376,7 @@ export function Shell({ userId }: { userId: string }) {
         <LayoutDialog
           mode={layoutDialog}
           layouts={layouts}
+          exists={(name) => freshLayouts(userId, layouts).some((l) => l.name === name)}
           onSave={(name) => {
             changeLayouts((list) => putLayout(list, { name, view: layout, workspace: ws }));
             closeLayouts();

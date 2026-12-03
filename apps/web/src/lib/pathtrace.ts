@@ -5,11 +5,15 @@ import { progressOf, stopReason, type StopReason, type TraceSettings } from "./r
 export type Tracer = {
   readonly samples: number;
   readonly isCompiling?: boolean;
+  readonly paused?: boolean; // paused time does not count towards the time limit
   renderSample(): void;
 };
 /** Samples only while `ready`, so a hidden panel does no work and a slow GPU never has samples queued up ahead of the
  *  page's own tasks (on software GL that queue starved clicks and navigation). */
-export const gated = (t: Tracer, ready: () => boolean, submitted: () => void): Tracer => ({
+export const gated = (t: Tracer, ready: () => boolean, submitted: () => void, paused: () => boolean = () => false): Tracer => ({
+  get paused() {
+    return paused();
+  },
   get samples() {
     return t.samples;
   },
@@ -17,7 +21,7 @@ export const gated = (t: Tracer, ready: () => boolean, submitted: () => void): T
     return t.isCompiling;
   },
   renderSample() {
-    if (!ready()) return;
+    if (paused() || !ready()) return;
     t.renderSample();
     submitted();
   },
@@ -38,7 +42,8 @@ export const browserSchedule: Schedule = {
 export function runTrace(tracer: Tracer, settings: TraceSettings, schedule: Schedule, onStatus: (s: TraceStatus) => void) {
   let handle = 0;
   let stopped = false;
-  let t0: number | null = null;
+  let elapsed = 0;
+  let last: number | null = null; // time of the previous frame that counted; null before the first sample or when paused
   let finish: (r: StopReason) => void = () => {};
   let fail: (e: unknown) => void = () => {};
   const done = new Promise<StopReason>((res, rej) => {
@@ -46,14 +51,19 @@ export function runTrace(tracer: Tracer, settings: TraceSettings, schedule: Sche
     fail = rej;
   });
   const status = (): TraceStatus => {
-    const p = { samples: tracer.samples, elapsedMs: t0 === null ? 0 : schedule.now() - t0 };
+    const p = { samples: tracer.samples, elapsedMs: elapsed };
     return { ...p, progress: progressOf(p, settings), compiling: !!tracer.isCompiling };
   };
   const frame = () => {
     if (stopped) return;
     try {
       tracer.renderSample();
-      if (t0 === null && tracer.samples > 0) t0 = schedule.now();
+      const now = schedule.now();
+      if (tracer.paused) last = null;
+      else if (tracer.samples > 0) {
+        if (last !== null) elapsed += now - last;
+        last = now;
+      }
       const st = status();
       onStatus(st);
       const why = stopReason(st, settings);

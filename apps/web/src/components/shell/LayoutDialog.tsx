@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SavedLayout } from "../../lib/layouts";
 
 /** Save the current layout under a name, or load or delete a saved one. Native modal <dialog>; mount only while open. */
-export function LayoutDialog({ mode, layouts, onSave, onLoad, onDelete, onClose }: { mode: "save" | "load"; layouts: SavedLayout[]; onSave: (name: string) => void; onLoad: (l: SavedLayout) => void; onDelete: (name: string) => void; onClose: () => void }) {
+export function LayoutDialog({ mode, layouts, exists, onSave, onLoad, onDelete, onClose }: { mode: "save" | "load"; layouts: SavedLayout[]; exists: (name: string) => boolean; onSave: (name: string) => void; onLoad: (l: SavedLayout) => void; onDelete: (name: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [replacing, setReplacing] = useState(false);
@@ -28,7 +28,7 @@ export function LayoutDialog({ mode, layouts, onSave, onLoad, onDelete, onClose 
             e.preventDefault();
             const n = name.trim();
             if (!n) return;
-            if (!replacing && layouts.some((l) => l.name === n)) return setReplacing(true);
+            if (!replacing && exists(n)) return setReplacing(true);
             onSave(n);
           }}
         >

@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { gated } from "./pathtrace";
+import { gated, runTrace } from "./pathtrace";
 
 test("a gated tracer samples only while ready", () => {
   let n = 0;
@@ -11,4 +11,25 @@ test("a gated tracer samples only while ready", () => {
   ready = true;
   t.renderSample();
   expect([t.samples, submitted.mock.calls.length]).toEqual([1, 1]);
+});
+
+test("time spent paused does not count towards the time limit", async () => {
+  let n = 0;
+  let paused = false;
+  let now = 0;
+  let frame = () => {};
+  const t = gated({ get samples() { return n; }, renderSample: () => void n++ }, () => true, () => {}, () => paused);
+  let elapsed = 0;
+  const run = runTrace(t, { samples: 100, timeLimitSec: 1, resolution: "viewport" }, { now: () => now, request: (cb) => ((frame = cb), 1), cancel: () => {} }, (s) => (elapsed = s.elapsedMs));
+  const at = (ms: number) => ((now = ms), frame());
+  at(0);
+  at(400);
+  paused = true;
+  at(500);
+  at(60_000);
+  paused = false;
+  at(60_100);
+  expect(elapsed).toBe(400);
+  at(60_700);
+  await expect(run.done).resolves.toBe("time");
 });

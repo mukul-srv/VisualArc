@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { COMMANDS, commandForKey, keyHint, type CmdCtx } from "./commands";
-import { applyOverrides, bindingProblem, cleanOverrides, resetBinding, toBinding } from "./keys";
+import { applyOverrides, bindingProblem, cleanOverrides, mergeOverrides, resetBinding, toBinding } from "./keys";
 
 const ev = (key: string, o: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
 
@@ -33,4 +33,11 @@ test("stored junk is ignored; hints say Cmd on a Mac", () => {
   expect(Object.keys(cleanOverrides({ "view.panel": "Mod+Alt+K", "view.sidebar": "Mod+Alt+K" }))).toHaveLength(1);
   expect(keyHint("Mod+K", true)).toBe("Cmd+K");
   expect(keyHint("Mod+K", false)).toBe("Ctrl+K");
+});
+
+test("a change is applied to what is stored, keeping the other tab's rebinds", () => {
+  const stored = { "view.sidebar": "Mod+Alt+S" };
+  expect(mergeOverrides(stored, {}, { "view.panel": "Mod+Alt+K" })).toEqual({ ...stored, "view.panel": "Mod+Alt+K" });
+  expect(mergeOverrides({ ...stored, "view.panel": "Mod+Alt+K" }, { "view.panel": "Mod+Alt+K" }, { "view.inspector": "Mod+Alt+I" })).toEqual({ ...stored, "view.inspector": "Mod+Alt+I" });
+  expect(mergeOverrides(stored, { "view.panel": "Mod+Alt+K" }, {})).toEqual({});
 });

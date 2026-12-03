@@ -26,6 +26,16 @@ export function save(key: string, value: unknown, storage?: Storage): boolean {
   }
 }
 
+/** What storage holds now (another browser tab may have written since), or `current` when it cannot be read. */
+export function fresh<T>(key: string, current: T, load: () => T, storage?: Storage): T {
+  try {
+    (storage ?? localStorage).getItem(key);
+  } catch {
+    return current;
+  }
+  return load();
+}
+
 export function loadStars(userId: string, storage?: Storage): string[] {
   const v = read(starsKey(userId), storage);
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];

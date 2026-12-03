@@ -136,12 +136,17 @@ export async function beginStill(a: StillArgs): Promise<Still> {
         const gl = renderer.getContext() as WebGL2RenderingContext;
         let fence: WebGLSync | null = null;
         const idle = () => !fence || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED;
+        const ready = () => {
+          // a lost context never signals the fence: fail instead of waiting for ever
+          if (gl.isContextLost()) throw new Error("The graphics context was lost (the GPU was reset or ran out of memory).");
+          return idle();
+        };
         const submitted = () => {
           gl.deleteSync(fence);
           fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
           gl.flush();
         };
-        return { tracer: gated(pt, () => !a.isPaused() && idle(), submitted), free: dispose };
+        return { tracer: gated(pt, ready, submitted, a.isPaused), free: dispose };
       },
       a.settings,
       browserSchedule,

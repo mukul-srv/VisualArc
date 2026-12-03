@@ -50,6 +50,18 @@ export function cleanOverrides(raw: unknown): Overrides {
   }
 }
 
+/** The change from `before` to `next`, made on top of `stored` (another browser tab may have changed other commands). */
+export function mergeOverrides(stored: Overrides, before: Overrides, next: Overrides): Overrides {
+  if (!Object.keys(next).length) return {}; // reset all
+  const out = { ...stored };
+  for (const id of new Set([...Object.keys(before), ...Object.keys(next)])) {
+    if (before[id] === next[id]) continue;
+    if (next[id]) out[id] = next[id];
+    else delete out[id];
+  }
+  return cleanOverrides(out);
+}
+
 /** Back to the default; refused when another command has taken that default meanwhile. */
 export function resetBinding(id: string, o: Overrides): { overrides: Overrides; problem: string | null } {
   const next = { ...o };
