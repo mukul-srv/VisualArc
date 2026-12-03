@@ -8,7 +8,7 @@ test("a stored tab is restored; anything else falls back to Properties", () => {
 });
 
 test("one tab is selected and tabbable; the other panels stay in the page but hidden", () => {
-  const html = renderToStaticMarkup(<Inspector tab="Versions" onTab={() => {}} rootRef={null} />);
+  const html = renderToStaticMarkup(<Inspector tab="Versions" onTab={() => {}} rootRef={null} provenanceRef={null} />);
   expect(html.match(/role="tab"/g)).toHaveLength(4);
   expect(html.match(/role="tabpanel"/g)).toHaveLength(4);
   expect(html.match(/aria-selected="true"/g)).toHaveLength(1);

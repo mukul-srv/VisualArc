@@ -45,3 +45,16 @@ export async function openFirstPlan(page: Page, projectName: string) {
   await tree.getByRole("treeitem", { name: "2D plan" }).first().click();
   return tree;
 }
+
+/** Click across the plan canvas until `found` is true (no fixture coordinates). */
+export async function clickUntil(page: Page, found: () => Promise<boolean>) {
+  const canvas = page.getByLabel("Editable plan");
+  await expect(canvas).toBeVisible({ timeout: 60_000 });
+  const box = (await canvas.boundingBox())!;
+  for (let y = 0.2; y < 0.9; y += 0.1)
+    for (let x = 0.2; x < 0.9; x += 0.1) {
+      await canvas.click({ position: { x: box.width * x, y: box.height * y } });
+      if (await found()) return;
+    }
+  throw new Error("nothing on the canvas matched");
+}
