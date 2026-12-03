@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import type { Issue } from "../../lib/api";
 import { clearFinishedJobs, useJobs, type JobEntry } from "../../lib/job-store";
 import { STAGE_LABEL } from "../../lib/jobs";
@@ -13,9 +12,9 @@ export const jobStatus = (jobs: readonly JobEntry[]): string | null => {
 };
 
 const TABS = ["Issues", "Jobs"] as const;
+export type PanelTab = (typeof TABS)[number];
 
-export function BottomPanel({ issues }: { issues: Issue[] }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Issues");
+export function BottomPanel({ issues, tab, onTab: setTab }: { issues: Issue[]; tab: PanelTab; onTab: (t: PanelTab) => void }) {
   const jobs = useJobs();
   return (
     <>

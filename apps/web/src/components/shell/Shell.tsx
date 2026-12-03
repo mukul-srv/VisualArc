@@ -7,7 +7,7 @@ import { activateTab, closeKeepingWelcome, keysOfProject, openTab, projectOfTab,
 import type { Issue } from "../../lib/api";
 import type { Crumb } from "../../lib/crumbs";
 import type { Anchor } from "../../lib/comments";
-import { useJobs } from "../../lib/job-store";
+import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
 import { emitEditCommand, onProjectsChanged } from "../../lib/shell-events";
@@ -18,7 +18,8 @@ import { LayoutDialog } from "./LayoutDialog";
 import { createSearchIndex } from "../../lib/search";
 import { loadStars, loadVisits, recentKey, save, starsKey, toggleStar, visit } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
-import { BottomPanel, jobStatus } from "./BottomPanel";
+import { BottomPanel, jobStatus, type PanelTab } from "./BottomPanel";
+import { JobToasts } from "./JobToasts";
 import { CommandPalette } from "./CommandPalette";
 import { Mascot } from "./Mascot";
 import { EditorArea } from "./EditorArea";
@@ -102,6 +103,8 @@ export function Shell({ userId }: { userId: string }) {
   const [crumbsByTab, setCrumbsByTab] = useState<Record<string, Crumb[]>>({});
   const [anchorByTab, setAnchorByTab] = useState<Record<string, Anchor>>({});
   const jobs = useJobs();
+  useEffect(() => claimJobs(userId), [userId]);
+  const [panelTab, setPanelTab] = useState<PanelTab>("Issues");
   const setIssues = useCallback((key: string, issues: Issue[] | null) => setIssuesByTab((m) => (issues ? { ...m, [key]: issues } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), [setTabs]);
   const setCrumbs = useCallback((key: string, crumbs: Crumb[] | null) => setCrumbsByTab((m) => (crumbs ? { ...m, [key]: crumbs } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
@@ -348,9 +351,16 @@ export function Shell({ userId }: { userId: string }) {
       {layout.bottomOpen && (
         <section aria-label="Panel" className={styles.bottom} style={{ height: layout.bottom }}>
           <Splitter label="Resize panel" orientation="horizontal" sign={-1} value={layout.bottom} min={80} max={480} onChange={(bottom) => patch({ bottom })} />
-          <BottomPanel issues={(tabs.active && issuesByTab[tabs.active]) || NO_ISSUES} />
+          <BottomPanel tab={panelTab} onTab={setPanelTab} issues={(tabs.active && issuesByTab[tabs.active]) || NO_ISSUES} />
         </section>
       )}
+      <JobToasts
+        onShow={() => {
+          setPanelTab("Jobs");
+          patch({ bottomOpen: true, ...(narrow ? { sideOpen: false, inspectorOpen: false } : {}) }); // drawers would hide it
+          setTimeout(() => document.getElementById("bottom-tab-Jobs")?.focus()); // the pressed button is gone
+        }}
+      />
       <footer className={styles.status}>
         <span role="status">{jobStatus(jobs) ?? notice ?? "Ready"}</span>
       </footer>
