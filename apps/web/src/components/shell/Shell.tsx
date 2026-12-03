@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { change, closeInGroup, dropTab, openToSide, restoreSplit, sideHref, type Workspace } from "../../lib/panes";
 import { activateTab, closeKeepingWelcome, keysOfProject, openTab, projectOfTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
@@ -103,7 +103,7 @@ export function Shell({ userId }: { userId: string }) {
   const [crumbsByTab, setCrumbsByTab] = useState<Record<string, Crumb[]>>({});
   const [anchorByTab, setAnchorByTab] = useState<Record<string, Anchor>>({});
   const jobs = useJobs();
-  useEffect(() => claimJobs(userId), [userId]);
+  useLayoutEffect(() => claimJobs(userId), [userId]); // before paint: never show another user's jobs
   const [panelTab, setPanelTab] = useState<PanelTab>("Issues");
   const setIssues = useCallback((key: string, issues: Issue[] | null) => setIssuesByTab((m) => (issues ? { ...m, [key]: issues } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), [setTabs]);

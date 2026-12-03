@@ -77,6 +77,11 @@ export function runTrace(tracer: Tracer, settings: TraceSettings, schedule: Sche
     }
     handle = schedule.request(frame);
   };
+  // A hidden browser tab gets no frames, so frame() never sees the pause: drop the gap here.
+  const suspend = () => void (last = null);
+  const off = () => globalThis.document?.removeEventListener("visibilitychange", suspend);
+  globalThis.document?.addEventListener("visibilitychange", suspend);
+  done.then(off, off);
   handle = schedule.request(frame);
   return {
     done,

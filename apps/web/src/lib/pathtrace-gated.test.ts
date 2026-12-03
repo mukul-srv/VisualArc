@@ -33,3 +33,22 @@ test("time spent paused does not count towards the time limit", async () => {
   at(60_700);
   await expect(run.done).resolves.toBe("time");
 });
+
+test("a hidden browser tab, which gets no frames, adds no time", () => {
+  const doc = new EventTarget();
+  vi.stubGlobal("document", doc);
+  let n = 0;
+  let now = 0;
+  let frame = () => {};
+  let elapsed = 0;
+  const run = runTrace({ get samples() { return n; }, renderSample: () => void n++ }, { samples: 100, timeLimitSec: 100, resolution: "viewport" }, { now: () => now, request: (cb) => ((frame = cb), 1), cancel: () => {} }, (s) => (elapsed = s.elapsedMs));
+  const at = (ms: number) => ((now = ms), frame());
+  at(0);
+  at(400);
+  doc.dispatchEvent(new Event("visibilitychange"));
+  at(60_000);
+  at(60_100);
+  expect(elapsed).toBe(500);
+  run.stop();
+  vi.unstubAllGlobals();
+});
