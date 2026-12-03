@@ -1,9 +1,11 @@
 // Command registry for the workspace shell: one list feeds the menu bar, the command palette and the global shortcuts.
 // Pure (no React); the shell builds the context the commands run against.
-import { hrefs, type TabKind } from "./tabs";
+import { hrefs, reorder, setPinned, type TabKind, type TabState } from "./tabs";
 
 export type CmdCtx = {
   activeKind: TabKind | null;
+  tabs: TabState;
+  updateTabs: (change: (s: TabState) => TabState) => void;
   go: (href: string) => void;
   toggleSide: () => void;
   togglePanel: () => void;
@@ -32,6 +34,13 @@ export type Command = {
 
 const inPlan = (c: CmdCtx) => c.activeKind === "plan";
 
+// The tab store returns the same object when nothing changes, which doubles as the enabled check.
+function tabCommand(id: string, title: string, change: (s: TabState, key: string) => TabState): Command {
+  const apply = (s: TabState) => (s.active ? change(s, s.active) : s);
+  return { id, title, group: "View", enabled: (c) => apply(c.tabs) !== c.tabs, run: (c) => c.updateTabs(apply) };
+}
+const moveBy = (step: number) => (s: TabState, key: string) => reorder(s, key, s.tabs.findIndex((t) => t.key === key) + step);
+
 export const COMMANDS: Command[] = [
   { id: "file.newProject", title: "New project", group: "File", run: (c) => c.go(hrefs.newProject) },
   { id: "file.profile", title: "Profile", group: "File", run: (c) => c.go(hrefs.profile) },
@@ -42,6 +51,10 @@ export const COMMANDS: Command[] = [
   { id: "view.sidebar", title: "Toggle sidebar", group: "View", keybinding: "Mod+B", inInput: true, run: (c) => c.toggleSide() },
   { id: "view.panel", title: "Toggle panel", group: "View", keybinding: "Mod+J", inInput: true, run: (c) => c.togglePanel() },
   { id: "view.inspector", title: "Toggle inspector", group: "View", keybinding: "Mod+Alt+B", inInput: true, run: (c) => c.toggleInspector() },
+  tabCommand("view.pinTab", "Pin tab", (s, key) => setPinned(s, key, true)),
+  tabCommand("view.unpinTab", "Unpin tab", (s, key) => setPinned(s, key, false)),
+  tabCommand("view.moveTabLeft", "Move tab left", moveBy(-1)),
+  tabCommand("view.moveTabRight", "Move tab right", moveBy(1)),
   { id: "project.all", title: "All projects", group: "Project", run: (c) => c.go(hrefs.welcome) },
 ];
 

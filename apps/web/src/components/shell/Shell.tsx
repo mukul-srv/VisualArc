@@ -109,6 +109,8 @@ export function Shell({ userId }: { userId: string }) {
   const [paletteKey, setPaletteKey] = useState(0); // new key = fresh palette (empty query) even when re-opened from inside it
   const ctx: CmdCtx = {
     activeKind: tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null,
+    tabs,
+    updateTabs: setTabs,
     go: (href) => router.push(href),
     toggleSide: () => patch({ sideOpen: !layout.sideOpen }),
     togglePanel: () => patch({ bottomOpen: !layout.bottomOpen }),
