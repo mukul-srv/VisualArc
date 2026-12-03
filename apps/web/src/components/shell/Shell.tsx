@@ -6,6 +6,7 @@ import { change, closeInGroup, dropTab, openToSide, restoreSplit, sideHref, type
 import { activateTab, closeKeepingWelcome, keysOfProject, openTab, projectOfTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
 import type { Issue } from "../../lib/api";
 import type { Crumb } from "../../lib/crumbs";
+import type { Anchor } from "../../lib/comments";
 import { useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { COMMANDS, commandForKey, type CmdCtx } from "../../lib/commands";
@@ -80,11 +81,13 @@ export function Shell({ userId }: { userId: string }) {
   const [provenanceEl, setProvenanceEl] = useState<HTMLElement | null>(null);
   const [issuesByTab, setIssuesByTab] = useState<Record<string, Issue[]>>({});
   const [crumbsByTab, setCrumbsByTab] = useState<Record<string, Crumb[]>>({});
+  const [anchorByTab, setAnchorByTab] = useState<Record<string, Anchor>>({});
   const jobs = useJobs();
   const setIssues = useCallback((key: string, issues: Issue[] | null) => setIssuesByTab((m) => (issues ? { ...m, [key]: issues } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), [setTabs]);
   const setCrumbs = useCallback((key: string, crumbs: Crumb[] | null) => setCrumbsByTab((m) => (crumbs ? { ...m, [key]: crumbs } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
-  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs }), [inspectorEl, provenanceEl, setIssues, setTitle, setCrumbs]);
+  const setAnchor = useCallback((key: string, anchor: Anchor | null) => setAnchorByTab((m) => (anchor ? { ...m, [key]: anchor } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
+  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs, setAnchor }), [inspectorEl, provenanceEl, setIssues, setTitle, setCrumbs, setAnchor]);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
@@ -238,7 +241,7 @@ export function Shell({ userId }: { userId: string }) {
         split={split} onFocusPane={focusPane} onDropTab={(key, onto) => apply((w) => (split ? dropTab(w, key, onto) : { ...w, tabs: dropTab({ tabs: w.tabs, split: null }, key, onto).tabs }))} onResize={(size) => setWs((w) => (w.split ? { ...w, split: { ...w.split, size } } : w))} />
       {/* always mounted so the portal target exists; the element is hidden (not removed) when closed */}
       <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen || !inspectable}>
-        <Inspector projectId={layout.inspectorOpen && inspectable ? projectOfTab(tabs.tabs.find((t) => t.key === tabs.active)) : null} tab={layout.inspectorTab} onTab={(inspectorTab) => patch({ inspectorTab })} rootRef={setInspectorEl} provenanceRef={setProvenanceEl} />
+        <Inspector projectId={layout.inspectorOpen && inspectable ? projectOfTab(tabs.tabs.find((t) => t.key === tabs.active)) : null} anchor={(tabs.active && anchorByTab[tabs.active]) || null} tab={layout.inspectorTab} onTab={(inspectorTab) => patch({ inspectorTab })} rootRef={setInspectorEl} provenanceRef={setProvenanceEl} />
       </aside>
       {layout.bottomOpen && (
         <section aria-label="Panel" className={styles.bottom} style={{ height: layout.bottom }}>

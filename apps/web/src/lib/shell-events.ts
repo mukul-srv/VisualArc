@@ -6,6 +6,14 @@ export function onProjectsChanged(cb: () => void): () => void {
   return () => window.removeEventListener(EVENT, cb);
 }
 
+// A comment was posted, or who may comment changed: a shown comment list re-reads.
+const COMMENTS = "va:comments-changed";
+export const emitCommentsChanged = () => window.dispatchEvent(new Event(COMMENTS));
+export function onCommentsChanged(cb: () => void): () => void {
+  window.addEventListener(COMMENTS, cb);
+  return () => window.removeEventListener(COMMENTS, cb);
+}
+
 // Edit > Undo/Redo (and their shortcuts) go to the active plan editor, which listens only while its tab is active.
 const EDIT = "va:edit-command";
 export const emitEditCommand = (kind: "undo" | "redo") => window.dispatchEvent(new CustomEvent(EDIT, { detail: kind }));

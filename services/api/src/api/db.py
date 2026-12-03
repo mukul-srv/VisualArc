@@ -5,6 +5,7 @@ from datetime import datetime
 from functools import lru_cache
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Integer,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     func,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -63,6 +65,7 @@ class ProjectRow(Base):
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    comments_enabled: Mapped[bool] = mapped_column(Boolean, server_default=true())
 
 
 class ProjectVersionRow(Base):
@@ -87,6 +90,7 @@ class ProjectGrantRow(Base):
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     role: Mapped[str] = mapped_column(String(10))
+    can_comment: Mapped[bool] = mapped_column(Boolean, server_default=true())  # restricts viewers only
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -97,6 +101,22 @@ class ProjectInviteRow(Base):
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
     email: Mapped[str] = mapped_column(String(254), primary_key=True)  # lowercased
     role: Mapped[str] = mapped_column(String(10))
+    can_comment: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CommentRow(Base):
+    """A note on a project, floor or element; floor name and generation are as they were when written."""
+
+    __tablename__ = "comments"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    floor_id: Mapped[str | None] = mapped_column(String(100))
+    floor_name: Mapped[str | None] = mapped_column(String(100))
+    generation_id: Mapped[str | None] = mapped_column(String(32))
+    element_id: Mapped[str | None] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(String(2000))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

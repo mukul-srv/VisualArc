@@ -29,7 +29,7 @@ test("inspector tabs: keyboard, panels keep their state, follow the focused grou
     await expect(tab(to)).toBeFocused();
     await expect(inspector.getByRole("tab", { name: to, selected: true })).toBeVisible();
   }
-  await expect(inspector.getByRole("tabpanel", { name: "Comments" })).toContainText("not available yet");
+  await expect(inspector.getByRole("tabpanel", { name: "Comments" })).toContainText("Comment on");
   await expect(rooms).toBeHidden();
   await expectNoA11yViolations(page);
 
