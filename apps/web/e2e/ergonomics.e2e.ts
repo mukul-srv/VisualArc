@@ -1,4 +1,3 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
 import { createProject, menuItem, openFirstPlan } from "./helpers";
@@ -78,10 +77,7 @@ test("breadcrumbs: follow the tab and the selected room, and navigate", async ({
   const picked = (await pick.innerText()).trim();
   await pick.click();
   await expect(crumbs).toHaveText([name, "Level 0", picked]);
-  // color-contrast inside the Selection table (MetadataPanel) already fails without this feature: only that is set aside
-  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
-  const left = violations.flatMap((v) => v.nodes.filter((n) => !(v.id === "color-contrast" && String(n.target).includes('aria-label="Selection"'))).map((n) => `${v.id}: ${n.target}`));
-  expect(left).toEqual([]);
+  await expectNoA11yViolations(page);
 
   await nav.getByRole("button", { name: "Level 0" }).click();
   await expect(page).toHaveURL(/\/plan\//, SLOW);
