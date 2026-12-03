@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
 import { clickUntil, createProject, menuItem, openFirstPlan } from "./helpers";
 
