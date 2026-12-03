@@ -10,7 +10,9 @@ import type { Anchor } from "../../lib/comments";
 import { useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { COMMANDS, commandForKey, type CmdCtx } from "../../lib/commands";
-import { emitEditCommand } from "../../lib/shell-events";
+import { emitEditCommand, onProjectsChanged } from "../../lib/shell-events";
+import { createSearchIndex } from "../../lib/search";
+import { loadStars, loadVisits, recentKey, save, starsKey, toggleStar, visit } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { BottomPanel, jobStatus } from "./BottomPanel";
 import { CommandPalette } from "./CommandPalette";
@@ -145,6 +147,19 @@ export function Shell({ userId }: { userId: string }) {
     closeProject: (id: string) => setTabs((s) => keysOfProject(s, id).reduce(closeKeepingWelcome, s)),
     setDirty: (key: string, d: boolean) => setDirtyKeys((s) => (s.has(key) === d ? s : new Set(d ? [...s, key] : [...s].filter((k) => k !== key)))),
   };
+  const [stars, setStars] = useState(() => loadStars(userId));
+  const [visits, setVisits] = useState(() => loadVisits(userId));
+  useEffect(() => save(starsKey(userId), stars), [stars, userId]);
+  useEffect(() => save(recentKey(userId), visits), [visits, userId]);
+  const activeProject = projectOfTab(tabs.tabs.find((t) => t.key === tabs.active));
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- records when a project is opened
+    if (activeProject) setVisits((v) => visit(v, activeProject, Date.now()));
+  }, [activeProject]);
+  const star = (id: string) => setStars((s) => toggleStar(s, id));
+  const [searchIndex] = useState(() => createSearchIndex());
+  useEffect(() => onProjectsChanged(searchIndex.clear), [searchIndex]);
+  const [paletteMode, setPaletteMode] = useState<"commands" | "search">("commands");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteKey, setPaletteKey] = useState(0); // new key = fresh palette (empty query) even when re-opened from inside it
   const crumbs = (tabs.active && crumbsByTab[tabs.active]) || null;
@@ -158,6 +173,11 @@ export function Shell({ userId }: { userId: string }) {
     setClosedFor(drawerFor);
     if (drawerFor) patch({ inspectorOpen: false });
   }
+  const showPalette = (mode: "commands" | "search") => {
+    setPaletteMode(mode);
+    setPaletteKey((k) => k + 1);
+    setPaletteOpen(true);
+  };
   const ctx: CmdCtx = {
     activeKind,
     tabs,
@@ -175,10 +195,10 @@ export function Shell({ userId }: { userId: string }) {
     toggleSide: () => patch({ sideOpen: !layout.sideOpen }),
     togglePanel: () => patch({ bottomOpen: !layout.bottomOpen }),
     toggleInspector: () => patch({ inspectorOpen: !layout.inspectorOpen }),
-    openPalette: () => {
-      setPaletteKey((k) => k + 1);
-      setPaletteOpen(true);
-    },
+    openPalette: () => showPalette("commands"),
+    openSearch: () => showPalette("search"),
+    projectId: activeProject,
+    toggleStar: star,
     edit: emitEditCommand,
     logout: async () => {
       await logout();
@@ -193,8 +213,9 @@ export function Shell({ userId }: { userId: string }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (paletteOpen) {
-        // the palette handles its own keys, but its own shortcut must not fall through to the browser (Ctrl+K: search bar)
-        if (commandForKey(COMMANDS, latestCtx.current, e, true)?.id === "view.palette") e.preventDefault();
+        // the palette handles its own keys, but its own shortcuts must not fall through to the browser (Ctrl+K: search bar)
+        const id = commandForKey(COMMANDS, latestCtx.current, e, true)?.id;
+        if (id === "view.palette" || id === "view.search") e.preventDefault();
         return;
       }
       const t = e.target as HTMLElement | null;
@@ -228,6 +249,9 @@ export function Shell({ userId }: { userId: string }) {
         <aside id="shell-side" aria-label="Explorer" className={styles.side} style={{ width: layout.side }}>
           <Explorer
             onOpen={openFromExplorer}
+            stars={stars}
+            visits={visits}
+            onToggleStar={star}
             unsavedPlans={actions.unsavedPlans}
             onProjectDeleted={(id) => {
               actions.closeProject(id);
@@ -252,7 +276,7 @@ export function Shell({ userId }: { userId: string }) {
       <footer className={styles.status}>
         <span role="status">{jobStatus(jobs) ?? "Ready"}</span>
       </footer>
-      {paletteOpen && <CommandPalette key={paletteKey} ctx={ctx} onClose={() => setPaletteOpen(false)} />}
+      {paletteOpen && <CommandPalette key={paletteKey} ctx={ctx} search={paletteMode === "search" ? searchIndex : null} onClose={() => setPaletteOpen(false)} />}
       <Mascot ctx={ctx} />
       {confirmClose && (
         <ConfirmDialog label="Confirm close" confirmLabel="Discard changes and close" onCancel={() => setConfirmClose(null)} onConfirm={() => { close(confirmClose); setConfirmClose(null); }}>

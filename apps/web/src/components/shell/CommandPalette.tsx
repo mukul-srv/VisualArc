@@ -1,17 +1,55 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { COMMANDS, filterCommands, keyHint, type CmdCtx, type Command } from "../../lib/commands";
+import { COMMANDS, filterCommands, keyHint, type CmdCtx } from "../../lib/commands";
+import { listProjects, type ProjectSummary } from "../../lib/projects";
+import { searchGaps, searchHits, type ProjectIndex, type SearchIndex } from "../../lib/search";
+
+type Item = { id: string; label: string; hint?: string; run: () => void };
+const MAX = 50;
 
 /** Command palette as a native modal <dialog> (focus trapped, Esc closes, focus returns to the opener) with a
- *  combobox + listbox. Mount it only while open. */
-export function CommandPalette({ ctx, onClose }: { ctx: CmdCtx; onClose: () => void }) {
+ *  combobox + listbox. With `search` it also finds projects, floors and rooms. Mount it only while open. */
+export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: SearchIndex | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
-  const [index, setIndex] = useState(0);
-  const [moved, setMoved] = useState(false); // an arrow key picked a row: only then may Enter run without a query
-  const items = filterCommands(COMMANDS, ctx, query);
-  const active = Math.min(index, Math.max(items.length - 1, 0));
+  const [picked, setPicked] = useState<string | null>(null); // by id: results arriving later must not move the choice
+  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [index, setIndex] = useState<Record<string, ProjectIndex>>({});
+  const [done, setDone] = useState(false);
+  const typed = query.trim() !== "";
+
+  useEffect(() => {
+    if (!search) return;
+    let live = true;
+    listProjects().then((r) => {
+      if (!live) return;
+      if (r.ok) setProjects(r.items);
+      else setListError(r.kind === "unauthorized" ? "Your session has ended. Sign in again." : r.message);
+    });
+    return () => {
+      live = false;
+    };
+  }, [search]);
+  // floors and rooms are read only once something is typed; results are filtered at render, so a late answer cannot show for an old query
+  useEffect(() => {
+    if (!search || !projects || !typed) return;
+    let live = true;
+    search.fill(projects, (id, data) => setIndex((i) => ({ ...i, [id]: data })), () => live).then(() => live && setDone(true));
+    return () => {
+      live = false;
+    };
+  }, [search, projects, typed]);
+
+  const commands: Item[] = filterCommands(COMMANDS, ctx, query).map((c) => ({ id: c.id, label: `${c.group}: ${c.title}`, hint: c.keybinding && keyHint(c.keybinding), run: () => c.run(ctx) }));
+  const found: Item[] = search ? searchHits(projects ?? [], index, query).map((h) => ({ id: h.id, label: h.label, run: () => ctx.go(h.href) })) : [];
+  // search lists results first; an empty search box shows the projects only
+  const all = search ? [...found, ...(typed ? commands : [])] : commands;
+  const items = all.slice(0, MAX);
+  const active = Math.max(items.findIndex((i) => i.id === picked), 0);
+  const loading = !!search && !listError && (!projects || (typed && !done));
+  const gaps = search && projects && !loading ? searchGaps(projects, index) : null;
 
   useEffect(() => {
     const d = ref.current;
@@ -23,25 +61,27 @@ export function CommandPalette({ ctx, onClose }: { ctx: CmdCtx; onClose: () => v
     };
   }, []);
 
-  const run = (cmd: Command) => {
+  const run = (item: Item) => {
     onClose();
-    cmd.run(ctx);
+    item.run();
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setMoved(true);
-      if (items.length) setIndex((active + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
+      if (!items.length) return;
+      const next = items[(active + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length];
+      setPicked(next.id);
+      document.getElementById(`palette-${next.id}`)?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter" && items[active]) {
       e.preventDefault();
-      if (query.trim() || moved) run(items[active]);
+      if (typed || picked) run(items[active]); // without a query, only a row picked with the arrows runs
     }
   };
   return (
-    <dialog ref={ref} aria-label="Command palette" onClose={() => !ref.current?.open && onClose()}>
+    <dialog ref={ref} aria-label={search ? "Search" : "Command palette"} onClose={() => !ref.current?.open && onClose()}>
       <input
         role="combobox"
-        aria-label="Search commands"
+        aria-label={search ? "Search projects, floors, rooms and commands" : "Search commands"}
         aria-expanded="true"
         aria-controls="palette-list"
         aria-activedescendant={items[active] ? `palette-${items[active].id}` : undefined}
@@ -50,20 +90,23 @@ export function CommandPalette({ ctx, onClose }: { ctx: CmdCtx; onClose: () => v
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
-          setIndex(0);
-          setMoved(false);
+          setPicked(null);
         }}
         onKeyDown={onKeyDown}
       />
-      <ul role="listbox" id="palette-list" aria-label="Commands">
-        {items.map((c, i) => (
-          <li key={c.id} id={`palette-${c.id}`} role="option" aria-selected={i === active} onClick={() => run(c)} style={{ cursor: "pointer", fontWeight: i === active ? 600 : 400 }}>
-            {c.group}: {c.title}
-            {c.keybinding && <small> ({keyHint(c.keybinding)})</small>}
+      <ul role="listbox" id="palette-list" aria-label={search ? "Results" : "Commands"} style={{ maxHeight: "60vh", overflowY: "auto", overflowWrap: "anywhere" }}>
+        {items.map((it, i) => (
+          <li key={it.id} id={`palette-${it.id}`} role="option" aria-selected={i === active} onClick={() => run(it)} style={{ cursor: "pointer", fontWeight: i === active ? 600 : 400 }}>
+            {it.label}
+            {it.hint && <small> ({it.hint})</small>}
           </li>
         ))}
       </ul>
-      {items.length === 0 && <p role="status">No matching commands.</p>}
+      {all.length > MAX && <p role="status">Showing the first {MAX} of {all.length}. Type more to narrow.</p>}
+      {listError && <p role="alert">Could not search projects. {listError}</p>}
+      {gaps && <p role="alert">{gaps}</p>}
+      {loading && <p role="status">{typed ? "Searching floors and rooms…" : "Loading projects…"}</p>}
+      {!loading && items.length === 0 && <p role="status">{search ? "No matches." : "No matching commands."}</p>}
     </dialog>
   );
 }
