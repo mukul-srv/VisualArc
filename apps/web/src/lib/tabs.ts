@@ -129,6 +129,12 @@ export function neighbour(s: TabState, key: string, to: "prev" | "next" | "first
   return s.tabs[j].key;
 }
 
+/** The project a project, plan or model tab belongs to; null for any other tab (a standalone model has none). */
+export function projectOfTab(t: Tab | undefined): string | null {
+  const m = t && /^\/app\/projects\/([^/?]+)/.exec(t.href);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
 /** Keys of the tabs that belong to a project (its project, plan and model tabs), for closing them when it is deleted. */
 export const keysOfProject = (s: TabState, id: string): string[] =>
   s.tabs.filter((t) => t.key === `project:${id}` || t.key.startsWith(`plan:${id}:`) || t.key.startsWith(`model:${id}:`) || t.key === `new:${id}`).map((t) => t.key);
