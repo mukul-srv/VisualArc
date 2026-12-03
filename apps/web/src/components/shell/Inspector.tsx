@@ -1,5 +1,7 @@
-import type { KeyboardEvent, Ref } from "react";
+import { useState, type KeyboardEvent, type Ref } from "react";
+import type { Anchor, Level } from "../../lib/comments";
 import { menuTarget } from "../../lib/menu-keys";
+import { CommentsPanel, type Drafts } from "../CommentsPanel";
 import { VersionDiffPanel } from "../VersionDiffPanel";
 import styles from "./shell.module.css";
 
@@ -9,8 +11,10 @@ export const inspectorTabOf = (v: unknown): InspectorTab => TABS.find((t) => t =
 
 /** The inspector's tabs. Tab bodies portal into `rootRef` (Properties) and `provenanceRef`; both stay mounted and are only
  *  hidden, so the panels keep their state while another inspector tab is shown. An empty slot shows its fallback text.
- *  Versions is the shell's own (it follows `projectId`) and is only mounted, and so only fetches, while shown. */
-export function Inspector({ tab, onTab, rootRef, provenanceRef, projectId = null }: { projectId?: string | null; tab: InspectorTab; onTab: (t: InspectorTab) => void; rootRef: Ref<HTMLDivElement>; provenanceRef: Ref<HTMLDivElement> }) {
+ *  Versions and Comments are the shell's own (they follow `projectId`) and are only mounted, and so only fetch, while shown. */
+export function Inspector({ tab, onTab, rootRef, provenanceRef, projectId = null, anchor = null }: { anchor?: Anchor | null; projectId?: string | null; tab: InspectorTab; onTab: (t: InspectorTab) => void; rootRef: Ref<HTMLDivElement>; provenanceRef: Ref<HTMLDivElement> }) {
+  const [drafts, setDrafts] = useState<Drafts>({}); // unsent comments outlive the Comments panel
+  const [level, setLevel] = useState<Level | null>(null); // so does the chosen comment target
   const onKeyDown = (e: KeyboardEvent) => {
     const i = menuTarget(TABS.indexOf(tab), TABS.length, e.key);
     if (i === null || e.altKey) return;
@@ -40,7 +44,7 @@ export function Inspector({ tab, onTab, rootRef, provenanceRef, projectId = null
         {tab === "Versions" && (projectId ? <VersionDiffPanel key={projectId} projectId={projectId} /> : <p>No project in this view.</p>)}
       </div>
       <div {...panel("Comments")} tabIndex={0}>
-        <p>Comments are not available yet.</p>
+        {tab === "Comments" && (projectId ? <CommentsPanel key={projectId} projectId={projectId} anchor={anchor} level={level} setLevel={setLevel} drafts={drafts} setDrafts={setDrafts} /> : <p>No project in this view.</p>)}
       </div>
     </>
   );

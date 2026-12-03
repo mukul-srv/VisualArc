@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { createLink, getAccess, grantAccess, removeAccess, revokeLink, type AccessInfo } from "../lib/projects";
+import { createLink, getAccess, grantAccess, removeAccess, revokeLink, setCommentsEnabled, type AccessInfo } from "../lib/projects";
 import { viewerUrl } from "../lib/project";
 import { HELP } from "../lib/help";
+import { emitCommentsChanged } from "../lib/shell-events";
 import { Hint } from "./Hint";
 import styles from "./dashboard.module.css";
 
@@ -26,6 +27,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("viewer");
   const [busy, setBusy] = useState(false);
+  const [canComment, setCanComment] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
 
   const apply = useCallback((r: Awaited<ReturnType<typeof getAccess>>) => {
@@ -46,6 +48,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
     if (!r.ok) setError(r.message);
     else {
       after?.();
+      emitCommentsChanged();
       await getAccess(projectId).then(apply);
     }
     setBusy(false);
@@ -55,9 +58,10 @@ export function AccessPanel({ projectId }: { projectId: string }) {
   const blocked = info ? addBlocked(info, email) : null;
   const used = info ? info.collaborators.length + info.invites.length : 0;
   const rows = info ? [
-    ...info.collaborators.map((c) => ({ email: c.email, label: `${c.display_name} <${c.email}>`, role: c.role })),
-    ...info.invites.map((i) => ({ email: i.email, label: `${i.email} (invited, not registered yet)`, role: i.role })),
+    ...info.collaborators.map((c) => ({ email: c.email, label: `${c.display_name} <${c.email}>`, role: c.role, canComment: c.can_comment })),
+    ...info.invites.map((i) => ({ email: i.email, label: `${i.email} (invited, not registered yet)`, role: i.role, canComment: i.can_comment })),
   ] : [];
+  const known = rows.some((r) => r.email === email.trim().toLowerCase()); // changed in the list, not by the add form
   return (
     <section aria-label="Sharing">
       <h2 tabIndex={-1}>Sharing</h2>
@@ -69,6 +73,11 @@ export function AccessPanel({ projectId }: { projectId: string }) {
           <p>{used} of {info.max_collaborators} collaborator slots used (people with access plus pending invites).</p>
           {blocked && email.trim() && <p role="status">{blocked}</p>}
           {used >= info.max_collaborators && !email.trim() && <p role="status">Limit of {info.max_collaborators} collaborators reached. Remove someone to invite more.</p>}
+          <label className={styles.row}>
+            <input type="checkbox" checked={info.comments_enabled} disabled={busy} onChange={(e) => act(() => setCommentsEnabled(projectId, e.target.checked))} />
+            Allow comments on this project
+          </label>
+          {!info.comments_enabled && <p role="status">Nobody can post comments while this is off; existing comments stay readable.</p>}
           <ul>
             {rows.map((r) => (
               <li key={r.email} className={styles.row}>
@@ -78,16 +87,27 @@ export function AccessPanel({ projectId }: { projectId: string }) {
                   <option value="viewer">viewer</option>
                   <option value="editor">editor</option>
                 </select>
+                {r.role === "viewer" && (
+                  <label>
+                    <input type="checkbox" aria-label={`${r.email} can comment`} checked={r.canComment} disabled={busy}
+                      onChange={(e) => act(() => grantAccess(projectId, r.email, "viewer", undefined, e.target.checked))} /> Can comment
+                  </label>
+                )}
                 <button type="button" disabled={busy} onClick={() => act(() => removeAccess(projectId, r.email), () => setNotice(`Removed access for ${r.email}.`))}>Remove</button>
               </li>
             ))}
           </ul>
-          <form className={styles.row} onSubmit={(e) => { e.preventDefault(); act(() => grantAccess(projectId, email.trim(), role), () => { setNotice(`Invited ${email.trim()}. They will see this project when they sign in.`); setEmail(""); }); }}>
+          <form className={styles.row} onSubmit={(e) => { e.preventDefault(); act(() => grantAccess(projectId, email.trim(), role, undefined, role === "viewer" && !known ? canComment : undefined), () => { setNotice(`Invited ${email.trim()}. They will see this project when they sign in.`); setEmail(""); setCanComment(true); }); }}>
             <label>Email <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
             <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
               <option value="viewer">viewer</option>
               <option value="editor">editor</option>
             </select>
+            {role === "viewer" && !known && (
+              <label>
+                <input type="checkbox" checked={canComment} onChange={(e) => setCanComment(e.target.checked)} /> New viewer can comment
+              </label>
+            )}
             <button disabled={busy || !email.trim() || blocked !== null} title={blocked ?? (email.trim() ? undefined : "Enter an email first")}>Add</button>
           </form>
           <details>

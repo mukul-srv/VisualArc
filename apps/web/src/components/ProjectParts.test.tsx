@@ -102,8 +102,8 @@ test("recent list: the name is the uploaded file name, with rename and delete on
 });
 
 test("sharing cap: a new email is blocked at the cap, a role change is not", () => {
-  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ user_id: `u${i}`, email: `p${i}@x.io`, display_name: "p", role: "viewer" as const }));
-  const full = { collaborators: rows(6), invites: [{ email: "i1@x.io", role: "viewer" as const }, { email: "i2@x.io", role: "editor" as const }], link_token: null, max_collaborators: 8 };
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ user_id: `u${i}`, email: `p${i}@x.io`, display_name: "p", role: "viewer" as const, can_comment: true }));
+  const full = { collaborators: rows(6), invites: [{ email: "i1@x.io", role: "viewer" as const, can_comment: true }, { email: "i2@x.io", role: "editor" as const, can_comment: true }], link_token: null, max_collaborators: 8, comments_enabled: true };
   expect(addBlocked(full, "new@x.io")).toBe("Limit of 8 collaborators reached. Remove someone to invite more.");
   expect(addBlocked(full, " P0@X.io ")).toBeNull();
   expect(addBlocked(full, "i2@x.io")).toBeNull();

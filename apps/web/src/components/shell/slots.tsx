@@ -3,11 +3,12 @@
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Issue } from "../../lib/api";
+import type { Anchor } from "../../lib/comments";
 import { crumbTrail, type Crumb, type CrumbInfo } from "../../lib/crumbs";
 
 // What the shell offers to the tab bodies: the inspector element, plus ways to report issues and a title. A tab body outside
 // the shell (standalone /viewer, tests) finds no context and renders its panels inline instead.
-export type ShellSlots = { inspector: HTMLElement | null; provenance: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void; setCrumbs: (key: string, crumbs: Crumb[] | null) => void };
+export type ShellSlots = { inspector: HTMLElement | null; provenance: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void; setCrumbs: (key: string, crumbs: Crumb[] | null) => void; setAnchor: (key: string, anchor: Anchor | null) => void };
 export const ShellContext = createContext<ShellSlots | null>(null);
 // `active`: on screen (two tabs can be when the editor is split). `focused`: the one in the focused group, which owns the
 // inspector, issues, breadcrumbs, undo and window keys.
@@ -75,4 +76,18 @@ export function useTabCrumbs(info: CrumbInfo | null) {
     set(key, JSON.parse(trail) as Crumb[]);
     return () => set(key, null);
   }, [set, key, trail]);
+}
+
+/** Publishes what a comment made from this tab could be attached to (floor, selected element). */
+export function useTabAnchor(anchor: Anchor | null) {
+  const shell = useContext(ShellContext);
+  const tab = useContext(TabContext);
+  const set = shell?.setAnchor;
+  const key = tab?.key;
+  const json = anchor ? JSON.stringify(anchor) : null; // as for crumbs: publish only real changes
+  useEffect(() => {
+    if (!set || !key || !json) return;
+    set(key, JSON.parse(json) as Anchor);
+    return () => set(key, null);
+  }, [set, key, json]);
 }

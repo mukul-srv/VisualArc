@@ -29,7 +29,7 @@ import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
-import { ActiveOnly, InspectorPortal, useInShell, useTabCrumbs, useTabTitle } from "@/components/shell/slots";
+import { ActiveOnly, InspectorPortal, useInShell, useTabAnchor, useTabCrumbs, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
 import { createRig } from "@/lib/rig";
@@ -928,6 +928,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           floor: current ? { name: current.name, href: canEdit ? hrefs.plan(manifest.id, current.id) : undefined } : null,
           room: pickedRoom && pickedRoom.panel === panel && pickedRoom.floor === floorId ? pickedRoom.name : null,
         }
+      : null,
+  );
+  // comments attach to the saved current model, so not while looking at an older version
+  const anchorFloor = viewing === null ? manifest?.floors.find((f) => f.id === ((panel && panelFloor) || current?.id)) : undefined;
+  useTabAnchor(
+    manifest && anchorFloor
+      ? { projectId: manifest.id, floorId: anchorFloor.id, floorName: anchorFloor.name, generationId: anchorFloor.generation_id, ...(panel && panelFloor === anchorFloor.id ? { elementId: panel.id, elementLabel: panel.title } : {}) }
       : null,
   );
   // the issues come from the canonical model of the selection's own floor (API models only)

@@ -524,7 +524,9 @@ def _comment(c: CommentRow, author: str, floors: dict) -> dict:
     state = ("current" if c.floor_id is None or (f and f["generation_id"] == c.generation_id)
              else "floor_changed" if f else "floor_removed")
     return {"id": c.id, "author": author, "body": c.body, "created_at": c.created_at.isoformat(),
-            "floor_id": c.floor_id, "floor_name": c.floor_name, "element_id": c.element_id,
+            "floor_id": c.floor_id,
+            "floor_name": f["name"] if f and state == "current" else c.floor_name,  # a rename keeps the model
+            "element_id": c.element_id,
             "anchor_state": state}
 
 
