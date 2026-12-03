@@ -9,7 +9,9 @@ import { crumbTrail, type Crumb, type CrumbInfo } from "../../lib/crumbs";
 // the shell (standalone /viewer, tests) finds no context and renders its panels inline instead.
 export type ShellSlots = { inspector: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void; setCrumbs: (key: string, crumbs: Crumb[] | null) => void };
 export const ShellContext = createContext<ShellSlots | null>(null);
-export const TabContext = createContext<{ key: string; active: boolean } | null>(null);
+// `active`: on screen (two tabs can be when the editor is split). `focused`: the one in the focused group, which owns the
+// inspector, issues, breadcrumbs, undo and window keys.
+export const TabContext = createContext<{ key: string; active: boolean; focused: boolean } | null>(null);
 
 export function useInShell() {
   const shell = useContext(ShellContext);
@@ -17,17 +19,17 @@ export function useInShell() {
   return shell !== null && tab !== null;
 }
 
-/** True only inside the shell and only for the active tab. */
-export function useTabActive() {
-  return useContext(TabContext)?.active ?? false;
+/** True only inside the shell and only for the focused group's tab. */
+export function useTabFocused() {
+  return useContext(TabContext)?.focused ?? false;
 }
 
-/** Renders into the shell's inspector, but only while this tab is the active one (the inspector follows the active tab;
- *  hidden keep-alive tabs render nothing there). */
+/** Renders into the shell's inspector, but only while this tab has focus (the inspector follows the focused group;
+ *  other tabs render nothing there). */
 export function InspectorPortal({ children }: { children: ReactNode }) {
   const shell = useContext(ShellContext);
   const tab = useContext(TabContext);
-  return shell?.inspector && tab?.active ? createPortal(children, shell.inspector) : null;
+  return shell?.inspector && tab?.focused ? createPortal(children, shell.inspector) : null;
 }
 
 /** Children only while this tab is active (always outside the shell): a modal of a hidden keep-alive tab must not cover the workspace. */

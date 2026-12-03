@@ -9,6 +9,7 @@ import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, floorState, GAP, manifestBuilding, placements, walkableFloors, type View } from "@/lib/building-view";
 import { setGhost } from "@/lib/ghost";
 import { BuildingControls, BuildingStats } from "@/components/BuildingControls";
+import { onProjectsChanged } from "@/lib/shell-events";
 import { hrefs } from "@/lib/tabs";
 import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manifest } from "@/lib/project";
 import { resolveStem } from "@/lib/model-stem";
@@ -53,7 +54,7 @@ export type ModelViewerParams = {
 };
 
 // `embedded`: shown inside a shell tab (fills its positioned parent, leaves the URL alone) instead of the standalone full-screen page.
-export function ModelViewer({ params, active = true, embedded = false }: { params: ModelViewerParams; active?: boolean; embedded?: boolean }) {
+export function ModelViewer({ params, active = true, focused = true, embedded = false }: { params: ModelViewerParams; active?: boolean; focused?: boolean; embedded?: boolean }) {
   const inShell = useInShell(); // in the shell the side panels render into its inspector, not over the scene
   const embeddedRef = useRef(embedded);
   const paramsRef = useRef(params);
@@ -63,6 +64,13 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
     activeRef.current = active;
     setLoop.current(active); // an inactive tab stops rendering; it resumes when active again
   }, [active]);
+  // in a split two viewers can be on screen: only the focused one takes walk and Esc keys
+  const focusedRef = useRef(focused);
+  const releaseKeys = useRef<() => void>(() => {});
+  useEffect(() => {
+    focusedRef.current = focused;
+    if (!focused) releaseKeys.current(); // a held key must not keep walking
+  }, [focused]);
 
   const mount = useRef<HTMLDivElement>(null);
   const setTop = useRef<(top: boolean) => void>(() => {});
@@ -489,7 +497,9 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
       const fid = floorAtHeight(b, viewRef.current, walk.floorY);
       return doors.filter((d) => d.root?.userData.floorId === fid);
     };
+    releaseKeys.current = () => keys.clear();
     const onKey = (e: KeyboardEvent, down: boolean) => {
+      if (down && !focusedRef.current) return;
       if (e.key === "Escape" && down) return measureOn ? setMeasure(false) : exitWalk();
       if (down && walk && e.key.toLowerCase() === "e" && !e.repeat) {
         const here = doorsHere();
@@ -854,7 +864,9 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
     const onVisible = () => document.visibilityState === "visible" && onFocus();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible); // coming back to this browser tab
+    const offChanged = onProjectsChanged(onFocus); // a plan saved in this window; unsaved lighting is kept (above)
     return () => {
+      offChanged();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };

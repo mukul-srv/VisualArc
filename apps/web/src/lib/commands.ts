@@ -1,11 +1,17 @@
 // Command registry for the workspace shell: one list feeds the menu bar, the command palette and the global shortcuts.
 // Pure (no React); the shell builds the context the commands run against.
-import { hrefs, reorder, setPinned, type TabKind, type TabState } from "./tabs";
+import { moveToOther, stepTab, type Split, type Workspace } from "./panes";
+import { hrefs, setPinned, type TabKind, type TabState } from "./tabs";
 
 export type CmdCtx = {
   activeKind: TabKind | null;
   tabs: TabState;
   updateTabs: (change: (s: TabState) => TabState) => void;
+  split: Split | null; // the split on screen (null on narrow screens)
+  narrow: boolean;
+  updateWorkspace: (change: (w: Workspace) => Workspace) => void; // also follows a change of the active tab with the URL
+  sideHref: string | null; // the active tab's 2D or 3D counterpart
+  openSide: () => void;
   go: (href: string) => void;
   toggleSide: () => void;
   togglePanel: () => void;
@@ -35,11 +41,11 @@ export type Command = {
 const inPlan = (c: CmdCtx) => c.activeKind === "plan";
 
 // The tab store returns the same object when nothing changes, which doubles as the enabled check.
-function tabCommand(id: string, title: string, change: (s: TabState, key: string) => TabState): Command {
-  const apply = (s: TabState) => (s.active ? change(s, s.active) : s);
-  return { id, title, group: "View", enabled: (c) => apply(c.tabs) !== c.tabs, run: (c) => c.updateTabs(apply) };
+function tabCommand(id: string, title: string, change: (s: TabState, key: string, split: Split | null) => TabState): Command {
+  const apply = (split: Split | null) => (s: TabState) => (s.active ? change(s, s.active, split) : s);
+  return { id, title, group: "View", enabled: (c) => apply(c.split)(c.tabs) !== c.tabs, run: (c) => c.updateTabs(apply(c.split)) };
 }
-const moveBy = (step: number) => (s: TabState, key: string) => reorder(s, key, s.tabs.findIndex((t) => t.key === key) + step);
+const moveBy = (step: -1 | 1) => (s: TabState, key: string, split: Split | null) => stepTab(s, split, key, step);
 
 export const COMMANDS: Command[] = [
   { id: "file.newProject", title: "New project", group: "File", run: (c) => c.go(hrefs.newProject) },
@@ -55,6 +61,9 @@ export const COMMANDS: Command[] = [
   tabCommand("view.unpinTab", "Unpin tab", (s, key) => setPinned(s, key, false)),
   tabCommand("view.moveTabLeft", "Move tab left", moveBy(-1)),
   tabCommand("view.moveTabRight", "Move tab right", moveBy(1)),
+  { id: "view.openToSide", title: "Open to the side", group: "View", enabled: (c) => c.sideHref !== null, run: (c) => c.openSide() },
+  { id: "view.moveToGroup", title: "Move to other group", group: "View", enabled: (c) => !c.narrow && c.tabs.tabs.length > 1, run: (c) => c.updateWorkspace(moveToOther) },
+  { id: "view.closeSplit", title: "Close split", group: "View", enabled: (c) => c.split !== null, run: (c) => c.updateWorkspace((w) => ({ ...w, split: null })) },
   { id: "project.all", title: "All projects", group: "Project", run: (c) => c.go(hrefs.welcome) },
 ];
 

@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { COMMANDS, commandForKey, filterCommands, isEnabled, matchesKey, type CmdCtx } from "./commands";
 import { EMPTY, openTab, tabFromUrl, type Tab, type TabState } from "./tabs";
 
-const ctx = (o: Partial<CmdCtx> = {}): CmdCtx => ({ activeKind: "welcome", tabs: EMPTY, updateTabs: vi.fn(), go: vi.fn(), toggleSide: vi.fn(), togglePanel: vi.fn(), toggleInspector: vi.fn(), openPalette: vi.fn(), edit: vi.fn(), logout: vi.fn(), ...o });
+const ctx = (o: Partial<CmdCtx> = {}): CmdCtx => ({ activeKind: "welcome", tabs: EMPTY, updateTabs: vi.fn(), split: null, narrow: false, updateWorkspace: vi.fn(), sideHref: null, openSide: vi.fn(), go: vi.fn(), toggleSide: vi.fn(), togglePanel: vi.fn(), toggleInspector: vi.fn(), openPalette: vi.fn(), edit: vi.fn(), logout: vi.fn(), ...o });
 const key = (k: string, o: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
 
 test("ids are unique and every menu action has a command", () => {
@@ -13,7 +13,7 @@ test("ids are unique and every menu action has a command", () => {
 
 test("filter: every word must match group or title, case-insensitive; empty lists all enabled", () => {
   const c = ctx({ activeKind: "plan" });
-  expect(filterCommands(COMMANDS, c, "").length).toBe(COMMANDS.filter((x) => !x.id.includes("Tab")).length); // no tabs open
+  expect(filterCommands(COMMANDS, c, "").length).toBe(COMMANDS.filter((x) => !/Tab|openToSide|moveToGroup|closeSplit/.test(x.id)).length); // no tabs open
   expect(filterCommands(COMMANDS, c, "TOGGLE pan").map((x) => x.id)).toEqual(["view.panel"]);
   expect(filterCommands(COMMANDS, c, "edit undo").map((x) => x.id)).toEqual(["edit.undo"]);
   expect(filterCommands(COMMANDS, c, "zzz")).toEqual([]);
@@ -69,4 +69,13 @@ test("pin and move commands act on the active tab and are enabled only when they
   cmd("view.pinTab").run(c());
   expect(tabs.tabs[0]).toMatchObject({ key: "profile", pinned: true });
   expect(on()).toEqual(["view.unpinTab"]);
+});
+
+test("split commands are enabled only when they can act", () => {
+  const two = ["/app", "/app/profile"].reduce((s, p) => openTab(s, tabFromUrl(p) as Tab), EMPTY);
+  const split = { right: ["profile"], other: "welcome" };
+  const on = (o: Partial<CmdCtx>) => ["view.openToSide", "view.moveToGroup", "view.closeSplit"].filter((id) => isEnabled(COMMANDS.find((x) => x.id === id)!, ctx(o)));
+  expect(on({ tabs: two })).toEqual(["view.moveToGroup"]);
+  expect(on({ tabs: two, split, sideHref: "/app/projects/p/model?floor=f" })).toEqual(["view.openToSide", "view.moveToGroup", "view.closeSplit"]);
+  expect(on({ tabs: two, narrow: true })).toEqual([]);
 });
