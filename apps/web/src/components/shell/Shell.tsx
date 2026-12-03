@@ -148,6 +148,13 @@ export function Shell({ userId }: { userId: string }) {
   const side = !narrow ? sideHref(tabs.tabs.find((t) => t.key === tabs.active), crumbs?.[1]?.href) : null;
   const activeKind = tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null;
   const inspectable = activeKind === "project" || activeKind === "plan" || activeKind === "model"; // elsewhere there is nothing to inspect
+  // narrow: the inspector drawer covers the editor tab strip, so it closes on becoming narrow and on every tab change
+  const drawerFor = narrow ? tabs.active : null;
+  const [closedFor, setClosedFor] = useState(drawerFor);
+  if (closedFor !== drawerFor) {
+    setClosedFor(drawerFor);
+    if (drawerFor) patch({ inspectorOpen: false });
+  }
   const ctx: CmdCtx = {
     activeKind,
     tabs,

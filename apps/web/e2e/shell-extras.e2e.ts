@@ -56,10 +56,9 @@ test("plan tab: menu undo/redo reach the editor, Close and Discard confirm, dele
 
   // narrow: the inspector drawer opens over the editor with the plan controls in it
   await page.setViewportSize({ width: 800, height: 800 });
-  const toggle = page.getByRole("button", { name: "Inspector", exact: true });
-  if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click(); // the project tab's drawer covers the tab strip
   await page.getByRole("tab", { name: /\(plan\)/ }).click();
-  await toggle.click();
+  const toggle = page.getByRole("button", { name: "Inspector", exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await expect(page.getByRole("complementary", { name: "Inspector" }).getByText(/Select a wall, opening or room/)).toBeVisible(EXPECT);
 });
 
