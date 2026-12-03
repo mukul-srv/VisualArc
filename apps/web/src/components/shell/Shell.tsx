@@ -7,6 +7,7 @@ import { activateTab, closeKeepingWelcome, keysOfProject, openTab, projectOfTab,
 import type { Issue } from "../../lib/api";
 import type { Crumb } from "../../lib/crumbs";
 import type { Anchor } from "../../lib/comments";
+import type { Panel } from "../../lib/selection";
 import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
@@ -102,6 +103,7 @@ export function Shell({ userId }: { userId: string }) {
   const [issuesByTab, setIssuesByTab] = useState<Record<string, Issue[]>>({});
   const [crumbsByTab, setCrumbsByTab] = useState<Record<string, Crumb[]>>({});
   const [anchorByTab, setAnchorByTab] = useState<Record<string, Anchor>>({});
+  const [elementByTab, setElementByTab] = useState<Record<string, Panel>>({});
   const jobs = useJobs();
   useLayoutEffect(() => claimJobs(userId), [userId]); // before paint: never show another user's jobs
   const [panelTab, setPanelTab] = useState<PanelTab>("Issues");
@@ -109,7 +111,8 @@ export function Shell({ userId }: { userId: string }) {
   const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), [setTabs]);
   const setCrumbs = useCallback((key: string, crumbs: Crumb[] | null) => setCrumbsByTab((m) => (crumbs ? { ...m, [key]: crumbs } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setAnchor = useCallback((key: string, anchor: Anchor | null) => setAnchorByTab((m) => (anchor ? { ...m, [key]: anchor } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
-  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs, setAnchor }), [inspectorEl, provenanceEl, setIssues, setTitle, setCrumbs, setAnchor]);
+  const setElement = useCallback((key: string, element: Panel | null) => setElementByTab((m) => (element ? { ...m, [key]: element } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
+  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement }), [inspectorEl, provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement]);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
@@ -257,6 +260,7 @@ export function Shell({ userId }: { userId: string }) {
     setClosedFor(drawerFor);
     if (drawerFor) patch({ inspectorOpen: false });
   }
+  const activeIssues = (tabs.active && issuesByTab[tabs.active]) || NO_ISSUES; // one source for the Issues panel and the mascot
   const showPalette = (mode: "commands" | "search") => {
     setPaletteMode(mode);
     setPaletteKey((k) => k + 1);
@@ -357,7 +361,7 @@ export function Shell({ userId }: { userId: string }) {
       {layout.bottomOpen && (
         <section aria-label="Panel" className={styles.bottom} style={{ height: layout.bottom }}>
           <Splitter label="Resize panel" orientation="horizontal" sign={-1} value={layout.bottom} min={80} max={480} onChange={(bottom) => patch({ bottom })} />
-          <BottomPanel tab={panelTab} onTab={setPanelTab} issues={(tabs.active && issuesByTab[tabs.active]) || NO_ISSUES} />
+          <BottomPanel tab={panelTab} onTab={setPanelTab} issues={activeIssues} />
         </section>
       )}
       <JobToasts
@@ -371,7 +375,7 @@ export function Shell({ userId }: { userId: string }) {
         <span role="status">{jobStatus(jobs) ?? notice ?? "Ready"}</span>
       </footer>
       {paletteOpen && <CommandPalette key={paletteKey} ctx={ctx} search={paletteMode === "search" ? searchIndex : null} onClose={() => setPaletteOpen(false)} />}
-      <Mascot ctx={ctx} />
+      <Mascot ctx={ctx} issues={activeIssues} element={(tabs.active && elementByTab[tabs.active]) || null} />
       {layoutDialog && (
         <LayoutDialog
           mode={layoutDialog}

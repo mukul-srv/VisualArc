@@ -31,6 +31,21 @@ test("provenance tab: follows the focused group's selection with an empty state;
   const planTitle = await shown.getByRole("heading", { level: 2 }).innerText();
   await expectNoA11yViolations(page);
 
+  // the mascot answers from the same selection and the same issue list
+  const mascot = page.getByRole("button", { name: "Mascot assistant" });
+  const popover = page.getByRole("dialog", { name: "Mascot assistant" });
+  const answer = popover.getByRole("region", { name: "Answer" });
+  await mascot.click();
+  await page.keyboard.press("ArrowDown"); // first row: what is wrong with this floor
+  await page.keyboard.press("Enter");
+  await expect(answer).toContainText("The Issues panel lists no issues for this tab.");
+  await popover.getByRole("option", { name: /selected element/ }).click();
+  await expect(answer).toContainText(`${planTitle} `);
+  await expect(popover.getByRole("combobox")).toBeFocused();
+  await expectNoA11yViolations(page);
+  await page.keyboard.press("Escape");
+  await expect(mascot).toBeFocused();
+
   // the 3D side has its own selection, and the plan's does not follow
   await menuItem(page, "View", "Open to the side");
   await expect(page).toHaveURL(/\/model\?floor=/, SLOW);

@@ -47,9 +47,20 @@
   padding: 0;
 }
 
-.popover li button {
-  width: 100%;
-  text-align: left;
+.popover li {
+  min-height: 24px;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.popover li[aria-selected="true"] {
+  font-weight: 600;
+  outline: 1px solid;
+}
+
+.answer {
+  overflow-wrap: anywhere;
+  font-size: 13px;
 }
 
 @keyframes pop {

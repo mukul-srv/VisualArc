@@ -250,12 +250,14 @@ test("mascot: opens, traps focus, Esc returns focus, runs a command by navigatin
   await expect(button).toHaveAttribute("aria-expanded", "false");
   await button.click();
   await expect(button).toHaveAttribute("aria-expanded", "true");
-  const input = popover.getByRole("textbox", { name: "Ask for a command" });
+  const input = popover.getByRole("combobox", { name: "Ask for a command" });
   await expect(input).toBeFocused();
-  await page.keyboard.press("Shift+Tab"); // wraps to the last control inside the popover
-  await expect(popover.getByRole("button").last()).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab"); // focus stays inside the popover
   await expect(input).toBeFocused();
+  await page.keyboard.press("ArrowUp"); // from nothing active to the last row
+  await expect(popover.getByRole("option").last()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(popover.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Escape");
   await expect(popover).toHaveCount(0);
   await expect(button).toBeFocused();
@@ -269,8 +271,8 @@ test("mascot: opens, traps focus, Esc returns focus, runs a command by navigatin
   await expect(button).toBeFocused();
 
   await button.click();
-  await popover.getByRole("textbox", { name: "Ask for a command" }).fill("profile");
-  await popover.getByRole("button", { name: "File: Profile" }).click();
+  await popover.getByRole("combobox", { name: "Ask for a command" }).fill("profile");
+  await popover.getByRole("option", { name: "File: Profile" }).click();
   await expect(popover).toHaveCount(0);
   await expect(button).toBeFocused();
   await expect(page).toHaveURL(/\/app\/profile$/);
