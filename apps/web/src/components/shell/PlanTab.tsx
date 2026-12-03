@@ -5,7 +5,7 @@ import { getProject } from "../../lib/api";
 import { parseManifest, type Floor } from "../../lib/project";
 import { emitProjectsChanged } from "../../lib/shell-events";
 import { PlanEditor } from "../PlanEditor";
-import { useTabTitle } from "./slots";
+import { useTabCrumbs, useTabTitle } from "./slots";
 
 /** One floor's plan editor as a tab body: loads the floor, reports unsaved edits, closes through the shell. */
 export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projectId: string; floorId: string; onDirtyChange: (dirty: boolean) => void; onClose: () => void }) {
@@ -13,6 +13,8 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
   const [error, setError] = useState<string | null>(null);
   const [projectName, setProjectName] = useState<string | null>(null);
   useTabTitle(floor && projectName ? `${projectName} / ${floor.name} (plan)` : null);
+  const [room, setRoom] = useState<string | null>(null);
+  useTabCrumbs(floor && projectName ? { project: { id: projectId, name: projectName }, floor: { name: floor.name }, room } : null);
   const load = useCallback(async () => {
     const r = await getProject(projectId);
     const m = r.ok ? parseManifest(r.manifest) : null;
@@ -44,7 +46,7 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
   return (
     <main>
       <h1>Edit plan: {floor.name}</h1>
-      <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={emitProjectsChanged} />
+      <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={emitProjectsChanged} onRoomChange={setRoom} />
     </main>
   );
 }

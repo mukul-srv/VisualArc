@@ -24,6 +24,11 @@
 .tabs [aria-selected="true"] { font-weight: 600; }
 .panel { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .panel[hidden] { display: none; }
+.crumbs { padding: 2px 8px; font-size: 12px; border-bottom: 1px solid currentColor; }
+.crumbs ol { display: flex; flex-wrap: wrap; align-items: center; margin: 0; padding: 0; list-style: none; }
+.crumbs li { display: flex; align-items: center; min-height: 24px; overflow-wrap: anywhere; }
+.crumbs li + li::before { content: "/" / ""; margin: 0 6px; }
+.crumbs button { min-width: 24px; min-height: 24px; }
 .splitV { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; background: currentColor; opacity: 0.15; }
 .splitH { position: absolute; top: 0; left: 0; right: 0; height: 6px; cursor: row-resize; background: currentColor; opacity: 0.15; }
 .splitV:focus-visible, .splitH:focus-visible { opacity: 0.6; }

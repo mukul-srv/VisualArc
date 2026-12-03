@@ -9,6 +9,7 @@ import { ProjectView } from "../ProjectView";
 import { UploadFlow } from "../UploadFlow";
 import { TabContext } from "./slots";
 import { PlanTab } from "./PlanTab";
+import type { Crumb } from "../../lib/crumbs";
 import { hrefs, neighbour, reorder, SECTIONS, setPinned, tabFromUrl, type Section, type Tab, type TabState } from "../../lib/tabs";
 import styles from "./shell.module.css";
 
@@ -78,7 +79,7 @@ function Body({ tab, active, welcomeKey, actions, focusTabOf }: { tab: Tab; acti
 
 // Keep-alive: a tab mounts the first time it is shown and then stays mounted (hidden when inactive), so edits, forms and scenes
 // survive tab switches. Tabs restored from a previous visit mount only when first opened, so no hidden 3D scenes are created.
-export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClose, onChange }: { state: TabState; dirty: ReadonlySet<string>; welcomeKey: string; actions: TabActions; onSelect: (key: string) => void; onClose: (key: string) => void; onChange: (change: (s: TabState) => TabState) => void }) {
+export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClose, onChange, crumbs }: { state: TabState; dirty: ReadonlySet<string>; welcomeKey: string; actions: TabActions; onSelect: (key: string) => void; onClose: (key: string) => void; onChange: (change: (s: TabState) => TabState) => void; crumbs: Crumb[] | null }) {
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   if (state.active && !seen.has(state.active)) setSeen(new Set(seen).add(state.active));
   // after a save or an upload the focused button is gone: put keyboard focus on the tab it led to once that is active
@@ -145,6 +146,17 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
           ))}
         </div>
       </div>
+      {crumbs && (
+        <nav aria-label="Breadcrumb" className={styles.crumbs}>
+          <ol>
+            {crumbs.map(({ label, href }, i) => (
+              <li key={i} aria-current={i === crumbs.length - 1 ? "page" : undefined}>
+                {href ? <button type="button" onClick={() => actions.open(href)}>{label}</button> : <span>{label}</span>}
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
       {/* panels keep one order whatever the tab order: moving a live panel in the DOM would reset its scroll positions */}
       {[...state.tabs].sort((a, b) => a.key.localeCompare(b.key)).map((t) => (
         <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>
