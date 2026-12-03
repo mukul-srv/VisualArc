@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from api.access import MAX_COLLABORATORS
+from api.access import MAX_COLLABORATORS, claim_invites
+from api.db import ProjectGrantRow, UserRow, session
 from api.main import app
+from api.storage import new_id
 
 INPUT = Path(__file__).resolve().parents[3] / "fixtures" / "input"
 P = "/api/v1/projects"
@@ -152,7 +154,7 @@ def test_password_register_does_not_claim_invite(proj, owner, tmp_path, monkeypa
     assert c.post("/api/v1/auth/register", json={"email": email, "password": "correct horse 1"}).status_code == 201
     assert c.get(f"{P}/{proj}").status_code == 404  # unverified email: no access
     v = owner.get(f"{P}/{proj}/access").json()
-    assert v["invites"] == [{"email": email, "role": "editor"}] and v["collaborators"] == []
+    assert v["invites"] == [{"email": email, "role": "editor", "can_comment": True}] and v["collaborators"] == []
     # owner invites again after registration: real grant, stale invite gone
     v = _grant(owner, proj, email, "viewer").json()
     assert v["invites"] == [] and [x["email"] for x in v["collaborators"]] == [email]
@@ -216,3 +218,107 @@ def test_export_access_roles_link_and_missing_models(proj, owner, tmp_path, monk
     blob_path(f"{prefix}/model.canonical.json").unlink()
     assert owner.get(f"/api/v1/generations/{gid}/export/ifc").status_code == 404
     assert owner.get(f"{P}/{proj}/export/ifc").status_code == 404
+
+
+# Comments: anchors, the three switches (project, at add time, per member), no link or cross-project access.
+
+def _post(c, pid, body="hi", **anchor):
+    return c.post(f"{P}/{pid}/comments", json={"body": body, **anchor})
+
+
+def _list(c, pid):
+    return c.get(f"{P}/{pid}/comments").json()
+
+
+def test_members_comment_and_authors_have_no_email(proj, owner, tmp_path, monkeypatch):
+    viewer, ve = _user(tmp_path, monkeypatch)
+    _grant(owner, proj, ve, "viewer")
+    floor = owner.get(f"{P}/{proj}").json()["floors"][0]
+    anchor = {"floor_id": floor["id"], "generation_id": floor["generation_id"]}
+    assert _post(viewer, proj, "  on the project  ").status_code == 201
+    assert _post(viewer, proj, floor_id=floor["id"]).status_code == 201
+    r = _post(owner, proj, element_id="wall-001", **anchor)
+    assert r.status_code == 201, r.text
+    got = _list(viewer, proj)
+    assert [(c["body"], c["floor_id"], c["element_id"], c["anchor_state"]) for c in got["comments"]] == [
+        ("on the project", None, None, "current"), ("hi", floor["id"], None, "current"),
+        ("hi", floor["id"], "wall-001", "current")]
+    assert got["comments"][0]["author"] == "t" and ve not in str(got)
+    assert got["blocked_reason"] is None and got["can_manage"] is False and _list(owner, proj)["can_manage"]
+
+    assert owner.delete(f"{P}/{proj}/floors/{floor['id']}").status_code == 204
+    assert [c["anchor_state"] for c in _list(owner, proj)["comments"]] == ["current", "floor_removed", "floor_removed"]
+    assert _floor(owner, proj, "New", 0).status_code == 201  # may reuse the id: never reported as current
+    assert _list(owner, proj)["comments"][2]["anchor_state"] != "current"
+
+
+@pytest.mark.parametrize("payload,status", [
+    ({"body": "   "}, 422), ({"body": "x" * 2001}, 422), ({"body": "a\x00b"}, 422),
+    ({"body": "x", "element_id": "wall-001"}, 422), ({"body": "x", "floor_id": "floor-9"}, 404),
+    ({"body": "x", "floor_id": "floor-0", "element_id": "nope"}, 422),
+    ({"body": "x", "floor_id": "floor-0", "generation_id": "0" * 32}, 409),
+])
+def test_bad_comment_is_refused_and_not_stored(proj, owner, payload, status):
+    assert owner.post(f"{P}/{proj}/comments", json=payload).status_code == status
+    assert _list(owner, proj)["comments"] == []
+
+
+def test_project_switch_blocks_everyone_but_keeps_comments(proj, owner, tmp_path, monkeypatch):
+    editor, ee = _user(tmp_path, monkeypatch)
+    _grant(owner, proj, ee, "editor")
+    _post(editor, proj, "kept")
+    url = f"{P}/{proj}/comment-settings"
+    assert editor.put(url, json={"enabled": False}).status_code == 404  # owner only
+    assert owner.put(url, json={"enabled": False}).json()["comments_enabled"] is False
+    for c in (owner, editor):
+        assert _post(c, proj).status_code == 403
+        got = _list(c, proj)
+        assert got["blocked_reason"] == "project_off" and [x["body"] for x in got["comments"]] == ["kept"]
+    owner.put(url, json={"enabled": True})
+    assert _post(editor, proj).status_code == 201
+
+
+def test_member_switch_restricts_viewers_only_and_sticks(proj, owner, tmp_path, monkeypatch):
+    viewer, ve = _user(tmp_path, monkeypatch)
+    put = lambda **kw: owner.put(f"{P}/{proj}/access", json={"email": ve, **kw})
+    r = put(role="viewer", can_comment=False)  # off at the moment of adding
+    assert r.json()["collaborators"][0]["can_comment"] is False
+    assert _post(viewer, proj).status_code == 403
+    assert _list(viewer, proj)["blocked_reason"] == "user_off"
+    put(role="editor")  # editors are never restricted
+    assert _post(viewer, proj).status_code == 201
+    put(role="viewer")  # the stored switch survives role changes made without it
+    assert _post(viewer, proj).status_code == 403
+    put(role="viewer", can_comment=True)
+    assert _post(viewer, proj).status_code == 201
+
+
+def test_switch_survives_invites(proj, owner, tmp_path, monkeypatch):
+    emails = [f"{new_id()}@test.example" for _ in range(2)]
+    for e in emails:
+        r = owner.put(f"{P}/{proj}/access", json={"email": e, "role": "viewer", "can_comment": False})
+    assert [i["can_comment"] for i in r.json()["invites"]] == [False, False]
+    uids = [new_id(), new_id()]
+    with session() as db, db.begin():
+        users = [UserRow(id=u, email=e, display_name="n") for u, e in zip(uids, emails, strict=True)]
+        db.add_all(users)
+        db.flush()
+        claim_invites(db, users[0])  # verified OAuth login
+    # registered with a password (invite never claimed), then added again without saying
+    _grant(owner, proj, emails[1], "viewer")
+    with session() as db:
+        assert [db.get(ProjectGrantRow, (proj, u)).can_comment for u in uids] == [False, False]
+
+
+def test_no_link_stranger_or_cross_project_access(proj, owner, tmp_path, monkeypatch):
+    _post(owner, proj, "secret")
+    token = owner.post(f"{P}/{proj}/link").json()["token"]
+    anon = _anon(tmp_path, monkeypatch)
+    stranger, _ = _user(tmp_path, monkeypatch)
+    url = f"{P}/{proj}/comments?share={token}"
+    assert anon.get(url).status_code == 401 and anon.post(url, json={"body": "x"}).status_code == 401
+    assert stranger.get(url).status_code == 404 and stranger.post(url, json={"body": "x"}).status_code == 404
+    mine = stranger.post(P, json={"name": "mine"}).json()["project_id"]
+    assert _list(stranger, mine)["comments"] == []
+    assert _post(stranger, mine, floor_id="floor-0").status_code == 404  # another project's floor id
+    assert stranger.put(f"{P}/{proj}/comment-settings", json={"enabled": False}).status_code == 404
