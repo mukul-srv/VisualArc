@@ -2,7 +2,7 @@
 // except through the strings that serialize/restore exchange.
 
 export type TabKind = "welcome" | "project" | "plan" | "model" | "new" | "profile";
-export type Tab = { key: string; kind: TabKind; title: string; href: string };
+export type Tab = { key: string; kind: TabKind; title: string; href: string; pinned?: boolean };
 export type TabState = { tabs: Tab[]; active: string | null };
 
 /** Sections of a project tab (the project page's own tabs). */
@@ -82,10 +82,36 @@ export function tabFromUrl(pathname: string, search = ""): Tab | null {
 }
 
 /** Add the tab if its key is new (dedupe by key), then activate it. An open tab keeps its place and its (possibly
- *  renamed) title but takes the new href (opening a project at another section). */
+ *  renamed) title and pin but takes the new href (opening a project at another section). */
 export function openTab(s: TabState, tab: Tab): TabState {
   const have = s.tabs.some((t) => t.key === tab.key);
-  return { tabs: have ? s.tabs.map((t) => (t.key === tab.key ? { ...tab, title: t.title } : t)) : [...s.tabs, tab], active: tab.key };
+  return { tabs: have ? s.tabs.map((t) => (t.key === tab.key ? { ...t, ...tab, title: t.title } : t)) : [...s.tabs, tab], active: tab.key };
+}
+
+/** Pinned tabs always come first; order inside each group is kept. */
+const pinnedFirst = (tabs: Tab[]): Tab[] => [...tabs.filter((t) => t.pinned), ...tabs.filter((t) => !t.pinned)];
+
+/** Pin or unpin: a newly pinned tab goes last among the pinned, an unpinned one first among the rest.
+ *  Same state object when nothing changes. */
+export function setPinned(s: TabState, key: string, pinned: boolean): TabState {
+  const t = s.tabs.find((x) => x.key === key);
+  if (!t || !!t.pinned === pinned) return s;
+  const rest: Tab = { ...t };
+  delete rest.pinned;
+  return { ...s, tabs: pinnedFirst(s.tabs.map((x) => (x === t ? (pinned ? { ...rest, pinned } : rest) : x))) };
+}
+
+/** Move a tab to `toIndex`, clamped to its own group (pinned or not). Same state object when nothing moves. */
+export function reorder(s: TabState, key: string, toIndex: number): TabState {
+  const from = s.tabs.findIndex((t) => t.key === key);
+  if (from < 0) return s;
+  const t = s.tabs[from];
+  const pins = s.tabs.filter((x) => x.pinned).length;
+  const to = Math.max(t.pinned ? 0 : pins, Math.min(toIndex, (t.pinned ? pins : s.tabs.length) - 1));
+  if (to === from) return s;
+  const tabs = s.tabs.filter((x) => x !== t);
+  tabs.splice(to, 0, t);
+  return { ...s, tabs };
 }
 
 /** Set a tab's title (project or floor name once known). Same state object when nothing changes. */
@@ -125,6 +151,15 @@ export function closeKeepingWelcome(s: TabState, key: string): TabState {
   return next.tabs.length > 0 ? next : openTab(EMPTY, tabFromUrl(WELCOME_HREF) as Tab);
 }
 
+/** Close every tab except `key` and the pinned ones. The active tab stays if it survives, else `key` takes over.
+ *  Unsaved-changes confirmation is the caller's job. */
+export function closeOthers(s: TabState, key: string): TabState {
+  if (!s.tabs.some((t) => t.key === key)) return s;
+  const tabs = s.tabs.filter((t) => t.key === key || t.pinned);
+  if (tabs.length === s.tabs.length) return s;
+  return { tabs, active: tabs.some((t) => t.key === s.active) ? s.active : key };
+}
+
 export const serialize = (s: TabState): string => JSON.stringify(s);
 
 const KINDS: TabKind[] = ["welcome", "project", "plan", "model", "new", "profile"];
@@ -133,14 +168,17 @@ const isTab = (t: unknown): t is Tab => {
   return !!o && typeof o.key === "string" && typeof o.title === "string" && typeof o.href === "string" && KINDS.includes(o.kind) && o.href.startsWith("/app");
 };
 
-/** Tolerant restore: bad JSON or shapes give an empty state; duplicates and an unknown active key are dropped. */
+/** Tolerant restore: bad JSON or shapes give an empty state; duplicates and an unknown active key are dropped,
+ *  a `pinned` that is not `true` is removed (state saved before pinning has none) and pinned tabs move to the front. */
 export function restore(raw: string | null): TabState {
   try {
     const o = JSON.parse(raw ?? "") as { tabs?: unknown; active?: unknown };
     if (!Array.isArray(o.tabs)) return EMPTY;
     const seen = new Set<string>();
     const tabs = o.tabs.filter(isTab).filter((t) => !seen.has(t.key) && !!seen.add(t.key));
-    return { tabs, active: typeof o.active === "string" && seen.has(o.active) ? o.active : (tabs[0]?.key ?? null) };
+    const clean = tabs.map(({ pinned, ...t }): Tab => (pinned === true ? { ...t, pinned } : t));
+    const sorted = pinnedFirst(clean);
+    return { tabs: sorted, active: typeof o.active === "string" && seen.has(o.active) ? o.active : (sorted[0]?.key ?? null) };
   } catch {
     return EMPTY;
   }
