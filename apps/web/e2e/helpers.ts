@@ -30,7 +30,9 @@ export async function createProject(page: Page, name: string) {
 export async function menuItem(page: Page, group: string, item: string) {
   const bar = page.getByRole("menubar", { name: "Menu" });
   await bar.getByRole("menuitem", { name: group, exact: true }).click();
-  await page.getByRole("menu", { name: group }).getByRole("menuitem", { name: item }).click();
+  // anchored ("Pin tab" is inside "Unpin tab"), allowing the shortcut hint some items carry
+  const title = item.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await page.getByRole("menu", { name: group }).getByRole("menuitem", { name: new RegExp(`^${title}( Ctrl\\+.*)?$`) }).click();
 }
 
 /** Expand the project in the Explorer and open its first floor's 2D plan (first floor row: the project may have several). */
