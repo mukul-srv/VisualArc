@@ -120,7 +120,7 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
               )}
               {onSave && saving?.id === g.generation_id && (
                 <form style={{ display: "inline" }} onSubmit={(e) => { e.preventDefault(); submitSave(g.generation_id, saving.name.trim()); }}>
-                  <input aria-label="Project name" placeholder="Project name" value={saving.name} maxLength={100} readOnly={pending} onChange={(e) => setSaving({ id: g.generation_id, name: e.target.value })} />{" "}
+                  <input autoFocus aria-label="Project name" placeholder="Project name" value={saving.name} maxLength={100} readOnly={pending} onChange={(e) => setSaving({ id: g.generation_id, name: e.target.value })} />{" "}
                   <button disabled={busy || pending || !saving.name.trim()} title={saving.name.trim() ? undefined : "Enter a project name"}>{pending ? "Creating…" : "Create project"}</button>{" "}
                   <button type="button" disabled={pending} onClick={() => setSaving(null)}>Cancel</button>
                 </form>
@@ -132,7 +132,7 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
               )}
               {onRename && renaming?.id === g.generation_id && (
                 <form style={{ display: "inline" }} onSubmit={(e) => { e.preventDefault(); onRename(g.generation_id, renaming.name.trim()); setRenaming(null); }}>
-                  <input aria-label="Model name" value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: g.generation_id, name: e.target.value })} />{" "}
+                  <input autoFocus aria-label="Model name" value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: g.generation_id, name: e.target.value })} />{" "}
                   <button disabled={busy || !renaming.name.trim()}>Save name</button>{" "}
                   <button type="button" onClick={() => setRenaming(null)}>Cancel</button>
                 </form>

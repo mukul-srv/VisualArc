@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ModelViewer } from "../ModelViewer";
 import { Dashboard } from "../Dashboard";
 import { ProfileForm } from "../ProfileForm";
@@ -22,7 +22,7 @@ export type TabActions = {
   setDirty: (key: string, dirty: boolean) => void;
 };
 
-function Body({ tab, active, welcomeKey, actions }: { tab: Tab; active: boolean; welcomeKey: string; actions: TabActions }) {
+function Body({ tab, active, welcomeKey, actions, onSaved }: { tab: Tab; active: boolean; welcomeKey: string; actions: TabActions; onSaved: (projectId: string) => void }) {
   const u = new URL(tab.href, "http://shell.local");
   const parts = u.pathname.split("/").map(decodeURIComponent); // ["", "app", "projects", id, "plan", floor] | ["", "app", "models", gid]
   const id = parts[3] ?? "";
@@ -32,6 +32,7 @@ function Body({ tab, active, welcomeKey, actions }: { tab: Tab; active: boolean;
         <Dashboard
           key={welcomeKey}
           onSaved={(gid, pid) => {
+            onSaved(pid);
             actions.close(`model:gen:${gid}`);
             actions.open(hrefs.project(pid));
           }}
@@ -76,6 +77,14 @@ function Body({ tab, active, welcomeKey, actions }: { tab: Tab; active: boolean;
 export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClose }: { state: TabState; dirty: ReadonlySet<string>; welcomeKey: string; actions: TabActions; onSelect: (key: string) => void; onClose: (key: string) => void }) {
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   if (state.active && !seen.has(state.active)) setSeen(new Set(seen).add(state.active));
+  // after a save the focused button is gone: put keyboard focus on the new project's tab once it is the active one
+  const focusNext = useRef<string | null>(null);
+  useEffect(() => {
+    if (!state.active || focusNext.current !== state.active) return;
+    focusNext.current = null;
+    document.getElementById(tabId(state.active))?.focus();
+  }, [state.active]);
+  const saved = (projectId: string) => (focusNext.current = `project:${projectId}`);
   const onKeyDown = (e: KeyboardEvent) => {
     const to = ({ ArrowLeft: "prev", ArrowRight: "next", Home: "first", End: "last" } as const)[e.key as "ArrowLeft"];
     if (!to || !state.active) return;
@@ -109,7 +118,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
         <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>
           {(seen.has(t.key) || t.key === state.active) && (
             <TabContext.Provider value={{ key: t.key, active: t.key === state.active }}>
-              <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} actions={actions} />
+              <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} actions={actions} onSaved={saved} />
             </TabContext.Provider>
           )}
         </div>

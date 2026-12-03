@@ -39,9 +39,9 @@ export const COMMANDS: Command[] = [
   { id: "edit.undo", title: "Undo", group: "Edit", keybinding: "Mod+Z", enabled: inPlan, run: (c) => c.edit("undo") },
   { id: "edit.redo", title: "Redo", group: "Edit", keybinding: "Mod+Shift+Z", enabled: inPlan, run: (c) => c.edit("redo") },
   { id: "view.palette", title: "Command palette", group: "View", keybinding: "Mod+K", alsoKeys: ["Mod+Shift+P"], inInput: true, run: (c) => c.openPalette() },
-  { id: "view.sidebar", title: "Toggle sidebar", group: "View", keybinding: "Mod+B", run: (c) => c.toggleSide() },
-  { id: "view.panel", title: "Toggle panel", group: "View", keybinding: "Mod+J", run: (c) => c.togglePanel() },
-  { id: "view.inspector", title: "Toggle inspector", group: "View", keybinding: "Mod+Alt+B", run: (c) => c.toggleInspector() },
+  { id: "view.sidebar", title: "Toggle sidebar", group: "View", keybinding: "Mod+B", inInput: true, run: (c) => c.toggleSide() },
+  { id: "view.panel", title: "Toggle panel", group: "View", keybinding: "Mod+J", inInput: true, run: (c) => c.togglePanel() },
+  { id: "view.inspector", title: "Toggle inspector", group: "View", keybinding: "Mod+Alt+B", inInput: true, run: (c) => c.toggleInspector() },
   { id: "project.all", title: "All projects", group: "Project", run: (c) => c.go(hrefs.welcome) },
 ];
 

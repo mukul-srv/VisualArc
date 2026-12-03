@@ -129,7 +129,12 @@ export function Shell({ userId }: { userId: string }) {
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (paletteOpen || e.defaultPrevented) return; // the palette handles its own keys
+      if (e.defaultPrevented) return;
+      if (paletteOpen) {
+        // the palette handles its own keys, but its own shortcut must not fall through to the browser (Ctrl+K: search bar)
+        if (commandForKey(COMMANDS, latestCtx.current, e, true)?.id === "view.palette") e.preventDefault();
+        return;
+      }
       const t = e.target as HTMLElement | null;
       const typing = !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
       const cmd = commandForKey(COMMANDS, latestCtx.current, e, typing);

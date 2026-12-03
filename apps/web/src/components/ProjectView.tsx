@@ -129,7 +129,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {renaming && (
         <form className={styles.row} onSubmit={(e) => { e.preventDefault(); run(() => renameProject(id, name.trim()), () => { setRenaming(false); return load(); }); }}>
-          <label>Project name <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} /></label>
+          <label>Project name <input autoFocus value={name} maxLength={100} onChange={(e) => setName(e.target.value)} /></label>
           <button disabled={busy || !name.trim() || name.trim() === manifest.name} title={name.trim() === manifest.name ? "Change the name first" : undefined}>Save name</button>
           <button type="button" onClick={() => { setRenaming(false); setName(manifest.name); }}>Cancel</button>
         </form>
