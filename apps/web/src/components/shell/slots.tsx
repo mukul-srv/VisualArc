@@ -3,10 +3,11 @@
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Issue } from "../../lib/api";
+import { crumbTrail, type Crumb, type CrumbInfo } from "../../lib/crumbs";
 
 // What the shell offers to the tab bodies: the inspector element, plus ways to report issues and a title. A tab body outside
 // the shell (standalone /viewer, tests) finds no context and renders its panels inline instead.
-export type ShellSlots = { inspector: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void };
+export type ShellSlots = { inspector: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void; setCrumbs: (key: string, crumbs: Crumb[] | null) => void };
 export const ShellContext = createContext<ShellSlots | null>(null);
 export const TabContext = createContext<{ key: string; active: boolean } | null>(null);
 
@@ -57,4 +58,18 @@ export function useTabTitle(title: string | null | undefined) {
   useEffect(() => {
     if (set && key && title) set(key, title);
   }, [set, key, title]);
+}
+
+/** Publishes this tab's breadcrumb trail (shown above the editor while the tab is active). */
+export function useTabCrumbs(info: CrumbInfo | null) {
+  const shell = useContext(ShellContext);
+  const tab = useContext(TabContext);
+  const set = shell?.setCrumbs;
+  const key = tab?.key;
+  const trail = info ? JSON.stringify(crumbTrail(info)) : null; // a string, so an equal trail from a new render does not publish again
+  useEffect(() => {
+    if (!set || !key || !trail) return;
+    set(key, JSON.parse(trail) as Crumb[]);
+    return () => set(key, null);
+  }, [set, key, trail]);
 }

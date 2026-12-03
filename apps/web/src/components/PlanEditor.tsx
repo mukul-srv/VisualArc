@@ -42,7 +42,7 @@ function dragOp(d: Drag, committed: EditModel, id: string, scale: number, mode: 
 }
 
 /** 2D plan editor for one floor: walls, doors/windows and room names. The server re-derives everything on save. */
-export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange }: { projectId: string; floor: Floor; onSaved: () => void; onClose: () => void; onDirtyChange?: (dirty: boolean) => void }) {
+export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, onRoomChange }: { projectId: string; floor: Floor; onSaved: () => void; onClose: () => void; onDirtyChange?: (dirty: boolean) => void; onRoomChange?: (name: string | null) => void }) {
   const [data, setData] = useState<OverlayData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hist, setHist] = useState(EMPTY_HISTORY);
@@ -99,6 +99,11 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange }
   const committed = useMemo(() => (base ? applyOps(base, hist.done) : null), [base, hist.done]);
   const transient = drag && committed && view ? dragOp(drag, committed, nextId(allOps), view.scale, mode) : null;
   const now = useMemo(() => (committed ? (transient ? applyOps(committed, [transient]) : committed) : null), [committed, transient]);
+  const roomName = (sel?.kind === "room" && now?.rooms.find((r) => r.id === sel.id)?.name) || null;
+  useEffect(() => {
+    onRoomChange?.(roomName);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- report changes of the name only
+  }, [roomName]);
 
   const commit = useCallback((op: EditOp | null) => {
     if (op && !isNoop(op) && canAdd(existing.length, hist)) setHist(push(hist, op));

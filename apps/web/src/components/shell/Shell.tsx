@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { activateTab, closeKeepingWelcome, keysOfProject, openTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
 import type { Issue } from "../../lib/api";
+import type { Crumb } from "../../lib/crumbs";
 import { useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { COMMANDS, commandForKey, type CmdCtx } from "../../lib/commands";
@@ -55,10 +56,12 @@ export function Shell({ userId }: { userId: string }) {
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
   const [inspectorEl, setInspectorEl] = useState<HTMLElement | null>(null);
   const [issuesByTab, setIssuesByTab] = useState<Record<string, Issue[]>>({});
+  const [crumbsByTab, setCrumbsByTab] = useState<Record<string, Crumb[]>>({});
   const jobs = useJobs();
   const setIssues = useCallback((key: string, issues: Issue[] | null) => setIssuesByTab((m) => (issues ? { ...m, [key]: issues } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), []);
-  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, setIssues, setTitle }), [inspectorEl, setIssues, setTitle]);
+  const setCrumbs = useCallback((key: string, crumbs: Crumb[] | null) => setCrumbsByTab((m) => (crumbs ? { ...m, [key]: crumbs } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
+  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, setIssues, setTitle, setCrumbs }), [inspectorEl, setIssues, setTitle, setCrumbs]);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
@@ -177,7 +180,7 @@ export function Shell({ userId }: { userId: string }) {
           <Splitter label="Resize sidebar" value={layout.side} min={160} max={480} onChange={(side) => patch({ side })} />
         </aside>
       )}
-      <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} onChange={setTabs} />
+      <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} onChange={setTabs} crumbs={(tabs.active && crumbsByTab[tabs.active]) || null} />
       {/* always mounted so the portal target exists; the element is hidden (not removed) when closed */}
       <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen}>
         <div ref={setInspectorEl} className={styles.inspectorRoot} />

@@ -9,6 +9,7 @@ import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, floorState, GAP, manifestBuilding, placements, walkableFloors, type View } from "@/lib/building-view";
 import { setGhost } from "@/lib/ghost";
 import { BuildingControls, BuildingStats } from "@/components/BuildingControls";
+import { hrefs } from "@/lib/tabs";
 import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manifest } from "@/lib/project";
 import { resolveStem } from "@/lib/model-stem";
 import { ViewerNav } from "@/components/ViewerNav";
@@ -26,7 +27,7 @@ import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
-import { ActiveOnly, InspectorPortal, useInShell, useTabTitle } from "@/components/shell/slots";
+import { ActiveOnly, InspectorPortal, useInShell, useTabCrumbs, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
 import { createRig } from "@/lib/rig";
@@ -73,6 +74,8 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
   const [missing, setMissing] = useState(false); // the id is malformed or the API says 404: "not found", other errors show their reason
   const [panel, setPanel] = useState<Panel | null>(null);
   const [rooms, setRooms] = useState<RoomData[]>([]);
+  // the room list's selection; it counts only while its own panel is the one shown (any other pick replaces the panel)
+  const [pickedRoom, setPickedRoom] = useState<{ panel: Panel; name: string; floor: string | null } | null>(null);
   const [roofPresent, setRoofPresent] = useState(false);
   const [roofOn, setRoofOn] = useState(true);
   const setRoof = useRef<(on: boolean) => void>(() => {});
@@ -903,6 +906,15 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
   const failed = status.startsWith("error");
   const exportTarget = viewing !== null ? null : manifest ? { project: manifest.id } : generationId ? { generation: generationId } : null;
   useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : null);
+  useTabCrumbs(
+    manifest
+      ? {
+          project: { id: manifest.id, name: manifest.name },
+          floor: current ? { name: current.name, href: canEdit ? hrefs.plan(manifest.id, current.id) : undefined } : null,
+          room: pickedRoom && pickedRoom.panel === panel && pickedRoom.floor === floorId ? pickedRoom.name : null,
+        }
+      : null,
+  );
   const panelBody = (
     <>
         {current && (
@@ -912,7 +924,14 @@ export function ModelViewer({ params, active = true, embedded = false }: { param
           </div>
         )}
         {building && <BuildingStats building={building} active={activeFloor} />}
-        <RoomList rooms={rooms} onSelect={(r) => setPanel(describeRoom(r, current?.id))} />
+        <RoomList
+          rooms={rooms}
+          onSelect={(r) => {
+            const p = describeRoom(r, current?.id);
+            setPickedRoom({ panel: p, name: r.name, floor: floorId });
+            setPanel(p);
+          }}
+        />
         <ProvenanceNote />
         <button disabled={walking || !target} onClick={() => setRenderOpen(true)}>
           Render / screenshot…
