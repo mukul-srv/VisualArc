@@ -58,13 +58,14 @@ test("checkpoint 2+3: panels follow the tab, jobs show while running, palette re
   await page.getByRole("tab", { name: /\(plan\)/ }).click();
   await page.keyboard.press("Control+K");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette.getByRole("option")).toHaveCount(COMMANDS.length, EXPECT); // on a plan tab every command is enabled
-  for (const c of COMMANDS) await expect(palette.getByRole("option", { name: `${c.group}: ${c.title}` })).toBeVisible();
+  const listed = COMMANDS.filter((c) => c.id !== "view.unpinTab"); // on this unpinned plan tab, between two others, only Unpin is disabled
+  await expect(palette.getByRole("option")).toHaveCount(listed.length, EXPECT);
+  for (const c of listed) await expect(palette.getByRole("option", { name: `${c.group}: ${c.title}` })).toBeVisible();
   await page.keyboard.press("Escape");
   const bar = page.getByRole("menubar", { name: "Menu" });
   for (const g of new Set(COMMANDS.map((c) => c.group))) {
     await bar.getByRole("menuitem", { name: g, exact: true }).click();
-    for (const c of COMMANDS.filter((x) => x.group === g)) await expect(page.getByRole("menu", { name: g }).getByRole("menuitem", { name: c.title })).toBeVisible();
+    for (const c of COMMANDS.filter((x) => x.group === g)) await expect(page.getByRole("menu", { name: g }).getByRole("menuitem", { name: new RegExp(`^${c.title}( Ctrl\+.*)?$`) })).toBeVisible(); // anchored: "Pin tab" is inside "Unpin tab"
     await page.keyboard.press("Escape");
   }
 
