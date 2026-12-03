@@ -15,7 +15,7 @@ import { UnderlayPanel, type Calibrating } from "./UnderlayPanel";
 import { API_BASE } from "../lib/api";
 import { calibrationScale, imageRect, planToPx, putCalibration, pxToPlan } from "../lib/underlay";
 import { onEditCommand } from "../lib/shell-events";
-import { InspectorPortal, useInShell, useReportIssues, useTabActive } from "./shell/slots";
+import { InspectorPortal, useInShell, useReportIssues, useTabFocused } from "./shell/slots";
 import { EditorToolbar, PlanInspector, type Tool } from "./PlanEditorParts";
 
 const W = 720;
@@ -310,11 +310,11 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
   }
 
   const inShell = useInShell();
-  const tabActive = useTabActive();
+  const tabFocused = useTabFocused();
   useEffect(() => {
-    if (!tabActive || busy) return;
+    if (!tabFocused || busy) return;
     return onEditCommand((k) => setHist((h) => (k === "undo" ? undo(h) : redo(h)))); // Edit menu, palette and shortcuts
-  }, [tabActive, busy]);
+  }, [tabFocused, busy]);
   useReportIssues(blocked ?? saved);
   if (error && !data) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading the plan…</p>;

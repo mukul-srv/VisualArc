@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { change, closeInGroup, dropTab, openToSide, restoreSplit, sideHref, type Workspace } from "../../lib/panes";
 import { activateTab, closeKeepingWelcome, keysOfProject, openTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
 import type { Issue } from "../../lib/api";
 import type { Crumb } from "../../lib/crumbs";
@@ -24,6 +25,20 @@ type Layout = { side: number; sideOpen: boolean; bottom: number; bottomOpen: boo
 const NARROW = "(max-width: 900px)";
 const NO_ISSUES: Issue[] = [];
 const layoutKey = (userId: string) => `va.layout.${userId}`;
+const watchNarrow = (cb: () => void) => {
+  const m = window.matchMedia(NARROW);
+  m.addEventListener("change", cb);
+  return () => m.removeEventListener("change", cb);
+};
+
+function loadWorkspace(userId: string): Workspace {
+  const tabs = restore(localStorage.getItem(tabsStorageKey(userId)));
+  try {
+    return { tabs, split: restoreSplit((JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "") as { split?: unknown }).split, tabs) };
+  } catch {
+    return { tabs, split: null };
+  }
+}
 
 function loadLayout(userId: string): Layout {
   const d: Layout = { side: 240, sideOpen: true, bottom: 160, bottomOpen: false, inspectorOpen: true };
@@ -41,12 +56,17 @@ function loadLayout(userId: string): Layout {
   }
 }
 
-// The URL names the active tab (back button, refresh and deep links work); the open-tab list and layout live in localStorage per user.
+// The URL names the focused group's active tab (back button, refresh and deep links work); the open-tab list, the layout and
+// the second group live in localStorage per user.
 export function Shell({ userId }: { userId: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams().toString();
-  const [tabs, setTabs] = useState<TabState>(() => restore(localStorage.getItem(tabsStorageKey(userId))));
+  const [ws, setWs] = useState<Workspace>(() => loadWorkspace(userId));
+  const { tabs } = ws;
+  const setTabs = useCallback((f: (s: TabState) => TabState) => setWs((w) => change(w, f)), []);
+  const narrow = useSyncExternalStore(watchNarrow, () => window.matchMedia(NARROW).matches);
+  const split = narrow ? null : ws.split; // a narrow screen shows one group; the saved split returns when it widens
   const [layout, setLayout] = useState<Layout>(() => {
     const l = loadLayout(userId);
     return window.matchMedia(NARROW).matches ? { ...l, sideOpen: false, inspectorOpen: false } : l; // the drawers start closed on narrow screens
@@ -59,7 +79,7 @@ export function Shell({ userId }: { userId: string }) {
   const [crumbsByTab, setCrumbsByTab] = useState<Record<string, Crumb[]>>({});
   const jobs = useJobs();
   const setIssues = useCallback((key: string, issues: Issue[] | null) => setIssuesByTab((m) => (issues ? { ...m, [key]: issues } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
-  const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), []);
+  const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), [setTabs]);
   const setCrumbs = useCallback((key: string, crumbs: Crumb[] | null) => setCrumbsByTab((m) => (crumbs ? { ...m, [key]: crumbs } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, setIssues, setTitle, setCrumbs }), [inspectorEl, setIssues, setTitle, setCrumbs]);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
@@ -69,9 +89,9 @@ export function Shell({ userId }: { userId: string }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the URL is the source of the active tab
     if (tab) setTabs((s) => openTab(s, tab));
     if (tab?.kind === "welcome") setWelcomeKey(search);
-  }, [pathname, search]);
+  }, [pathname, search, setTabs]);
   useEffect(() => localStorage.setItem(tabsStorageKey(userId), serialize(tabs)), [tabs, userId]);
-  useEffect(() => localStorage.setItem(layoutKey(userId), JSON.stringify(layout)), [layout, userId]);
+  useEffect(() => localStorage.setItem(layoutKey(userId), JSON.stringify({ ...layout, split: ws.split })), [layout, ws.split, userId]);
 
   useEffect(() => {
     if (dirty.size === 0) return;
@@ -82,22 +102,33 @@ export function Shell({ userId }: { userId: string }) {
 
   const go = (s: TabState) => router.push(s.tabs.find((t) => t.key === s.active)?.href ?? WELCOME_HREF);
   const select = (key: string) => {
-    const next = activateTab(tabs, key);
-    setTabs(next);
-    go(next);
+    setTabs((s) => activateTab(s, key));
+    go(activateTab(tabs, key));
+  };
+  // focus moving between the two groups: the URL follows, without a history entry per click
+  const focusPane = (key: string) => {
+    const t = tabs.tabs.find((x) => x.key === key);
+    if (!t || tabs.active === key) return;
+    setTabs((s) => activateTab(s, key));
+    router.replace(t.href, { scroll: false });
+  };
+  const apply = (f: (w: Workspace) => Workspace) => {
+    const next = f(ws);
+    setWs(f);
+    if (next.tabs.active !== tabs.active) go(next.tabs);
   };
   // Callers can be stale (an upload finishing minutes later closes its tab): update from the latest state, never from a captured copy.
-  const latest = useRef(tabs);
+  const latest = useRef({ ws, narrow });
   useEffect(() => {
-    latest.current = tabs;
+    latest.current = { ws, narrow };
   });
   const close = (key: string) => {
-    const cur = latest.current;
-    const next = closeKeepingWelcome(cur, key);
-    latest.current = next; // synchronously, so a second close before the next render builds on this one
-    setTabs(next);
+    const { ws: cur, narrow: one } = latest.current;
+    const next = one ? change(cur, (s) => closeKeepingWelcome(s, key)) : closeInGroup(cur, key);
+    latest.current = { ws: next, narrow: one }; // synchronously, so a second close before the next render builds on this one
+    setWs(next);
     setDirtyKeys((d) => (d.has(key) ? new Set([...d].filter((k) => k !== key)) : d));
-    if (cur.active === key) go(next);
+    if (cur.tabs.active === key) go(next.tabs);
   };
   const requestClose = (key: string) => (dirty.has(key) ? setConfirmClose(key) : close(key));
   const actions = {
@@ -110,10 +141,21 @@ export function Shell({ userId }: { userId: string }) {
   };
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteKey, setPaletteKey] = useState(0); // new key = fresh palette (empty query) even when re-opened from inside it
+  const crumbs = (tabs.active && crumbsByTab[tabs.active]) || null;
+  const side = !narrow ? sideHref(tabs.tabs.find((t) => t.key === tabs.active), crumbs?.[1]?.href) : null;
   const ctx: CmdCtx = {
     activeKind: tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null,
     tabs,
     updateTabs: setTabs,
+    split,
+    narrow,
+    updateWorkspace: apply,
+    sideHref: side,
+    openSide: () => {
+      const u = side ? new URL(side, "http://shell.local") : null;
+      const tab = u && tabFromUrl(u.pathname, u.search);
+      if (tab) apply((w) => openToSide(w, tab));
+    },
     go: (href) => router.push(href),
     toggleSide: () => patch({ sideOpen: !layout.sideOpen }),
     togglePanel: () => patch({ bottomOpen: !layout.bottomOpen }),
@@ -180,7 +222,8 @@ export function Shell({ userId }: { userId: string }) {
           <Splitter label="Resize sidebar" value={layout.side} min={160} max={480} onChange={(side) => patch({ side })} />
         </aside>
       )}
-      <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} onChange={setTabs} crumbs={(tabs.active && crumbsByTab[tabs.active]) || null} />
+      <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} onChange={setTabs} crumbs={crumbs}
+        split={split} onFocusPane={focusPane} onDropTab={(key, onto) => apply((w) => (split ? dropTab(w, key, onto) : { ...w, tabs: dropTab({ tabs: w.tabs, split: null }, key, onto).tabs }))} onResize={(size) => setWs((w) => (w.split ? { ...w, split: { ...w.split, size } } : w))} />
       {/* always mounted so the portal target exists; the element is hidden (not removed) when closed */}
       <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen}>
         <div ref={setInspectorEl} className={styles.inspectorRoot} />

@@ -8,9 +8,11 @@ import { ProfileForm } from "../ProfileForm";
 import { ProjectView } from "../ProjectView";
 import { UploadFlow } from "../UploadFlow";
 import { TabContext } from "./slots";
+import { clampSize, Splitter } from "./Splitter";
+import { groupOf, groupTabs, stepTab, type Group, type Split } from "../../lib/panes";
 import { PlanTab } from "./PlanTab";
 import type { Crumb } from "../../lib/crumbs";
-import { hrefs, neighbour, reorder, SECTIONS, setPinned, tabFromUrl, type Section, type Tab, type TabState } from "../../lib/tabs";
+import { hrefs, neighbour, SECTIONS, setPinned, tabFromUrl, type Section, type Tab, type TabState } from "../../lib/tabs";
 import styles from "./shell.module.css";
 
 const tabId = (key: string) => `tab-${key}`;
@@ -25,7 +27,7 @@ export type TabActions = {
   setDirty: (key: string, dirty: boolean) => void;
 };
 
-function Body({ tab, active, welcomeKey, actions, focusTabOf }: { tab: Tab; active: boolean; welcomeKey: string; actions: TabActions; focusTabOf: (href: string) => void }) {
+function Body({ tab, active, focused, welcomeKey, actions, focusTabOf }: { tab: Tab; active: boolean; focused: boolean; welcomeKey: string; actions: TabActions; focusTabOf: (href: string) => void }) {
   const u = new URL(tab.href, "http://shell.local");
   const parts = u.pathname.split("/").map(decodeURIComponent); // ["", "app", "projects", id, "plan", floor] | ["", "app", "models", gid]
   const id = parts[3] ?? "";
@@ -58,7 +60,7 @@ function Body({ tab, active, welcomeKey, actions, focusTabOf }: { tab: Tab; acti
     case "model": {
       const gen = parts[2] === "models";
       const params = { project: gen ? null : id, floor: u.searchParams.get("floor"), version: u.searchParams.get("version"), generation: gen ? parts[3] : null, model: null, share: null };
-      return <ModelViewer embedded active={active} params={params} />;
+      return <ModelViewer embedded active={active} focused={focused} params={params} />;
     }
     case "new":
       return (
@@ -79,9 +81,22 @@ function Body({ tab, active, welcomeKey, actions, focusTabOf }: { tab: Tab; acti
 
 // Keep-alive: a tab mounts the first time it is shown and then stays mounted (hidden when inactive), so edits, forms and scenes
 // survive tab switches. Tabs restored from a previous visit mount only when first opened, so no hidden 3D scenes are created.
-export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClose, onChange, crumbs }: { state: TabState; dirty: ReadonlySet<string>; welcomeKey: string; actions: TabActions; onSelect: (key: string) => void; onClose: (key: string) => void; onChange: (change: (s: TabState) => TabState) => void; crumbs: Crumb[] | null }) {
+// Split: every panel stays a child of the one grid and only changes column, so splitting or moving a tab never remounts it.
+export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClose, onChange, crumbs, split, onFocusPane, onDropTab, onResize }: { state: TabState; dirty: ReadonlySet<string>; welcomeKey: string; actions: TabActions; onSelect: (key: string) => void; onClose: (key: string) => void; onChange: (change: (s: TabState) => TabState) => void; crumbs: Crumb[] | null; split: Split | null; onFocusPane: (key: string) => void; onDropTab: (key: string, onto: string) => void; onResize: (size: number) => void }) {
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
-  if (state.active && !seen.has(state.active)) setSeen(new Set(seen).add(state.active));
+  const shown = [state.active, split?.other].filter((k): k is string => !!k); // the focused tab, then the other group's
+  if (shown.some((k) => !seen.has(k))) setSeen(new Set([...seen, ...shown]));
+  const [width, setWidth] = useState(0); // of the whole editor, for the splitter
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current!;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const maxLeft = Math.max(200, width - 206);
+  const left = clampSize(split?.size ?? Math.round(width / 2), 200, maxLeft);
+  const column = (key: string) => (split && groupOf(split, key) ? 3 : 1);
   // after a save or an upload the focused button is gone: put keyboard focus on the tab it led to once that is active
   const focusNext = useRef<string | null>(null);
   useEffect(() => {
@@ -93,9 +108,8 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
     const u = new URL(href, "http://shell.local");
     focusNext.current = tabFromUrl(u.pathname, u.search)?.key ?? null;
   };
-  const move = (key: string, toIndex: number) => onChange((s) => reorder(s, key, toIndex));
   // tab i and its × (or unpin) button are separate elements in one grid cell: both accept the drop
-  const dropTarget = (i: number) => ({
+  const dropTarget = (onto: string) => ({
     onDragOver: (e: DragEvent) => {
       if (e.dataTransfer.types.includes(DRAG_TYPE)) e.preventDefault();
     },
@@ -103,49 +117,64 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
       const key = e.dataTransfer.getData(DRAG_TYPE);
       if (!key) return;
       e.preventDefault();
-      move(key, i);
+      onDropTab(key, onto);
     },
   });
-  const onKeyDown = (e: KeyboardEvent) => {
+  // keys work on the strip they are pressed in: its tabs, from its shown tab
+  const onKeyDown = (g: Group) => (e: KeyboardEvent) => {
+    const mates = groupTabs(state.tabs, split, g);
+    const current = mates.find((t) => shown.includes(t.key))?.key;
     if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault(); // also keeps the browser from going back/forward
       const key = state.tabs.find((t) => tabId(t.key) === (e.target as HTMLElement).id)?.key;
       if (!key) return;
-      const i = state.tabs.findIndex((t) => t.key === key);
-      flushSync(() => move(key, i + (e.key === "ArrowLeft" ? -1 : 1)));
+      flushSync(() => onChange((s) => stepTab(s, split, key, e.key === "ArrowLeft" ? -1 : 1)));
       document.getElementById(tabId(key))?.focus(); // moving the DOM node drops focus
       return;
     }
     const to = ({ ArrowLeft: "prev", ArrowRight: "next", Home: "first", End: "last" } as const)[e.key as "ArrowLeft"];
-    if (!to || !state.active) return;
+    if (!to || !current) return;
     e.preventDefault();
-    const key = neighbour(state, state.active, to);
+    const key = neighbour({ tabs: mates, active: current }, current, to);
     onSelect(key);
     document.getElementById(tabId(key))?.focus();
   };
-  return (
-    <div className={styles.editor}>
-      <div className={styles.strip}>
-        <div role="tablist" aria-label="Open tabs" className={styles.tabs} onKeyDown={onKeyDown}>
-          {state.tabs.map((t, i) => (
-            <button key={t.key} type="button" role="tab" style={{ gridColumn: i + 1, gridRow: 1, paddingRight: 28 }} id={tabId(t.key)} tabIndex={t.key === state.active ? 0 : -1} aria-selected={t.key === state.active} aria-controls={panelId(t.key)}
+  const strip = (g: Group) => {
+    const mates = groupTabs(state.tabs, split, g);
+    const name = split ? (g ? "Right group" : "Left group") : null;
+    return (
+      <div key={g} className={styles.strip} style={{ gridColumn: g ? 3 : 1 }} data-focused={split ? groupOf(split, state.active) === g : undefined}>
+        <div role="tablist" aria-label={name ? `${name} tabs` : "Open tabs"} className={styles.tabs} onKeyDown={onKeyDown(g)}>
+          {mates.map((t, i) => (
+            <button key={t.key} type="button" role="tab" style={{ gridColumn: i + 1, gridRow: 1, paddingRight: 28 }} id={tabId(t.key)} tabIndex={shown.includes(t.key) ? 0 : -1} aria-selected={shown.includes(t.key)} aria-controls={panelId(t.key)}
               aria-label={dirty.has(t.key) ? `${t.title} (unsaved changes)` : undefined} title={t.pinned ? "Pinned" : undefined} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" onClick={() => onSelect(t.key)}
-              draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, t.key)} {...dropTarget(i)}>
+              draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, t.key)} {...dropTarget(t.key)}>
               {t.title}
               {dirty.has(t.key) && <span aria-hidden="true"> ●</span>}
             </button>
           ))}
         </div>
         {/* a tablist may only hold tabs, so the close buttons sit beside it; a pinned tab gets unpin there instead */}
-        <div role="group" aria-label="Close tabs" className={styles.tabs}>
-          {state.tabs.map((t, i) => (
+        <div role="group" aria-label={name ? `Close ${name.toLowerCase()} tabs` : "Close tabs"} className={styles.tabs}>
+          {mates.map((t, i) => (
             <button key={t.key} type="button" style={{ gridColumn: i + 1, gridRow: 1, justifySelf: "end", zIndex: 1 }} aria-label={`${t.pinned ? "Unpin" : "Close"} ${t.title}`}
-              title={t.pinned ? "Unpin" : "Close"} onClick={() => (t.pinned ? onChange((s) => setPinned(s, t.key, false)) : onClose(t.key))} {...dropTarget(i)}>
+              title={t.pinned ? "Unpin" : "Close"} onClick={() => (t.pinned ? onChange((s) => setPinned(s, t.key, false)) : onClose(t.key))} {...dropTarget(t.key)}>
               {t.pinned ? "\u26b2" : "\u00d7"}
             </button>
           ))}
         </div>
       </div>
+    );
+  };
+  return (
+    <div ref={root} className={styles.editor} style={split ? { gridTemplateColumns: `minmax(0, ${left}px) 6px minmax(0, 1fr)` } : undefined}>
+      {strip(0)}
+      {split && strip(1)}
+      {split && (
+        <div className={styles.divider}>
+          <Splitter label="Resize editor groups" value={left} min={200} max={maxLeft} onChange={onResize} />
+        </div>
+      )}
       {crumbs && (
         <nav aria-label="Breadcrumb" className={styles.crumbs}>
           <ol>
@@ -158,15 +187,22 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
         </nav>
       )}
       {/* panels keep one order whatever the tab order: moving a live panel in the DOM would reset its scroll positions */}
-      {[...state.tabs].sort((a, b) => a.key.localeCompare(b.key)).map((t) => (
-        <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={t.key !== state.active} className={styles.panel}>
-          {(seen.has(t.key) || t.key === state.active) && (
-            <TabContext.Provider value={{ key: t.key, active: t.key === state.active }}>
-              <Body tab={t} active={t.key === state.active} welcomeKey={welcomeKey} actions={actions} focusTabOf={focusTabOf} />
-            </TabContext.Provider>
-          )}
-        </div>
-      ))}
+      {[...state.tabs].sort((a, b) => a.key.localeCompare(b.key)).map((t) => {
+        const active = shown.includes(t.key);
+        const focused = t.key === state.active;
+        // clicking or tabbing into the other group's panel gives that group focus
+        const take = active && !focused ? () => onFocusPane(t.key) : undefined;
+        return (
+          <div key={t.key} role="tabpanel" id={panelId(t.key)} aria-labelledby={tabId(t.key)} hidden={!active} className={styles.panel} style={{ gridColumn: column(t.key) }}
+            onPointerDownCapture={take} onFocusCapture={take}>
+            {(seen.has(t.key) || active) && (
+              <TabContext.Provider value={{ key: t.key, active, focused }}>
+                <Body tab={t} active={active} focused={focused} welcomeKey={welcomeKey} actions={actions} focusTabOf={focusTabOf} />
+              </TabContext.Provider>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
