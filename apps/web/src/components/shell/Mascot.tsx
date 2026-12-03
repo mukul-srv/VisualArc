@@ -2,90 +2,36 @@
 
 import { useEffect, useRef, useState } from "react";
 import { filterCommands, type CmdCtx } from "../../lib/commands";
+import { questions, type MascotContext } from "../../lib/mascot-context";
 import styles from "./mascot.module.css";
 
-/** Floating mascot launcher + popover. v0 has no LLM: typing filters the command registry and Enter/click runs one. */
-export function Mascot({ ctx }: { ctx: CmdCtx }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const btn = useRef<HTMLButtonElement>(null);
-  const pop = useRef<HTMLDivElement>(null);
-  const items = open ? filterCommands(ctx.commands, ctx, query) : [];
+type About = Omit<MascotContext, "kind">;
 
-  const close = (refocus: boolean) => {
-    setOpen(false);
-    setQuery("");
-    if (refocus) btn.current?.focus();
-  };
-  const run = (i: number) => {
-    const cmd = items[i];
-    if (!cmd) return;
-    close(true);
-    cmd.run(ctx);
-  };
+/** The row that is active after an arrow key; -1 means none yet. */
+export const stepActive = (active: number, count: number, down: boolean) => (count === 0 ? -1 : down ? (active + 1) % count : (active <= 0 ? count : active) - 1);
+
+/** Floating mascot launcher + popover. No LLM: canned questions about the focused tab, and the command registry. */
+export function Mascot({ ctx, ...about }: { ctx: CmdCtx } & About) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const close = () => {
+    setOpen(false);
+    btn.current?.focus();
+  };
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) {
-        setOpen(false);
-        setQuery("");
-        btn.current?.focus();
-      }
+      if (!root.current?.contains(e.target as Node)) close();
     };
     document.addEventListener("click", onDown);
     return () => document.removeEventListener("click", onDown);
   }, [open]);
-  useEffect(() => {
-    if (open) pop.current?.querySelector("input")?.focus();
-  }, [open]);
-
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
-    } else if (e.key === "Tab") {
-      const f = [...(pop.current?.querySelectorAll<HTMLElement>("input, button") ?? [])];
-      if (!f.length) return;
-      const first = f[0], last = f[f.length - 1];
-      const wrapTo = e.shiftKey ? (document.activeElement === first ? last : null) : document.activeElement === last ? first : null;
-      if (wrapTo) {
-        e.preventDefault();
-        wrapTo.focus();
-      }
-    }
-  };
 
   return (
     <div ref={root} className={styles.root}>
-      {open && (
-        <div ref={pop} role="dialog" aria-label="Mascot assistant" className={styles.popover} onKeyDown={onKeyDown}>
-          <input
-            aria-label="Ask for a command"
-            placeholder="What do you want to do?"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                if (query.trim()) run(0); // empty query must not fire the first command
-              }
-            }}
-          />
-          <ul aria-label="Matching commands">
-            {items.map((c, i) => (
-              <li key={c.id}>
-                <button type="button" onClick={() => run(i)}>
-                  {c.group}: {c.title}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {items.length === 0 && <p role="status">No matching commands.</p>}
-        </div>
-      )}
-      <button ref={btn} type="button" className={styles.launcher} aria-label="Mascot assistant" aria-expanded={open} aria-haspopup="dialog" onClick={() => (open ? close(true) : setOpen(true))}>
+      {open && <MascotPopover ctx={ctx} {...about} onClose={close} />}
+      <button ref={btn} type="button" className={styles.launcher} aria-label="Mascot assistant" aria-expanded={open} aria-haspopup="dialog" onClick={() => (open ? close() : setOpen(true))}>
         <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true" focusable="false">
           <circle cx="18" cy="18" r="16" fill="#6b8afd" />
           <circle cx="12.5" cy="15" r="2.5" fill="#fff" />
@@ -93,6 +39,95 @@ export function Mascot({ ctx }: { ctx: CmdCtx }) {
           <path d="M11 23c2 3 12 3 14 0" stroke="#fff" strokeWidth="2" fill="none" strokeLinecap="round" />
         </svg>
       </button>
+    </div>
+  );
+}
+
+/** Combobox + listbox, like the command palette. A question shows its answer here; a command runs and closes. */
+export function MascotPopover({ ctx, issues, element, onClose }: { ctx: CmdCtx; onClose: () => void } & About) {
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<string | null>(null); // by id: the list changes when the tab or selection does
+  const [asked, setAsked] = useState<string | null>(null); // by id: the answer follows the current issues and selection
+  const input = useRef<HTMLInputElement>(null);
+  const answerBox = useRef<HTMLDivElement>(null);
+
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const asks = questions({ kind: ctx.activeKind, issues, element });
+  const items = [
+    ...asks.filter((q) => words.every((w) => q.label.toLowerCase().includes(w))).map((q) => ({ id: q.id, label: q.label, run: () => setAsked(q.id) })),
+    ...filterCommands(ctx.commands, ctx, query).map((c) => ({
+      id: c.id,
+      label: `${c.group}: ${c.title}`,
+      run: () => {
+        onClose();
+        c.run(ctx);
+      },
+    })),
+  ];
+  // without a query nothing is active until an arrow picks a row: Enter on the empty box must not run anything
+  const active = Math.max(items.findIndex((i) => i.id === picked), words.length && items.length ? 0 : -1);
+  const answer = asks.find((q) => q.id === asked);
+
+  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    if (asked) answerBox.current?.scrollIntoView({ block: "nearest" });
+  }, [asked]);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === "Tab") {
+      // the input and, once there is one, the answer (focusable so it can be scrolled by keyboard)
+      e.preventDefault();
+      if (document.activeElement === input.current && answer) answerBox.current?.focus();
+      else input.current?.focus();
+    }
+  };
+  const onInputKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = items[stepActive(active, items.length, e.key === "ArrowDown")];
+      if (!next) return;
+      setPicked(next.id);
+      document.getElementById(`mascot-${next.id}`)?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      items[active]?.run();
+    }
+  };
+
+  return (
+    <div role="dialog" aria-label="Mascot assistant" tabIndex={-1} className={styles.popover} onKeyDown={onKeyDown}>
+      <input
+        ref={input}
+        role="combobox"
+        aria-label="Ask for a command"
+        aria-expanded="true"
+        aria-controls="mascot-list"
+        aria-activedescendant={items[active] ? `mascot-${items[active].id}` : undefined}
+        aria-autocomplete="list"
+        placeholder="What do you want to do?"
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setPicked(null);
+          setAsked(null);
+        }}
+        onKeyDown={onInputKey}
+      />
+      <div ref={answerBox} role="region" aria-label="Answer" aria-live="polite" tabIndex={answer ? 0 : -1} className={styles.answer}>
+        {answer?.answer.map((line, i) => <p key={i}>{line}</p>)}
+      </div>
+      <ul role="listbox" id="mascot-list" aria-label="Questions and commands">
+        {items.map((it, i) => (
+          <li key={it.id} id={`mascot-${it.id}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={it.run}>
+            {it.label}
+          </li>
+        ))}
+      </ul>
+      {items.length === 0 && <p role="status">No matching commands.</p>}
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { UnderlayPanel, type Calibrating } from "./UnderlayPanel";
 import { API_BASE, canonicalUrl, glbUrl } from "../lib/api";
 import { calibrationScale, imageRect, planToPx, putCalibration, pxToPlan } from "../lib/underlay";
 import { onEditCommand } from "../lib/shell-events";
-import { InspectorPortal, useInShell, useReportIssues, useTabAnchor, useTabFocused } from "./shell/slots";
+import { InspectorPortal, useInShell, useReportIssues, useTabAnchor, useTabElement, useTabFocused } from "./shell/slots";
 import { EditorToolbar, PlanInspector, type Tool } from "./PlanEditorParts";
 import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
 import { planElement } from "../lib/provenance-why";
@@ -322,6 +322,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
   // provenance comes from the saved model, not the local preview
   const record = sel && canonical ? planElement(canonical.floor, sel) : null;
   useTabAnchor({ projectId, floorId: floor.id, floorName: floor.name, generationId: floor.generation_id, ...(record ? { elementId: record.id, elementLabel: record.title } : {}) });
+  useTabElement(record);
   if (error && !data) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading the plan…</p>;
   if (!base || !committed || !now) return <p role="alert">This floor was made before editing was supported: add it again from its DXF to edit it.</p>;

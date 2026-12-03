@@ -29,7 +29,7 @@ import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
-import { ActiveOnly, InspectorPortal, useInShell, useTabAnchor, useTabCrumbs, useTabTitle } from "@/components/shell/slots";
+import { ActiveOnly, InspectorPortal, useInShell, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
 import { createRig } from "@/lib/rig";
@@ -938,6 +938,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       ? { projectId: manifest.id, floorId: anchorFloor.id, floorName: anchorFloor.name, generationId: anchorFloor.generation_id, ...(panel && panelFloor === anchorFloor.id ? { elementId: panel.id, elementLabel: panel.title } : {}) }
       : null,
   );
+  useTabElement(failed ? null : panel);
   // the issues come from the canonical model of the selection's own floor (API models only)
   const panelUrl = panel ? (target?.loads.find((l) => l.id === panelFloor) ?? target?.loads[0])?.url : undefined;
   const canonical = useCanonical(inShell && panelUrl?.includes("/artifacts/glb") ? canonicalUrl(panelUrl) : null);
