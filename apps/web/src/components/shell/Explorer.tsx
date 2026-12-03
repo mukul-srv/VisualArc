@@ -7,6 +7,7 @@ import { parseManifest } from "../../lib/project";
 import { deleteProject, listProjects, recentGenerations, renameProject } from "../../lib/projects";
 import { emitProjectsChanged, onProjectsChanged } from "../../lib/shell-events";
 import { hrefs } from "../../lib/tabs";
+import { recent, starred, type Visits } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { MoreMenu } from "../MoreMenu";
 import { can, type Role } from "../../lib/project";
@@ -14,7 +15,7 @@ import { can, type Role } from "../../lib/project";
 const rowId = (id: string) => `explorer-${id}`;
 
 /** Project tree: projects > floors (2D plan / 3D model) and sections, plus unsaved models. Floors load when a project is expanded. */
-export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (href: string) => void; onProjectDeleted: (id: string) => void; unsavedPlans: (projectId: string) => number }) {
+export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits, onToggleStar }: { stars: string[]; visits: Visits; onToggleStar: (projectId: string) => void; onOpen: (href: string) => void; onProjectDeleted: (id: string) => void; unsavedPlans: (projectId: string) => number }) {
   const [data, setData] = useState<ExplorerData>({ projects: null, floors: {}, unsaved: [] });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(INITIAL_EXPANDED));
   const [focus, setFocus] = useState<string>("g:projects");
@@ -102,6 +103,23 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
           <button type="button" onClick={reload}>Reload the project list</button>
         </div>
       )}
+      {([["Starred", starred(data.projects ?? [], stars)], ["Recent", recent(data.projects ?? [], visits)]] as const).map(([title, list]) =>
+        list.length === 0 ? null : (
+          <section key={title} aria-label={title}>
+            <b>{title}</b>
+            <ul style={{ listStyle: "none", margin: "0 0 8px", paddingLeft: 12 }}>
+              {list.map((p) => (
+                <li key={p.id}>
+                  <button type="button" title={p.name} style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                    onClick={() => { setSelected(p.id); onOpen(hrefs.project(p.id)); }}>
+                    {p.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ),
+      )}
       <div role="tree" aria-label="Projects and models">
         {rows.map((r) => (
           <div
@@ -127,6 +145,9 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans }: { onOpen: (
       </div>
       {project && (
         <div role="group" aria-label="Project actions">
+          <button type="button" aria-pressed={stars.includes(project.id)} aria-label={`Star ${project.name}`} onClick={() => onToggleStar(project.id)}>
+            {stars.includes(project.id) ? "★ Starred" : "☆ Star"}
+          </button>
           <MoreMenu label={`Actions for ${project.name}`}>
             {edit && <button type="button" disabled={busy} onClick={() => setRenaming({ id: project.id, name: project.name })}>Rename</button>}
             {edit && <button type="button" onClick={() => onOpen(hrefs.newFloor(project.id))}>Add floor</button>}

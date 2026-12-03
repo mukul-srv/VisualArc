@@ -17,6 +17,9 @@ export type CmdCtx = {
   togglePanel: () => void;
   toggleInspector: () => void;
   openPalette: () => void;
+  openSearch: () => void;
+  projectId: string | null; // the active tab's project
+  toggleStar: (projectId: string) => void;
   edit: (kind: "undo" | "redo") => void; // dispatched to the active plan editor
   logout: () => void;
 };
@@ -54,6 +57,7 @@ export const COMMANDS: Command[] = [
   { id: "edit.undo", title: "Undo", group: "Edit", keybinding: "Mod+Z", enabled: inPlan, run: (c) => c.edit("undo") },
   { id: "edit.redo", title: "Redo", group: "Edit", keybinding: "Mod+Shift+Z", enabled: inPlan, run: (c) => c.edit("redo") },
   { id: "view.palette", title: "Command palette", group: "View", keybinding: "Mod+K", alsoKeys: ["Mod+Shift+P"], inInput: true, run: (c) => c.openPalette() },
+  { id: "view.search", title: "Search everything", group: "View", keybinding: "Mod+Shift+F", inInput: true, run: (c) => c.openSearch() },
   { id: "view.sidebar", title: "Toggle sidebar", group: "View", keybinding: "Mod+B", inInput: true, run: (c) => c.toggleSide() },
   { id: "view.panel", title: "Toggle panel", group: "View", keybinding: "Mod+J", inInput: true, run: (c) => c.togglePanel() },
   { id: "view.inspector", title: "Toggle inspector", group: "View", keybinding: "Mod+Alt+B", inInput: true, run: (c) => c.toggleInspector() },
@@ -65,6 +69,7 @@ export const COMMANDS: Command[] = [
   { id: "view.moveToGroup", title: "Move to other group", group: "View", enabled: (c) => !c.narrow && c.tabs.tabs.length > 1, run: (c) => c.updateWorkspace(moveToOther) },
   { id: "view.closeSplit", title: "Close split", group: "View", enabled: (c) => c.split !== null, run: (c) => c.updateWorkspace((w) => ({ ...w, split: null })) },
   { id: "project.all", title: "All projects", group: "Project", run: (c) => c.go(hrefs.welcome) },
+  { id: "project.star", title: "Star or unstar project", group: "Project", enabled: (c) => c.projectId !== null, run: (c) => c.projectId && c.toggleStar(c.projectId) },
 ];
 
 export const isEnabled = (cmd: Command, c: CmdCtx) => cmd.enabled?.(c) ?? true;
