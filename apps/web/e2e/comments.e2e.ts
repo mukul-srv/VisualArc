@@ -62,7 +62,10 @@ test("comments: anchors, kept drafts, and the viewer, project and 400px states",
   await expect(on.getByRole("option", { name: /^Floor: / })).toBeAttached(SLOW);
   await box.fill("Floor draft");
   await clickUntil(page, async () => (await on.getByRole("option").count()) === 3);
-  await expect(on).toHaveValue("element");
+  // text already typed holds its target: a new selection does not move it
+  await expect(on).toHaveValue("floor");
+  await expect(box).toHaveValue("Floor draft");
+  await on.selectOption("element");
   await expect(box).toHaveValue("");
   await expect(panel).toContainText("Unsent text is also kept for: Floor: ");
   await box.fill("Element note");
@@ -72,6 +75,14 @@ test("comments: anchors, kept drafts, and the viewer, project and 400px states",
   await post.click();
   await expect(list).toContainText("Element note", SLOW);
   await expect(list).toContainText("On element ");
+  // a chosen kind that disappears blocks posting instead of falling back
+  await page.getByRole("tab", { name: new RegExp(`^${name}$`) }).click();
+  await expect(panel).toContainText("is not selected in this view, so nothing can be posted", SLOW);
+  await expect(box).toHaveCount(0);
+  await expect(post).toBeDisabled();
+  await on.selectOption("project");
+  await expect(box).toHaveValue("");
+  await page.getByRole("tab", { name: /\(plan\)/ }).click();
   await on.selectOption("floor");
   await expect(box).toHaveValue("Floor draft");
   await expectNoA11yViolations(page);

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { anchorNote, anchorText, commentError, postComment, targets, type Anchor, type Comment } from "./comments";
+import { anchorNote, anchorText, commentError, pickTarget, postComment, targets, type Anchor, type Comment } from "./comments";
 
 const anchor: Anchor = { projectId: "p", floorId: "floor-0", floorName: "Ground", generationId: "g", elementId: "wall-001", elementLabel: "Wall" };
 
@@ -8,6 +8,13 @@ test("targets: drafts are keyed by place, and another project's selection is nev
   expect([p.floorId, f.floorId, f.elementId, e.elementId, e.generationId]).toEqual([undefined, "floor-0", undefined, "wall-001", "g"]);
   expect(new Set([p.key, f.key, e.key]).size).toBe(3);
   expect(targets("other", anchor)).toHaveLength(1);
+});
+
+test("a chosen kind that is gone gives no target, never another one", () => {
+  const without = targets("p", { ...anchor, elementId: undefined });
+  expect(pickTarget(without, { level: "element", byUser: false })).toBeNull();
+  expect(pickTarget(targets("p", null), { level: "floor", byUser: true })).toBeNull();
+  expect(pickTarget(without, undefined)?.level).toBe("floor");
 });
 
 test("a changed floor is said to be changed, not shown as the same element", () => {

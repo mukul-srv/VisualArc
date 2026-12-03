@@ -17,6 +17,14 @@ export type Anchor = { projectId: string; floorId: string; floorName: string; ge
 export type Level = "project" | "floor" | "element";
 export type Target = { level: Level; key: string; label: string; floorId?: string; elementId?: string; generationId?: string };
 
+/** The target kind in force for a project: picked in the list (`byUser`), or held because text was typed there. */
+export type Choice = { level: Level; byUser: boolean };
+
+/** null: the chosen kind is not available here. Never substitute another one, the text would change target. */
+export function pickTarget(options: Target[], choice: Choice | undefined): Target | null {
+  return choice ? (options.find((t) => t.level === choice.level) ?? null) : options[options.length - 1];
+}
+
 export const MAX_BODY = 2000;
 
 /** The places a new comment can go from here, least specific first. `key` identifies the place (drafts are kept per key). */

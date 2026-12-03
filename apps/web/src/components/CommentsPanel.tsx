@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { anchorNote, anchorText, listComments, MAX_BODY, postComment, targets, type Anchor, type CommentList, type Level } from "../lib/comments";
+import { anchorNote, anchorText, listComments, MAX_BODY, pickTarget, postComment, targets, type Anchor, type Choice, type CommentList, type Level } from "../lib/comments";
 import { shortDate } from "../lib/projects";
 import { emitCommentsChanged, onCommentsChanged } from "../lib/shell-events";
 
@@ -9,7 +9,7 @@ import { emitCommentsChanged, onCommentsChanged } from "../lib/shell-events";
 export type Draft = { text: string; label: string; generationId?: string; sending?: boolean; error?: string };
 export type Drafts = Record<string, Draft>;
 
-export function CommentsPanel({ projectId, anchor, level, setLevel, drafts, setDrafts }: { projectId: string; anchor: Anchor | null; level: Level | null; setLevel: (l: Level) => void; drafts: Drafts; setDrafts: Dispatch<SetStateAction<Drafts>> }) {
+export function CommentsPanel({ projectId, anchor, choice, setChoice, drafts, setDrafts }: { projectId: string; anchor: Anchor | null; choice: Choice | undefined; setChoice: (f: (c: Choice | undefined) => Choice | undefined) => void; drafts: Drafts; setDrafts: Dispatch<SetStateAction<Drafts>> }) {
   const [data, setData] = useState<CommentList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -28,11 +28,11 @@ export function CommentsPanel({ projectId, anchor, level, setLevel, drafts, setD
   }, [projectId, tick]);
 
   const options = targets(projectId, anchor);
-  const target = options.find((t) => t.level === level) ?? options[options.length - 1];
-  const draft = drafts[target.key];
+  const target = pickTarget(options, choice);
+  const draft = target ? drafts[target.key] : undefined;
   const text = draft?.text ?? "";
   const length = [...text.trim()].length;
-  const elsewhere = Object.entries(drafts).filter(([key, d]) => key !== target.key && key.startsWith(`["${projectId}",`) && d.text.trim());
+  const elsewhere = Object.entries(drafts).filter(([key, d]) => key !== target?.key && key.startsWith(`["${projectId}",`) && d.text.trim());
   const blocked = data?.blocked_reason ?? null;
 
   const patch = (key: string, d: Draft | null) =>
@@ -43,14 +43,27 @@ export function CommentsPanel({ projectId, anchor, level, setLevel, drafts, setD
       return next;
     });
 
+  // a kind held only because of typed text is let go once that text is posted or erased
+  const release = (level: Level) => setChoice((c) => (c && !c.byUser && c.level === level ? undefined : c));
+
+  function type(value: string) {
+    if (!target) return;
+    patch(target.key, value ? { text: value, label: target.label, generationId: draft?.generationId ?? target.generationId } : null);
+    if (value) setChoice((c) => c ?? { level: target.level, byUser: false });
+    else release(target.level);
+  }
+
   async function post() {
-    const { key, label } = target;
+    if (!target) return;
+    const { key, label, level } = target;
     const sent: Draft = { text, label, generationId: draft?.generationId ?? target.generationId, sending: true };
     patch(key, sent);
     const r = await postComment(projectId, text, { ...target, generationId: sent.generationId });
     // by key: the user may be looking at another target or project by now
-    if (r.ok) patch(key, null);
-    else patch(key, { text: sent.text, label, generationId: r.status === 409 ? undefined : sent.generationId, error: r.message });
+    if (r.ok) {
+      patch(key, null);
+      release(level);
+    } else patch(key, { text: sent.text, label, generationId: r.status === 409 ? undefined : sent.generationId, error: r.message });
     if (r.ok || r.status === 403) emitCommentsChanged();
   }
 
@@ -97,7 +110,7 @@ export function CommentsPanel({ projectId, anchor, level, setLevel, drafts, setD
               : "The project owner has turned comments off for this project, so nobody can post. Existing comments stay readable."}
         </p>
       )}
-      {(!blocked || text) && (
+      {(!blocked || text || !target) && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -106,7 +119,12 @@ export function CommentsPanel({ projectId, anchor, level, setLevel, drafts, setD
         >
           <label style={{ display: "block" }}>
             Comment on{" "}
-            <select value={target.level} onChange={(e) => setLevel(e.target.value as Level)} style={{ maxWidth: "100%" }}>
+            <select value={target?.level ?? choice?.level} onChange={(e) => setChoice(() => ({ level: e.target.value as Level, byUser: true }))} style={{ maxWidth: "100%" }}>
+              {!target && (
+                <option value={choice?.level} disabled>
+                  No {choice?.level} in this view
+                </option>
+              )}
               {options.map((t) => (
                 <option key={t.level} value={t.level}>
                   {t.label}
@@ -114,23 +132,27 @@ export function CommentsPanel({ projectId, anchor, level, setLevel, drafts, setD
               ))}
             </select>
           </label>
-          <label style={{ display: "block" }}>
-            New comment
-            <textarea
-              rows={4}
-              value={text}
-              readOnly={draft?.sending}
-              onChange={(e) => patch(target.key, e.target.value ? { text: e.target.value, label: target.label, generationId: draft?.generationId ?? target.generationId } : null)}
-              style={{ display: "block", width: "100%", boxSizing: "border-box" }}
-            />
-          </label>
+          {target ? (
+            <label style={{ display: "block" }}>
+              New comment
+              <textarea
+                rows={4}
+                value={text}
+                readOnly={draft?.sending}
+                onChange={(e) => type(e.target.value)}
+                style={{ display: "block", width: "100%", boxSizing: "border-box" }}
+              />
+            </label>
+          ) : (
+            <p role="status">The {choice?.level} you chose to comment on is not selected in this view, so nothing can be posted. Select it again, or choose another target.</p>
+          )}
           {length > MAX_BODY && (
             <p role="alert">
               Too long: {length} of {MAX_BODY} characters.
             </p>
           )}
           {draft?.error && <p role="alert">Not posted. {draft.error}</p>}
-          <button disabled={blocked !== null || draft?.sending || length === 0 || length > MAX_BODY}>{draft?.sending ? "Posting…" : "Post comment"}</button>
+          <button disabled={!target || blocked !== null || draft?.sending || length === 0 || length > MAX_BODY}>{draft?.sending ? "Posting…" : "Post comment"}</button>
           <p>
             <small>Everyone with access to this project can read comments. Share-link visitors cannot.</small>
           </p>

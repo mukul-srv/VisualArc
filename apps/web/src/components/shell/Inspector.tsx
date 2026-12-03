@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type Ref } from "react";
-import type { Anchor, Level } from "../../lib/comments";
+import type { Anchor, Choice } from "../../lib/comments";
 import { menuTarget } from "../../lib/menu-keys";
 import { CommentsPanel, type Drafts } from "../CommentsPanel";
 import { VersionDiffPanel } from "../VersionDiffPanel";
@@ -14,7 +14,7 @@ export const inspectorTabOf = (v: unknown): InspectorTab => TABS.find((t) => t =
  *  Versions and Comments are the shell's own (they follow `projectId`) and are only mounted, and so only fetch, while shown. */
 export function Inspector({ tab, onTab, rootRef, provenanceRef, projectId = null, anchor = null }: { anchor?: Anchor | null; projectId?: string | null; tab: InspectorTab; onTab: (t: InspectorTab) => void; rootRef: Ref<HTMLDivElement>; provenanceRef: Ref<HTMLDivElement> }) {
   const [drafts, setDrafts] = useState<Drafts>({}); // unsent comments outlive the Comments panel
-  const [level, setLevel] = useState<Level | null>(null); // so does the chosen comment target
+  const [choices, setChoices] = useState<Record<string, Choice | undefined>>({}); // so does the target kind, per project
   const onKeyDown = (e: KeyboardEvent) => {
     const i = menuTarget(TABS.indexOf(tab), TABS.length, e.key);
     if (i === null || e.altKey) return;
@@ -44,7 +44,7 @@ export function Inspector({ tab, onTab, rootRef, provenanceRef, projectId = null
         {tab === "Versions" && (projectId ? <VersionDiffPanel key={projectId} projectId={projectId} /> : <p>No project in this view.</p>)}
       </div>
       <div {...panel("Comments")} tabIndex={0}>
-        {tab === "Comments" && (projectId ? <CommentsPanel key={projectId} projectId={projectId} anchor={anchor} level={level} setLevel={setLevel} drafts={drafts} setDrafts={setDrafts} /> : <p>No project in this view.</p>)}
+        {tab === "Comments" && (projectId ? <CommentsPanel key={projectId} projectId={projectId} anchor={anchor} choice={choices[projectId]} setChoice={(f) => setChoices((all) => ({ ...all, [projectId]: f(all[projectId]) }))} drafts={drafts} setDrafts={setDrafts} /> : <p>No project in this view.</p>)}
       </div>
     </>
   );
