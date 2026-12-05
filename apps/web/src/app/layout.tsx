@@ -4,6 +4,7 @@ import Sprite from "@/components/Sprite";
 import "@/styles/tokens.css";
 import "@/styles/glass.css";
 import "@/styles/controls.css";
+import "@/styles/motion.css";
 import "./globals.css";
 
 // OFL 1.1 (public/licences); fetched at build and served from our origin.

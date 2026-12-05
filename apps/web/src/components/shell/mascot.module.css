@@ -9,31 +9,18 @@
   gap: 8px;
 }
 
-.launcher {
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: transform 0.15s;
-}
-
-.launcher:hover {
-  transform: scale(1.08);
-}
-
 .popover {
   width: min(320px, calc(100vw - 32px));
   max-height: 50vh;
   overflow: auto;
   padding: 8px;
-  background: Canvas;
-  color: CanvasText;
-  border: 1px solid;
-  border-radius: 8px;
-  animation: pop 0.12s ease-out;
+  border-radius: 12px;
+  transform-origin: bottom right;
+  animation: pop 240ms var(--spring-ui);
+  transition: opacity 160ms var(--ease-in), scale 160ms var(--ease-in);
+  background: var(--glass-fill);
+  box-shadow: var(--glass-edge), var(--shadow-2);
+  backdrop-filter: var(--glass-blur);
 }
 
 .popover input {
@@ -66,17 +53,11 @@
 @keyframes pop {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    scale: 0.96;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .launcher,
-  .popover {
-    transition: none;
-    animation: none;
-  }
-  .launcher:hover {
-    transform: none;
-  }
+[data-closing] > .popover {
+  opacity: 0;
+  scale: 0.96;
 }

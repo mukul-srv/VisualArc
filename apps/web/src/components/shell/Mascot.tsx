@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { filterCommands, type CmdCtx } from "../../lib/commands";
 import { questions, type MascotContext } from "../../lib/mascot-context";
+import { useExit } from "../../lib/use-exit";
 import styles from "./mascot.module.css";
 
 type About = Omit<MascotContext, "kind">;
@@ -28,9 +29,16 @@ export function Mascot({ ctx, ...about }: { ctx: CmdCtx } & About) {
     return () => document.removeEventListener("click", onDown);
   }, [open]);
 
+  const exit = useExit(open, 160);
+
   return (
     <div ref={root} className={styles.root}>
-      {open && <MascotPopover ctx={ctx} {...about} onClose={close} />}
+      {exit.mounted && (
+        // leaving: out of reach at once, then gone
+        <div data-closing={exit.closing || undefined} inert={exit.closing} aria-hidden={exit.closing || undefined}>
+          <MascotPopover ctx={ctx} {...about} onClose={close} />
+        </div>
+      )}
       <button ref={btn} type="button" className={styles.launcher} aria-label="Mascot assistant" aria-expanded={open} aria-haspopup="dialog" onClick={() => (open ? close() : setOpen(true))}>
         <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true" focusable="false">
           <circle cx="18" cy="18" r="16" fill="#6b8afd" />

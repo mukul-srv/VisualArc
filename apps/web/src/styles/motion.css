@@ -1,0 +1,37 @@
+/* Motion layer: draw, snap, look. Only transform, opacity, clip-path, filter and colour move. */
+dialog:where(:not([data-landing] *)) {
+  margin: auto; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; border: 0; border-radius: 12px;
+  background: var(--raised); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair), var(--shadow-2);
+  opacity: 0; translate: 0 4px;
+  transition: opacity 180ms var(--ease-in), translate 180ms var(--ease-in), scale 180ms var(--ease-in), overlay 180ms allow-discrete, display 180ms allow-discrete;
+}
+dialog[open] { opacity: 1; translate: 0 0; scale: 1; transition-duration: var(--dur-3); transition-timing-function: var(--spring-ui); }
+@starting-style { dialog[open] { opacity: 0; translate: 0 8px; scale: .98; } }
+dialog::backdrop { background: transparent; transition: background-color 180ms, backdrop-filter 180ms, overlay 180ms allow-discrete, display 180ms allow-discrete; }
+dialog[open]::backdrop { background: rgba(25, 26, 28, .32); backdrop-filter: blur(4px); transition-duration: 240ms; }
+@starting-style { dialog[open]::backdrop { background: transparent; backdrop-filter: blur(0); } }
+
+/* menus and popovers open from their anchor */
+[role="menu"], [data-pop] { transform-origin: top; animation: menu-in var(--dur-2) var(--ease-out); }
+@keyframes menu-in { from { opacity: 0; translate: 0 -4px; scale: 1 .98; } }
+[data-closing] { opacity: 0; pointer-events: none; }
+
+/* disclosures: content rises in, instant out */
+details[open] > :not(summary) { animation: rise 160ms var(--ease-out); }
+@keyframes rise { from { opacity: 0; translate: 0 4px; } }
+
+/* public pages */
+.paper > * { animation: page-in var(--dur-3) var(--ease-out); }
+@keyframes page-in { from { opacity: 0; translate: 0 8px; } }
+
+/* loading: a pen dot pulses before the existing text */
+[data-loading]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px; background: var(--accent); vertical-align: middle; animation: pulse 1s var(--ease-io) infinite alternate; }
+@keyframes pulse { to { opacity: .2; } }
+progress { appearance: none; width: 100%; height: 2px; border: 0; background: var(--hair); color: var(--accent); }
+progress::-webkit-progress-bar { background: var(--hair); }
+progress::-webkit-progress-value { background: var(--accent); transition: width 200ms; }
+progress::-moz-progress-bar { background: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-property: opacity !important; transition-duration: 120ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
+}
