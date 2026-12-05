@@ -32,6 +32,8 @@ import { ProvenanceNote } from "@/components/ProvenanceNote";
 import { ActiveOnly, InspectorPortal, useInShell, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
+import { applyWarmPalette } from "@/lib/warm-palette";
+import { getPlanOverlay } from "@/lib/overlay";
 import { createRig } from "@/lib/rig";
 import { IDLE_RENDER, RenderPanel, type RenderState } from "@/components/RenderPanel";
 import { beginStill, maxRenderDim, type Still } from "@/lib/render-gl";
@@ -41,7 +43,7 @@ import { daylight, sunDirection, sunPosition } from "@/lib/solar";
 import { NO_LIGHTING, putLighting, type SiteLighting } from "@/lib/site-lighting";
 import { CEILING_LAYER, collectColliders, layerCeilings, makeDoubleSided, modelBox, moveWithCollision, spawnPoint, WALK } from "@/lib/walk";
 import { measure, snapPoint, type Measurement, type SnapKind } from "@/lib/measure";
-import { describeElement, describeOpening, describeRoom, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
+import { describeElement, describeOpening, describeRoom, m2, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
 import { themeColor } from "@/lib/theme-color";
 import "@/styles/viewer.css";
 
@@ -95,6 +97,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [roofOn, setRoofOn] = useState(true);
   const setRoof = useRef<(on: boolean) => void>(() => {});
   const [hint, setHint] = useState<string | null>(null); // a short message, e.g. why a door does not open
+  const pinEl = useRef<HTMLParagraphElement>(null);
+  const pinRoom = useRef<{ floor: string | null; x: number; y: number; elevationMm: number } | null>(null);
   const lowestMm = useRef<number | null>(null); // lowest floor of the project: the grid sits there
   const toggleMeasure = useRef<() => void>(() => {});
   const [measuring, setMeasuring] = useState(false);
@@ -268,8 +272,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const fill = new THREE.AmbientLight(WALK_FILL.color, WALK_FILL.intensity);
     let grid = new THREE.GridHelper(20, 20); // 1 cell = 1 m; resized to the model once loaded
     scene.add(grid);
-    const axes = new THREE.AxesHelper(2); // R=X, G=Y(up), B=Z
-    scene.add(axes);
+    // catches the building's shadow so it sits on the drafting paper
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.18 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
 
     // --- selection: click (not drag) picks a mesh; a hit inside a wall's aperture picks the opening
     let model: THREE.Object3D | null = null;
@@ -646,7 +653,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const cells = Math.max(20, Math.ceil((size * 3) / 2) * 2);
       scene.remove(grid);
       grid.dispose();
-      grid = new THREE.GridHelper(cells, cells);
+      const hair = themeColor("ink-2", "#55575c");
+      grid = new THREE.GridHelper(cells, cells, hair, hair);
+      Object.assign(grid.material as THREE.Material, { transparent: true, opacity: 0.08 });
+      ground.position.set(center.x, box.min.y - 0.005, center.z);
+      ground.scale.set(cells, cells, 1);
       // at the floor level (top of the slab), not the model's lowest point: the slab is below grade
       grid.position.set(center.x, Math.min(groundLevel(model, lowestMm.current), box.max.y) - 0.002, center.z);
       scene.add(grid);
@@ -683,6 +694,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         day = daylight(p.elevation);
       }
       lastSky = day.sky;
+      roots.forEach((r) => applyWarmPalette(r, q.textures));
       rig.update(
         { quality: q, sunDir, sunStrength: day.sun, skyStrength: day.sky, lights: st.lights, selectedLight: sel },
         { rootOf: (id) => roots.get(id), elevationMm: (id) => manifestRef.current?.floors.find((f) => f.id === id)?.elevation.value ?? 0 },
@@ -738,7 +750,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         try {
           const st = await beginStill({
             scene, camera, settings, size: sz, accuracy: lightState.current.quality === "accuracy", skyStrength: lastSky,
-            hide: [grid, axes, rig.hemi, fill],
+            hide: [grid, ground, rig.hemi, fill],
             isCancelled: cancelled,
             isPaused: () => !activeRef.current,
             onStatus: (status) => setRenderState((r) => (r.phase === "building" || r.phase === "running" ? { ...r, phase: "running", status } : r)),
@@ -806,12 +818,25 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       })
       .catch(() => setStatus(`error: could not load ${loads.map((l) => l.url).join(", ")} (missing, unreachable or not a valid GLB). For API models check the backend is running; for ?model= build it and copy it to apps/web/public/models/`));
 
+    // the selected room's name and area ride on its label point
+    const pinAt = new THREE.Vector3();
+    const placePin = () => {
+      const el2 = pinEl.current;
+      const at = pinRoom.current;
+      const root = at && roots.get(at.floor);
+      if (!el2) return;
+      el2.hidden = !at || !root || !root.visible;
+      if (el2.hidden || !at || !root) return;
+      pinAt.set(at.x / 1000, (at.elevationMm + 1000) / 1000, -at.y / 1000).add(root.position).project(camera);
+      el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
+    };
     const loop = () => {
       const t = performance.now();
       animateDoors(doors, Math.min(0.05, (t - lastFrame) / 1000));
       lastFrame = t;
       stepWalk();
       rig.render(scene, camera, persp);
+      placePin();
     };
     setLoop.current = (on) => {
       if (on) lastFrame = performance.now(); // no huge door-animation step after a pause
@@ -944,6 +969,22 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     }
   };
 
+  // the pin shows only for a room picked on the shown floor whose label point is known
+  const pinned = panel && pickedRoom && pickedRoom.panel === panel && pickedRoom.floor === floorId ? rooms.find((r) => r.id === panel.id) : undefined;
+  // the label point comes with the floor's plan overlay (projects only); unknown means no pin
+  useEffect(() => {
+    pinRoom.current = null;
+    if (!pinned || !manifest || !floorId) return;
+    let live = true;
+    getPlanOverlay(manifest.id, floorId, fetch, shareToken).then((r) => {
+      const p = r.ok ? r.overlay.model.rooms?.find((x) => x.id === pinned.id)?.label_point : undefined;
+      if (live && p) pinRoom.current = { floor: floorId, x: p[0], y: p[1], elevationMm: manifest.floors.find((f) => f.id === floorId)?.elevation.value ?? 0 };
+    });
+    return () => {
+      live = false;
+    };
+  }, [pinned, floorId, manifest, shareToken]);
+
   // exports are the current state, so not offered while looking at an older version
   const failed = status.startsWith("error");
   const exportTarget = viewing !== null ? null : manifest ? { project: manifest.id } : generationId ? { generation: generationId } : null;
@@ -1051,6 +1092,33 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           <span>{progress === null ? "" : `${Math.round(progress * 100)}%`}</span>
         </div>
       )}
+      <p ref={pinEl} key={pinned?.id ?? "none"} className="viewer-pin" aria-hidden="true" hidden>
+        {pinned?.name}
+        {pinned && <span>{m2(pinned.area)}</span>}
+      </p>
+      {!failed && !noGl && (
+        <div className="viewer-bar">
+          <ViewerToolbar
+            walking={walking}
+            walkBlocked={walkable ? null : "Walking needs a floor outline; this model has none."}
+            top={top}
+            measuring={measuring}
+            roofPresent={roofPresent}
+            roofOn={roofOn}
+            onWalk={() => toggleWalk.current()}
+            onRoof={() => {
+              setRoofOn(!roofOn);
+              setRoof.current(!roofOn);
+            }}
+            onTop={() => {
+              setTopState(!top);
+              setTop.current(!top);
+            }}
+            onMeasure={() => toggleMeasure.current()}
+            exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
+          />
+        </div>
+      )}
       <div className="viewer-hud">
         {noGl ? (
           <main role="alert" className="glass viewer-card">
@@ -1065,25 +1133,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           </main>
         ) : (
           <>
-        <ViewerToolbar
-          walking={walking}
-          walkBlocked={walkable ? null : "Walking needs a floor outline; this model has none."}
-          top={top}
-          measuring={measuring}
-          roofPresent={roofPresent}
-          roofOn={roofOn}
-          onWalk={() => toggleWalk.current()}
-          onRoof={() => {
-            setRoofOn(!roofOn);
-            setRoof.current(!roofOn);
-          }}
-          onTop={() => {
-            setTopState(!top);
-            setTop.current(!top);
-          }}
-          onMeasure={() => toggleMeasure.current()}
-          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
-        />
+        {current && <b className="viewer-title">{current.name}</b>}
         <span role="heading" aria-level={1}>{walking ? "WASD/arrows move, drag to look, E opens a door" : status}</span>
         {hint && <div role="status" style={{ color: "var(--warn)" }}>{hint}</div>}
         <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} />

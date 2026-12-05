@@ -25,7 +25,7 @@
 /* properties as a drawing's schedule: 96 px label column, mono values, the line mark under them */
 .inspector table { width: 100%; }
 .inspector table :is(th, td) { padding: 8px 0; vertical-align: top; text-align: left; }
-.inspector table th[scope="row"] { width: 96px; padding-right: 8px; color: var(--ink-2); }
+.inspector table th { width: 96px; padding-right: 8px; font: 400 13px/18px var(--ui); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
 .inspector table td { font: 11px/18px var(--mono); }
 .inspector :global(.chip.prov) { display: flex; width: fit-content; margin: 2px 0 0 !important; padding: 0; border: 0; clip-path: none; font: 12px/16px var(--ui); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
 .inspector :global(.chip.prov)::before { width: 24px; flex: none; border-top-color: var(--accent); }
