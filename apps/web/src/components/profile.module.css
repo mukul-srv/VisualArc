@@ -1,0 +1,19 @@
+/* identity sheet on the left, numbered sections on the right */
+.page { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; width: 100%; max-width: 900px; margin: 32px auto; padding: 0 20px; counter-reset: section; }
+.page h1 { grid-column: 1 / -1; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font-size: 40px; line-height: 44px; }
+.identity { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 20px; background: var(--raised); border: 1px solid var(--hair); box-shadow: var(--shadow-2); overflow-wrap: anywhere; }
+.face { display: grid; place-items: center; width: 72px; height: 72px; margin-bottom: 8px; border-radius: 50%; border: 1px solid var(--hair-strong); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font: 400 32px var(--serif); }
+.name { font: 400 22px/28px var(--serif); }
+.identity dl { width: 100%; margin: 12px 0 0; padding-top: 8px; border-top: 1px solid var(--hair); }
+.identity dt { font: 10px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.identity dd { margin: 0; font: 12px/18px var(--mono); }
+.sections { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.sections > :is(form, section) { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px 20px 20px; background: var(--raised); border: 1px solid var(--hair); counter-increment: section; }
+.sections h2 { align-self: stretch; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
+.sections h2::before { content: counter(section, decimal-leading-zero) / ""; margin-right: 12px; font: 12px var(--mono); color: var(--accent); }
+.sections label { display: flex; flex-direction: column; gap: 4px; align-self: stretch; }
+.sections input { width: 100%; min-height: 44px; }
+.sections > section.end { background: var(--hatch), var(--panel); }
+.msg { grid-column: 1 / -1; }
+.error { color: var(--danger); }
+@media (max-width: 700px) { .page { grid-template-columns: minmax(0, 1fr); } }
