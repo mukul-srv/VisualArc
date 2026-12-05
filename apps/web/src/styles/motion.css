@@ -17,7 +17,7 @@ dialog[open]::backdrop { background: rgba(25, 26, 28, .32); backdrop-filter: blu
 [data-closing] { opacity: 0; pointer-events: none; }
 
 /* disclosures: content rises in, instant out */
-details[open] > :not(summary) { animation: rise 160ms var(--ease-out); }
+details[open]:not([data-landing] *) > :not(summary) { animation: rise 160ms var(--ease-out); }
 @keyframes rise { from { opacity: 0; translate: 0 4px; } }
 
 /* public pages */

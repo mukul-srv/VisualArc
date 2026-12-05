@@ -40,11 +40,12 @@
 :where(*:not([data-landing], [data-landing] *)) { box-sizing: border-box; margin: 0; padding: 0; }
 :where(html) { height: 100%; scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; }
 :where(body) { min-height: 100%; margin: 0; background: var(--page); color: var(--ink); font: 14px/20px var(--ui); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-html, body { max-width: 100vw; overflow-x: hidden; }
-:where(a) { color: var(--accent); text-decoration: underline 1px; text-underline-offset: 3px; }
-:where(h1) { font: 400 28px/34px var(--serif); text-wrap: balance; }
-:where(h2) { font: 600 16px/24px var(--ui); text-wrap: balance; }
-:where(h3) { font: 600 14px/20px var(--ui); }
+/* not on the landing page: it would break its sticky scenes */
+html:not(:has([data-landing])), html:not(:has([data-landing])) body { max-width: 100vw; overflow-x: hidden; }
+:where(a:not([data-landing] *)) { color: var(--accent); text-decoration: underline 1px; text-underline-offset: 3px; }
+:where(h1:not([data-landing] *)) { font: 400 28px/34px var(--serif); text-wrap: balance; }
+:where(h2:not([data-landing] *)) { font: 600 16px/24px var(--ui); text-wrap: balance; }
+:where(h3:not([data-landing] *)) { font: 600 14px/20px var(--ui); }
 :where(p) { text-wrap: pretty; }
 :where(code, kbd) { font: 12px/16px var(--mono); }
 :where(small) { font-size: 12px; line-height: 16px; }

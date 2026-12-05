@@ -1,41 +1,23 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import LandingLive from "@/components/landing/LandingLive";
+import "@/landing/landing.css";
 
 export const metadata: Metadata = { title: { absolute: "Edifeye: floor plans to 3D models" } };
 
 // Set on the static demo host, which has no API: no accounts there.
 const DEMO_ONLY = process.env.NEXT_PUBLIC_DEMO_ONLY === "1";
+const ACCOUNT = '<p><a href="/app">Open workspace</a> · <a href="/login">Log in</a> · <a href="/register">Create account</a></p>';
 
-// Skeleton only; visual design is a later pass. Claims here must match README.md.
+// The complete page is static markup (src/landing/body.html, our own file), readable without script;
+// LandingLive adds the 3D and scroll scenes on top. Claims there must match README.md.
 export default function LandingPage() {
+  const html = readFileSync(path.join(process.cwd(), "src/landing/body.html"), "utf8");
   return (
-    <main>
-      <h1>Edifeye</h1>
-      <p>Turns a restricted, documented kind of 2D floor plan into a measurable 3D building model you can inspect in the browser.</p>
-      <p>
-        <a href="/viewer?model=demo_openings">Open the 3D demo</a> (sample building, no account needed)
-      </p>
-      {!DEMO_ONLY && (
-        <nav aria-label="Account">
-          <Link href="/app">Open workspace</Link> · <Link href="/login">Log in</Link> · <Link href="/register">Create account</Link>
-        </nav>
-      )}
-
-      <h2>How it works</h2>
-      <ol>
-        <li>Read a DXF floor plan and list what is in it.</li>
-        <li>Build a building model where each value records its provenance: from the drawing, from you, a default or inferred.</li>
-        <li>Report unsupported or ambiguous input instead of guessing.</li>
-        <li>Export 3D geometry and view it in the browser.</li>
-      </ol>
-
-      <h2>Supported drawings and limits</h2>
-      <ul>
-        <li>Walls are pairs of straight face lines on agreed layers. Doors and windows are marked rectangles in wall gaps.</li>
-        <li>Wall height is not in a plan: you supply it.</li>
-        <li>Drawings outside the supported convention are reported, and may be blocked.</li>
-      </ul>
-      {DEMO_ONLY && <p>This online demo shows one sample building. Uploading your own drawings needs a local install.</p>}
-    </main>
+    <>
+      <div data-landing style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: DEMO_ONLY ? html : html.replace(/(<nav class="b" aria-label="Sheet index">[\s\S]*?)<\/nav>/, `$1${ACCOUNT}</nav>`) }} />
+      <LandingLive />
+    </>
   );
 }

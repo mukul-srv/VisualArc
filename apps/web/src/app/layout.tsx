@@ -8,6 +8,7 @@ import "@/styles/motion.css";
 import "./globals.css";
 
 // OFL 1.1 (public/licences); fetched at build and served from our origin.
+// the html look classes below key the landing stylesheet; app styles ignore them
 const gloock = Gloock({ variable: "--font-gloock", weight: "400", subsets: ["latin"], display: "swap" });
 const schibsted = Schibsted_Grotesk({ variable: "--font-schibsted", subsets: ["latin"], display: "swap" });
 const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", weight: ["400", "500"], subsets: ["latin"], display: "swap" });
@@ -19,7 +20,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${gloock.variable} ${schibsted.variable} ${plexMono.variable}`}>
+    <html lang="en" className={`${gloock.variable} ${schibsted.variable} ${plexMono.variable} type-b theme-graphite cards-glass btn-5`}>
       <body>
         <Sprite />
         {children}
