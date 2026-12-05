@@ -16,6 +16,7 @@ import { PlanTab } from "./PlanTab";
 import type { Crumb } from "../../lib/crumbs";
 import { hrefs, neighbour, SECTIONS, setPinned, tabFromUrl, type Section, type Tab, type TabState } from "../../lib/tabs";
 import styles from "./shell.module.css";
+import Icon from "../Icon";
 
 const tabId = (key: string) => `tab-${key}`;
 const panelId = (key: string) => `panel-${key}`;
@@ -115,11 +116,18 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
     focusNext.current = tabFromUrl(u.pathname, u.search)?.key ?? null;
   };
   // tab i and its × (or unpin) button are separate elements in one grid cell: both accept the drop
+  const [over, setOver] = useState<string | null>(null);
   const dropTarget = (onto: string) => ({
     onDragOver: (e: DragEvent) => {
-      if (e.dataTransfer.types.includes(DRAG_TYPE)) e.preventDefault();
+      if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+      e.preventDefault();
+      setOver(onto);
     },
+    onDragLeave: () => setOver(null),
+    onDragEnd: () => setOver(null),
+    "data-drop": over === onto || undefined,
     onDrop: (e: DragEvent) => {
+      setOver(null);
       const key = e.dataTransfer.getData(DRAG_TYPE);
       if (!key) return;
       e.preventDefault();
@@ -156,16 +164,17 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
               aria-label={dirty.has(t.key) ? `${t.title} (unsaved changes)` : undefined} title={t.pinned ? "Pinned" : undefined} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" onClick={() => onSelect(t.key)}
               draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, t.key)} {...dropTarget(t.key)}>
               {t.title}
-              {dirty.has(t.key) && <span aria-hidden="true"> ●</span>}
+              {dirty.has(t.key) && <span aria-hidden="true" className={styles.dirty} />}
             </button>
           ))}
         </div>
+        {mates.some((t) => t.key === over) && <span role="status" className="sr-only">Move before {mates.find((t) => t.key === over)?.title}</span>}
         {/* a tablist may only hold tabs, so the close buttons sit beside it; a pinned tab gets unpin there instead */}
         <div role="group" aria-label={name ? `Close ${name.toLowerCase()} tabs` : "Close tabs"} className={styles.tabs}>
           {mates.map((t, i) => (
-            <button key={t.key} type="button" style={{ gridColumn: i + 1, gridRow: 1, justifySelf: "end", zIndex: 1 }} aria-label={`${t.pinned ? "Unpin" : "Close"} ${t.title}`}
+            <button key={t.key} type="button" data-variant="ghost" data-close style={{ gridColumn: i + 1, gridRow: 1, justifySelf: "end", zIndex: 1 }} aria-label={`${t.pinned ? "Unpin" : "Close"} ${t.title}`}
               title={t.pinned ? "Unpin" : "Close"} onClick={() => (t.pinned ? onChange((s) => setPinned(s, t.key, false)) : onClose(t.key))} {...dropTarget(t.key)}>
-              {t.pinned ? "\u26b2" : "\u00d7"}
+              <Icon name={t.pinned ? "unpin" : "close"} />
             </button>
           ))}
         </div>
@@ -186,7 +195,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
           <ol>
             {crumbs.map(({ label, href }, i) => (
               <li key={i} aria-current={i === crumbs.length - 1 ? "page" : undefined}>
-                {href ? <button type="button" onClick={() => actions.open(href)}>{label}</button> : <span>{label}</span>}
+                {href ? <button type="button" data-variant="ghost" data-size="s" onClick={() => actions.open(href)}>{label}</button> : <span>{label}</span>}
               </li>
             ))}
           </ol>

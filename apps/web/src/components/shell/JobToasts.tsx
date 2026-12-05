@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { dismissToast, toastsOf, useJobs, type JobEntry } from "../../lib/job-store";
 import styles from "./shell.module.css";
+import Icon from "../Icon";
 
 const SUCCESS_MS = 6000;
 
@@ -14,14 +15,17 @@ function Toast({ job, onShow }: { job: JobEntry; onShow: () => void }) {
     return () => clearTimeout(t);
   }, [job.id, failed]);
   return (
-    <div className={styles.toast}>
+    <div className={`${styles.toast} glass`} data-state={job.state}>
+      <Icon name={failed ? "alert" : "check"} />
       <span>
         {job.label}: {failed ? `Failed${job.error ? `: ${job.error}` : ""}` : "Done"}
       </span>
       {failed && (
         <>
           <button type="button" onClick={() => { dismissToast(job.id); onShow(); }}>Show in Jobs</button>
-          <button type="button" aria-label={`Dismiss ${job.label} notification`} onClick={() => dismissToast(job.id)}>×</button>
+          <button type="button" aria-label={`Dismiss ${job.label} notification`} data-variant="icon" onClick={() => dismissToast(job.id)}>
+            <Icon name="close" />
+          </button>
         </>
       )}
     </div>

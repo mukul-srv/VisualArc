@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { GROUPS, isEnabled, keyHint, type CmdCtx } from "../../lib/commands";
 import { menuTarget } from "../../lib/menu-keys";
 import styles from "./shell.module.css";
+import Wordmark from "../Wordmark";
 
 type Menu = { label: string; items: { id: string; title: string; hint?: string; enabled: boolean; run?: () => void }[] };
 
@@ -77,6 +78,9 @@ export function MenuBar({ ctx }: { ctx: CmdCtx }) {
 
   return (
     <header className={styles.menu}>
+      <span aria-hidden="true">
+        <Wordmark size="menu" />
+      </span>
       <div ref={bar} role="menubar" aria-label="Menu" className={styles.menubar}>
         {menus.map((m, i) => (
           <div key={m.label} className={styles.menuGroup}>

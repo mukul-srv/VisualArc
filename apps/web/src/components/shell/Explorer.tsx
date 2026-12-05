@@ -11,6 +11,7 @@ import { recent, starred, type Visits } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { MoreMenu } from "../MoreMenu";
 import { can, type Role } from "../../lib/project";
+import Icon from "../Icon";
 
 const rowId = (id: string) => `explorer-${id}`;
 
@@ -110,7 +111,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
             <ul style={{ listStyle: "none", margin: "0 0 8px", paddingLeft: 12 }}>
               {list.map((p) => (
                 <li key={p.id}>
-                  <button type="button" title={p.name} style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  <button type="button" data-variant="ghost" data-size="s" title={p.name} style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     onClick={() => { setSelected(p.id); onOpen(hrefs.project(p.id)); }}>
                     {p.name}
                   </button>
@@ -146,7 +147,8 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
       {project && (
         <div role="group" aria-label="Project actions">
           <button type="button" aria-pressed={stars.includes(project.id)} aria-label={`Star ${project.name}`} onClick={() => onToggleStar(project.id)}>
-            {stars.includes(project.id) ? "★ Starred" : "☆ Star"}
+            <Icon name={stars.includes(project.id) ? "star-filled" : "star"} />
+            {stars.includes(project.id) ? "Starred" : "Star"}
           </button>
           <MoreMenu label={`Actions for ${project.name}`}>
             {edit && <button type="button" disabled={busy} onClick={() => setRenaming({ id: project.id, name: project.name })}>Rename</button>}
