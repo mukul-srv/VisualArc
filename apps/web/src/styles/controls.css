@@ -23,9 +23,9 @@
 .eve :where(button, [data-button]):where([data-variant="danger"]) { color: #1A0E08; }
 :where(button, [data-button]):where([data-variant="danger"])::after { background: var(--danger); }
 
-/* ghost (tree, menu, toolbar, tabs): no sheet until reached; the selected one carries it */
+/* ghost (tree, menu, toolbar, tabs, list items): quiet. A flat plate when reached or selected, never the offset trace. */
 :where(button):where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant])) { padding: 0 10px; }
-:where(button):where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant]))::before { inset: 3px; opacity: 0; }
+button:where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant])):not([data-landing] *)::before { display: none; }
 :where(button):where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant]))::after { inset: 3px; opacity: 0; box-shadow: inset 0 0 0 1px var(--hair-strong), inset 0 -2px 0 var(--accent); }
 button:where(:not([data-landing] *)):where([aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"]))::before,
 button:where(:not([data-landing] *)):where([aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"]))::after { opacity: 1; }
@@ -51,7 +51,7 @@ button[role="menuitem"]:is(:hover, :focus-visible):not([aria-disabled="true"])::
 @media (hover: hover) {
   :where(button:not(.btn, .toggle, [data-landing] *), [data-button]):hover:not(:disabled, [aria-disabled="true"], [role="menuitem"])::before { translate: 1px 1px; }
   :where(button:not(.btn, .toggle, [data-landing] *), [data-button]):hover:not(:disabled, [aria-disabled="true"], [role="menuitem"], [data-variant="icon"])::after { translate: -1px -1px; }
-  button:where(:not([data-landing] *)):where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant])):hover:not(:disabled, [aria-disabled="true"])::before { opacity: .5; }
+  button:where(:not([data-landing] *)):where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant])):hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover); }
   button[data-variant="icon"]:hover:not(:disabled)::after { translate: 0 0; opacity: 1; }
 }
 :where(button:not(.btn, .toggle, [data-landing] *), [data-button]):focus-visible::before { translate: 1px 1px; }
@@ -94,7 +94,7 @@ button[role="menuitem"]:is(:hover, :focus-visible):not([aria-disabled="true"])::
 :where(input, select, textarea):disabled { color: var(--ink-2); background: var(--hatch), var(--panel); cursor: not-allowed; }
 select:where(:not([multiple], [size])) { appearance: none; padding-right: 30px; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2355575C' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; background-size: 16px; }
-textarea { font-variant-numeric: tabular-nums; resize: vertical; }
+textarea { resize: vertical; }
 input[type="number"] { font-family: var(--mono); font-size: 13px; }
 :where(label) { color: var(--ink); }
 
@@ -116,8 +116,12 @@ input[type="file"] { max-width: 100%; font: 13px var(--ui); color: var(--ink-2);
 input[type="file"]::file-selector-button { min-height: 44px; margin-right: 12px; padding: 0 14px; border: 1px solid var(--ink-2); border-radius: 1px; background: var(--raised); color: var(--ink); font: 500 14px var(--ui); box-shadow: 3px 3px 0 -1px var(--page), 3px 3px 0 0 var(--ink-2); cursor: pointer; }
 
 /* disclosures, tables, chips, panels */
-summary:where(:not([data-landing] *)) { min-height: var(--row); cursor: pointer; line-height: var(--row); }
-details > summary::marker { color: var(--accent); }
+/* disclosure: a drafting chevron and a quiet label */
+summary:where(:not([data-landing] *)) { min-height: var(--row); cursor: pointer; line-height: var(--row); list-style: none; border-radius: 2px; font-weight: 500; }
+summary:where(:not([data-landing] *))::-webkit-details-marker { display: none; }
+summary:where(:not([data-landing] *))::before { content: "" / ""; display: inline-block; width: 6px; height: 6px; margin: 0 10px 1px 2px; border-top: 1.5px solid var(--accent); border-right: 1.5px solid var(--accent); rotate: 45deg; transition: rotate var(--dur-2) var(--ease-out); }
+details[open] > summary:where(:not([data-landing] *))::before { rotate: 135deg; }
+summary:where(:not([data-landing] *)):hover { background: var(--hover); }
 :where(table:not([data-landing] *)) { border-collapse: collapse; }
 :where(th):where(:not([data-landing] *)) { font: 500 11px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); text-align: left; }
 :where(th, td):where(:not([data-landing] *)) { padding: 6px 8px; border-bottom: 1px solid var(--hair); }

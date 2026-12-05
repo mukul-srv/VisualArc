@@ -39,7 +39,7 @@ export function ProjectToolbar(p: {
       ) : p.floors.length === 1 ? null : ( // one floor: its row already has "View in 3D"
         <span title="Add a floor first" aria-disabled="true">Open in viewer (no floors yet)</span>
       )}
-      {edit && <Link href={`/app/new?project=${p.id}`}>Add floor</Link>}
+      {edit && <Link data-button href={`/app/new?project=${p.id}`}>Add floor</Link>}
       {manage && <button type="button" onClick={p.onShare}>Share</button>}
       {manage && <button type="button" disabled={p.busy} onClick={p.onDelete}>Delete</button>}
     </div>

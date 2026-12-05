@@ -336,8 +336,9 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       <InspectorPortal slot="provenance">
         <ProvenancePanel panel={record} issues={canonical && canonical.issues} empty={noRecord} note={hist.done.length > 0 ? "Shows the saved model: unsaved changes are not included." : undefined} />
       </InspectorPortal>
-      <h3>Edit plan: {floor.name} <button type="button" onClick={() => (hist.done.length === 0 ? onClose() : setAsking("close"))} disabled={busy}>Close</button></h3>
-      <p><small>Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version.</small></p>
+      <h3 className="sr-only">Edit plan: {floor.name}</h3>
+      <div style={{ float: "right", marginLeft: 12 }}><button type="button" onClick={() => (hist.done.length === 0 ? onClose() : setAsking("close"))} disabled={busy}>Close</button></div>
+      <p style={{ margin: "4px 0 12px", maxWidth: "80ch", color: "var(--ink-2)" }}><small>Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version.</small></p>
       {under && side(
         <UnderlayPanel underlay={under} opacity={opacity} setOpacity={setOpacity} hidden={hideImg} setHidden={setHideImg} locked={locked} setLocked={setLocked}
           calib={calib} setCalib={(c) => { setCalib(c); setCalibError(null); }} onSaveCalibration={saveCalibration} busy={busy} error={calibError} />

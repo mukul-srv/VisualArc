@@ -51,7 +51,7 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
       </main>
     );
   return (
-    <main>
+    <main style={{ padding: "16px 24px 32px" }}>
       <h1>Edit plan: {floor.name}</h1>
       <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={onSaved} onRoomChange={setRoom} />
     </main>

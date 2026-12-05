@@ -18,15 +18,14 @@ export function ProjectList({ projects, onDelete, busy }: { projects: ProjectSum
   const [confirming, setConfirming] = useState<string | null>(null);
   if (projects.length === 0)
     return (
-      <p>
+      <div className={styles.empty}>
         <EmptyMark />
-        <br />
-        No projects yet. <Link href="/app/new">Create your first project</Link> from a floor plan.
-      </p>
+        <p>No projects yet. <Link href="/app/new">Create your first project</Link> from a floor plan.</p>
+      </div>
     );
   return (
     <div className={styles.scroll} role="region" aria-label="Projects table" tabIndex={0}>
-    <table className={styles.table}>
+    <table className={`${styles.table} ${styles.projects}`}>
       <caption className={styles.sr}>My projects</caption>
       <thead>
         <tr>
@@ -43,7 +42,7 @@ export function ProjectList({ projects, onDelete, busy }: { projects: ProjectSum
           const { edit, manage } = can(role);
           return (
             <tr key={p.id}>
-              <td><Link href={hrefs.project(p.id)}>{p.name}</Link>{role !== "owner" ? ` (shared: ${role})` : ""}</td>
+              <td><Link href={hrefs.project(p.id)} title={p.name} className={styles.name}>{p.name}</Link>{role !== "owner" ? <small> (shared: {role})</small> : ""}</td>
               <td>{p.floor_count}</td>
               <td>v{p.version}</td>
               <td>{shortDate(p.updated_at)}</td>
@@ -108,7 +107,7 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
   }
   if (items.length === 0) return <p><EmptyMark /><br />No buildings generated yet. Choose New project, upload a DXF floor plan and generate it; it will appear here.</p>;
   return (
-    <ul aria-label="Unsaved models">
+    <ul aria-label="Unsaved models" className={styles.unsaved}>
       {items.map((g) => (
         <li key={g.generation_id}>
           <Link href={g.project_id ? hrefs.model(g.project_id, g.floor_id ?? undefined) : hrefs.generation(g.generation_id)}>

@@ -28,17 +28,17 @@ export function KeysSettings({ overrides, onChange }: { overrides: Overrides; on
       <h1>Keyboard shortcuts</h1>
       <p>Saved in this browser for your account. Press Change, then the new combination; Esc cancels.</p>
       <button type="button" disabled={Object.keys(overrides).length === 0} onClick={() => { onChange({}); setProblem(null); }}>Reset all shortcuts</button>
-      <ul style={{ listStyle: "none", padding: 0 }}>
+      <ul style={{ listStyle: "none", padding: 0, marginTop: 12 }}>
         {applyOverrides(overrides).map((c) => (
-          <li key={c.id} aria-label={c.title} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "4px 0" }}>
+          <li key={c.id} aria-label={c.title} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "2px 0", borderBottom: "1px solid var(--hair)" }}>
             <span style={{ flex: "1 1 12em" }}>{c.title}</span>
             <kbd>{[c.keybinding, ...(c.alsoKeys ?? [])].flatMap((k) => (k ? [keyHint(k)] : [])).join(", ") || "None"}</kbd>
-            <button type="button" aria-busy={recording === c.id || undefined} aria-label={recording === c.id ? `Press the new shortcut for ${c.title}` : `Change shortcut for ${c.title}`}
+            <button type="button" data-variant="ghost" data-size="s" aria-busy={recording === c.id || undefined} aria-label={recording === c.id ? `Press the new shortcut for ${c.title}` : `Change shortcut for ${c.title}`}
               onClick={(e) => { e.currentTarget.focus(); setRecording(c.id); setProblem(null); }} onKeyDown={(e) => onKeyDown(e, c.id)} onBlur={() => setRecording((r) => (r === c.id ? null : r))}>
               {recording === c.id ? "Press keys…" : "Change"}
             </button>
             {c.id in overrides && (
-              <button type="button" aria-label={`Reset shortcut for ${c.title}`}
+              <button type="button" data-variant="ghost" data-size="s" aria-label={`Reset shortcut for ${c.title}`}
                 onClick={() => {
                   const r = resetBinding(c.id, overrides);
                   setProblem(r.problem ? { id: c.id, text: r.problem } : null);
