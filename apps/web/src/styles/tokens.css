@@ -1,0 +1,85 @@
+/* Graphite design tokens. Day on :root, evening on .eve (landing toggle, dark band, overlays). */
+:root {
+  --page: #F2F1EE; --panel: #F9F8F6; --raised: #FFFFFF; --hair: #DEDCD7; --ink: #191A1C; --ink-2: #55575C;
+  --accent: #A3442A; --on-accent: #FFFFFF; --stage-a: #F5F4F1; --stage-b: #E3E1DC; --dusk-a: #2C2D31; --dusk-b: #17181A;
+  --plan-ink: #232427; --pen: #A3442A;
+  --danger: #9F1239; --warn: #8A5A00; --ok: #2F6B45; --info: #2F5B8A;
+  --prov-user: #3E5A8C; --prov-modified: #6B4FA0;
+  --hover: rgba(28, 26, 23, .05); --thumb: rgba(28, 26, 23, .28); --grid-line: rgba(28, 26, 23, .035); --grid-fine: rgba(28, 26, 23, .016);
+  --serif: var(--font-gloock, Georgia), Georgia, serif;
+  --ui: var(--font-schibsted, "Segoe UI"), "Segoe UI", system-ui, sans-serif;
+  --mono: var(--font-plex-mono, ui-monospace), ui-monospace, Consolas, monospace;
+  --shadow-1: 0 1px 1px rgba(28, 26, 23, .04), 0 2px 6px -2px rgba(28, 26, 23, .08);
+  --shadow-2: 0 1px 1px rgba(28, 26, 23, .04), 0 12px 32px -12px rgba(28, 26, 23, .2);
+  --dur-1: 120ms; --dur-2: 200ms; --dur-3: 320ms; --dur-4: 560ms;
+  --ease-out: cubic-bezier(.16, 1, .3, 1); --ease-in: cubic-bezier(.5, 0, .75, 0); --ease-io: cubic-bezier(.65, 0, .35, 1);
+  --spring-press: cubic-bezier(.34, 1.56, .64, 1); --spring-ui: cubic-bezier(.3, 1.3, .5, 1);
+  --z-backdrop: 19; --z-drawer: 20; --z-hint: 30; --z-menu: 40; --z-toast: 45; --z-mascot: 50;
+  --row: 44px; /* dense rows: 32px with a fine pointer */
+  color-scheme: light;
+}
+@media (pointer: fine) { :root { --row: 32px; } }
+.eve {
+  --page: #17181A; --panel: #1F2023; --raised: #26282B; --hair: rgba(255, 255, 255, .12); --ink: #F1EFEA; --ink-2: rgba(241, 239, 234, .74);
+  --accent: #F0A285; --on-accent: #1A0E08; --pen: #F0A285; --stage-a: #2C2D31; --stage-b: #17181A;
+  --danger: #FDA4AF; --warn: #F2C46D; --ok: #93D3A6; --info: #9CC3F0; --hover: rgba(255, 255, 255, .06); --thumb: rgba(241, 239, 234, .3);
+  color-scheme: dark; color: var(--ink);
+}
+:root, .eve {
+  --hair-strong: color-mix(in srgb, var(--ink-2) 35%, transparent);
+  --selection: color-mix(in srgb, var(--accent) 18%, transparent);
+  --hatch: repeating-linear-gradient(135deg, var(--hair) 0 1px, transparent 1px 6px);
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    --spring-press: linear(0, .22 7%, .62 17%, .93 28%, 1.07 40%, 1.05 52%, 1 66%, .99 78%, 1);
+    --spring-ui: linear(0, .3 10%, .72 22%, .98 35%, 1.04 48%, 1.01 68%, 1);
+  }
+}
+
+:where(*:not([data-landing], [data-landing] *)) { box-sizing: border-box; margin: 0; padding: 0; }
+:where(html) { height: 100%; scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; }
+:where(body) { min-height: 100%; margin: 0; background: var(--page); color: var(--ink); font: 14px/20px var(--ui); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+html, body { max-width: 100vw; overflow-x: hidden; }
+:where(a) { color: var(--accent); text-decoration: underline 1px; text-underline-offset: 3px; }
+:where(h1) { font: 400 28px/34px var(--serif); text-wrap: balance; }
+:where(h2) { font: 600 16px/24px var(--ui); text-wrap: balance; }
+:where(h3) { font: 600 14px/20px var(--ui); }
+:where(p) { text-wrap: pretty; }
+:where(code, kbd) { font: 12px/16px var(--mono); }
+:where(small) { font-size: 12px; line-height: 16px; }
+:where(ul, ol) { padding-left: 20px; }
+::selection { background: var(--selection); }
+.sr-only { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.caption { font: 11px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+
+/* drafting paper behind public pages: one fixed layer, never repainted by scroll */
+.paper::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0 / 120px 120px, linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0 / 120px 120px,
+    linear-gradient(var(--grid-fine) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--grid-fine) 1px, transparent 1px) 0 0 / 24px 24px; }
+.paper { isolation: isolate; min-height: 100vh; }
+
+/* wordmark draws itself, pupils glance on hover (strokes read these from the sprite) */
+@property --o0 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --o1 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --o2 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --o3 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --o4 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --o5 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --o6 { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --p4 { syntax: "<number>"; inherits: true; initial-value: 1; }
+@property --p6 { syntax: "<number>"; inherits: true; initial-value: 1; }
+@property --glance { syntax: "<length>"; inherits: true; initial-value: 0px; }
+.wordmark { display: block; height: 28px; width: auto; aspect-ratio: 420 / 144; flex: none; overflow: visible; color: var(--ink); --ve: none; --wm-w: 9px; --dash: 1 2;
+  animation: o0 420ms var(--ease-io) both, o1 420ms var(--ease-io) 70ms both, o2 420ms var(--ease-io) 140ms both, o3 420ms var(--ease-io) 210ms both, o4 420ms var(--ease-io) 280ms both, o5 420ms var(--ease-io) 350ms both, o6 420ms var(--ease-io) 420ms both, p4 240ms var(--spring-ui) 700ms both, p6 240ms var(--spring-ui) 840ms both; }
+.wordmark[data-size="menu"] { height: 20px; --wm-w: 10.8px; --fine: none; --coarse: inline; }
+.wordmark[data-size="footer"] { height: auto; width: 100%; --ve: non-scaling-stroke; --wm-w: 1.25px; --dash: none; }
+@media (max-width: 599px) { .wordmark[data-size="header"] { height: 24px; --wm-w: 9.6px; --fine: none; --coarse: inline; } }
+a:is(:hover, :focus-visible) .wordmark { animation: glance 300ms var(--ease-io); }
+@keyframes glance { 50% { --glance: 5px; } }
+@keyframes o0 { from { --o0: 1.01; } } @keyframes o1 { from { --o1: 1.01; } } @keyframes o2 { from { --o2: 1.01; } } @keyframes o3 { from { --o3: 1.01; } }
+@keyframes o4 { from { --o4: 1.01; } } @keyframes o5 { from { --o5: 1.01; } } @keyframes o6 { from { --o6: 1.01; } }
+@keyframes p4 { from { --p4: 0; } } @keyframes p6 { from { --p6: 0; } }
+
+.icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
