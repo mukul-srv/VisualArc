@@ -64,6 +64,7 @@ Tried against the reader to find what real drawings need. Not in git (`.gitignor
 |---|---|---|---|
 | apps/web/public/models/demo_villa.glb | Engine build of `villa-gf.dxf`, LV Design Studio (https://github.com/Pdhruv15/LV-Design-Studio) | Apache-2.0 | Free demo model; build report 0 blocking issues. |
 | apps/web/public/landing/villa-hero.glb, lightmaps/, poster/, sections/ (villa images), src/landing/data/hero/ | Derived from the same villa; staged and baked for display | Apache-2.0 (plan); added assets below | Furniture, finishes and lamps are staging, labelled on the page. |
+| apps/web/public/landing/sections/issues-*, workspace-* | Screenshots of this app showing `villa-gf.dxf` (LV Design Studio) | Apache-2.0 (plan) | Real app, no staging. |
 | apps/web/public/landing/sample/, sections/sample-end-*, src/landing/data/sample/ | Sample home drawn for this page | Self-authored | |
 | Furniture models, plants, vases, sky baked into the above | https://polyhaven.com | CC0 | Checked 2026-12-04. |
 | Surface textures baked into the above | https://ambientcg.com | CC0 1.0 | Checked 2026-12-04. |
