@@ -39,16 +39,25 @@ export function Mascot({ ctx, ...about }: { ctx: CmdCtx } & About) {
           <MascotPopover ctx={ctx} {...about} onClose={close} />
         </div>
       )}
-      <button ref={btn} type="button" className={styles.launcher} aria-label="Mascot assistant" aria-expanded={open} aria-haspopup="dialog" onClick={() => (open ? close() : setOpen(true))}>
-        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true" focusable="false">
-          <circle cx="18" cy="18" r="16" fill="#6b8afd" />
-          <circle cx="12.5" cy="15" r="2.5" fill="#fff" />
-          <circle cx="23.5" cy="15" r="2.5" fill="#fff" />
-          <path d="M11 23c2 3 12 3 14 0" stroke="#fff" strokeWidth="2" fill="none" strokeLinecap="round" />
+      <button ref={btn} type="button" data-variant="secondary" className={styles.launcher} aria-label="Mascot assistant" aria-expanded={open} aria-haspopup="dialog" onClick={() => (open ? close() : setOpen(true))}
+        onPointerMove={(e) => look(e.currentTarget, e.clientX, e.clientY)} onPointerLeave={(e) => look(e.currentTarget)}>
+        {/* the e-mark: a compass circle cut by the section line, with a pupil that looks */}
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <path d="M5 16H27A11 11 0 1 0 24.4 23.1" fill="none" stroke="var(--ink)" strokeWidth="2" strokeLinecap="round" />
+          <circle className={styles.pupil} cx="16" cy="16" r="3" fill="var(--accent)" />
         </svg>
       </button>
     </div>
   );
+}
+
+/** The pupil glances up to 1.5px toward the pointer; no argument looks ahead again. */
+function look(el: HTMLElement, x?: number, y?: number) {
+  const r = el.getBoundingClientRect();
+  const dx = x === undefined ? 0 : x - (r.left + r.width / 2);
+  const dy = y === undefined ? 0 : y - (r.top + r.height / 2);
+  const k = 1.5 / Math.max(Math.hypot(dx, dy), 12);
+  el.style.setProperty("--look", `${dx * k}px ${dy * k}px`);
 }
 
 /** Combobox + listbox, like the command palette. A question shows its answer here; a command runs and closes. */

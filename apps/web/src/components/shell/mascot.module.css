@@ -35,14 +35,18 @@
 }
 
 .popover li {
-  min-height: 24px;
-  padding: 2px 4px;
+  min-height: var(--row);
+  padding: 6px 8px;
   cursor: pointer;
 }
 
+.popover li:hover {
+  background: var(--hover);
+}
+
 .popover li[aria-selected="true"] {
-  font-weight: 600;
-  outline: 1px solid;
+  background: var(--selection);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .answer {
@@ -60,4 +64,21 @@
 [data-closing] > .popover {
   opacity: 0;
   scale: 0.96;
+}
+
+.launcher {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+}
+
+.pupil {
+  transform-box: fill-box;
+  transform-origin: center;
+  translate: var(--look, 0 0);
+  transition: translate 160ms var(--ease-out), scale 240ms var(--spring-ui);
+}
+
+.launcher[aria-expanded="true"] .pupil {
+  scale: 1.5;
 }
