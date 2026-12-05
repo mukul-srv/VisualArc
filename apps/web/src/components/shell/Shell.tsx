@@ -84,7 +84,7 @@ function parseLayout(raw: unknown): Layout {
 
 // The URL names the focused group's active tab (back button, refresh and deep links work); the open-tab list, the layout and
 // the second group live in localStorage per user.
-export function Shell({ userId }: { userId: string }) {
+export function Shell({ userId, userName }: { userId: string; userName: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams().toString();
@@ -343,15 +343,15 @@ export function Shell({ userId }: { userId: string }) {
   return (
     <ShellContext.Provider value={slots}>
     <div className={styles.shell}>
-      <MenuBar ctx={ctx} />
+      <MenuBar ctx={ctx} project={crumbs?.[0]?.label} userName={userName} />
       <nav aria-label="Activity bar" className={styles.activity}>
         <button ref={sideBtn} type="button" aria-expanded={layout.sideOpen} aria-controls="shell-side" title="Explorer" data-variant="ghost" data-on={layout.sideOpen || undefined} onClick={() => patch({ sideOpen: !layout.sideOpen })}>
           <Icon name="explorer" />
-          <span className="sr-only">Explorer</span>
+          <span className={styles.activityLabel}>Explorer</span>
         </button>
         <button ref={inspectorBtn} type="button" aria-expanded={layout.inspectorOpen} aria-controls="shell-inspector" title="Inspector" data-variant="ghost" data-on={layout.inspectorOpen || undefined} onClick={() => patch({ inspectorOpen: !layout.inspectorOpen })}>
           <Icon name="inspector" />
-          <span className="sr-only">Inspector</span>
+          <span className={styles.activityLabel}>Inspector</span>
         </button>
       </nav>
       {narrow && (layout.sideOpen || (layout.inspectorOpen && inspectable)) && <div className={styles.backdrop} aria-hidden="true" onClick={closeDrawers} />}
@@ -363,6 +363,7 @@ export function Shell({ userId }: { userId: string }) {
               <Icon name="close" />
             </button>
           )}
+          <h2 className={styles.sideTitle}>Explorer</h2>
           <Explorer
             onOpen={openFromExplorer}
             stars={stars}

@@ -50,7 +50,7 @@ export function ProvenancePanel({ panel, issues, empty = "Select an element to s
         {tagged.map((r) => (
           <div key={r.label} style={{ marginBottom: 6 }}>
             <dt>
-              <b>{r.label}</b>: {r.value} [{PROVENANCE_LABEL[r.provenance!] ?? r.provenance}]
+              <i aria-hidden="true" className="prov mk" data-prov={r.provenance} /><b>{r.label}</b>: {r.value} [{PROVENANCE_LABEL[r.provenance!] ?? r.provenance}]
             </dt>
             <dd>{whySource(r.provenance!)}</dd>
           </div>

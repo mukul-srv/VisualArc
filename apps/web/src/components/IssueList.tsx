@@ -33,16 +33,15 @@ function Items({ issues }: { issues: Issue[] }) {
 
 function Group({ g, open, onFix }: { g: IssueGroup; open?: boolean; onFix?: (a: FixAction) => void }) {
   return (
-    <details open={open} style={{ margin: "6px 0" }}>
+    <details open={open} className="issue-group">
       <summary style={{ cursor: "pointer", color: COLOR[g.level] }}>
         <Icon name={ICON[g.level]} />{" "}
-        <strong>{LEVEL_LABEL[g.level]}{g.level === "info" ? " (engine warning)" : ""}:</strong> {g.title} ({g.issues.length})
+        <code>{g.code}</code> <strong>{LEVEL_LABEL[g.level]}{g.level === "info" ? " (engine warning)" : ""}:</strong> {g.title} ({g.issues.length})
         {g.tag && <> <em>[{g.tag}]</em></>}
       </summary>
       <p style={{ margin: "4px 0" }}>{g.help}</p>
       {onFix && g.action && <button data-variant="ghost" data-size="s" onClick={() => onFix(g.action!)}>{g.action.label}</button>}
       <Items issues={g.issues} />
-      <p style={{ margin: 0 }}><small>Code: <code>{g.code}</code></small></p>
     </details>
   );
 }

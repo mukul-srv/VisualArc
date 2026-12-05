@@ -2,6 +2,7 @@
   position: fixed;
   right: 16px;
   bottom: 40px;
+
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -82,3 +83,6 @@
 .launcher[aria-expanded="true"] .pupil {
   scale: 1.5;
 }
+
+/* clear of the phone instrument bar */
+@media (max-width: 900px) { .root { bottom: 92px; right: 8px; } }

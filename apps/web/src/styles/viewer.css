@@ -37,3 +37,20 @@
 /* plan editor tool strip: the action row stands clear of the canvas */
 [aria-label="Plan editing tools"] { margin-bottom: 14px; }
 [aria-label="Plan editing tools"] p { margin: 8px 0; color: var(--ink-2); }
+
+/* provenance line marks: solid read, double yours, dashed typical, dotted worked out */
+i.mk { display: inline-block; width: 24px; margin-right: 8px; vertical-align: middle; border-top: 3px solid var(--accent); }
+i.mk::before { display: none; }
+i.mk[data-prov="user_provided"] { border-top: 6px double var(--prov-user); }
+i.mk[data-prov="defaulted"] { border-top: 3px dashed var(--ink-2); }
+i.mk[data-prov="inferred"] { border-top: 3px dotted var(--ink-2); }
+i.mk[data-prov="user_modified"] { border-top-color: var(--prov-modified); }
+
+/* issue groups: ruled rows, the engine code in mono, the count in bold */
+.issue-group { border-top: 1px solid var(--hair); }
+.issue-group > summary { height: auto; min-height: var(--row); padding: 4px 0; line-height: 20px; font-weight: 400; }
+.issue-group > summary code { font: 11px/16px var(--mono); margin-right: 4px; }
+.issue-group > summary strong { font-weight: 500; }
+.issue-group > p { margin: 4px 0; color: var(--ink-2); font-size: 13px; }
+.issue-group ul { padding-left: 16px; font: 11px/17px var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
+[role="tabpanel"]#bottom-panel-body { padding: 0 12px 12px; }

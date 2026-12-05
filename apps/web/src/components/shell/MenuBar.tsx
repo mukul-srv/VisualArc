@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { hrefs } from "../../lib/tabs";
 import { GROUPS, isEnabled, keyHint, type CmdCtx } from "../../lib/commands";
 import { menuTarget } from "../../lib/menu-keys";
 import { useExit } from "../../lib/use-exit";
@@ -12,7 +14,7 @@ type Menu = { label: string; items: { id: string; title: string; hint?: string; 
 /** WAI-ARIA menubar. Titles: Left/Right/Home/End move (an open menu follows), Down/Enter/Space open and focus the first
  *  item. Inside a menu: Up/Down/Home/End move, Left/Right switch menu, Esc closes and returns to the title, Tab closes.
  *  Every item is a registry command, so the menus, the palette and the shortcuts cannot drift apart. */
-export function MenuBar({ ctx }: { ctx: CmdCtx }) {
+export function MenuBar({ ctx, project, userName }: { ctx: CmdCtx; project?: string; userName: string }) {
   const [open, setOpen] = useState<number | null>(null);
   const [last, setLast] = useState(0); // the menu that is animating out
   if (open !== null && open !== last) setLast(open);
@@ -83,8 +85,9 @@ export function MenuBar({ ctx }: { ctx: CmdCtx }) {
 
   return (
     <header className={styles.menu}>
-      <span aria-hidden="true">
+      <span aria-hidden="true" className={styles.brand}>
         <Wordmark size="menu" />
+        <svg className={styles.brandMark}><use href="#edifeye-mark" /></svg>
       </span>
       <div ref={bar} role="menubar" aria-label="Menu" className={styles.menubar}>
         {menus.map((m, i) => (
@@ -129,6 +132,10 @@ export function MenuBar({ ctx }: { ctx: CmdCtx }) {
           </div>
         ))}
       </div>
+      <span className={styles.project}>{project}</span>
+      <Link href={hrefs.profile} className={styles.face} aria-label="Your profile" title={userName}>
+        <span aria-hidden="true">{userName.trim().charAt(0).toUpperCase()}</span>
+      </Link>
     </header>
   );
 }

@@ -108,7 +108,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
         list.length === 0 ? null : (
           <section key={title} aria-label={title}>
             <b>{title}</b>
-            <ul style={{ listStyle: "none", margin: "0 0 8px", paddingLeft: 12 }}>
+            <ul style={{ listStyle: "none", margin: "0 0 8px", padding: 0 }}>
               {list.map((p) => (
                 <li key={p.id}>
                   <button type="button" data-variant="ghost" data-size="s" title={p.name} style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
@@ -135,7 +135,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
             aria-setsize={r.setsize}
             aria-expanded={r.expandable ? r.expanded : undefined}
             title={r.label}
-            style={{ paddingLeft: (r.level - 1) * 12, cursor: r.href || r.expandable ? "pointer" : "default", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+            style={{ paddingLeft: 12 + (r.level - 1) * 16, cursor: r.href || r.expandable ? "pointer" : "default", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
             onClick={() => activate(r)}
             onFocus={() => setFocus(r.id)}
             onKeyDown={(e) => onKeyDown(e, r)}
