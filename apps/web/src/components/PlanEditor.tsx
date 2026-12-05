@@ -19,6 +19,7 @@ import { InspectorPortal, useInShell, useReportIssues, useTabAnchor, useTabEleme
 import { EditorToolbar, PlanInspector, type Tool } from "./PlanEditorParts";
 import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
 import { planElement } from "../lib/provenance-why";
+import { themeColor } from "@/lib/theme-color";
 
 const W = 720;
 const H = 520;
@@ -142,6 +143,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       pts.forEach((p, i) => (i ? ctx.lineTo(...S(p)) : ctx.moveTo(...S(p))));
       if (close) ctx.closePath();
     };
+    const color = { accent: themeColor("accent"), guide: themeColor("hair"), ink2: themeColor("ink-2"), changed: themeColor("prov-modified"), ok: themeColor("ok"), wall: themeColor("plan-ink") };
     if (under && img && !hideImg) {
       const q = imageRect(under);
       const [x, y] = S([q.x0, q.y1]);
@@ -150,7 +152,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.globalAlpha = 1;
     }
     if (under && calib) {
-      ctx.strokeStyle = "#d4006a";
+      ctx.strokeStyle = color.accent;
       ctx.lineWidth = 2;
       for (const [px, py] of calib.pts) {
         const [cx, cy] = S(pxToPlan(under, px, py));
@@ -163,20 +165,20 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       }
     }
     ctx.lineWidth = 1;
-    ctx.strokeStyle = "#c4c4c4";
+    ctx.strokeStyle = color.guide;
     ctx.beginPath();
     for (const s of data.source.segments) {
       ctx.moveTo(...S([s.p[0], s.p[1]]));
       ctx.lineTo(...S([s.p[2], s.p[3]]));
     }
     ctx.stroke();
-    ctx.fillStyle = "#555";
-    ctx.font = "12px system-ui";
+    ctx.fillStyle = color.ink2;
+    ctx.font = "12px sans-serif";
     for (const r of now.rooms) ctx.fillText(r.name, ...S(r.label_point));
     const changed = (w: { provenance: string; handles: string[] }) => w.handles.some((h) => allOps.some((o) => o.id === h));
     for (const w of now.walls) {
-      ctx.fillStyle = changed(w) ? "rgba(140,90,210,0.55)" : "rgba(217,83,79,0.5)";
-      ctx.strokeStyle = sel?.kind === "wall" && sel.id === w.id ? "#1a55c8" : "#a33";
+      ctx.fillStyle = changed(w) ? color.changed : color.wall;
+      ctx.strokeStyle = sel?.kind === "wall" && sel.id === w.id ? color.accent : color.wall;
       ctx.lineWidth = sel?.kind === "wall" && sel.id === w.id ? 3 : 1;
       ctx.beginPath();
       path(wallCorners(w));
@@ -184,7 +186,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.stroke();
     }
     for (const o of now.openings) {
-      ctx.strokeStyle = sel?.kind === "opening" && sel.id === o.id ? "#1a55c8" : changed(o) ? "#8c5ad2" : "#2e9e44";
+      ctx.strokeStyle = sel?.kind === "opening" && sel.id === o.id ? color.accent : changed(o) ? color.changed : color.ok;
       ctx.lineWidth = 5;
       ctx.beginPath();
       path([o.start, o.end], false);
@@ -192,11 +194,11 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     }
     const w = sel?.kind === "wall" ? now.walls.find((x) => x.id === sel.id) : undefined;
     if (w) {
-      ctx.fillStyle = "#1a55c8";
+      ctx.fillStyle = color.accent;
       for (const p of [w.start, w.end]) ctx.fillRect(S(p)[0] - 4, S(p)[1] - 4, 8, 8);
     }
     if (tool === "wall" && anchor && hover) {
-      ctx.strokeStyle = "#1a55c8";
+      ctx.strokeStyle = color.accent;
       ctx.lineWidth = EDIT.defaultThicknessMm * view.scale;
       ctx.globalAlpha = 0.35;
       ctx.beginPath();
@@ -372,7 +374,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         </div>
       )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "#fff", maxWidth: "100%", border: "1px solid #ccc", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
+        <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "var(--raised)", maxWidth: "100%", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
         {side(<PlanInspector base={base} committed={committed} now={now} sel={sel} allOps={allOps} onOp={commit} disabled={busy} />)}
       </div>

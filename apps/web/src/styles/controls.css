@@ -152,3 +152,11 @@ summary .icon { vertical-align: -4px; width: 16px; height: 16px; }
 .steps::after { content: ""; position: absolute; left: 0; bottom: 6px; width: 160px; height: 3px; background: var(--accent); transform-origin: left; scale: .04 1; transition: scale var(--dur-3) var(--ease-out); }
 .steps[data-step="2"]::after { scale: .5 1; }
 .steps[data-step="3"]::after { scale: 1 1; }
+
+/* provenance chips lead with their mark: solid = read from the drawing, double = yours, dashed = assumed, dotted = guessed */
+.prov::before { content: ""; width: 14px; border-top: 3px solid var(--ink); }
+.prov[data-prov="user_provided"]::before { border-top: 3px double var(--prov-user); }
+.prov[data-prov="defaulted"]::before { border-top: 2px dashed var(--ink-2); }
+.prov[data-prov="inferred"]::before { border-top: 2px dotted var(--ink-2); }
+.prov[data-prov="user_modified"]::before { border-top: 3px solid var(--prov-modified); }
+canvas[aria-label] { border-radius: 2px; }

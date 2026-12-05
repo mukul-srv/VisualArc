@@ -1,15 +1,6 @@
 import { PROVENANCE_LABEL, type Panel } from "../lib/selection";
 
 // Provenance is always spelled out in text; assumed/inferred values are also emphasised.
-// light-dark(): dark shades on the light shell, pastels on dark backgrounds.
-const EMPHASIS = {
-  source_extracted: "light-dark(#1b5e20, #9fd29f)",
-  user_provided: "light-dark(#0d47a1, #9fc3ff)",
-  defaulted: "light-dark(#7a4f00, #ffcc66)",
-  inferred: "light-dark(#9c1458, #ff9fd0)",
-  user_modified: "light-dark(#5b2a9d, #c9a0ff)",
-};
-
 export function MetadataPanel({ panel }: { panel: Panel | null }) {
   if (!panel) return <aside aria-label="Selection">Click a wall, junction, floor or opening.</aside>;
   return (
@@ -25,7 +16,7 @@ export function MetadataPanel({ panel }: { panel: Panel | null }) {
               <td>
                 {r.value}
                 {r.provenance && (
-                  <span style={{ marginLeft: 6, color: EMPHASIS[r.provenance] }}>[{PROVENANCE_LABEL[r.provenance]}]</span>
+                  <span style={{ marginLeft: 6 }} className="chip prov" data-prov={r.provenance}>[{PROVENANCE_LABEL[r.provenance]}]</span>
                 )}
               </td>
             </tr>
