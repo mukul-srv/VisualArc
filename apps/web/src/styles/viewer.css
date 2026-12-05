@@ -2,8 +2,14 @@
 .viewer-hud { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); font-size: 13px; color: var(--ink); text-shadow: 0 0 3px var(--stage-a); }
 .viewer-title { display: block; font: 600 14px/20px var(--ui); }
 .viewer-hud > [role="heading"] { display: block; font: 400 12px/16px var(--ui); color: var(--ink-2); }
-/* glass tool bar floats top right; the title keeps the top left */
-.viewer-bar { position: absolute; top: 12px; right: 12px; z-index: 2; display: flex; max-width: calc(100% - 24px); font-size: 12px; color: var(--ink-2); text-align: right; }
+/* glass tool bar floats top right, the title keeps the top left; in a narrow pane (or beside the standalone side panel) they stack */
+.viewer-root { container-type: inline-size; }
+.viewer-top { position: absolute; inset: 12px 12px auto; display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; }
+.viewer-top > * { min-width: 0; pointer-events: auto; }
+.viewer-top .viewer-hud { position: static; margin-right: auto; }
+.viewer-bar { z-index: 2; display: flex; font-size: 12px; color: var(--ink-2); text-align: right; }
+.viewer-top-stacked { flex-direction: column; }
+@container (max-width: 700px) { .viewer-top { flex-direction: column; } .viewer-bar { align-self: flex-end; } }
 .viewer-bar > div { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .viewer-bar small, .viewer-bar p { max-width: 240px; }
 .viewer-bar .viewer-tools button { text-shadow: none; }
@@ -24,7 +30,7 @@
 
 /* narrow screens: the side panel becomes a bottom sheet so the model stays visible */
 @media (max-width: 900px) {
-  .viewer-hud { top: 96px; max-height: 40vh; overflow: auto; }
+  .viewer-hud { max-height: 40vh; overflow: auto; }
   .viewer-bar small, .viewer-bar > div > p { display: none; }
   .viewer-panel { top: auto; right: 0; bottom: 0; left: 0; max-width: none; max-height: 35vh; border-radius: 12px 12px 0 0; }
 }

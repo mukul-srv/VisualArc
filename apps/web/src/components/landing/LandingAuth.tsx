@@ -77,25 +77,23 @@ export default function LandingAuth() {
         setTimeout(() => !dialog.current?.open && setOpen(false), 200); // keep the content until it has faded
       }}
     >
-      {(
-        <div className={styles.card}>
-          <button type="button" data-variant="icon" aria-label="Close" className={styles.close} onClick={close}>
-            <svg className="icon" aria-hidden="true">
-              <use href="#i-close" />
-            </svg>
-          </button>
-          <div role="tablist" aria-label="Account" data-segmented className={styles.tabs} onKeyDown={keys}>
-            {MODES.map(([m, label]) => (
-              <button key={m} type="button" role="tab" id={`account-tab-${m}`} aria-selected={mode === m} aria-controls="account-panel" tabIndex={mode === m ? 0 : -1} onClick={() => setMode(m)}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <div role="tabpanel" id="account-panel" aria-labelledby={`account-tab-${mode}`}>
-            <Panel key={mode} mode={mode} onSwitch={() => pick(mode === "login" ? "register" : "login")} />
-          </div>
+      <div className={styles.card}>
+        <button type="button" data-variant="icon" aria-label="Close" className={styles.close} onClick={close}>
+          <svg className="icon" aria-hidden="true">
+            <use href="#i-close" />
+          </svg>
+        </button>
+        <div role="tablist" aria-label="Account" data-segmented className={styles.tabs} onKeyDown={keys}>
+          {MODES.map(([m, label]) => (
+            <button key={m} type="button" role="tab" id={`account-tab-${m}`} aria-selected={mode === m} aria-controls="account-panel" tabIndex={mode === m ? 0 : -1} onClick={() => setMode(m)}>
+              {label}
+            </button>
+          ))}
         </div>
-      )}
+        <div role="tabpanel" id="account-panel" aria-labelledby={`account-tab-${mode}`}>
+          <Panel key={mode} mode={mode} onSwitch={() => pick(mode === "login" ? "register" : "login")} />
+        </div>
+      </div>
     </dialog>,
     document.body,
   );

@@ -1079,7 +1079,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     </>
   );
   return (
-    <div style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
+    <div className="viewer-root" style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
       <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
       {!failed && !noGl && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">
@@ -1096,6 +1096,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         {pinned?.name}
         {pinned && <span>{m2(pinned.area)}</span>}
       </p>
+      {/* tools and title share one flow, so neither can ever cover the other */}
+      <div className={inShell ? "viewer-top" : "viewer-top viewer-top-stacked"}>
       {!failed && !noGl && (
         <div className="viewer-bar">
           <ViewerToolbar
@@ -1153,6 +1155,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           </div>
         )}
       </>)}
+      </div>
       </div>
       {inShell ? (
         !failed && (
