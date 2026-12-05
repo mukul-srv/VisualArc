@@ -1,4 +1,4 @@
-# Architectural Plan-to-3D Reconstruction and Verification Engine
+# Edifeye: Architectural Plan-to-3D Reconstruction and Verification Engine
 
 Turns a restricted, documented subset of 2D DXF floor plans into measurable 3D geometry
 (GLB) and a verification report, keeping every dimension traceable to its source drawing

@@ -42,7 +42,7 @@ export function ProvenancePanel({ panel, issues, empty = "Select an element to s
       </h2>
       {note && <p>{note}</p>}
       <p>
-        <small>Explanations are written by VisualArc from the source tags and issue codes the engine recorded. They are not part of your drawing.</small>
+        <small>Explanations are written by Edifeye from the source tags and issue codes the engine recorded. They are not part of your drawing.</small>
       </p>
       <h3>Values</h3>
       {tagged.length === 0 && <p>No value of this element carries a source tag.</p>}

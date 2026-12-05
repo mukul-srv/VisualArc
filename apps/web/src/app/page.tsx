@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-export const metadata: Metadata = { title: { absolute: "Visual Arc: floor plans to 3D models" } };
+export const metadata: Metadata = { title: { absolute: "Edifeye: floor plans to 3D models" } };
 
 // Set on the static demo host, which has no API: no accounts there.
 const DEMO_ONLY = process.env.NEXT_PUBLIC_DEMO_ONLY === "1";
@@ -10,7 +10,7 @@ const DEMO_ONLY = process.env.NEXT_PUBLIC_DEMO_ONLY === "1";
 export default function LandingPage() {
   return (
     <main>
-      <h1>Visual Arc</h1>
+      <h1>Edifeye</h1>
       <p>Turns a restricted, documented kind of 2D floor plan into a measurable 3D building model you can inspect in the browser.</p>
       <p>
         <a href="/viewer?model=demo_openings">Open the 3D demo</a> (sample building, no account needed)
