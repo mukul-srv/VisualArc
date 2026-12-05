@@ -106,6 +106,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   }
   // Re-run the preflight under the chosen conventions: the mapping can resolve blocking issues.
   const [fileName, setFileName] = useState<string>();
+  const [fileSize, setFileSize] = useState<number>();
   async function applyConventions(spec: ConventionsSpec, uploadId = pre?.upload_id, units = form.units) {
     setConv(spec);
     if (!uploadId || pre?.kind === "ifc") return; // layers and units are DXF-only
@@ -123,6 +124,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     if (!file) return;
     if (!/\.(dxf|dwg|ifc|pdf)$/i.test(file.name)) return setFailure({ ok: false, issues: [], kind: "rejected", message: "Choose a .dxf, .dwg, .ifc or .pdf file." });
     setFileName(file.name);
+    setFileSize(file.size);
     onFile(file);
   }
 
@@ -303,10 +305,17 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       </main>
     );
   return (
-    <main style={{ maxWidth: 760, margin: "32px auto", padding: "0 16px" }}>
+    <main className={styles.upload}>
       <h1>{addingTo ? `Add a floor to ${addingTo.name}` : "Turn a floor plan into a 3D model"}</h1>
-      <p role="status" className="steps" data-step={busy ? (pre ? 3 : 1) : pre ? (review !== null ? 3 : 2) : 1}><strong>{uploadStep(pre !== null, busy, addingTo !== null, review !== null && !reviewStale(review.key, inputs))}</strong></p>
-      <DropZone label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" disabled={busy} file={fileName} onFile={choose} />
+      <p role="status"><strong>{uploadStep(pre !== null, busy, addingTo !== null, review !== null && !reviewStale(review.key, inputs))}</strong></p>
+      {/* the status line above says the same in words */}
+      <ol className={styles.rail} aria-hidden="true">
+        {["Choose", "Check", "Review", "Build"].map((l, i) => (
+          <li key={l} data-label={l} data-on={i === (!pre ? (busy ? 1 : 0) : review === null ? 1 : busy ? 3 : 2) || undefined} />
+        ))}
+      </ol>
+      <DropZone label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" disabled={busy} file={fileName} size={fileSize} onFile={choose} />
+      {busy && <span className="viewer-line" data-unknown={!job || undefined} aria-hidden="true"><i style={job ? { scale: `${job.progress / 100} 1` } : undefined} /></span>}
       {busy && (
         <p role="status">
           {job && "Large drawings can take a minute; keep this page open. "}

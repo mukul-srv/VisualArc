@@ -5,11 +5,12 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 120px;
-  margin: 12px 0;
-  padding: 16px;
+  min-height: 220px;
+  margin: 20px 0;
+  padding: 32px 16px;
   background: var(--raised);
-  border: 1px solid var(--hair-strong);
+  border: 1px solid var(--hair);
+  box-shadow: var(--shadow-2);
   overflow-wrap: anywhere;
   text-align: center;
 }
@@ -28,31 +29,28 @@
   outline-offset: 3px;
 }
 
-/* four registration marks scale in; the border marches */
+/* four crop marks on the sheet; they move inward when the file is over it */
 .zone::before {
   content: "";
   position: absolute;
-  inset: 6px;
+  inset: -8px;
   pointer-events: none;
-  --m: linear-gradient(var(--accent), var(--accent));
-  background: var(--m) left top / 12px 1px, var(--m) left top / 1px 12px, var(--m) right top / 12px 1px, var(--m) right top / 1px 12px,
-    var(--m) left bottom / 12px 1px, var(--m) left bottom / 1px 12px, var(--m) right bottom / 12px 1px, var(--m) right bottom / 1px 12px;
+  --m: linear-gradient(var(--ink), var(--ink));
+  background: var(--m) left top / 18px 1px, var(--m) left top / 1px 18px, var(--m) right top / 18px 1px, var(--m) right top / 1px 18px,
+    var(--m) left bottom / 18px 1px, var(--m) left bottom / 1px 18px, var(--m) right bottom / 18px 1px, var(--m) right bottom / 1px 18px;
   background-repeat: no-repeat;
-  opacity: 0;
-  scale: 1.04;
-  transition: opacity 120ms, scale 200ms var(--spring-ui);
+  transition: inset 300ms var(--spring-ui);
 }
 
-.zone:hover:not([data-disabled])::before,
-.zone[data-over]::before {
-  opacity: 1;
-  scale: 1;
-}
+.zone:hover:not([data-disabled])::before { inset: -4px; }
+.zone[data-over]::before { inset: 10px; --m: linear-gradient(var(--accent), var(--accent)); }
 
 .zone[data-over] {
   border: 1px dashed var(--accent);
-  background: var(--selection);
+  background: linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px, var(--selection);
 }
+
+.file { font-family: var(--mono); }
 
 .zone[data-disabled] {
   background: var(--hatch), var(--panel);

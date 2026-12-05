@@ -6,7 +6,7 @@ import styles from "./drop.module.css";
 
 /** A drop target around a native file input. The input stays in the tab order and keeps its label and
  *  accept list; a dropped file goes to the same handler as a chosen one. */
-export default function DropZone({ label, accept, disabled, file, onFile }: { label?: string; accept: string; disabled?: boolean; file?: string; onFile: (file: File | undefined) => void }) {
+export default function DropZone({ label, accept, disabled, file, size, onFile }: { label?: string; accept: string; disabled?: boolean; file?: string; size?: number; onFile: (file: File | undefined) => void }) {
   const [over, setOver] = useState(false);
   return (
     <div
@@ -26,7 +26,8 @@ export default function DropZone({ label, accept, disabled, file, onFile }: { la
     >
       <input type="file" aria-label={label} accept={accept} autoComplete="off" disabled={disabled} className={styles.input} onChange={(e) => onFile(e.target.files?.[0])} />
       <Icon name="upload" />
-      <span>{file ?? "Drop a file here, or choose one"}</span>
+      {file ? <span className={styles.file}>{file}</span> : <span>Drop a file here, or choose one</span>}
+      {file && size !== undefined && <small className={styles.file}>{size < 1024 ? `${size} B` : size < 1048576 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1048576).toFixed(1)} MB`}</small>}
     </div>
   );
 }

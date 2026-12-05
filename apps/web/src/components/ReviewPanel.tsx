@@ -27,11 +27,11 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
     };
   }, []);
   return (
-    <dialog ref={dialog} aria-labelledby="review-heading" onCancel={(e) => p.busy && e.preventDefault()} onClose={() => !dialog.current?.open && p.onClose()}>
+    <dialog ref={dialog} className="review" aria-labelledby="review-heading" onCancel={(e) => p.busy && e.preventDefault()} onClose={() => !dialog.current?.open && p.onClose()}>
     <section aria-label="Review">
       <h2 id="review-heading" tabIndex={-1} ref={heading}>Review before saving</h2>
       {draft.floors.map((f, n) => (
-        <div key={f.key ?? n}>
+        <div key={f.key ?? n} className="review-floor">
           {f.name && <h3>{f.name}</h3>}
           {f.stats && (
             <p>
@@ -40,8 +40,10 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
               {f.stats.rooms > 0 ? `${f.stats.rooms} rooms, ${m2(f.stats.area)} m² total room area` : "No rooms found yet"}
             </p>
           )}
-          {f.overlay ? <PlanOverlay overlay={f.overlay} /> : <p>No plan to show for this floor.</p>}
-          <IssueList issues={f.issues} onFix={p.onFix} />
+          <div className="review-cols">
+            <div>{f.overlay ? <PlanOverlay overlay={f.overlay} /> : <p>No plan to show for this floor.</p>}</div>
+            <div><IssueList issues={f.issues} onFix={p.onFix} /></div>
+          </div>
         </div>
       ))}
       {p.progress}

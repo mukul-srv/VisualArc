@@ -179,3 +179,12 @@
 /* unsaved models: smaller sheets without a preview */
 .page .unsaved { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; padding: 0; }
 .unsaved li { padding: 10px 12px; background: var(--raised); border: 1px dashed var(--hair-strong); overflow-wrap: anywhere; }
+
+/* upload: one sheet, a numbered rail of the flow's stages */
+.upload { width: 100%; max-width: 760px; margin: 32px auto; padding: 0 20px; }
+.upload h1 { font-size: 36px; line-height: 42px; }
+.rail { display: flex; margin: 8px 0 0; padding: 0; list-style: none; counter-reset: step; border-top: 1px solid var(--ink-2); }
+.rail li { counter-increment: step; }
+.rail li { flex: 1; padding: 8px 8px 0 0; font: 11px/16px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.rail li::before { content: counter(step, decimal-leading-zero) " " attr(data-label); }
+.rail li[data-on] { color: var(--ink); box-shadow: inset 0 2px 0 var(--accent); }

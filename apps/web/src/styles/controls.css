@@ -151,11 +151,6 @@ tbody tr:hover { background: var(--hover); }
 @media (forced-colors: active) { button:not([data-landing] *), [data-button] { border: 1px solid ButtonText; } button:not([data-landing] *)::before, button:not([data-landing] *)::after { display: none; } }
 
 summary .icon { vertical-align: -4px; width: 16px; height: 16px; }
-.steps { position: relative; padding-bottom: 14px; margin: 8px 0; }
-.steps::before { content: ""; position: absolute; left: 0; bottom: 4px; width: 160px; height: 7px; background: linear-gradient(var(--ink-2), var(--ink-2)) center / 100% 1px no-repeat, linear-gradient(var(--ink-2), var(--ink-2)) left / 1px 7px no-repeat, linear-gradient(var(--ink-2), var(--ink-2)) center / 1px 7px no-repeat, linear-gradient(var(--ink-2), var(--ink-2)) right / 1px 7px no-repeat; }
-.steps::after { content: ""; position: absolute; left: 0; bottom: 6px; width: 160px; height: 3px; background: var(--accent); transform-origin: left; scale: .04 1; transition: scale var(--dur-3) var(--ease-out); }
-.steps[data-step="2"]::after { scale: .5 1; }
-.steps[data-step="3"]::after { scale: 1 1; }
 
 /* provenance chips lead with their mark: solid = read from the drawing, double = yours, dashed = assumed, dotted = guessed */
 .prov::before { content: ""; width: 14px; border-top: 3px solid var(--ink); }
@@ -164,3 +159,35 @@ summary .icon { vertical-align: -4px; width: 16px; height: 16px; }
 .prov[data-prov="inferred"]::before { border-top: 2px dotted var(--ink-2); }
 .prov[data-prov="user_modified"]::before { border-top: 3px solid var(--prov-modified); }
 canvas[aria-label] { border-radius: 2px; }
+
+/* provenance line marks: solid read, double yours, dashed typical, dotted worked out */
+i.mk { display: inline-block; width: 24px; margin-right: 8px; vertical-align: middle; border-top: 3px solid var(--accent); }
+i.mk::before { display: none; }
+i.mk[data-prov="user_provided"] { border-top: 6px double var(--prov-user); }
+i.mk[data-prov="defaulted"] { border-top: 3px dashed var(--ink-2); }
+i.mk[data-prov="inferred"] { border-top: 3px dotted var(--ink-2); }
+i.mk[data-prov="user_modified"] { border-top-color: var(--prov-modified); }
+
+/* issue groups: ruled rows, the engine code in mono, the count in bold */
+.issue-group { border-top: 1px solid var(--hair); }
+.issue-group > summary { height: auto; min-height: var(--row); padding: 4px 0; line-height: 20px; font-weight: 400; }
+.issue-group > summary code { font: 11px/16px var(--mono); margin-right: 4px; }
+.issue-group > summary strong { font-weight: 500; }
+.issue-group > p { margin: 4px 0; color: var(--ink-2); font-size: 13px; }
+.issue-group ul { padding-left: 16px; font: 11px/17px var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
+[role="tabpanel"]#bottom-panel-body { padding: 0 12px 12px; }
+
+/* review sheet: the plan on the left, its grouped issues (blocking first) on the right */
+dialog.review[open] { width: min(1080px, calc(100vw - 24px)); }
+.review-floor { margin: 12px 0; padding-top: 12px; border-top: 1px solid var(--ink-2); }
+.review-floor > p { font: 12px/18px var(--mono); }
+.review-cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 8px; }
+.review-cols canvas { max-width: 100%; height: auto; border: 1px solid var(--hair); background: var(--panel); }
+@media (max-width: 700px) { .review-cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* the pen line: loading and reading */
+.viewer-line { width: 160px; height: 2px; overflow: hidden; background: var(--hair); }
+.viewer-line i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: scale 200ms; }
+.viewer-line[data-unknown] i { width: 30%; animation: viewer-pen 1.2s linear infinite; }
+@keyframes viewer-pen { from { translate: -100% 0; } to { translate: 340% 0; } }
+dialog.review h2 { font: 400 28px/34px var(--serif); }

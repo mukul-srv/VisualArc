@@ -18,10 +18,6 @@
 .viewer-card { max-width: 420px; padding: 24px; text-shadow: none; }
 .viewer-card h1 { margin-bottom: 12px; font-size: 20px; line-height: 28px; }
 .viewer-loading { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; pointer-events: none; color: var(--ink); font: 12px var(--mono); }
-.viewer-line { width: 160px; height: 2px; overflow: hidden; background: var(--hair); }
-.viewer-line i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: scale 200ms; }
-.viewer-line[data-unknown] i { width: 30%; animation: viewer-pen 1.2s linear infinite; }
-@keyframes viewer-pen { from { translate: -100% 0; } to { translate: 340% 0; } }
 
 /* the standalone page's side panel is the evening sheet */
 .viewer-panel { --glass-fill: color-mix(in srgb, var(--raised) 92%, transparent); position: absolute; top: 12px; right: 12px; box-sizing: border-box; max-width: 380px; max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px; font: 13px/18px var(--mono); }
@@ -49,20 +45,3 @@
 /* plan editor tool strip: the action row stands clear of the canvas */
 [aria-label="Plan editing tools"] { margin-bottom: 14px; }
 [aria-label="Plan editing tools"] p { margin: 8px 0; color: var(--ink-2); }
-
-/* provenance line marks: solid read, double yours, dashed typical, dotted worked out */
-i.mk { display: inline-block; width: 24px; margin-right: 8px; vertical-align: middle; border-top: 3px solid var(--accent); }
-i.mk::before { display: none; }
-i.mk[data-prov="user_provided"] { border-top: 6px double var(--prov-user); }
-i.mk[data-prov="defaulted"] { border-top: 3px dashed var(--ink-2); }
-i.mk[data-prov="inferred"] { border-top: 3px dotted var(--ink-2); }
-i.mk[data-prov="user_modified"] { border-top-color: var(--prov-modified); }
-
-/* issue groups: ruled rows, the engine code in mono, the count in bold */
-.issue-group { border-top: 1px solid var(--hair); }
-.issue-group > summary { height: auto; min-height: var(--row); padding: 4px 0; line-height: 20px; font-weight: 400; }
-.issue-group > summary code { font: 11px/16px var(--mono); margin-right: 4px; }
-.issue-group > summary strong { font-weight: 500; }
-.issue-group > p { margin: 4px 0; color: var(--ink-2); font-size: 13px; }
-.issue-group ul { padding-left: 16px; font: 11px/17px var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
-[role="tabpanel"]#bottom-panel-body { padding: 0 12px 12px; }
