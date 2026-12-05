@@ -121,7 +121,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   // a drop skips the picker's accept list, so check the same list here
   function choose(file: File | undefined) {
     if (!file) return;
-    if (!/\.(dxf|dwg|ifc|pdf)$/i.test(file.name)) return setFailure({ kind: "rejected", message: "Choose a .dxf, .dwg, .ifc or .pdf file." });
+    if (!/\.(dxf|dwg|ifc|pdf)$/i.test(file.name)) return setFailure({ ok: false, issues: [], kind: "rejected", message: "Choose a .dxf, .dwg, .ifc or .pdf file." });
     setFileName(file.name);
     onFile(file);
   }
