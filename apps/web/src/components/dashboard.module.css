@@ -17,9 +17,12 @@
   border-bottom: 1px solid var(--hair);
 }
 
-.versions li {
-  margin: 6px 0;
-}
+/* a revision column, like a title block */
+.versions { margin: 12px 0; padding: 0; list-style: none; background: var(--raised); border: 1px solid var(--ink-2); }
+.versions li { padding: 10px 12px; font: 12px/20px var(--mono); }
+.versions li + li { border-top: 1px solid var(--hair); }
+.versions li strong { margin-right: 4px; font: 600 14px var(--ui); }
+.versions li em { color: var(--accent); text-transform: uppercase; font-style: normal; }
 
 .row {
   display: flex;

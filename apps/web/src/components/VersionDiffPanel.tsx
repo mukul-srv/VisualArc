@@ -76,6 +76,16 @@ export function VersionDiffPanel({ projectId }: { projectId: string }) {
   const shown = diff?.key === key ? diff : null; // never another pair's result
   return (
     <section aria-label="Version comparison" style={{ overflowWrap: "anywhere" }}>
+      <ol aria-label="Revisions" className="revisions">
+        {versions.map((v) => (
+          <li key={v.number} data-on={v.number === a || v.number === b || undefined}>
+            <b>v{v.number}</b>
+            <span>{shortDate(v.created_at)}</span>
+            {(v.number === a || v.number === b) && <em>{v.number === a && v.number === b ? "From and To" : v.number === a ? "From" : "To"}</em>}
+            <p>{v.message}</p>
+          </li>
+        ))}
+      </ol>
       {picker("From version", a!, setFrom)}
       {picker("To version", b!, setTo)}
       {refresh}
@@ -98,9 +108,10 @@ export function VersionDiffPanel({ projectId }: { projectId: string }) {
           {groupChanges(shown.changes, shown.names).map((g) => (
             <div key={g.title}>
               <h3>{g.title}</h3>
-              <ul aria-label={g.title} style={{ paddingLeft: 18 }}>
+              <ul aria-label={g.title} className="diff">
                 {g.items.map((c) => (
-                  <li key={JSON.stringify(c.path)} style={{ marginBottom: 6 }}>
+                  <li key={JSON.stringify(c.path)} data-kind={c.kind}>
+                    <span aria-hidden="true" className="diff-glyph">{c.kind === "added" ? "+" : c.kind === "removed" ? "−" : "~"}</span>
                     <b>{c.label}</b>: {c.kind}
                     {"before" in c && <div>Before: {showValue(c.before)}</div>}
                     {"after" in c && <div>After: {showValue(c.after)}</div>}

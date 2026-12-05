@@ -191,3 +191,28 @@ dialog.review[open] { width: min(1080px, calc(100vw - 24px)); }
 .viewer-line[data-unknown] i { width: 30%; animation: viewer-pen 1.2s linear infinite; }
 @keyframes viewer-pen { from { translate: -100% 0; } to { translate: 340% 0; } }
 dialog.review h2 { font: 400 28px/34px var(--serif); }
+
+/* comments as margin notes, composer pinned at the foot */
+ul.notes { margin: 8px 0; padding: 0; list-style: none; }
+.notes li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; margin-bottom: 8px; padding: 10px; background: var(--raised); border: 1px solid var(--hair); border-left: 2px solid var(--accent); animation: note-in var(--dur-2) var(--ease-out); }
+.note-face { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font: 600 12px var(--ui); }
+.note-time { font: 11px var(--mono); color: var(--ink-2); }
+.note-body { grid-column: 1 / -1; white-space: pre-wrap; }
+.note-anchor { grid-column: 1 / -1; justify-self: start; padding: 2px 8px; border: 1px solid var(--hair-strong); font: 11px/16px var(--mono); color: var(--ink-2); }
+@keyframes note-in { from { opacity: 0; translate: 12px 0; } }
+.composer { position: sticky; bottom: 0; padding: 8px 0; background: var(--panel); border-top: 1px solid var(--ink-2); }
+/* versions: a revision column like a title block; diff rows carry a glyph and the word */
+ol.revisions { margin: 0 0 12px; padding: 0; list-style: none; border: 1px solid var(--ink-2); }
+.revisions li { display: grid; grid-template-columns: auto 1fr auto; gap: 0 8px; padding: 6px 8px; font: 11px/16px var(--mono); }
+.revisions li + li { border-top: 1px solid var(--hair); }
+.revisions li[data-on] { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.revisions em { font-style: normal; font-weight: 500; color: var(--accent); text-transform: uppercase; }
+.revisions p { grid-column: 1 / -1; font: 12px/16px var(--ui); color: var(--ink-2); }
+ul.diff { margin: 4px 0 12px; padding: 0; list-style: none; }
+.diff li { position: relative; padding: 6px 0 6px 22px; border-top: 1px solid var(--hair); }
+.diff-glyph { position: absolute; left: 4px; font: 600 13px/20px var(--mono); color: var(--warn); }
+.diff li[data-kind="added"] .diff-glyph { color: var(--ok); }
+.diff li[data-kind="removed"] .diff-glyph { color: var(--danger); }
+/* project floors as ruled sheets */
+ul[aria-label="Floors"] { padding: 0; list-style: none; }
+ul[aria-label="Floors"] > li { padding: 8px 14px; background: var(--raised); border: 1px solid var(--hair); border-left: 2px solid var(--accent); }
