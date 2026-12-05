@@ -32,7 +32,7 @@ test("first save: one project, project tab active, model tab gone, Explorer and 
   expect(await countNamed(page, name)).toBe(1);
 
   await tabs.getByRole("tab", { name: "Welcome" }).click();
-  await expect(page.getByRole("table").getByText(name)).toBeVisible(EXPECT);
+  await expect(page.getByRole("list", { name: "My projects" }).getByText(name)).toBeVisible(EXPECT);
   await expect(unsavedItem(page, gid)).toHaveCount(0);
 });
 

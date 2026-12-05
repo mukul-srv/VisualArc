@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { deleteGeneration, deleteProject, listProjects, recentGenerations, renameGeneration, saveAsProject, type ProjectSummary, type RecentGeneration } from "../lib/projects";
+import { deleteGeneration, deleteProject, listProjects, recentGenerations, renameGeneration, saveAsProject, shortDate, type ProjectSummary, type RecentGeneration } from "../lib/projects";
 import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
 import { hrefs } from "../lib/tabs";
 import { ProjectList, RecentList } from "./lists";
@@ -45,7 +45,16 @@ export function Dashboard({ onSaved }: { onSaved?: (generationId: string, projec
   }
   return (
     <main className={styles.page}>
-      <h1>My projects</h1>
+      <header className={styles.titleBlock}>
+        <h1>My projects</h1>
+        {projects && projects.length > 0 && (
+          <dl>
+            <div><dt>Projects</dt><dd>{projects.length}</dd></div>
+            <div><dt>Floors</dt><dd>{projects.reduce((n, p) => n + p.floor_count, 0)}</dd></div>
+            <div><dt>Last change</dt><dd>{shortDate(projects.map((p) => p.updated_at).sort().at(-1)!)}</dd></div>
+          </dl>
+        )}
+      </header>
       {deleted && <p role="status">Project deleted.</p>}
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {projects === null && !listFailed && <p role="status">Loading…</p>}
