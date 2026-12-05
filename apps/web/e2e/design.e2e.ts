@@ -11,7 +11,7 @@ test.describe("public pages", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1, name: "See your home before it's built." })).toBeVisible();
     await expect(page.getByRole("img", { name: /3D cutaway of a sample villa/ }).first()).toBeVisible();
-    await expect(page.getByRole("link", { name: "Try the free demo" }).first()).toHaveAttribute("href", "/viewer?model=demo_villa");
+    await expect(page.getByRole("link", { name: "Try the free demo" }).first()).toHaveAttribute("href", "/demo");
     await context.close();
   });
 
