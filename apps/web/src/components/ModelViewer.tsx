@@ -42,6 +42,8 @@ import { NO_LIGHTING, putLighting, type SiteLighting } from "@/lib/site-lighting
 import { CEILING_LAYER, collectColliders, layerCeilings, makeDoubleSided, modelBox, moveWithCollision, spawnPoint, WALK } from "@/lib/walk";
 import { measure, snapPoint, type Measurement, type SnapKind } from "@/lib/measure";
 import { describeElement, describeOpening, describeRoom, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
+import { themeColor } from "@/lib/theme-color";
+import "@/styles/viewer.css";
 
 // Viewer only renders. GLB is already metres, Y-up (ADR-001); no unit/axis fixes here.
 
@@ -79,6 +81,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [walking, setWalking] = useState(false);
   const [top, setTopState] = useState(false);
   const [status, setStatus] = useState("loading…");
+  const [noGl, setNoGl] = useState(false);
+  const [attempt, setAttempt] = useState(0); // "Try again" after a WebGL failure rebuilds the scene
+  const [progress, setProgress] = useState<number | null>(null);
   const [walkable, setWalkable] = useState(true); // false: no floor outline to walk on, so Walk is disabled with a reason
   const [missing, setMissing] = useState(false); // the id is malformed or the API says 404: "not found", other errors show their reason
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -235,14 +240,24 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const { loads, stem } = target;
     const el = mount.current!;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1e1e22);
     const persp = new THREE.PerspectiveCamera(50, el.clientWidth / el.clientHeight, 0.1, 500);
     persp.position.set(10, 8, 10);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
     let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = persp;
     let planBox: THREE.Box3 | null = null;
     let saved3d: { position: THREE.Vector3; target: THREE.Vector3 } | null = null;
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    // transparent: the stage gradient and grid behind the canvas are CSS (viewer.css)
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch {
+      queueMicrotask(() => setNoGl(true));
+      return;
+    }
+    renderer.setClearAlpha(0);
+    const onLost = () => setNoGl(true);
+    renderer.domElement.addEventListener("webglcontextlost", onLost);
+    const accent = themeColor("accent", "#a3442a");
     renderer.setSize(el.clientWidth, el.clientHeight);
     el.appendChild(renderer.domElement);
     const controls = new OrbitControls(persp as THREE.Camera, renderer.domElement);
@@ -278,7 +293,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const cache = textureCache();
     const highlight = (mesh: THREE.Mesh) => {
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
-      mat.emissive.set(0xffaa00);
+      mat.emissive.set(accent);
       mat.emissiveIntensity = 0.6;
       selected = { mesh, original: mesh.material };
       mesh.material = mat;
@@ -303,7 +318,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const showOpening = (o: OpeningData, thicknessMm: number, baseY: number, shift: THREE.Vector2) => {
       overlay = new THREE.Mesh(
         new THREE.BoxGeometry(1, 1, 1),
-        new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.45 }),
+        new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.45 }),
       );
       const { box, yaw } = openingFrame(o, thicknessMm, baseY, shift);
       box.getCenter(overlay.position);
@@ -342,7 +357,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (pts.length === 2) clearMeasure();
       const s = snapPoint(hit, mesh, camera, { width: canvas.clientWidth, height: canvas.clientHeight }, 12);
       pts.push({ p: s.point, snap: s.snap });
-      const mk = new THREE.Mesh(new THREE.SphereGeometry(0.05), new THREE.MeshBasicMaterial({ color: 0xff3366, depthTest: false }));
+      const mk = new THREE.Mesh(new THREE.SphereGeometry(0.05), new THREE.MeshBasicMaterial({ color: accent, depthTest: false }));
       mk.position.copy(s.point);
       mk.renderOrder = 1;
       scene.add(mk);
@@ -350,7 +365,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (pts.length < 2) return;
       const ln = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([pts[0].p, pts[1].p]),
-        new THREE.LineBasicMaterial({ color: 0xff3366, depthTest: false }),
+        new THREE.LineBasicMaterial({ color: themeColor("ink", "#191a1c"), depthTest: false }),
       );
       ln.renderOrder = 1;
       scene.add(ln);
@@ -747,8 +762,18 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     const applyAll = () => roots.forEach((r, id) => applyMaterials(r, id, materialsRef.current, cache));
     const loader = new GLTFLoader();
-    Promise.all(loads.map((l) => loader.loadAsync(l.url)))
+    const parts = loads.map(() => 0);
+    Promise.all(
+      loads.map((l, i) =>
+        loader.loadAsync(l.url, (e) => {
+          if (disposed || !e.lengthComputable) return; // unknown size: the line stays indeterminate
+          parts[i] = e.loaded / e.total;
+          setProgress(parts.reduce((a, b) => a + b, 0) / parts.length);
+        }),
+      ),
+    )
       .then((gltfs) => {
+        setProgress(null);
         if (disposed) return;
         const group = new THREE.Group();
         scene.add(group);
@@ -837,10 +862,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setLoop.current = () => {};
       renderer.setAnimationLoop(null);
       controls.dispose();
+      renderer.domElement.removeEventListener("webglcontextlost", onLost);
       renderer.dispose();
       el.removeChild(renderer.domElement);
     };
-  }, [target, setSite]);
+  }, [target, setSite, attempt]);
 
   // The model of a project floor can be regenerated elsewhere (Parameters tab, another tab): when this
   // tab regains focus, reload the manifest and building, and reload the models if a floor changed.
@@ -1013,10 +1039,27 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   );
   return (
     <div style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
-      <div ref={mount} style={{ width: "100%", height: "100%" }} />
-      <div style={{ position: "absolute", top: 12, left: 12, color: "#eee", font: "14px monospace" }}>
-        {failed ? (
-          <main role="alert">
+      <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
+      {!failed && !noGl && status.startsWith("loading") && (
+        <div className="viewer-loading" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="72" height="72">
+            <use href="#edifeye-mark" />
+          </svg>
+          <span className="viewer-line" data-unknown={progress === null || undefined}>
+            <i style={progress === null ? undefined : { scale: `${progress} 1` }} />
+          </span>
+          <span>{progress === null ? "" : `${Math.round(progress * 100)}%`}</span>
+        </div>
+      )}
+      <div className="viewer-hud">
+        {noGl ? (
+          <main role="alert" className="glass viewer-card">
+            <h1>3D could not start in this browser (WebGL is unavailable). Try another browser or turn on hardware acceleration.</h1>
+            <button type="button" data-variant="primary" onClick={() => { setNoGl(false); setAttempt((n) => n + 1); }}>Try again</button>{" "}
+            <Link href="/app">Back to projects</Link>
+          </main>
+        ) : failed ? (
+          <main role="alert" className="glass viewer-card">
             <h1>{missing ? "This model could not be found." : `This model could not be shown: ${status.replace(/^error:\s*/, "")}`}</h1>
             <Link href="/app">Back to projects</Link>
           </main>
@@ -1072,21 +1115,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         )
       ) : (
         <div
-          className="viewer-panel"
+          className="viewer-panel glass eve"
           hidden={failed}
-          style={{
-            position: "absolute",
-            top: 12,
-            right: 12,
-            maxWidth: 380,
-            maxHeight: "calc(100vh - 24px)", // taller than the window: scroll the panel, not the page
-            overflowY: "auto",
-            boxSizing: "border-box",
-            padding: 10,
-            background: "rgba(20,20,24,0.9)",
-            color: "#eee",
-            font: "13px monospace",
-          }}
         >
           {panelBody}
         </div>

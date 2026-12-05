@@ -23,18 +23,18 @@ export function ViewerToolbar(p: Props) {
   const { help, about } = useHelp();
   return (
     <div>
-      <div role="toolbar" aria-label="Viewer tools" style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      <div role="toolbar" aria-label="Viewer tools" className="glass viewer-tools">
         <button onClick={p.onWalk} aria-pressed={p.walking} disabled={!!p.walkBlocked} {...about(HELP.walk)}>Walk</button>
         {p.roofPresent && (
           <button onClick={p.onRoof} aria-pressed={p.roofOn} {...about(HELP.roof)}>Roof</button>
         )}
         <details>
-          <summary style={{ cursor: "pointer" }} {...about(HELP.more)}>More</summary>
+          <summary {...about(HELP.more)}>More</summary>
           <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
             <button disabled={p.walking} onClick={p.onTop} aria-pressed={p.top} {...about(HELP.topdown)}>Top-down</button>
             <button disabled={p.walking} onClick={p.onMeasure} aria-pressed={p.measuring} {...about(HELP.measure)}>Measure</button>
-            {p.exports && <a href={p.exports.obj} download {...about(HELP.exportObj)}>Export OBJ</a>}
-            {p.exports && <a href={p.exports.ifc} download {...about(HELP.exportIfc)}>Export IFC</a>}
+            {p.exports && <a data-button href={p.exports.obj} download {...about(HELP.exportObj)}>Export OBJ</a>}
+            {p.exports && <a data-button href={p.exports.ifc} download {...about(HELP.exportIfc)}>Export IFC</a>}
           </div>
         </details>
       </div>

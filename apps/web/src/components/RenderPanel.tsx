@@ -44,8 +44,8 @@ export function RenderPanel({ state, settings, onSettings, onStart, onStop, onSc
   const set = (p: Partial<TraceSettings>) => onSettings(clampTrace({ ...settings, ...p }));
   const st = state.status;
   return (
-    <div role="dialog" aria-modal="true" aria-label="Render" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 10 }}>
-      <div style={{ background: "#1c1c20", color: "#eee", font: "13px monospace", padding: 14, maxWidth: "min(900px, 95vw)", maxHeight: "95vh", overflow: "auto" }}>
+    <div role="dialog" aria-modal="true" aria-label="Render" style={{ position: "fixed", inset: 0, background: "rgba(25,26,28,.32)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 10 }}>
+      <div data-pop className="eve" style={{ background: "var(--panel)", borderRadius: 12, padding: 24, maxWidth: "min(900px, 95vw)", maxHeight: "95vh", overflow: "auto" }}>
         <h2 style={{ margin: "0 0 8px", fontSize: 16 }}>Render current view</h2>
         <div>
           <label>
@@ -92,7 +92,7 @@ export function RenderPanel({ state, settings, onSettings, onStart, onStop, onSc
           </div>
         )}
         {state.size && <div>Output {state.size.w} x {state.size.h} px</div>}
-        {state.message && <div role="alert" style={{ color: state.phase === "error" ? "#ff8080" : "#ffcc66" }}>{state.message}</div>}
+        {state.message && <div role="alert" style={{ color: state.phase === "error" ? "var(--danger)" : "var(--warn)" }}>{state.message}</div>}
         <div ref={host} style={{ marginTop: 6 }} />
         {state.result && (
           <div style={{ marginTop: 6 }}>
