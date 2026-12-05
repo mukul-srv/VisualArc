@@ -357,7 +357,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         </ConfirmDialog>
       )}
       {busy && <p role="status">{job ? `${STAGE_LABEL[job.stage] ?? job.stage} (${job.progress}%)` : "Saving…"}</p>}
-      {error && <p role="alert" style={{ color: "#b00020" }}>{error}</p>}
+      {error && <p role="alert" className="error-text">{error}</p>}
       {saved && (
         <div role="status">
           <p>Saved. Edits the drawing could not apply, and other notes about the result, are listed here:</p>

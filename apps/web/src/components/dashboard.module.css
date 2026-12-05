@@ -3,7 +3,6 @@
   max-width: 760px;
   margin: 32px auto;
   padding: 0 16px;
-  font: 15px system-ui;
 }
 
 .table {
@@ -15,7 +14,7 @@
 .table td {
   text-align: left;
   padding: 6px 8px;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--hair);
 }
 
 .versions li {
@@ -39,7 +38,7 @@
 }
 
 .error {
-  color: #b00020;
+  color: var(--danger);
 }
 
 .actions {
@@ -73,10 +72,10 @@
   height: 1.2em;
   line-height: 1.2em;
   text-align: center;
-  border: 1px solid #888;
+  border: 1px solid var(--ink-2);
   border-radius: 50%;
   font-size: 0.75em;
-  color: #555;
+  color: var(--ink-2);
   cursor: help;
 }
 
@@ -93,8 +92,8 @@
   width: max-content;
   max-width: 22em;
   padding: 4px 8px;
-  background: #222;
-  color: #fff;
+  background: var(--ink);
+  color: var(--page);
   font-size: 0.8rem;
   border-radius: 4px;
   /* hidden visually until hover or focus, but kept for screen readers (aria-describedby) */

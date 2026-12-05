@@ -21,9 +21,3 @@
     max-height: 35vh !important;
   }
 }
-
-/* WCAG 2.5.8: fold toggles must be at least 24px tall */
-details > summary,
-button {
-  min-height: 24px;
-}

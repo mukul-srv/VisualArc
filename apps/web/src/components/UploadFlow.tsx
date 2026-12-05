@@ -305,7 +305,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
         </p>
       )}
       {failure && (
-        <p role="alert" style={{ color: "#b00020" }}>
+        <p role="alert" className="error-text">
           <strong>{failure.kind === "rejected" ? "File rejected:" : "Error:"}</strong> {failure.message}
         </p>
       )}
@@ -317,7 +317,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
           <IssueList issues={shown} />
           <p>Storeys (each becomes a floor; names, elevations and sizes come from the file):</p>
           <ul>{(pre.storeys ?? []).map((s) => <li key={s.key}>{s.name}{s.elevation === null ? "" : `, elevation ${s.elevation} mm`}</li>)}</ul>
-          {errors.map((e) => <p key={e} role="alert" style={{ color: "#b00020" }}>{e}</p>)}
+          {errors.map((e) => <p key={e} role="alert" className="error-text">{e}</p>)}
           <label>Project name <input value={projectName} maxLength={100} onChange={(e) => setProjectName(e.target.value)} /></label>{" "}
           <button disabled={busy || shown.some((i) => i.severity === "blocking")} onClick={onImportIfc}>Import IFC</button>
           {shown.some((i) => i.severity === "blocking") && <p>Fix the blocking issues in the file and upload it again.</p>}

@@ -68,7 +68,7 @@ export function LightingPanel(p: Props) {
           Lights ({p.site.lights.length}/{MAX_LIGHTS})
         </legend>
         {p.droppedLights > 0 && (
-          <div role="alert" style={{ color: "#ffcc66" }}>
+          <div role="alert" style={{ color: "var(--warn)" }}>
             {p.droppedLights} saved light{p.droppedLights === 1 ? "" : "s"} beyond the {MAX_LIGHTS} limit {p.droppedLights === 1 ? "is" : "are"} not shown; saving will remove {p.droppedLights === 1 ? "it" : "them"}.
           </div>
         )}

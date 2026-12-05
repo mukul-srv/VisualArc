@@ -35,7 +35,7 @@ export function TraceFloorForm({ projectId, onCreated }: { projectId: string; on
       <label>Floor name <input value={name} maxLength={100} disabled={busy} onChange={(e) => setName(e.target.value)} /></label>{" "}
       <label>Elevation (mm) <input inputMode="decimal" size={8} placeholder="default" value={elevation} disabled={busy} onChange={(e) => setElevation(e.target.value)} /></label>{" "}
       <button disabled={busy}>{busy ? "Adding…" : "Add traced floor"}</button>
-      {error && <p role="alert" style={{ color: "#b00020" }}>{error}</p>}
+      {error && <p role="alert" className="error-text">{error}</p>}
     </form>
   );
 }

@@ -1,0 +1,147 @@
+/* Drafting control system. Buttons are "Registration": a sheet of vellum laid over its own drawing, slightly
+   off register, snapping into register when reached for. ::before = the trace, ::after = the sheet.
+   .btn/.toggle belong to the landing page's own stylesheet. :where() keeps hosts at zero specificity. */
+:where(button:not(.btn, .toggle), [data-button]) {
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 44px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 1px; background: none;
+  color: var(--ink); font: 500 14px/1.2 var(--ui); letter-spacing: .01em; text-align: center; text-decoration: none; cursor: pointer;
+  -webkit-user-select: none; user-select: none;
+  transition: translate var(--dur-2) var(--spring-press), color var(--dur-1), background-color var(--dur-1);
+}
+:where(button:not(.btn, .toggle), [data-button])::before, :where(button:not(.btn, .toggle), [data-button])::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: 1px;
+  transition: translate 260ms var(--spring-ui), opacity var(--dur-1), scale var(--dur-2) var(--ease-out);
+}
+:where(button:not(.btn, .toggle), [data-button])::before { z-index: -2; border: 1px solid var(--ink-2); translate: 3px 3px; }
+:where(button:not(.btn, .toggle), [data-button])::after { z-index: -1; background: var(--raised); box-shadow: inset 0 0 0 1px var(--hair-strong); }
+
+/* primary and danger: a solid slab over an ink trace */
+:where(button, [data-button]):where([data-variant="primary"], [data-variant="danger"], [type="submit"]:not([data-variant])) { color: var(--on-accent); }
+:where(button, [data-button]):where([data-variant="primary"], [data-variant="danger"], [type="submit"]:not([data-variant]))::before { border-color: var(--ink); translate: 4px 4px; }
+:where(button, [data-button]):where([data-variant="primary"], [data-variant="danger"], [type="submit"]:not([data-variant]))::after { background: var(--accent); box-shadow: none; }
+:where(button, [data-button]):where([data-variant="danger"]) { color: #fff; }
+.eve :where(button, [data-button]):where([data-variant="danger"]) { color: #1A0E08; }
+:where(button, [data-button]):where([data-variant="danger"])::after { background: var(--danger); }
+
+/* ghost (tree, menu, toolbar, tabs): no sheet until reached; the selected one carries it */
+:where(button):where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant])) { padding: 0 10px; }
+:where(button):where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant]))::before { inset: 3px; opacity: 0; }
+:where(button):where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant]))::after { inset: 3px; opacity: 0; box-shadow: inset 0 0 0 1px var(--hair-strong), inset 0 -2px 0 var(--accent); }
+button:where([aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"]))::before,
+button:where([aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"]))::after { opacity: 1; }
+
+/* dense rows */
+:where(button[data-size="s"], button[role="treeitem"]) { min-height: var(--row); min-width: var(--row); padding: 0 10px; }
+
+/* round icon button: two rings that register into one */
+:where(button[data-variant="icon"]) { width: var(--row); height: var(--row); min-width: var(--row); min-height: var(--row); padding: 0; border-radius: 50%; }
+button[data-variant="icon"]::before, button[data-variant="icon"]::after { inset: 4px; border: 1px solid var(--ink-2); border-radius: 50%; background: none; box-shadow: none; opacity: 1; }
+button[data-variant="icon"]::before { z-index: -1; translate: 0 0; }
+button[data-variant="icon"]::after { translate: 3px 3px; opacity: .6; }
+button[data-variant="icon"][data-quiet]::before, button[data-variant="icon"][data-quiet]::after { opacity: 0; }
+
+/* menu items: hover plate with an accent tick, no sheet */
+button[role="menuitem"] { justify-content: flex-start; min-height: var(--row); width: 100%; padding: 0 12px; text-align: left; }
+button[role="menuitem"]::before { inset: 6px auto 6px 0; width: 2px; border: 0; background: var(--accent); translate: none; opacity: 1; scale: 1 0; }
+button[role="menuitem"]::after { display: none; }
+button[role="menuitem"]:is(:hover, :focus-visible):not([aria-disabled="true"]) { background: var(--hover); }
+button[role="menuitem"]:is(:hover, :focus-visible):not([aria-disabled="true"])::before { scale: 1 1; }
+
+/* register, press */
+@media (hover: hover) {
+  :where(button:not(.btn, .toggle), [data-button]):hover:not(:disabled, [aria-disabled="true"], [role="menuitem"])::before { translate: 1px 1px; }
+  :where(button:not(.btn, .toggle), [data-button]):hover:not(:disabled, [aria-disabled="true"], [role="menuitem"], [data-variant="icon"])::after { translate: -1px -1px; }
+  button:where([data-variant="ghost"], [role="tab"], [role="treeitem"], [aria-pressed]:not([data-variant])):hover:not(:disabled, [aria-disabled="true"])::before { opacity: .5; }
+  button[data-variant="icon"]:hover:not(:disabled)::after { translate: 0 0; opacity: 1; }
+}
+:where(button:not(.btn, .toggle), [data-button]):focus-visible::before { translate: 1px 1px; }
+:where(button:not(.btn, .toggle), [data-button]):active:not(:disabled, [aria-disabled="true"], [role="menuitem"], [data-variant="icon"])::after { translate: 1px 1px; transition-duration: 80ms; }
+:where(button:not(.btn, .toggle), [data-button]):active:not(:disabled, [aria-disabled="true"]) { translate: 0 1px; transition-duration: 80ms; }
+/* click: the sheet snaps back into place after release */
+@media (prefers-reduced-motion: no-preference) {
+  :where(button:not(.btn, .toggle), [data-button]):not(:active, :disabled):focus:not(:focus-visible, [role="menuitem"], [data-variant="icon"])::after { animation: snap 380ms var(--spring-ui); }
+  button[aria-busy="true"]::before { animation: orbit 1.6s linear infinite; opacity: 1; }
+}
+@keyframes snap { from { translate: -3px -3px; } }
+@keyframes orbit { 0%, 100% { translate: 3px 0; } 25% { translate: 0 3px; } 50% { translate: -3px 0; } 75% { translate: 0 -3px; } }
+
+/* disabled: hatched, trace left fully off register */
+:where(button:not(.btn, .toggle), [data-button]):is(:disabled, [aria-disabled="true"]) { color: var(--ink-2); cursor: not-allowed; }
+:where(button:not(.btn, .toggle), [data-button]):is(:disabled, [aria-disabled="true"])::before { border-color: var(--hair-strong); translate: 6px 6px; }
+:where(button:not(.btn, .toggle), [data-button]):is(:disabled, [aria-disabled="true"])::after { background: var(--hatch), var(--panel); box-shadow: inset 0 0 0 1px var(--hair-strong); }
+:where(button[role="menuitem"]):is(:disabled, [aria-disabled="true"]) { background: var(--hatch); }
+
+/* focus: a CAD selection box that closes in */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) { :where(a, button, summary):focus-visible { animation: select 120ms var(--ease-out); } }
+:where([role="tab"], [role="menuitem"], [role="treeitem"], summary):focus-visible { outline-offset: -2px; animation: none; }
+@keyframes select { from { outline-offset: 6px; } }
+
+/* drafting field: raised, ruled underneath with end ticks; focus rule grows from the centre */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]), select, textarea):where(:not([data-landing] *)) {
+  min-height: 44px; max-width: 100%; padding: 8px 10px; border: 0; border-radius: 2px; color: var(--ink); font: 400 14px/20px var(--ui);
+  background:
+    linear-gradient(var(--accent), var(--accent)) 50% 100% / 0 2px no-repeat,
+    linear-gradient(var(--ink-2), var(--ink-2)) 0 100% / 100% 1px no-repeat,
+    linear-gradient(var(--ink-2), var(--ink-2)) 0 100% / 1px 6px no-repeat,
+    linear-gradient(var(--ink-2), var(--ink-2)) 100% 100% / 1px 6px no-repeat,
+    var(--raised);
+  box-shadow: inset 0 0 0 1px var(--hair); transition: background-size 160ms var(--ease-out), box-shadow var(--dur-1);
+}
+:where(input, select, textarea):hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--hair-strong); }
+:where(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], [type="color"]):focus-visible { background-size: 100% 2px, 100% 1px, 1px 6px, 1px 6px, auto; outline: 2px solid var(--accent); outline-offset: 1px; }
+:where(input, textarea)[aria-invalid="true"] { background: radial-gradient(circle at 4px 0, transparent 3px, var(--danger) 3px 4px, transparent 4px) 0 100% / 8px 4px repeat-x, var(--raised); }
+:where(input, select, textarea):disabled { color: var(--ink-2); background: var(--hatch), var(--panel); cursor: not-allowed; }
+select:where(:not([multiple], [size])) { appearance: none; padding-right: 30px; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2355575C' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; background-size: 16px; }
+textarea { font-variant-numeric: tabular-nums; resize: vertical; }
+input[type="number"] { font-family: var(--mono); font-size: 13px; }
+:where(label) { color: var(--ink); }
+
+input:is([type="checkbox"], [type="radio"]) { appearance: none; flex: none; width: 20px; height: 20px; margin: 2px 6px 2px 0; vertical-align: middle; display: inline-grid; place-content: center; background: var(--raised); border: 1.5px solid var(--ink-2); border-radius: 2px; cursor: pointer; transition: border-color var(--dur-1), scale var(--dur-2) var(--spring-ui); }
+input[type="radio"] { border-radius: 50%; }
+input[type="checkbox"]::before { content: ""; width: 12px; height: 12px; background: var(--accent); clip-path: polygon(0 50%, 14% 36%, 38% 60%, 88% 8%, 100% 22%, 38% 88%); scale: 0 1; transform-origin: left; transition: scale 160ms var(--ease-out); }
+input[type="radio"]::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); scale: 0; transition: scale var(--dur-3) var(--spring-ui); }
+input:is([type="checkbox"], [type="radio"]):checked::before { scale: 1; }
+input:is([type="checkbox"], [type="radio"]):checked { border-color: var(--accent); }
+input:is([type="checkbox"], [type="radio"]):active { scale: .9; }
+input:is([type="checkbox"], [type="radio"]):disabled { background: var(--hatch), var(--panel); cursor: not-allowed; }
+input[type="range"] { appearance: none; min-height: 44px; background: repeating-linear-gradient(90deg, var(--ink-2) 0 1px, transparent 1px 10%) center / 100% 8px no-repeat, linear-gradient(var(--ink-2), var(--ink-2)) center / 100% 2px no-repeat; cursor: pointer; }
+input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border-radius: 1px; background: var(--accent); box-shadow: 0 0 0 2px var(--page); transition: scale var(--dur-2) var(--spring-ui); }
+input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 1px; background: var(--accent); box-shadow: 0 0 0 2px var(--page); }
+input[type="range"]:hover::-webkit-slider-thumb { scale: 1.15; }
+input[type="range"]:active::-webkit-slider-thumb { scale: 1.25; }
+input[type="color"] { width: 44px; height: 44px; padding: 4px; border: 1px solid var(--hair-strong); background: var(--raised); clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%); cursor: pointer; }
+input[type="file"] { max-width: 100%; font: 13px var(--ui); color: var(--ink-2); }
+input[type="file"]::file-selector-button { min-height: 44px; margin-right: 12px; padding: 0 14px; border: 1px solid var(--ink-2); border-radius: 1px; background: var(--raised); color: var(--ink); font: 500 14px var(--ui); box-shadow: 3px 3px 0 -1px var(--page), 3px 3px 0 0 var(--ink-2); cursor: pointer; }
+
+/* disclosures, tables, chips, panels */
+summary:where(:not([data-landing] *)) { min-height: var(--row); cursor: pointer; line-height: var(--row); }
+details > summary::marker { color: var(--accent); }
+:where(table:not([data-landing] *)) { border-collapse: collapse; }
+:where(th):where(:not([data-landing] *)) { font: 500 11px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); text-align: left; }
+:where(th, td):where(:not([data-landing] *)) { padding: 6px 8px; border-bottom: 1px solid var(--hair); }
+tbody tr { transition: background-color var(--dur-1); }
+tbody tr:hover { background: var(--hover); }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 8px; border: 1px solid var(--hair-strong); font: 11px/16px var(--mono); letter-spacing: .06em; text-transform: uppercase; clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px)); }
+.error-text { color: var(--danger); }
+.panel-solid { background: var(--panel); border: 1px solid var(--hair); border-radius: 12px; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--thumb); }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-2); }
+/* scroll shadows: fade at an edge only while there is more beyond it */
+.scroll-shadow { background:
+    linear-gradient(var(--panel) 30%, transparent) top / 100% 32px no-repeat local,
+    linear-gradient(transparent, var(--panel) 70%) bottom / 100% 32px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(28, 26, 23, .16), transparent) top / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(28, 26, 23, .16), transparent) bottom / 100% 10px no-repeat scroll,
+    var(--panel); }
+
+@media (prefers-reduced-motion: reduce) {
+  :where(button, [data-button], input) { transition: opacity var(--dur-1) !important; }
+  button::before, button::after, input::before { transition: opacity var(--dur-1) !important; }
+  button:active { translate: none !important; }
+  button[aria-busy="true"]::after { background: var(--hatch), var(--raised); }
+}
+@media (forced-colors: active) { button, [data-button] { border: 1px solid ButtonText; } button::before, button::after { display: none; } }

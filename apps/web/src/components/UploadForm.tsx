@@ -172,7 +172,7 @@ export function UploadForm(p: Props) {
         )}
       </details>
       {listErrors.length > 0 && (
-        <ul role="alert" style={{ color: "#b00020" }}>
+        <ul role="alert" className="error-text">
           {listErrors.map((e) => (
             <li key={e}>{e}</li>
           ))}

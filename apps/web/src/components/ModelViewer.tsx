@@ -1042,7 +1042,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
         />
         <span role="heading" aria-level={1}>{walking ? "WASD/arrows move, drag to look, E opens a door" : status}</span>
-        {hint && <div role="status" style={{ color: "#ffcc66" }}>{hint}</div>}
+        {hint && <div role="status" style={{ color: "var(--warn)" }}>{hint}</div>}
         <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} />
         {building && building.floors.length > 1 && (
           <BuildingControls view={view} disabled={walking} onChange={changeView} />

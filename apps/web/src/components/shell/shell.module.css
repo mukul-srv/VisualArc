@@ -19,14 +19,12 @@
 .inspector[hidden] { display: none; }
 .slot:not(:empty) + p { display: none; } /* the fallback text of an inspector slot nothing portals into */
 .inspectorTabs { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; border-bottom: 1px solid currentColor; }
-.inspectorTabs button { min-width: 24px; min-height: 24px; }
 .inspectorTabs [aria-selected="true"] { font-weight: 600; }
 .bottom { grid-area: bottom; position: relative; overflow: auto; border-top: 1px solid currentColor; }
 .status { grid-area: status; padding: 2px 8px; border-top: 1px solid currentColor; font-size: 12px; }
 .strip { grid-row: 1; min-width: 0; display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; overflow-x: auto; border-bottom: 1px solid currentColor; }
 .tabs { display: contents; } /* tab i and its × share grid cell i (× overlays the tab's right edge); DOM order stays tabs, then ×s */
-.tabs button { min-width: 24px; min-height: 24px; flex: none; }
-.activity button { min-height: 24px; }
+.tabs button { flex: none; }
 .tabs [aria-selected="true"] { font-weight: 600; }
 .panel { grid-row: 3; min-width: 0; min-height: 0; overflow: auto; position: relative; }
 .divider { grid-column: 2; grid-row: 1 / -1; position: relative; }
@@ -36,7 +34,6 @@
 .crumbs ol { display: flex; flex-wrap: wrap; align-items: center; margin: 0; padding: 0; list-style: none; }
 .crumbs li { display: flex; align-items: center; min-height: 24px; overflow-wrap: anywhere; }
 .crumbs li + li::before { content: "/" / ""; margin: 0 6px; }
-.crumbs button { min-width: 24px; min-height: 24px; }
 .splitV { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; background: currentColor; opacity: 0.15; }
 .splitH { position: absolute; top: 0; left: 0; right: 0; height: 6px; cursor: row-resize; background: currentColor; opacity: 0.15; }
 .splitV:focus-visible, .splitH:focus-visible { opacity: 0.6; }
@@ -57,6 +54,3 @@
 .menubar { display: flex; gap: 8px; }
 .menuGroup { position: relative; }
 .menuList { position: absolute; top: 100%; left: 0; z-index: 40; min-width: 220px; display: flex; flex-direction: column; background: Canvas; color: CanvasText; border: 1px solid currentColor; }
-.menuList [role=menuitem] { text-align: left; border: 0; background: none; color: inherit; padding: 4px 8px; font: inherit; cursor: pointer; }
-.menuList [role=menuitem]:focus-visible, .menuList [role=menuitem]:hover { outline: 2px solid; outline-offset: -2px; }
-.menuList [role=menuitem][aria-disabled=true] { opacity: 0.5; cursor: default; }

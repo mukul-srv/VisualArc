@@ -65,7 +65,7 @@ export function PdfScalePanel({ pages, busy, onConvert }: Props) {
       <label>
         <input type="checkbox" checked={f.confirmed} onChange={(e) => set({ confirmed: e.target.checked })} /> I confirm this scale is correct
       </label>
-      {errors.map((e) => <p key={e} role="alert" style={{ color: "#b00020" }}>{e}</p>)}
+      {errors.map((e) => <p key={e} role="alert" className="error-text">{e}</p>)}
       <p><button type="button" disabled={busy} onClick={submit}>Convert page {f.page}</button></p>
     </section>
   );

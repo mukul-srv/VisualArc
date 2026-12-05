@@ -3,6 +3,7 @@ import { Gloock, IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
 import Sprite from "@/components/Sprite";
 import "@/styles/tokens.css";
 import "@/styles/glass.css";
+import "@/styles/controls.css";
 import "./globals.css";
 
 // OFL 1.1 (public/licences); fetched at build and served from our origin.
