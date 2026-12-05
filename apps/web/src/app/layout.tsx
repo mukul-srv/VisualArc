@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Visual Arc", template: "%s | Visual Arc" },
+  title: { default: "Edifeye", template: "%s | Edifeye" },
   description: "Floor plans to 3D building models in the browser.",
 };
 

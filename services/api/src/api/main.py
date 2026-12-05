@@ -47,7 +47,7 @@ def _load_dotenv() -> None:
 
 
 _load_dotenv()
-app = FastAPI(title="Architectural Reconstruction API", lifespan=_lifespan)
+app = FastAPI(title="Edifeye API", lifespan=_lifespan)
 # Browser origins allowed to call the API (local web dev by default).
 _ORIGINS = os.environ.get(
     "API_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"

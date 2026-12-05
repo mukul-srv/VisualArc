@@ -3,9 +3,9 @@
 One IfcProject > IfcSite > IfcBuilding > IfcBuildingStorey per floor, millimetres (the canonical unit),
 plan X/Y/Z-up (no axis swap). Typed elements carry extruded-solid geometry from the canonical model
 (ramps and pitched roofs: a faceted solid, they are not prisms). Names and provenance ride as the
-`VisualArc_Provenance` property set (`*_source` per measured value, `AssumedDefaults`, `Sources`).
+`Edifeye_Provenance` property set (`*_source` per measured value, `AssumedDefaults`, `Sources`).
 Anything that has no solid or no IFC type here becomes an IfcBuildingElementProxy (a footprint curve
-when it has no volume) plus an entry in the returned issues and the project's `VisualArc_Export` set.
+when it has no volume) plus an entry in the returned issues and the project's `Edifeye_Export` set.
 """
 
 import ifcopenshell
@@ -71,7 +71,7 @@ class _Builder:
         ifcopenshell.api.aggregate.assign_object(self.f, products=[e], relating_object=parent)
         return e
 
-    def pset(self, e, props: dict, name="VisualArc_Provenance"):
+    def pset(self, e, props: dict, name="Edifeye_Provenance"):
         if props:
             p = ifcopenshell.api.pset.add_pset(self.f, product=e, name=name)
             ifcopenshell.api.pset.edit_pset(self.f, pset=p, properties=props)
@@ -260,5 +260,5 @@ def build_ifc(floors: list[tuple[Project, tuple[float, float]]]) -> tuple[bytes,
                     "export_issue_count": len(b.issues),
                     **({"export_issues": "; ".join(f"{i['element']}: {i['code']}" for i in b.issues)}
                        if b.issues else {})},
-           "VisualArc_Export")
+           "Edifeye_Export")
     return b.f.to_string().encode(), b.issues

@@ -42,7 +42,7 @@ test("signed in: /login redirects to next or the dashboard", async ({ page }) =>
 });
 
 test("document titles name the page and the product", async ({ page }) => {
-  for (const [path, title] of [["/app", "My projects | Visual Arc"], ["/new", "New project | Visual Arc"], ["/profile", "Profile | Visual Arc"]]) {
+  for (const [path, title] of [["/app", "My projects | Edifeye"], ["/new", "New project | Edifeye"], ["/profile", "Profile | Edifeye"]]) {
     await page.goto(path);
     await expect(page).toHaveTitle(title);
   }
@@ -52,9 +52,9 @@ test.describe("signed out titles", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
   test("login and register titles", async ({ page }) => {
     await page.goto("/login");
-    await expect(page).toHaveTitle("Log in | Visual Arc");
+    await expect(page).toHaveTitle("Log in | Edifeye");
     await page.goto("/register");
-    await expect(page).toHaveTitle("Create account | Visual Arc");
+    await expect(page).toHaveTitle("Create account | Edifeye");
   });
 });
 

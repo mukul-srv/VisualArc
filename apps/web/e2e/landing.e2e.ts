@@ -7,7 +7,7 @@ test("a visitor without an account opens the demo from the landing page", async 
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1, name: "Visual Arc" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Edifeye" })).toBeVisible();
   await expectNoA11yViolations(page);
   const model = page.waitForResponse((r) => r.url().endsWith("/models/demo_openings.glb") && r.ok());
   await page.getByRole("link", { name: "Open the 3D demo" }).click();

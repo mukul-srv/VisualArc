@@ -1,7 +1,7 @@
 [project]
 name = "api"
 version = "0.1.0"
-description = "Add your description here"
+description = "Edifeye engine and API"
 readme = "README.md"
 authors = [
     { name = "srivastavamukul", email = "msrivastavamukul@gmail.com" }
