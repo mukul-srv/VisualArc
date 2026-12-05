@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // vanilla scene scripts ported as-is from the approved demo
     "src/landing/**/*.js",
+    // third-party Draco decoder, shipped unmodified
+    "public/landing/draco/**",
   ]),
 ]);
 
