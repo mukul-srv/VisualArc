@@ -1,7 +1,9 @@
 import type { Issue } from "../lib/api";
 import { groupIssues, type FixAction, LEVEL_LABEL, locations, summarize, summaryLine, type IssueGroup } from "../lib/issues";
+import Icon from "./Icon";
 
-const COLOR = { error: "#b00020", warning: "#8a6100", info: "#35516b" } as const;
+const COLOR = { error: "var(--danger)", warning: "var(--warn)", info: "var(--info)" } as const;
+const ICON = { error: "alert", warning: "warning", info: "info" } as const;
 
 function Items({ issues }: { issues: Issue[] }) {
   return (
@@ -33,11 +35,12 @@ function Group({ g, open, onFix }: { g: IssueGroup; open?: boolean; onFix?: (a: 
   return (
     <details open={open} style={{ margin: "6px 0" }}>
       <summary style={{ cursor: "pointer", color: COLOR[g.level] }}>
+        <Icon name={ICON[g.level]} />{" "}
         <strong>{LEVEL_LABEL[g.level]}{g.level === "info" ? " (engine warning)" : ""}:</strong> {g.title} ({g.issues.length})
         {g.tag && <> <em>[{g.tag}]</em></>}
       </summary>
       <p style={{ margin: "4px 0" }}>{g.help}</p>
-      {onFix && g.action && <button onClick={() => onFix(g.action!)}>{g.action.label}</button>}
+      {onFix && g.action && <button data-variant="ghost" data-size="s" onClick={() => onFix(g.action!)}>{g.action.label}</button>}
       <Items issues={g.issues} />
       <p style={{ margin: 0 }}><small>Code: <code>{g.code}</code></small></p>
     </details>

@@ -20,6 +20,7 @@ import { PdfScalePanel } from "./PdfScalePanel";
 import type { PdfBody } from "@/lib/pdf-scale";
 import { ReviewPanel } from "./ReviewPanel";
 import { UploadForm } from "./UploadForm";
+import DropZone from "./DropZone";
 
 /** What the shell supplies: the project a tab adds floors to (instead of reading the URL) and what to do with the finished model
  *  (open it as a tab instead of navigating to the viewer page). Without it the flow behaves as a standalone page. */
@@ -104,6 +105,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     if (r.resetConventions) applyConventions(DEFAULT_CONVENTIONS);
   }
   // Re-run the preflight under the chosen conventions: the mapping can resolve blocking issues.
+  const [fileName, setFileName] = useState<string>();
   async function applyConventions(spec: ConventionsSpec, uploadId = pre?.upload_id, units = form.units) {
     setConv(spec);
     if (!uploadId || pre?.kind === "ifc") return; // layers and units are DXF-only
@@ -114,6 +116,14 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setLayers(r.layers);
     setPre((cur) => (cur && cur.upload_id === uploadId ? { ...cur, issues: r.issues, needs: r.needs, floor_candidates: r.floor_candidates } : cur));
     setRows((cur) => (cur.length === r.floor_candidates.length ? cur : initialRows(r.floor_candidates)));
+  }
+
+  // a drop skips the picker's accept list, so check the same list here
+  function choose(file: File | undefined) {
+    if (!file) return;
+    if (!/\.(dxf|dwg|ifc|pdf)$/i.test(file.name)) return setFailure({ kind: "rejected", message: "Choose a .dxf, .dwg, .ifc or .pdf file." });
+    setFileName(file.name);
+    onFile(file);
   }
 
   async function onFile(file: File | undefined) {
@@ -293,10 +303,10 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       </main>
     );
   return (
-    <main style={{ maxWidth: 760, margin: "32px auto", padding: "0 16px", font: "15px system-ui" }}>
+    <main style={{ maxWidth: 760, margin: "32px auto", padding: "0 16px" }}>
       <h1>{addingTo ? `Add a floor to ${addingTo.name}` : "Turn a floor plan into a 3D model"}</h1>
-      <p role="status"><strong>{uploadStep(pre !== null, busy, addingTo !== null, review !== null && !reviewStale(review.key, inputs))}</strong></p>
-      <input type="file" aria-label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" autoComplete="off" disabled={busy} onChange={(e) => onFile(e.target.files?.[0])} />
+      <p role="status" className="steps" data-step={busy ? (pre ? 3 : 1) : pre ? (review !== null ? 3 : 2) : 1}><strong>{uploadStep(pre !== null, busy, addingTo !== null, review !== null && !reviewStale(review.key, inputs))}</strong></p>
+      <DropZone label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" disabled={busy} file={fileName} onFile={choose} />
       {busy && (
         <p role="status">
           {job && "Large drawings can take a minute; keep this page open. "}

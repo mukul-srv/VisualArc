@@ -145,3 +145,10 @@ tbody tr:hover { background: var(--hover); }
   button[aria-busy="true"]::after { background: var(--hatch), var(--raised); }
 }
 @media (forced-colors: active) { button, [data-button] { border: 1px solid ButtonText; } button::before, button::after { display: none; } }
+
+summary .icon { vertical-align: -4px; width: 16px; height: 16px; }
+.steps { position: relative; padding-bottom: 14px; margin: 8px 0; }
+.steps::before { content: ""; position: absolute; left: 0; bottom: 4px; width: 160px; height: 7px; background: linear-gradient(var(--ink-2), var(--ink-2)) center / 100% 1px no-repeat, linear-gradient(var(--ink-2), var(--ink-2)) left / 1px 7px no-repeat, linear-gradient(var(--ink-2), var(--ink-2)) center / 1px 7px no-repeat, linear-gradient(var(--ink-2), var(--ink-2)) right / 1px 7px no-repeat; }
+.steps::after { content: ""; position: absolute; left: 0; bottom: 6px; width: 160px; height: 3px; background: var(--accent); transform-origin: left; scale: .04 1; transition: scale var(--dur-3) var(--ease-out); }
+.steps[data-step="2"]::after { scale: .5 1; }
+.steps[data-step="3"]::after { scale: 1 1; }
