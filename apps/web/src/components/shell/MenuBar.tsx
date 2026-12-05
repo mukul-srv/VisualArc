@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { GROUPS, isEnabled, keyHint, type CmdCtx } from "../../lib/commands";
 import { menuTarget } from "../../lib/menu-keys";
+import { useExit } from "../../lib/use-exit";
 import styles from "./shell.module.css";
 import Wordmark from "../Wordmark";
 
@@ -13,6 +14,10 @@ type Menu = { label: string; items: { id: string; title: string; hint?: string; 
  *  Every item is a registry command, so the menus, the palette and the shortcuts cannot drift apart. */
 export function MenuBar({ ctx }: { ctx: CmdCtx }) {
   const [open, setOpen] = useState<number | null>(null);
+  const [last, setLast] = useState(0); // the menu that is animating out
+  if (open !== null && open !== last) setLast(open);
+  const exit = useExit(open !== null, 120);
+  const shown = open ?? (exit.mounted ? last : null);
   const [stop, setStop] = useState(0); // the title that is in the tab order (roving)
   const bar = useRef<HTMLDivElement>(null);
   const menus: Menu[] = [
@@ -97,8 +102,9 @@ export function MenuBar({ ctx }: { ctx: CmdCtx }) {
             >
               {m.label}
             </button>
-            {open === i && (
-              <div role="menu" aria-label={m.label} data-menu={i} className={styles.menuList}>
+            {shown === i && (
+              <div role="menu" aria-label={m.label} data-menu={i} className={styles.menuList}
+                data-closing={exit.closing || undefined} inert={exit.closing} aria-hidden={exit.closing || undefined}>
                 {m.items.map((it) => (
                   <button
                     key={it.id}

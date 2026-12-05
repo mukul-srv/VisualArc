@@ -15,7 +15,7 @@ export default function CopyLink({ link }: { link: string }) {
   return (
     <>
       <button type="button" data-variant="secondary" onClick={copy}>
-        <Icon name={state === "copied" ? "check" : "copy"} />
+        {state === "copied" ? <Icon name="check" className="draw-check" /> : <Icon name="copy" />}
         Copy link
       </button>
       <span role="status">{state === "copied" ? "Copied" : state === "refused" ? <span className="error-text">Could not copy. Select the link and copy it.</span> : null}</span>

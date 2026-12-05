@@ -16,7 +16,7 @@ function Toast({ job, onShow }: { job: JobEntry; onShow: () => void }) {
   }, [job.id, failed]);
   return (
     <div className={`${styles.toast} glass`} data-state={job.state}>
-      <Icon name={failed ? "alert" : "check"} />
+      <Icon name={failed ? "alert" : "check"} className={failed ? undefined : "draw-check"} />
       <span>
         {job.label}: {failed ? `Failed${job.error ? `: ${job.error}` : ""}` : "Done"}
       </span>

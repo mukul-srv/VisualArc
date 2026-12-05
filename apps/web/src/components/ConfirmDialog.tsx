@@ -1,5 +1,6 @@
 "use client";
 
+import { leaveDialog } from "../lib/leave-dialog";
 import { useEffect, useRef, type ReactNode } from "react";
 
 /** A destructive confirmation as a native modal <dialog>: focus is trapped, Esc cancels, Cancel has focus
@@ -14,6 +15,7 @@ export function ConfirmDialog(p: { label: string; confirmLabel: string; busy?: b
     cancel.current?.focus();
     return () => {
       d?.close();
+      leaveDialog(d);
       opener?.focus?.();
     };
   }, []);

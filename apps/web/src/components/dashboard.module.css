@@ -132,3 +132,7 @@
 .page h2 {
   margin: 24px 0 8px;
 }
+
+/* More closes with the same short fade it opens with (instant where ::details-content is unsupported) */
+.more::details-content { transition: opacity 120ms var(--ease-in), content-visibility 120ms allow-discrete; }
+.more:not([open])::details-content { opacity: 0; }

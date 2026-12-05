@@ -178,7 +178,7 @@ export function UploadForm(p: Props) {
           ))}
         </ul>
       )}
-      <button type="button" id="check-plan" disabled={p.disabled} onClick={p.reviewed && p.onShowReview ? p.onShowReview : p.onSubmit}>
+      <button type="button" id="check-plan" disabled={p.disabled} data-variant="primary" onClick={p.reviewed && p.onShowReview ? p.onShowReview : p.onSubmit}>
         {p.reviewed ? "Show review" : "Check my plan"}
       </button>
     </>

@@ -124,7 +124,10 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
       setOver(onto);
     },
     onDragLeave: () => setOver(null),
-    onDragEnd: () => setOver(null),
+    onDragEnd: (e: DragEvent) => {
+      setOver(null);
+      delete (e.currentTarget as HTMLElement).dataset.dragging;
+    },
     "data-drop": over === onto || undefined,
     onDrop: (e: DragEvent) => {
       setOver(null);
@@ -162,7 +165,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
           {mates.map((t, i) => (
             <button key={t.key} type="button" role="tab" style={{ gridColumn: i + 1, gridRow: 1, paddingRight: 28 }} id={tabId(t.key)} tabIndex={shown.includes(t.key) ? 0 : -1} aria-selected={shown.includes(t.key)} aria-controls={panelId(t.key)}
               aria-label={dirty.has(t.key) ? `${t.title} (unsaved changes)` : undefined} title={t.pinned ? "Pinned" : undefined} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" onClick={() => onSelect(t.key)}
-              draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, t.key)} {...dropTarget(t.key)}>
+              draggable onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, t.key); e.currentTarget.dataset.dragging = ""; }} {...dropTarget(t.key)}>
               {t.title}
               {dirty.has(t.key) && <span aria-hidden="true" className={styles.dirty} />}
             </button>

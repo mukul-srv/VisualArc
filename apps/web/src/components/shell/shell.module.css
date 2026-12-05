@@ -71,8 +71,8 @@
   background: linear-gradient(var(--accent), var(--accent)) center / 100% 2px no-repeat, linear-gradient(135deg, transparent 43%, var(--accent) 43% 57%, transparent 57%) left center / 7px 7px no-repeat, linear-gradient(135deg, transparent 43%, var(--accent) 43% 57%, transparent 57%) right center / 7px 7px no-repeat; }
 .tabs [role="tab"]::before { display: none; }
 .tabs [role="tab"][aria-selected="true"]::after { scale: 1 1; }
-@keyframes tab-in { from { opacity: 0; translate: 0 6px; } }
-.tabs [role="tab"][draggable]:active { opacity: .5; }
+@keyframes tab-in { from { translate: 0 6px; } } /* no fade: a reordered tab replays this and its text must stay readable */
+.tabs [role="tab"][data-dragging] { opacity: .5; } /* not :active, which can stick after a refused drag */
 .tabs button[data-drop] { box-shadow: inset 2px 0 0 var(--accent), inset 5px 0 0 -2px var(--selection); }
 .tabs button[data-close] { min-width: 28px; width: 28px; padding: 0; opacity: .45; transition: opacity var(--dur-1); }
 .tabs button[data-close]:is(:hover, :focus-visible), .tabs [role="tab"]:hover { opacity: 1; }

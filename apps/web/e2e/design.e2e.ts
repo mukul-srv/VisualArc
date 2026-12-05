@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
+import { createProject } from "./helpers";
 
 test.describe("public pages", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -65,4 +66,36 @@ test("narrow screens: a drawer closes on Escape and returns focus", async ({ pag
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Close Explorer" })).toHaveCount(0);
   await expect(toggle).toBeFocused();
+});
+
+test("copy link puts the share link on the clipboard and says so", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await createProject(page, `copy-${Date.now()}`);
+  await page.getByRole("tab", { name: "Sharing" }).click();
+  await page.getByRole("button", { name: "Create read-only link" }).click();
+  const link = await page.getByLabel("Share link").inputValue();
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+});
+
+test("dragging a tab over another says where it will land", async ({ page }) => {
+  await page.goto("/app");
+  await expect(page.getByRole("tab", { name: "Welcome" })).toBeVisible();
+  await page.goto("/app/new");
+  const tabs = page.getByRole("tablist", { name: "Open tabs" }).getByRole("tab");
+  await expect(tabs).toHaveCount(2);
+  const data = await page.evaluateHandle(() => new DataTransfer());
+  await tabs.nth(1).dispatchEvent("dragstart", { dataTransfer: data });
+  await tabs.nth(0).dispatchEvent("dragover", { dataTransfer: data });
+  await expect(page.getByRole("status").filter({ hasText: /^Move before / })).toBeAttached();
+});
+
+test("the workspace and the viewer have no accessibility violations", async ({ page }) => {
+  await page.goto("/app");
+  await expect(page.getByRole("heading", { name: "My projects" })).toBeVisible();
+  await expectNoA11yViolations(page);
+  await page.goto("/viewer?model=demo_villa");
+  await expect(page.getByRole("button", { name: "Walk" })).toBeVisible({ timeout: 60_000 });
+  await expectNoA11yViolations(page);
 });

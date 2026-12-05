@@ -1,5 +1,6 @@
 "use client";
 
+import { leaveDialog } from "../lib/leave-dialog";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { DraftResult } from "../lib/jobs";
 import type { FixAction } from "../lib/issues";
@@ -21,6 +22,7 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
     heading.current?.focus();
     return () => {
       d?.close();
+      leaveDialog(d);
       document.getElementById("check-plan")?.focus(); // the page button that opened this (it was disabled while checking, so activeElement is not reliable)
     };
   }, []);
@@ -45,7 +47,7 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
       {p.progress}
       <button type="button" disabled={p.busy} onClick={() => dialog.current?.close()}>Back to settings</button>{" "}
       <button disabled={p.busy} onClick={p.onRerun}>Check again</button>{" "}
-      <button disabled={p.busy || draft.blocking || p.stale} onClick={p.onAccept}>Create 3D model</button>
+      <button disabled={p.busy || draft.blocking || p.stale} data-variant="primary" onClick={p.onAccept}>Create 3D model</button>
       {p.stale && <p role="status">Press Check again: settings changed.</p>}
       {draft.blocking && <p role="status">Resolve the blocking issues, then check again.</p>}
     </section>

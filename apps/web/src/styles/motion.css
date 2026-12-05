@@ -35,3 +35,45 @@ progress::-moz-progress-bar { background: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-property: opacity !important; transition-duration: 120ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
 }
+
+/* a closing menu keeps its place while it fades up and out */
+[role="menu"] { transition: opacity 120ms var(--ease-in), translate 120ms var(--ease-in); }
+[role="menu"][data-closing] { translate: 0 -2px; }
+/* the copy that plays a removed dialog's exit */
+dialog.dialog-ghost { position: fixed; inset: 0; z-index: 100; pointer-events: none; transition: none !important; opacity: 1; translate: 0 0; box-shadow: 0 0 0 100vmax rgba(25, 26, 28, .18), var(--shadow-2); }
+
+/* sliding segmented plate (measured by components/Effects) */
+[data-segmented] { position: relative; isolation: isolate; }
+[data-segmented][data-plate]::before { content: ""; position: absolute; top: 0; left: 0; z-index: -1; width: var(--pw); height: var(--ph); translate: var(--px) var(--py); background: var(--raised); box-shadow: inset 0 0 0 1px var(--hair-strong), inset 0 -2px 0 var(--accent); transition: translate 450ms var(--spring-ui); }
+[data-segmented][data-plate] > [role="tab"]::before, [data-segmented][data-plate] > [role="tab"]::after { display: none; }
+
+/* click marks: four crop marks flick outward */
+button[data-hit]:not([role], [data-variant="icon"])::before { --m: linear-gradient(var(--ink), var(--ink)); z-index: 0; inset: -6px; border: 0; translate: none; opacity: 0;
+  background: var(--m) left top / 6px 1px, var(--m) left top / 1px 6px, var(--m) right top / 6px 1px, var(--m) right top / 1px 6px, var(--m) left bottom / 6px 1px, var(--m) left bottom / 1px 6px, var(--m) right bottom / 6px 1px, var(--m) right bottom / 1px 6px;
+  background-repeat: no-repeat; animation: crop-marks 360ms ease-out; }
+@keyframes crop-marks { from { scale: 1; opacity: 1; } to { scale: 1.08 1.2; opacity: 0; } }
+
+/* saved, copied, done: the check draws itself */
+.draw-check { stroke-dasharray: 24; animation: check-draw var(--dur-3) var(--ease-out) both; }
+.icon.draw-check { vertical-align: -4px; }
+@keyframes check-draw { from { stroke-dashoffset: 24; } }
+
+/* rows added */
+tbody tr:where(:not([data-landing] *)), :where(ul, ol):where(:not([data-landing] *)) > li { animation: rise var(--dur-2) var(--ease-out); }
+
+/* progress with no total: a pen segment runs along the line */
+progress:indeterminate { background: linear-gradient(var(--accent), var(--accent)) 0 0 / 30% 100% no-repeat var(--hair); animation: progress-pen 1.2s linear infinite; }
+progress:indeterminate::-webkit-progress-bar { background: transparent; }
+progress:indeterminate::-moz-progress-bar { background: transparent; }
+@keyframes progress-pen { from { background-position-x: -45%; } to { background-position-x: 145%; } }
+
+/* command palette */
+dialog.palette[open] { width: min(560px, calc(100vw - 32px)); padding: 12px; }
+dialog.palette input { width: 100%; }
+dialog.palette ul { margin-top: 8px; padding: 0; list-style: none; }
+dialog.palette li { min-height: var(--row); display: flex; align-items: center; gap: 6px; padding: 0 12px; border-left: 2px solid transparent; }
+dialog.palette li:is(:hover, [aria-selected="true"]) { background: var(--hover); border-left-color: var(--accent); }
+dialog.palette li small { margin-left: auto; color: var(--ink-2); font-family: var(--mono); }
+
+/* a row's header names a value: it reads as a label, not a column caption */
+th[scope="row"]:not([data-landing] *) { font: 400 13px/18px var(--ui); letter-spacing: 0; text-transform: none; color: var(--ink); }

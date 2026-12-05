@@ -50,7 +50,7 @@ export function ProjectTabs({ role, tab, onSelect }: { role: Role; tab: TabId; o
   const { help, about } = useHelp();
   return (
     <>
-      <div role="tablist" aria-label="Project sections" className={styles.row}>
+      <div role="tablist" aria-label="Project sections" data-segmented className={styles.row}>
         {tabsFor(role).map((t) => (
           <button key={t.id} role="tab" type="button" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`panel-${t.id}`}
             style={{ fontWeight: tab === t.id ? 700 : 400 }} onClick={() => onSelect(t.id)} {...about(t.help)}>

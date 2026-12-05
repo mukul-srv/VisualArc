@@ -255,12 +255,12 @@ export function Shell({ userId }: { userId: string }) {
   const side = !narrow ? sideHref(tabs.tabs.find((t) => t.key === tabs.active), crumbs?.[1]?.href) : null;
   const activeKind = tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null;
   const inspectable = activeKind === "project" || activeKind === "plan" || activeKind === "model"; // elsewhere there is nothing to inspect
-  // narrow: the inspector drawer covers the editor tab strip, so it closes on becoming narrow and on every tab change
+  // narrow: drawers cover the editor, so both close on becoming narrow and the inspector also on every tab change
   const drawerFor = narrow ? tabs.active : null;
   const [closedFor, setClosedFor] = useState(drawerFor);
   if (closedFor !== drawerFor) {
     setClosedFor(drawerFor);
-    if (drawerFor) patch({ inspectorOpen: false });
+    if (drawerFor) patch({ inspectorOpen: false, ...(closedFor === null && { sideOpen: false }) });
   }
   const activeIssues = (tabs.active && issuesByTab[tabs.active]) || NO_ISSUES; // one source for the Issues panel and the mascot
   const showPalette = (mode: "commands" | "search") => {

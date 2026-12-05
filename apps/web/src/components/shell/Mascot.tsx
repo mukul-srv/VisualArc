@@ -30,16 +30,17 @@ export function Mascot({ ctx, ...about }: { ctx: CmdCtx } & About) {
   }, [open]);
 
   const exit = useExit(open, 160);
+  const [opens, setOpens] = useState(0); // a reopen during the exit gets a fresh, focused popover
 
   return (
     <div ref={root} className={styles.root}>
       {exit.mounted && (
         // leaving: out of reach at once, then gone
         <div data-closing={exit.closing || undefined} inert={exit.closing} aria-hidden={exit.closing || undefined}>
-          <MascotPopover ctx={ctx} {...about} onClose={close} />
+          <MascotPopover key={opens} ctx={ctx} {...about} onClose={close} />
         </div>
       )}
-      <button ref={btn} type="button" data-variant="secondary" className={styles.launcher} aria-label="Mascot assistant" aria-expanded={open} aria-haspopup="dialog" onClick={() => (open ? close() : setOpen(true))}
+      <button ref={btn} type="button" data-variant="secondary" className={styles.launcher} aria-label="Mascot assistant" aria-expanded={open} aria-haspopup="dialog" onClick={() => { if (open) return close(); setOpens((n) => n + 1); setOpen(true); }}
         onPointerMove={(e) => look(e.currentTarget, e.clientX, e.clientY)} onPointerLeave={(e) => look(e.currentTarget)}>
         {/* the e-mark: a compass circle cut by the section line, with a pupil that looks */}
         <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" focusable="false">

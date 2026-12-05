@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "./Icon";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import type { Issue } from "../lib/api";
 import { saveEditsJob, STAGE_LABEL, type JobProgress } from "../lib/jobs";
@@ -362,7 +363,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       {error && <p role="alert" className="error-text">{error}</p>}
       {saved && (
         <div role="status">
-          <p>Saved. Edits the drawing could not apply, and other notes about the result, are listed here:</p>
+          <p><Icon name="check" className="draw-check" /> Saved. Edits the drawing could not apply, and other notes about the result, are listed here:</p>
           <IssueList issues={saved.filter((i) => i.code.startsWith("edit_"))} />
           <details><summary>All issues of the saved floor ({saved.length})</summary><IssueList issues={saved} /></details>
         </div>
