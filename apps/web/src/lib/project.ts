@@ -1,4 +1,4 @@
-import { parseMaterials } from "./materials";
+import { parseMaterials } from "./material-library";
 import { parseLightingReport, type SiteLighting } from "./site-lighting";
 import type { Measured } from "./selection";
 

@@ -1,4 +1,4 @@
-import { labelOf, libraryFor } from "../lib/materials";
+import { labelOf, libraryFor } from "../lib/material-library";
 
 /** Material choice for the selected element. Viewers (and share links, old versions) see it but cannot change it. */
 export function MaterialPicker({ type, value, disabled, onChange }: { type: string; value: string | null; disabled: boolean; onChange: (id: string | null) => void }) {

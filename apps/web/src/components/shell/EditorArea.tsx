@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
-import { ModelViewer } from "../ModelViewer";
+import dynamic from "next/dynamic";
 import { Dashboard } from "../Dashboard";
 import { ProfileForm } from "../ProfileForm";
 import { ProjectView } from "../ProjectView";
@@ -17,6 +17,9 @@ import type { Crumb } from "../../lib/crumbs";
 import { hrefs, neighbour, SECTIONS, setPinned, tabFromUrl, type Section, type Tab, type TabState } from "../../lib/tabs";
 import styles from "./shell.module.css";
 import Icon from "../Icon";
+
+// three.js loads with the first 3D tab, not with the workspace
+const ModelViewer = dynamic(() => import("../ModelViewer").then((m) => m.ModelViewer), { ssr: false, loading: () => <p data-loading role="status">Loading the viewer…</p> });
 
 const tabId = (key: string) => `tab-${key}`;
 const panelId = (key: string) => `panel-${key}`;
