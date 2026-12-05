@@ -120,3 +120,15 @@
 .scroll {
   overflow-x: auto;
 }
+
+.table td button {
+  min-height: var(--row);
+}
+
+.page h1 {
+  margin-bottom: 8px;
+}
+
+.page h2 {
+  margin: 24px 0 8px;
+}

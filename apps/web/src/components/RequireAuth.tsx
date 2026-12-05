@@ -57,5 +57,5 @@ export function RequireAuth({ children, onUser, allowShare }: { children: ReactN
       />
     );
   }
-  return <p role="status">Checking sign-in…</p>;
+  return <p role="status" data-loading>Checking sign-in…</p>;
 }

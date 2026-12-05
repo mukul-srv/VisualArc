@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { credentialErrors, getProviders, login, me, oauthUrl, register, safeNext, type Providers } from "../lib/auth";
 import styles from "./auth.module.css";
+import Wordmark from "./Wordmark";
 
 // OAuth callback error codes (?error=) -> text; anything else is shown as given.
 export const OAUTH_ERRORS: Record<string, string> = {
@@ -35,7 +36,12 @@ export function AuthFormView(props: {
   const other = mode === "login" ? "register" : "login";
   const suffix = next === DEFAULT_NEXT ? "" : `?next=${encodeURIComponent(next)}`;
   return (
-    <main className={styles.card}>
+    <div className="paper">
+    <main className={`${styles.card} glass`}>
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- full load keeps the landing stylesheet off app pages */}
+      <a href="/" className={styles.brand}>
+        <Wordmark />
+      </a>
       <h1>{title}</h1>
       {errors.length > 0 && (
         <ul role="alert" tabIndex={-1} ref={alertRef} className={styles.errors}>
@@ -81,7 +87,7 @@ export function AuthFormView(props: {
       {(Object.keys(LABEL) as (keyof Providers)[])
         .filter((p) => providers[p])
         .map((p) => (
-          <a key={p} className={styles.provider} href={oauthUrl(p, next)}>
+          <a key={p} data-button className={styles.provider} href={oauthUrl(p, next)}>
             Continue with {LABEL[p]}
           </a>
         ))}
@@ -90,6 +96,7 @@ export function AuthFormView(props: {
         <a href={`/${other}${suffix}`}>{other === "register" ? "Create one" : "Log in"}</a>
       </p>
     </main>
+    </div>
   );
 }
 

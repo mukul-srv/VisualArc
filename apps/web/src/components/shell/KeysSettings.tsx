@@ -33,7 +33,7 @@ export function KeysSettings({ overrides, onChange }: { overrides: Overrides; on
           <li key={c.id} aria-label={c.title} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "4px 0" }}>
             <span style={{ flex: "1 1 12em" }}>{c.title}</span>
             <kbd>{[c.keybinding, ...(c.alsoKeys ?? [])].flatMap((k) => (k ? [keyHint(k)] : [])).join(", ") || "None"}</kbd>
-            <button type="button" aria-label={recording === c.id ? `Press the new shortcut for ${c.title}` : `Change shortcut for ${c.title}`}
+            <button type="button" aria-busy={recording === c.id || undefined} aria-label={recording === c.id ? `Press the new shortcut for ${c.title}` : `Change shortcut for ${c.title}`}
               onClick={(e) => { e.currentTarget.focus(); setRecording(c.id); setProblem(null); }} onKeyDown={(e) => onKeyDown(e, c.id)} onBlur={() => setRecording((r) => (r === c.id ? null : r))}>
               {recording === c.id ? "Press keys…" : "Change"}
             </button>

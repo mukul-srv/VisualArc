@@ -10,6 +10,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { MoreMenu } from "./MoreMenu";
 import { HELP } from "../lib/help";
 import styles from "./dashboard.module.css";
+import EmptyMark from "./EmptyMark";
 
 /** My projects (and those shared with me), newest first, each row with its actions by role:
  *  Open (all), Add floor (editor+), Share and Delete (owner). */
@@ -18,6 +19,8 @@ export function ProjectList({ projects, onDelete, busy }: { projects: ProjectSum
   if (projects.length === 0)
     return (
       <p>
+        <EmptyMark />
+        <br />
         No projects yet. <Link href="/app/new">Create your first project</Link> from a floor plan.
       </p>
     );
@@ -103,7 +106,7 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
     setPending(false);
     if (ok !== false) setSaving(null);
   }
-  if (items.length === 0) return <p>No buildings generated yet. Choose New project, upload a DXF floor plan and generate it; it will appear here.</p>;
+  if (items.length === 0) return <p><EmptyMark /><br />No buildings generated yet. Choose New project, upload a DXF floor plan and generate it; it will appear here.</p>;
   return (
     <ul aria-label="Unsaved models">
       {items.map((g) => (

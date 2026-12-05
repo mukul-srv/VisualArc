@@ -7,6 +7,7 @@ import { HELP } from "../lib/help";
 import { emitCommentsChanged } from "../lib/shell-events";
 import { Hint } from "./Hint";
 import styles from "./dashboard.module.css";
+import CopyLink from "./CopyLink";
 
 type Role = "viewer" | "editor";
 
@@ -118,6 +119,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
           {link ? (
             <div className={styles.row}>
               <input readOnly aria-label="Share link" value={link} size={50} onFocus={(e) => e.currentTarget.select()} />
+              <CopyLink link={link} />
               <button type="button" disabled={busy} onClick={() => act(() => revokeLink(projectId))}>Revoke link</button>
             </div>
           ) : (
