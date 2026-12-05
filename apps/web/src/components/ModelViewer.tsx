@@ -1168,7 +1168,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         )
       ) : (
         <div
-          className="viewer-panel glass eve"
+          className="viewer-panel glass"
           hidden={failed}
         >
           {panelBody}

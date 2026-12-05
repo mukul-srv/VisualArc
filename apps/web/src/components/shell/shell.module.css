@@ -140,6 +140,7 @@
   .activityLabel { position: static; width: auto; height: auto; clip-path: none; }
   .backdrop { display: block; position: fixed; inset: 0 0 84px; z-index: var(--z-backdrop); background: rgba(25, 26, 28, .28); animation: fade var(--dur-2); }
   .drawerClose { display: inline-flex; margin-left: auto; float: right; }
+  .inspector .drawerClose { display: flex; float: none; margin: 4px 4px 0 auto; }
   .side, .inspector { position: fixed; z-index: var(--z-drawer); top: 0; bottom: 84px; width: min(86vw, 340px) !important; background: var(--panel); color: var(--ink); box-shadow: var(--shadow-2); transition: translate 200ms var(--ease-in); }
   .side { left: 0; animation: from-left 300ms var(--ease-out); }
   .side[data-closing] { translate: -100% 0; }

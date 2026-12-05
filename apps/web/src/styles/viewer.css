@@ -8,7 +8,8 @@
 .viewer-top > * { min-width: 0; pointer-events: auto; }
 .viewer-top .viewer-hud { position: static; margin-right: auto; }
 .viewer-bar { z-index: 2; display: flex; font-size: 12px; color: var(--ink-2); text-align: right; }
-.viewer-top-stacked { flex-direction: column; }
+.viewer-top-stacked { flex-direction: column-reverse; justify-content: flex-end; }
+.viewer-top-stacked .viewer-bar > div { align-items: flex-start; text-align: left; }
 @container (max-width: 700px) { .viewer-top { flex-direction: column; } .viewer-bar { align-self: flex-end; } }
 .viewer-bar > div { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .viewer-bar small, .viewer-bar p { max-width: 240px; }
@@ -25,8 +26,8 @@
 .viewer-card h1 { margin-bottom: 12px; font-size: 20px; line-height: 28px; }
 .viewer-loading { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; pointer-events: none; color: var(--ink); font: 12px var(--mono); }
 
-/* the standalone page's side panel is the evening sheet */
-.viewer-panel { --glass-fill: color-mix(in srgb, var(--raised) 92%, transparent); position: absolute; top: 12px; right: 12px; box-sizing: border-box; max-width: 380px; max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px; font: 13px/18px var(--mono); }
+/* the standalone page's side panel: a light sheet, like the workspace inspector */
+.viewer-panel { --glass-fill: color-mix(in srgb, var(--raised) 92%, transparent); position: absolute; top: 12px; right: 12px; box-sizing: border-box; max-width: 380px; max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px; font: 13px/18px var(--ui); }
 
 /* narrow screens: the side panel becomes a bottom sheet so the model stays visible */
 @media (max-width: 900px) {
