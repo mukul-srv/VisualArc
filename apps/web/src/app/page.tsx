@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import LandingLive from "@/components/landing/LandingLive";
-import "@/landing/landing.css";
+import "@/landing/base.css";
+import "@/landing/landing-page.css";
+import "@/landing/controls.css";
 
 export const metadata: Metadata = { title: { absolute: "Edifeye: floor plans to 3D models" } };
 

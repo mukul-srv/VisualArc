@@ -1,0 +1,255 @@
+/* ===== controls ===== */
+/* "Title-block plate" control language and the header wordmark. Loaded last. */
+:root { --ease-in: cubic-bezier(.5,0,.75,0); }
+body, .force-eve, header[data-tone='dark'] :is(.toggle, .mark) { --hair-strong: color-mix(in srgb, var(--ink-2) 35%, transparent); --danger: #9F1239; --hatch: repeating-linear-gradient(135deg, var(--hair) 0 1px, transparent 1px 6px); }
+
+/* wordmark, free. Scaled strokes (--ve none) so the dash draw works: --wm-w = target px * 144 / height */
+@property --o0 { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --o1 { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --o2 { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --o3 { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --o4 { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --o5 { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --o6 { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --p4 { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --p6 { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --glance { syntax: '<length>'; inherits: true; initial-value: 0px; }
+.mark { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; margin: 0; color: var(--ink); text-decoration: none; filter: drop-shadow(0 0 2px var(--page)) drop-shadow(0 0 4px color-mix(in srgb, var(--page) 85%, transparent)); }
+.mark .wm { display: block; height: 28px; width: auto; aspect-ratio: 420 / 144; overflow: visible; --ve: none; --wm-w: 9px; --dash: 1 2;
+  animation: o0 420ms var(--ease-io) both, o1 420ms var(--ease-io) 70ms both, o2 420ms var(--ease-io) 140ms both, o3 420ms var(--ease-io) 210ms both, o4 420ms var(--ease-io) 280ms both, o5 420ms var(--ease-io) 350ms both, o6 420ms var(--ease-io) 420ms both,
+    p4 240ms var(--spring-ui) 700ms both, p6 240ms var(--spring-ui) 840ms both; }
+@keyframes o0 { from { --o0: 1.01; } } @keyframes o1 { from { --o1: 1.01; } } @keyframes o2 { from { --o2: 1.01; } } @keyframes o3 { from { --o3: 1.01; } }
+@keyframes o4 { from { --o4: 1.01; } } @keyframes o5 { from { --o5: 1.01; } } @keyframes o6 { from { --o6: 1.01; } }
+@keyframes p4 { from { --p4: 0; } } @keyframes p6 { from { --p6: 0; } }
+/* 5 viewBox units is about 1px at header size */
+@keyframes glance { 50% { --glance: 5px; } }
+.mark:is(:hover, :focus-visible) { animation: glance 300ms var(--ease-io); }
+.mark .wm-e { display: none; width: 28px; height: 28px; }
+.menubar .mark { min-width: 0; margin-right: 12px; }
+.menubar .mark .wm { height: 20px; --wm-w: 10.8px; --fine: none; --coarse: inline; }
+@media (max-width: 599px) { header .mark .wm { height: 24px; --wm-w: 9.6px; --fine: none; --coarse: inline; } }
+@media (max-width: 359px) { header .mark .wm { display: none; } header .mark .wm-e { display: block; } }
+
+/* plates: edge on ::before, fill on ::after, so focus is never clipped */
+:where(.btn, .toolbar > button, .more summary, .close, .skip-steps, .activity button) { position: relative; }
+/* zero specificity so every variant below wins */
+:where(.btn, .toolbar > button, .more summary, .close, .skip-steps) { --ch: 8px; --edge: transparent; --fill: linear-gradient(transparent, transparent); }
+:is(.btn:not(.icon), .toolbar > button:not(.toggle), .more summary, .close, .skip-steps) {
+  isolation: isolate; min-width: 44px; min-height: 44px; border: 0; border-radius: 2px; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  font: 500 15px/1 var(--ui); letter-spacing: .01em; text-decoration: none; cursor: pointer; }
+.btn:not(.icon) { padding: 0 24px; }
+html :is(.btn.skip, .btn.skip-who, .btn.head-cta) { padding: 0 20px; }
+html .btn.back { padding: 0 16px; }
+@media (max-width: 900px) { html .btn.back { padding: 0; } }
+@media (max-width: 359px) { html .btn.head-cta { padding: 0 14px; } }
+:is(.btn:not(.icon), .toolbar > button:not(.toggle), .more summary, .close, .skip-steps)::before,
+:is(.btn:not(.icon), .toolbar > button:not(.toggle), .more summary, .close, .skip-steps)::after { content: ''; position: absolute; z-index: -1; pointer-events: none;
+  clip-path: polygon(0 0, calc(100% - var(--ch)) 0, 100% var(--ch), 100% 100%, var(--ch) 100%, 0 calc(100% - var(--ch)));
+  transition: clip-path 200ms var(--ease-out), filter 200ms var(--ease-out), background-size 200ms var(--ease-out), box-shadow 80ms ease-out; }
+:is(.btn:not(.icon), .toolbar > button:not(.toggle), .more summary, .close, .skip-steps)::before { inset: 0; background: var(--edge); }
+:is(.btn:not(.icon), .toolbar > button:not(.toggle), .more summary, .close, .skip-steps)::after { inset: 1px; background: var(--fill); }
+/* edge is a ring, not a plate behind: translucent fills would show it through */
+html .btn.secondary::before { clip-path: polygon(evenodd, 0 0, calc(100% - var(--ch)) 0, 100% var(--ch), 100% 100%, var(--ch) 100%, 0 calc(100% - var(--ch)), 0 0,
+  1px 1px, 1px calc(100% - var(--ch) - .6px), calc(var(--ch) + .6px) calc(100% - 1px), calc(100% - 1px) calc(100% - 1px), calc(100% - 1px) calc(var(--ch) + .6px), calc(100% - var(--ch) - .6px) 1px, 1px 1px); }
+.btn.primary { --edge: color-mix(in srgb, var(--accent) 78%, #000); --fill: linear-gradient(180deg, color-mix(in srgb, var(--accent) 90%, #fff), var(--accent)); color: var(--on-accent); }
+.btn.secondary { --edge: var(--hair-strong); --fill: var(--card-fill, var(--hy-fill)); color: var(--ink); }
+.btn.secondary::after { -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.btn.danger { --edge: color-mix(in srgb, var(--danger) 78%, #000); --fill: linear-gradient(var(--danger), var(--danger)); color: #fff; }
+.toolbar > button[aria-pressed='true'] { --edge: var(--accent); --fill: linear-gradient(var(--raised), var(--raised)); }
+.toolbar > button:not(.toggle) { padding: 0 12px; }
+.more summary { display: flex; align-items: center; gap: 4px; padding: 0 12px; line-height: 1; }
+.more summary .ico { transition: rotate 200ms var(--ease-out); }
+.more[open] summary .ico { rotate: 180deg; }
+.skip-steps { color: var(--ink-2); padding: 0 12px; margin-left: -12px; text-decoration: none; }
+
+/* secondary and ghost: a dimension line grows under the label */
+:is(.btn.secondary, .toolbar > button:not(.toggle), .more summary, .close, .skip-steps)::after { background: linear-gradient(currentColor, currentColor) 50% calc(100% - 8px) / 0 1px no-repeat, var(--fill); }
+@media (hover: hover) {
+  .btn.primary:not([aria-disabled='true'], :disabled):hover { --ch: 12px; }
+  .btn.primary:not([aria-disabled='true'], :disabled):hover::after { filter: brightness(1.05); }
+  .btn:hover .arrow { translate: 3px 0; }
+  :is(.btn.secondary, .toolbar > button:not(.toggle), .more summary, .close, .skip-steps):not([aria-disabled='true'], :disabled):hover::after { background-size: calc(100% - 24px) 1px, auto; }
+}
+
+/* round icon button: hairline ring, compass sweep on hover */
+@property --sweep { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+:is(.toggle, .btn.icon) { position: relative; width: 44px; height: 44px; min-width: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--card-fill, var(--hy-fill)); box-shadow: inset 0 0 0 1px var(--hair-strong); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); cursor: pointer; }
+:is(.toolbar, .player) .toggle { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:is(.toggle, .btn.icon)::after { content: ''; position: absolute; inset: 0; border: 1px solid var(--accent); border-radius: 50%; pointer-events: none; --sweep: 0deg;
+  -webkit-mask-image: conic-gradient(#000 var(--sweep), transparent 0); mask-image: conic-gradient(#000 var(--sweep), transparent 0); transition: --sweep 320ms var(--ease-out); }
+@media (hover: hover) { :is(.toggle, .btn.icon):hover::after { --sweep: 360deg; } }
+
+/* press: down 1px, fill 8% toward ink; spring back */
+:is(.btn, .toggle, .toolbar > button, .more summary, .close, .skip-steps, .activity button, .tabs button, .rail button, .popover a, .more div button, .rooms button, .bar4 button, .guide summary, #issues summary) { transition: translate 500ms var(--spring-press), color var(--dur-3) var(--ease-out), background-size 200ms var(--ease-out), background-color 120ms; }
+:is(.btn, .toggle, .toolbar > button, .more summary, .close, .skip-steps, .activity button, .tabs button, .rail button, .popover a, .rooms button, .bar4 button):not([aria-disabled='true'], :disabled):active { translate: 0 1px; transition: translate 80ms ease-out; }
+:is(.btn:not(.icon), .toolbar > button:not(.toggle), .more summary, .close, .skip-steps):not([aria-disabled='true'], :disabled):active::after,
+:is(.toggle, .btn.icon):not([aria-disabled='true'], :disabled):active { box-shadow: inset 0 0 0 99px color-mix(in srgb, var(--ink) 8%, transparent); }
+@media (max-width: 900px) { html.live .btn.skip:not(.skip-link):active { translate: -50% 1px; } }
+
+/* menus, rows, rails: hover plate plus a 2px accent tick at the left */
+:is(.popover a, .more div button, .rooms button, #issues summary, .guide summary) { border-radius: 2px; background-image: linear-gradient(var(--accent), var(--accent)); background-repeat: no-repeat; background-position: left center; background-size: 2px 0; }
+.more div button { min-height: 44px; padding: 0 12px; text-align: left; font-weight: 500; }
+@media (hover: hover) {
+  :is(.popover a, .more div button, .rooms button, #issues summary, .guide summary):not([aria-disabled='true']):hover { background-color: var(--hover); background-size: 2px 100%; }
+}
+.guide summary { padding: 0 8px; }
+.rail button { border-radius: 2px; }
+.rail button::before { transition: width 200ms var(--ease-out), background-color 200ms; }
+@media (hover: hover) { .rail button:hover::before { width: 19px; background: var(--accent); } }
+.bar4 button { border-radius: 2px; }
+.seg { border-radius: 0; clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px)); }
+.bar4 button .seg { transition: translate 200ms var(--ease-out), transform 560ms var(--ease-out) calc(var(--i, 0) * 80ms); }
+@media (hover: hover) { .bar4 button:hover .seg { translate: 0 -3px; } }
+
+/* activity bar: chamfered tint when pressed */
+.activity button { isolation: isolate; border-radius: 2px; background: none; }
+.activity button[aria-pressed='true'] { background: none; }
+.activity button::before { content: ''; position: absolute; inset: 0; z-index: -1; clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px)); transition: background-color 200ms; }
+.activity button[aria-pressed='true']::before { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+@media (hover: hover) { .activity button:not([aria-pressed='true']):hover::before { background: var(--hover); } }
+
+/* editor tabs: dimension line with 45 degree end ticks */
+.etabs button::after { height: 7px; bottom: 2px; left: 8px; right: 8px; transform: scaleX(0); transition: transform 200ms var(--ease-out);
+  background: linear-gradient(var(--accent), var(--accent)) center / 100% 2px no-repeat, linear-gradient(135deg, transparent 43%, var(--accent) 43% 57%, transparent 57%) left center / 7px 7px no-repeat, linear-gradient(135deg, transparent 43%, var(--accent) 43% 57%, transparent 57%) right center / 7px 7px no-repeat; }
+.etabs :is([aria-current], [aria-selected='true']) { border-bottom-color: transparent; }
+@media (hover: hover) { .etabs button:not([aria-disabled], [aria-current]):hover::after { transform: scaleX(.4); } }
+
+/* segmented tabs: track and sliding chamfered plate */
+.tabs[role='tablist'], .tabs[role='tablist'] button { border-radius: 2px; }
+.tabs[role='tablist']::before { border-radius: 0; clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px)); }
+
+/* containers and chips drop the pills */
+.toolbar, .player, .compare, .chip, .notes span, .pin, .rail button span { border-radius: 2px; }
+.player { isolation: isolate; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 0 6px; }
+.player::before, .player::after { content: ''; position: absolute; z-index: -1; pointer-events: none; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); }
+.player::before { inset: 0; background: var(--hair-strong); }
+.player::after { inset: 1px; background: var(--card-fill, var(--hy-fill)); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+
+/* popups: open 200ms, close 120ms, never take input while leaving */
+:is(.more, .profile)::details-content { transition: content-visibility 120ms allow-discrete; }
+:is(.more > div, .profile > .popover) { opacity: 0; translate: 0 -2px; transform-origin: top; pointer-events: none; transition: opacity 120ms var(--ease-in), translate 120ms var(--ease-in), scale 120ms var(--ease-in); }
+:is(.more, .profile)[open] > :is(div, .popover) { opacity: 1; translate: 0 0; scale: 1; pointer-events: auto; transition: opacity var(--dur-2) var(--ease-out), translate var(--dur-2) var(--ease-out), scale var(--dur-2) var(--ease-out); }
+@starting-style { :is(.more, .profile)[open] > :is(div, .popover) { opacity: 0; translate: 0 -4px; scale: 1 .98; } }
+.more div { width: max-content; }
+html body :is(.popover, .more div) { border-radius: 2px; clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%); }
+:is(.popover, .more div) :focus-visible { outline-offset: -2px; }
+
+/* focus: a CAD selection box that closes in */
+:is(a, button, summary, h2[tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; animation: select 120ms var(--ease-out); }
+.mark:focus-visible { animation: select 120ms var(--ease-out), glance 300ms var(--ease-io); }
+@keyframes select { from { outline-offset: 6px; } }
+:is(.tabs button, .rooms button, .activity button):focus-visible { outline-offset: -2px; animation: none; }
+
+/* disabled: hatched, not faded */
+html body :is(button, a, summary):is([aria-disabled='true'], :disabled) { color: var(--ink-2); cursor: not-allowed; }
+:is(.btn:not(.icon), .toolbar > button:not(.toggle)):is([aria-disabled='true'], :disabled) { --edge: var(--hair-strong); --fill: var(--hatch), linear-gradient(var(--panel), var(--panel)); }
+:is(.btn.secondary, .toolbar > button:not(.toggle)):is([aria-disabled='true'], :disabled)::after { background: var(--fill); }
+:is(.more div button, .toggle, .btn.icon):is([aria-disabled='true'], :disabled) { background-image: var(--hatch); }
+
+html body .btn.primary:is([aria-disabled='true'], :disabled) { color: var(--ink-2); }
+.tabs[role='tablist']::before { background: var(--raised); }
+:is(.btn, .toggle, .toolbar button, .more summary, .tabs button, .activity button) { -webkit-user-select: none; user-select: none; }
+
+/* busy: a pen segment runs along the bottom edge */
+:is(.btn:not(.icon), .toolbar > button:not(.toggle))[aria-busy='true']::after { background: linear-gradient(currentColor, currentColor) -43% 100% / 30% 2px no-repeat, var(--fill); animation: busy 1.2s linear infinite; }
+@keyframes busy { to { background-position: 143% 100%, 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  :is(.btn:not(.icon), .toolbar > button:not(.toggle))[aria-busy='true']::after { background: var(--hatch), var(--fill); }
+  html body :is(.btn, .toggle, button, summary, a):active { translate: none; }
+  @media (max-width: 900px) { html.live body .btn.skip:active { translate: -50% 0; } }
+}
+@media (prefers-reduced-transparency: reduce) { .btn.secondary::after, .player::after, .toggle, .btn.icon { -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (forced-colors: active) { .btn, .toggle, .toolbar > button, .player { border: 1px solid ButtonText; } }
+
+/* ===== buttons-lab ===== */
+/* Button lab, ?btn=1..5. Every rule sits under :root.btn-N, so btn=0 is untouched. Only transform/translate/rotate/scale/opacity move. */
+:root.btn-5 {
+  & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button)::before, & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button)::after { content: none; position: absolute; inset: auto; z-index: -1; box-sizing: border-box; width: auto; height: auto; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; filter: none; clip-path: none; -webkit-mask: none; mask: none; -webkit-backdrop-filter: none; backdrop-filter: none; opacity: 1; transform: none; translate: none; rotate: none; scale: none; transition: none; animation: none; pointer-events: none; }
+  & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button) { isolation: isolate; border: 0; border-radius: 1px; background-color: transparent; background-image: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; min-width: 44px; min-height: 44px; }
+  & :is(.btn:not(.skip, .skip-who, .skip-link, .head-cta), .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button) { position: relative; }
+  & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button):active { box-shadow: none; }
+  & .tabs[role=tablist]::before { content: none; }
+  & .skip-link:not(#_) { background-color: var(--page); }
+  /* labels with no fill carry a page halo */
+  & :is(.btn.skip, .btn.skip-who, .skip-steps) { color: var(--ink); text-shadow: 0 0 3px var(--page), 0 0 6px var(--page); }
+  & .skip-steps { color: var(--ink-2); text-decoration: none; }
+  & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  & :is(.tabs button, .activity button):not(#_):focus-visible { outline-offset: -2px; }
+  @media (prefers-reduced-motion: no-preference) {
+    & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button):not(.skip, .skip-who) { transition: translate 500ms var(--spring-press), scale 500ms var(--spring-press), rotate 500ms var(--spring-press), transform 500ms var(--spring-press), color 180ms var(--ease-out); }
+    & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button):not(.skip, .skip-who):active { transition-duration: 80ms; transition-timing-function: ease-out; }
+    & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button)::before, & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button)::after, & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button) svg.arrow { transition: transform 180ms var(--ease-out), translate 180ms var(--ease-out), rotate 180ms var(--ease-out), scale 180ms var(--ease-out), opacity 180ms var(--ease-out); }
+    @media (hover: hover) { & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button):hover::before, & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button):hover::after { transition-duration: 240ms; } }
+    & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button):active::before, & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button):active::after { transition-duration: 80ms; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button)::before, & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button)::after { transition: opacity 120ms; }
+    & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button)[aria-busy='true']:not(#_):not(#_) { background-image: var(--hatch); }
+  }
+  @media (forced-colors: active) { & :is(.btn, .toggle, .skip-steps, .toolbar > button, .more summary, .tabs[role=tablist] button, .etabs button, .activity button) { border: 1px solid ButtonText; } }
+}
+
+/* ---------- 5 Registration: vellum over its own drawing ---------- */
+:root.btn-5:not(#_) {
+  & :is(.btn.primary, .btn.head-cta, .btn.danger) { color: var(--on-accent); }
+  & :is(.btn.primary, .btn.head-cta, .btn.danger)::before { content: ''; z-index: -2; inset: 0; border: 1px solid var(--ink); border-radius: 1px; translate: 4px 4px; }
+  & :is(.btn.primary, .btn.head-cta, .btn.danger)::after { content: ''; inset: 0; background: var(--accent); border-radius: 1px; }
+  & :is(.btn.primary, .btn.head-cta, .btn.danger):focus-visible::before { translate: 1px 1px; }
+  & :is(.btn.primary, .btn.head-cta, .btn.danger):focus-visible::after { translate: -1px -1px; }
+  & :is(:is(.btn.primary, .btn.head-cta, .btn.danger), :is(.btn.secondary:not(.skip, .skip-who), .btn.back)):active:not(:is([aria-disabled='true'], :disabled)) { translate: none; }
+
+  & :is(.btn.secondary:not(.skip, .skip-who), .btn.back) { color: var(--ink); }
+  & :is(.btn.secondary:not(.skip, .skip-who), .btn.back)::before { content: ''; z-index: -2; inset: 0; border: 1px solid var(--ink-2); translate: 3px 3px; }
+  & :is(.btn.secondary:not(.skip, .skip-who), .btn.back)::after { content: ''; inset: 0; background: var(--card-fill, var(--hy-fill)); box-shadow: inset 0 0 0 1px var(--hair-strong); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+  & :is(.btn.secondary:not(.skip, .skip-who), .btn.back):focus-visible::before { translate: 1px 1px; }
+  & :is(.btn.secondary:not(.skip, .skip-who), .btn.back):focus-visible::after { translate: -1px -1px; }
+
+  & :is(.btn.skip, .btn.skip-who, .skip-steps) { text-decoration: underline 1px; text-underline-offset: 5px; }
+  & .skip-steps { text-decoration: underline 1px; }
+  & :is(.btn.skip, .btn.skip-who, .skip-steps)::after { content: ''; z-index: 0; left: 16px; right: 16px; top: calc(50% + 12px); height: 1px; background: var(--ink-2); translate: 3px 3px; }
+  & .skip-steps::after { left: 12px; right: 12px; }
+  & :is(.btn.skip, .btn.skip-who, .skip-steps):focus-visible::after { translate: 0 0; }
+
+  & :is(.toggle, .btn.icon) { border-radius: 50%; }
+  & :is(.toggle, .btn.icon)::before { content: ''; z-index: 0; inset: 0; border: 1px solid var(--ink-2); border-radius: 50%; }
+  & :is(.toggle, .btn.icon)::after { content: ''; z-index: 0; inset: 0; border: 1px solid var(--ink-2); border-radius: 50%; translate: 3px 3px; }
+  & :is(.toggle, .btn.icon):focus-visible::after { translate: 0 0; }
+
+  & .tabs[role=tablist] { background: none; }
+  & :is(.toolbar > button:not(.toggle), .more summary, .tabs[role=tablist] button, .etabs button, .activity button)::before { content: ''; z-index: -2; inset: 3px; border: 1px solid var(--ink-2); translate: 3px 3px; opacity: 0; }
+  & :is(.toolbar > button:not(.toggle), .more summary, .tabs[role=tablist] button, .etabs button, .activity button):is([aria-pressed='true'], [aria-current], [aria-selected='true'])::before { opacity: 1; }
+  & :is(.toolbar > button:not(.toggle), .more summary, .tabs[role=tablist] button, .etabs button, .activity button)::after { content: ''; inset: 3px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--hair-strong), inset 0 -2px 0 var(--accent); opacity: 0; }
+  & :is(.toolbar > button:not(.toggle), .more summary, .tabs[role=tablist] button, .etabs button, .activity button):is([aria-pressed='true'], [aria-current], [aria-selected='true'])::after { opacity: 1; }
+  & :is(.toolbar > button:not(.toggle), .more summary, .tabs[role=tablist] button, .etabs button, .activity button):is([aria-pressed='true'], [aria-current], [aria-selected='true']):focus-visible::before { translate: 0 0; }
+
+  & :is(.btn.primary, .btn.head-cta, .btn.danger):is([aria-disabled='true'], :disabled) { color: var(--ink-2); }
+  & :is(.btn.primary, .btn.head-cta, .btn.danger):is([aria-disabled='true'], :disabled)::after { background: var(--hatch), var(--panel); }
+  & :is(:is(.btn.primary, .btn.head-cta, .btn.danger), :is(.btn.secondary:not(.skip, .skip-who), .btn.back)):is([aria-disabled='true'], :disabled)::before { border-color: var(--hair-strong); translate: 6px 6px; }
+  & :is(.btn.secondary:not(.skip, .skip-who), .btn.back):is([aria-disabled='true'], :disabled)::after { background: var(--hatch), var(--panel); }
+
+  @media (hover: hover) {
+    & :is(:is(.btn.primary, .btn.head-cta, .btn.danger), :is(.btn.secondary:not(.skip, .skip-who), .btn.back)):not([aria-disabled='true'], :disabled):hover::before { translate: 1px 1px; transition-duration: 260ms; transition-timing-function: var(--spring-ui); }
+    & :is(:is(.btn.primary, .btn.head-cta, .btn.danger), :is(.btn.secondary:not(.skip, .skip-who), .btn.back)):not([aria-disabled='true'], :disabled):hover::after { translate: -1px -1px; transition-duration: 260ms; transition-timing-function: var(--spring-ui); }
+    & :is(.btn.skip, .btn.skip-who, .skip-steps):not([aria-disabled='true'], :disabled):hover::after { translate: 0 0; }
+    & :is(.toggle, .btn.icon):not([aria-disabled='true'], :disabled):hover::after { translate: 0 0; }
+    & :is(.toolbar > button:not(.toggle), .more summary, .tabs[role=tablist] button, .etabs button, .activity button):not([aria-disabled='true'], :disabled):not(:is([aria-pressed='true'], [aria-current], [aria-selected='true'])):hover::before { opacity: .5; }
+    & :is(.toolbar > button:not(.toggle), .more summary, .tabs[role=tablist] button, .etabs button, .activity button):is([aria-pressed='true'], [aria-current], [aria-selected='true']):hover::before { translate: 1px 1px; }
+  }
+  & :is(:is(.btn.primary, .btn.head-cta, .btn.danger), :is(.btn.secondary:not(.skip, .skip-who), .btn.back)):not([aria-disabled='true'], :disabled):active::after { translate: 1px 1px; }
+  & :is(:is(.btn.primary, .btn.head-cta, .btn.danger), :is(.btn.secondary:not(.skip, .skip-who), .btn.back)):not([aria-disabled='true'], :disabled):active::before { translate: 1px 1px; }
+  & :is(.btn.skip, .btn.skip-who, .skip-steps):not([aria-disabled='true'], :disabled):active::after { translate: 0 -1px; }
+  @media (prefers-reduced-motion: no-preference) {
+    /* the hidden trace lends its layer to the crop marks for the length of the click */
+    & :is(:is(.btn.primary, .btn.head-cta, .btn.danger), :is(.btn.secondary:not(.skip, .skip-who), .btn.back))[data-hit]::before { --m: linear-gradient(var(--ink), var(--ink)); z-index: 0; inset: -6px; border: 0; translate: none; transition: none;
+      background: var(--m) left top / 6px 1px, var(--m) left top / 1px 6px, var(--m) right top / 6px 1px, var(--m) right top / 1px 6px, var(--m) left bottom / 6px 1px, var(--m) left bottom / 1px 6px, var(--m) right bottom / 6px 1px, var(--m) right bottom / 1px 6px;
+      background-repeat: no-repeat; animation: b5-crop 360ms ease-out both; }
+    & :is(.btn.skip, .btn.skip-who, .skip-steps)[data-hit]::after { animation: b5-snap 380ms var(--spring-ui); }
+    & :is(.toggle, .btn.icon)[data-hit]::after { animation: b5-swap 420ms var(--spring-ui); }
+    & :is(.toolbar > button:not(.toggle), .more summary, .tabs[role=tablist] button, .etabs button, .activity button)[data-hit]::after { animation: b5-snap 340ms var(--spring-ui); }
+    & :is(:is(.btn.primary, .btn.head-cta, .btn.danger), :is(.btn.secondary:not(.skip, .skip-who), .btn.back))[aria-busy='true']::before { animation: b5-orbit 1.6s linear infinite; }
+  }
+}
+@keyframes b5-crop { from { scale: 1; opacity: 1; } to { scale: 1.08 1.2; opacity: 0; } }
+@keyframes b5-snap { from { translate: -3px -3px; } }
+@keyframes b5-swap { 0% { translate: -4px -4px; } }
+@keyframes b5-orbit { 0% { translate: 3px 0; } 12.5% { translate: 2.1px 2.1px; } 25% { translate: 0 3px; } 37.5% { translate: -2.1px 2.1px; } 50% { translate: -3px 0; } 62.5% { translate: -2.1px -2.1px; } 75% { translate: 0 -3px; } 87.5% { translate: 2.1px -2.1px; } 100% { translate: 3px 0; } }
