@@ -40,15 +40,16 @@ cd apps/web && npm run lint && npm run build     # type-check, lint, production 
 
 ## Static demo (Vercel)
 The online demo is the web app alone: landing page plus the viewer on one committed sample
-(`apps/web/public/models/demo_openings.glb`). No API, accounts or uploads. To deploy on Vercel
+(`apps/web/public/models/demo_villa.glb`, an engine build of the Apache-2.0 sample villa; see
+`fixtures/LICENCES.md`). No API, accounts or uploads. To deploy on Vercel
 (Hobby plan: non-commercial use only):
 1. Import the repository and set **Root Directory** to `apps/web`.
 2. Set the environment variable `NEXT_PUBLIC_DEMO_ONLY=1` before the first build.
 3. Deploy. `/app`, `/login`, `/register` and the old `/new`, `/profile`, `/projects/*` paths redirect to `/`.
 
-Rebuild the sample after an engine change:
-`uv run api build ../../fixtures/input/fixture_openings.dxf --wall-height 3000 --ceiling-height 3000 --out <dir>`
-(from `services/api`), then copy the GLB over `demo_openings.glb`.
+Rebuild the sample after an engine change by building the villa ground-floor DXF named in
+`fixtures/LICENCES.md` with `uv run api build` (from `services/api`) and copying the GLB over
+`demo_villa.glb`.
 
 ## Supported drawing convention (summary)
 A restricted convention; everything else is listed as an issue.
