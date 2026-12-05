@@ -24,9 +24,11 @@ export function AuthFormView(props: {
   next: string;
   errors: string[];
   busy?: boolean;
-  onSubmit?: (v: { email: string; password: string; name: string }) => void;
+  onSubmit?: (v: Credentials) => void;
+  embedded?: boolean; // inside the landing pop-up: no page frame, and the other form is a tab switch
+  onSwitch?: () => void;
 }) {
-  const { mode, providers, next, errors, busy, onSubmit } = props;
+  const { mode, providers, next, errors, busy, onSubmit, embedded, onSwitch } = props;
   const [v, setV] = useState({ email: "", password: "", name: "" });
   const alertRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
@@ -35,14 +37,8 @@ export function AuthFormView(props: {
   const title = mode === "login" ? "Log in" : "Create account";
   const other = mode === "login" ? "register" : "login";
   const suffix = next === DEFAULT_NEXT ? "" : `?next=${encodeURIComponent(next)}`;
-  return (
-    <div className="paper">
-    <main className={`${styles.card} glass`}>
-      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- full load keeps the landing stylesheet off app pages */}
-      <a href="/" className={styles.brand}>
-        <Wordmark />
-      </a>
-      <h1>{title}</h1>
+  const fields = (
+    <>
       {errors.length > 0 && (
         <ul role="alert" tabIndex={-1} ref={alertRef} className={styles.errors}>
           {errors.map((e) => (
@@ -93,19 +89,64 @@ export function AuthFormView(props: {
         ))}
       <p>
         {mode === "login" ? "No account? " : "Already registered? "}
-        <a href={`/${other}${suffix}`}>{other === "register" ? "Create one" : "Log in"}</a>
+        {embedded ? (
+          <button type="button" data-variant="ghost" onClick={onSwitch}>{other === "register" ? "Create one" : "Log in"}</button>
+        ) : (
+          <a href={`/${other}${suffix}`}>{other === "register" ? "Create one" : "Log in"}</a>
+        )}
       </p>
+    </>
+  );
+  if (embedded)
+    return (
+      <div>
+        <h2>{title}</h2>
+        {fields}
+      </div>
+    );
+  return (
+    <div className="paper">
+    <main className={`${styles.card} glass`}>
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- full load keeps the landing stylesheet off app pages */}
+      <a href="/" className={styles.brand}>
+        <Wordmark />
+      </a>
+      <h1>{title}</h1>
+      {fields}
     </main>
     </div>
   );
 }
 
-export function AuthForm({ mode }: { mode: "login" | "register" }) {
-  const router = useRouter();
+type Credentials = { email: string; password: string; name: string };
+
+/** Providers, errors and submit, shared by the /login and /register pages and the landing pop-up. */
+export function useAuthForm(mode: "login" | "register", next: string, onDone: (next: string) => void) {
   const [providers, setProviders] = useState<Providers>({ github: false, google: false });
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    getProviders().then(setProviders);
+  }, []);
+
+  async function submit({ email, password, name }: Credentials) {
+    const bad = credentialErrors(email, password, mode);
+    if (bad.length) return setErrors(bad);
+    setBusy(true);
+    const r = mode === "login" ? await login(email, password) : await register(email, password, name.trim());
+    if (r.ok) return onDone(next);
+    setBusy(false);
+    setErrors([r.message]);
+  }
+
+  return { providers, errors, setErrors, busy, submit };
+}
+
+export function AuthForm({ mode }: { mode: "login" | "register" }) {
+  const router = useRouter();
   const [next, setNext] = useState(DEFAULT_NEXT);
+  const { providers, errors, setErrors, busy, submit } = useAuthForm(mode, next, (n) => router.replace(n));
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -113,21 +154,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     setNext(afterLogin(q.get("next")));
     const oauthError = q.get("error");
     if (oauthError) setErrors([OAUTH_ERRORS[oauthError] ?? oauthError]);
-    getProviders().then(setProviders);
     // already signed in: nothing to do here
     me().then((r) => r.ok && router.replace(afterLogin(q.get("next")))).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
   }, []);
-
-  async function submit({ email, password, name }: { email: string; password: string; name: string }) {
-    const bad = credentialErrors(email, password, mode);
-    if (bad.length) return setErrors(bad);
-    setBusy(true);
-    const r = mode === "login" ? await login(email, password) : await register(email, password, name.trim());
-    if (r.ok) return router.replace(next);
-    setBusy(false);
-    setErrors([r.message]);
-  }
 
   return <AuthFormView mode={mode} providers={providers} next={next} errors={errors} busy={busy} onSubmit={submit} />;
 }

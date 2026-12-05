@@ -12,6 +12,7 @@ test.describe("public pages", () => {
     await expect(page.getByRole("heading", { level: 1, name: "See your home before it's built." })).toBeVisible();
     await expect(page.getByRole("img", { name: /3D cutaway of a sample villa/ }).first()).toBeVisible();
     await expect(page.getByRole("link", { name: "Try the free demo" }).first()).toHaveAttribute("href", "/demo");
+    await expect(page.getByRole("link", { name: "Log in / Sign up" })).toHaveAttribute("href", "/login");
     await context.close();
   });
 

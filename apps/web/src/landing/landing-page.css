@@ -4,10 +4,11 @@ header { position: fixed; inset: 24px 24px auto; display: flex; justify-content:
 .mark, .right > * { pointer-events: auto; }
 .right { display: flex; gap: 12px; align-items: center; }
 .right { position: relative; }
-.head-cta svg { flex: none; }
-.head-cta { display: none; }
-html.live .head-cta { display: inline-flex; opacity: 0; visibility: hidden; }
-html.live .head-cta { position: absolute; right: calc(100% + 10px); top: 50%; transform: translateY(-50%); transform-origin: right center; }
+/* account control: unknown until the script has asked, then it fades in */
+@media (scripting: enabled) { [data-auth='pending'] { visibility: hidden; } }
+[data-auth='in'], [data-auth='out'] { animation: auth-in 200ms ease-out; }
+@keyframes auth-in { from { opacity: 0; } }
+.head-auth { white-space: nowrap; }
 header .mark, header .toggle { transition: color var(--dur-3) var(--ease-out), scale 500ms var(--spring-press); }
 header[data-tone='dark'] .mark { --accent: #E8B26A; color: #F4F1EA; }
 .player { position: fixed; left: 50%; bottom: 24px; z-index: 6; translate: -50% 0; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 2px; border-radius: var(--r-pill);
@@ -80,8 +81,8 @@ html.live .skip { position: absolute; right: 24px; bottom: 28px; height: 44px; p
 
 @media (max-width: 900px) {
   header { inset: 12px 12px auto; }
-  html.live .head-cta { right: calc(100% + 8px); height: 44px; padding: 0 16px; }
-  .head-cta { height: 44px; padding: 0 16px; }
+  .head-auth { height: 44px; }
+  html .btn.head-auth { padding: 0 12px; font-size: 13px; }
   .player { bottom: 16px; }
   h1 { font-size: calc(38px * var(--ds, 1)); }
   .captions h2 { font-size: calc(28px * var(--ds, 1)); }
@@ -94,7 +95,6 @@ html.live .skip { position: absolute; right: 24px; bottom: 28px; height: 44px; p
   .rail, .cue { display: none; }
   html.live .skip { right: auto; left: 50%; translate: -50% 0; bottom: 16px; }
   }
-@media (max-width: 359px) { .head-cta .arrow { display: none; } html.live .head-cta { padding: 0 14px; } }
 @media (max-width: 900px) and (max-height: 740px) { html.live .body { display: none; } }
 @media (prefers-reduced-motion: reduce) { .cue { display: none; } .pins { animation: none; } }
 

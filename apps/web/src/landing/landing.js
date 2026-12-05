@@ -130,7 +130,7 @@ function start() {
         draw(END);
         ps = END; vel = 0;
         header();
-        $('.head-cta').focus({ preventScroll: true });
+        $('.head-auth')?.focus({ preventScroll: true });
         return;
       }
     }
@@ -292,25 +292,9 @@ function start() {
     document.dispatchEvent(new CustomEvent('dusk', { detail: dusk }));
   }
 
-  // header Free demo: arrives after the first screen, leaves after "Who it's for", returns with the footer
-  const headCta = $('.head-cta');
-  let headK = -1;
-  const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
-  const heroCta = $('.ctas .primary'), who = $('#who'), footer = $('.band footer');
-  const pageTop = (el) => el.getBoundingClientRect().top + scrollY;
+  const footer = $('.band footer');
   function header() {
-    const A = below.offsetTop, vh = innerHeight, p = held ?? ps, y = scrollY;
-    // reduced motion has no fading hero, so its button is checked by where it is
-    const arrive = still ? (onScreen(heroCta) ? 0 : 1) : Math.min(1, win(p, 0.045, 0.075) + win(y, A - 0.6 * vh, A - 0.2 * vh));
-    const whoEnd = pageTop(who) + who.offsetHeight - vh, footerTop = pageTop(footer);
-    const k = Math.max(Math.min(arrive, 1 - win(y, whoEnd, whoEnd + 0.25 * vh)), win(y, footerTop - vh, footerTop - 0.7 * vh));
-    drawMark(footerTop, vh, y);
-    if (k === headK) return;
-    headK = k;
-    Object.assign(headCta.style, {
-      opacity: k, transform: `translateY(-50%) translateX(${24 * (1 - k)}px) scale(${0.94 + 0.06 * k})`,
-      filter: k > 0 && k < 1 ? `blur(${4 * (1 - k)}px)` : '', visibility: k > 0 ? 'visible' : 'hidden', pointerEvents: k > 0.5 ? 'auto' : 'none',
-    });
+    drawMark(footer.getBoundingClientRect().top + scrollY, innerHeight, scrollY);
   }
   // footer wordmark: drawn letter by letter with the scroll, then the pupils open. Static without motion.
   const mark = $('.wm-lg');

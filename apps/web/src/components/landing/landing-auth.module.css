@@ -1,0 +1,30 @@
+/* glass card over a blurred page; opening and closing ride on @starting-style and allow-discrete */
+.dialog.dialog {
+  width: min(420px, 100vw - 24px); max-width: none; max-height: calc(100svh - 24px); margin: auto; padding: 0; overflow: auto; border: 0; border-radius: 0; color: var(--ink);
+  background: var(--glass-fill); box-shadow: var(--glass-edge), var(--shadow-2); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+  opacity: 0; translate: 0 8px; scale: .98;
+  transition: opacity 160ms var(--ease-in), translate 160ms var(--ease-in), scale 160ms var(--ease-in), overlay 160ms allow-discrete, display 160ms allow-discrete;
+}
+.dialog.dialog[open] { opacity: 1; translate: 0 0; scale: 1; transition-duration: 240ms; transition-timing-function: var(--ease-out); }
+.dialog.dialog::backdrop { background: transparent; backdrop-filter: blur(0); transition: background-color 160ms, backdrop-filter 160ms, overlay 160ms allow-discrete, display 160ms allow-discrete; }
+.dialog.dialog[open]::backdrop { background: color-mix(in srgb, var(--page) 40%, transparent); backdrop-filter: blur(10px); transition-duration: 240ms; }
+@starting-style {
+  .dialog.dialog[open] { opacity: 0; translate: 0 8px; scale: .98; }
+  .dialog.dialog[open]::backdrop { background: transparent; backdrop-filter: blur(0); }
+}
+/* the card covers the dialog box, so a click that lands on the dialog itself is the backdrop */
+.card { position: relative; padding: 20px 24px 24px; }
+.close { position: absolute; top: 8px; right: 8px; }
+.card .close { min-width: 44px; width: 44px; height: 44px; }
+.tabs { display: flex; gap: 4px; margin: 0 52px 16px 0; }
+.tabs button { flex: 1; }
+.card h2 { margin: 0 0 12px; font: 400 28px/34px var(--serif); }
+.card form { display: flex; flex-direction: column; gap: 12px; margin: 0 0 12px; }
+.card label { display: flex; flex-direction: column; gap: 4px; }
+.card input { width: 100%; min-height: 44px; box-sizing: border-box; }
+.card button[type="submit"]:not(:disabled) { color: var(--on-accent); }
+.card a[data-button] { display: flex; width: 100%; margin-bottom: 12px; box-sizing: border-box; }
+.card p { margin: 12px 0 0; }
+.card ul { margin: 0 0 12px; padding-left: 18px; color: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .dialog.dialog, .dialog.dialog[open] { translate: none; scale: 1; } }
