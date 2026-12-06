@@ -2,8 +2,7 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -112,9 +111,23 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - working-directory: apps/web
+        run: npm ci
+      - id: pw
+        working-directory: apps/web
+        run: echo "v=$(npx playwright --version | tr -d ' ')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ steps.pw.outputs.v }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: apps/web/.next/cache
+          key: next-${{ hashFiles('apps/web/package-lock.json') }}-${{ github.sha }}
+          restore-keys: next-${{ hashFiles('apps/web/package-lock.json') }}-
+      - working-directory: apps/web
         run: |
-          npm ci
           npx playwright install --with-deps chromium
+          npm run build
           npm run e2e
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
