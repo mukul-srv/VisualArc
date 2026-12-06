@@ -95,7 +95,7 @@ function fits(ctx: Ctx, b: Box, kind: Kind, h: number, grow: number): boolean {
   if (ctx.room.holes?.some((hole) => c.some((p) => inside(p, hole)) || edgesCross(c, hole) || hole.some((p) => inside(p, c)))) return false;
   const big = corners(b, grow);
   if (ctx.zones.some((z) => (z.tall ? h > 900 : true) && overlap(big, z.box))) return false;
-  if (SOFT.includes(kind) || kind === "wall-cabinet") return true; // upper cabinets hang above the counter they share a footprint with
+  if (kind === "rug" || kind === "wall-cabinet") return true; // upper cabinets hang above the counter they share a footprint with
   return !ctx.placed.some((o) => !SOFT.includes(o.kind) && overlap(corners(b, grow), corners(o, 0)));
 }
 function put(ctx: Ctx, kind: Kind, b: Box, grow: number, size?: [number, number, number], defaulted = false): Piece {
@@ -159,17 +159,18 @@ function tryRel(ctx: Ctx, kind: Kind, a: Piece, ahead: number, side: number, rot
   const b = { ...rel(a, ahead, side, rot), w, d };
   return fits(ctx, b, kind, h, grow) ? put(ctx, kind, b, grow, size) : null;
 }
+/** In a corner, axis-aligned to the wall it stands at the end of and facing into the room. */
 function corner(ctx: Ctx, kind: Kind, grow = 60): Piece | null {
   const [w, d, h] = SIZES[kind];
   const poly = ctx.poly;
   let pick: (Box & { score: number }) | null = null;
   poly.forEach((p, i) => {
-    const prev = poly[(i + poly.length - 1) % poly.length], next = poly[(i + 1) % poly.length];
-    const a = Math.atan2(next[1] - p[1], next[0] - p[0]), b = Math.atan2(prev[1] - p[1], prev[0] - p[0]);
-    const mid = Math.atan2(Math.sin(a) + Math.sin(b), Math.cos(a) + Math.cos(b));
-    for (const s of [1, -1]) {
-      const dir = mid + (s === 1 ? 0 : Math.PI);
-      const bx = { x: p[0] + Math.cos(dir) * (w / 2 + 40), y: p[1] + Math.sin(dir) * (w / 2 + 40), rot: dir + Math.PI, w, d };
+    const q = poly[(i + 1) % poly.length];
+    const len = dist(p, q);
+    if (len < w + 100) return;
+    const ex = (q[0] - p[0]) / len, ey = (q[1] - p[1]) / len, nx = -ey, ny = ex;
+    for (const t of [w / 2 + 20, len - w / 2 - 20]) {
+      const bx = { x: p[0] + ex * t + nx * (d / 2 + 20), y: p[1] + ey * t + ny * (d / 2 + 20), rot: Math.atan2(ny, nx), w, d };
       if (!fits(ctx, bx, kind, h, grow)) continue;
       const score = nearOpening(ctx, bx.x, bx.y);
       if (!pick || score > pick.score) pick = { ...bx, score };
@@ -213,11 +214,17 @@ function living(ctx: Ctx) {
   onWall(ctx, "tv-unit", undefined, 150, (c) => (-(Math.cos(c.rot) * fx + Math.sin(c.rot) * fy) > 0.9 ? 6 : 0) + (dist([c.x, c.y], [sofa.x, sofa.y]) > 2200 ? 2 : -6));
   const table = tryRel(ctx, "coffee-table", sofa, 450 + SIZES["coffee-table"][1] / 2 + SIZES.sofa[1] / 2, 0, sofa.rot + Math.PI, 60);
   if (table) tryRel(ctx, "rug", sofa, 450 + 900, 0, sofa.rot + Math.PI, 0, [2400, 1700, 10]);
+  const big = area(ctx.poly) > 20e6; // a large room gets both armchairs and more along the walls
   for (const side of [1, -1]) {
-    if (tryRel(ctx, "armchair", sofa, 1500, side * 1500, sofa.rot + Math.PI + side * 0.6, 100)) break;
+    if (tryRel(ctx, "armchair", sofa, 1500, side * 1500, sofa.rot + Math.PI + side * 0.6, 100) && !big) break;
   }
   corner(ctx, "plant");
   corner(ctx, "floor-lamp");
+  if (big) {
+    onWall(ctx, "sideboard", undefined, 300);
+    corner(ctx, "armchair");
+    corner(ctx, "plant");
+  }
 }
 function dining(ctx: Ctx) {
   const t = centre(ctx, "dining-table", undefined, 600);
@@ -242,6 +249,8 @@ function bedroom(ctx: Ctx) {
     tryRel(ctx, "rug", bed, bed.d * 0.15, 0, bed.rot, 0, [bed.w + 800, 1600, 10]);
   }
   onWall(ctx, "wardrobe", undefined, 600);
+  if (!small) onWall(ctx, "sideboard", undefined, 400); // a dresser
+  if (area(ctx.poly) > 16e6) corner(ctx, "armchair");
   corner(ctx, "plant");
 }
 function kitchen(ctx: Ctx) {
@@ -254,7 +263,8 @@ function kitchen(ctx: Ctx) {
     const ub = { x: c.x - fx * (300 - 165), y: c.y - fy * (300 - 165), rot: c.rot, w, d: 330 };
     // hangs at 1.4 m+: a window above the run blocks it (the counter below stays)
     if (fits(ctx, ub, "wall-cabinet", 2100, 0)) put(ctx, "wall-cabinet", ub, 0, [w, 330, 700]);
-    for (const s of [1, -1]) if (tryRel(ctx, "fridge", c, -150, s * (w / 2 + 400), c.rot, 20)) break;
+    // beside the run if there is room, else on the wall nearest to it
+    if (![1, -1].some((s) => tryRel(ctx, "fridge", c, 50, s * (w / 2 + 400), c.rot, 20))) onWall(ctx, "fridge", undefined, 20, (k) => -dist([k.x, k.y], [c.x, c.y]) / 500);
     break;
   }
   if (area(ctx.poly) > 13e6) {
@@ -272,7 +282,7 @@ function bath(ctx: Ctx) {
 }
 function study(ctx: Ctx) {
   const desk = onWall(ctx, "desk", undefined, 500);
-  if (desk) tryRel(ctx, "chair", desk, desk.d / 2 + 125, 0, desk.rot + Math.PI, 20);
+  if (desk) tryRel(ctx, "chair", desk, desk.d / 2 + 275, 0, desk.rot + Math.PI, 20);
   onWall(ctx, "bookcase");
   corner(ctx, "plant");
 }
