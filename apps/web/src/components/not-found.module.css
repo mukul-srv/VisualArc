@@ -1,0 +1,20 @@
+.page { display: grid; justify-items: center; gap: 12px; text-align: center; padding: 48px 16px; max-width: 560px; margin: 0 auto; }
+.plan { width: min(480px, 100%); height: auto; fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 8px; }
+.solid { stroke-dasharray: 1; }
+.ghost { stroke: var(--ink-2); stroke-width: 1.6; stroke-dasharray: 4 7; opacity: .7; }
+.dim { fill: var(--ink-2); stroke: none; font: 500 13px var(--font-schibsted, sans-serif); letter-spacing: .08em; }
+.q { fill: var(--accent); stroke: none; font: 400 64px var(--font-gloock, serif); }
+.pen { fill: var(--accent); stroke: none; }
+.sheet { margin: 0; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-2); }
+.page h1 { margin: 0; }
+.page p { margin: 0; max-width: 44ch; color: var(--ink-2); }
+.actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 12px !important; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .solid { stroke-dashoffset: 1; opacity: 0; animation: draw 1.4s var(--ease-out) both; }
+  .ghost, .q, .dim { animation: fade 1.2s var(--ease-out) 1.2s backwards; }
+  .pen { animation: blink 1.4s var(--ease-io) infinite alternate; }
+}
+@keyframes draw { 0% { stroke-dashoffset: 1; opacity: 0; } 1% { stroke-dashoffset: 1; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 1; } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes blink { to { opacity: .25; } }

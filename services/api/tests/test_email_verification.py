@@ -20,7 +20,7 @@ def sent(monkeypatch):
     """Verification on; captured mail as a list of (to, body)."""
     monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
     box: list[tuple[str, str]] = []
-    monkeypatch.setattr(mail, "send", lambda to, subject, body, html=None: box.append((to, body + (html or ""))))
+    monkeypatch.setattr(mail, "send", lambda to, subject, body, html=None, **kw: box.append((to, body + (html or ""))))
     return box
 
 
@@ -104,3 +104,22 @@ def test_off_without_mailer_keeps_instant_login(client, monkeypatch):
 def test_email_has_html_part_with_code(client, sent):
     _register(client, "h@verify.example")
     assert "<table" in sent[-1][1] and f">{_code(sent)[0]}</td>" in sent[-1][1]
+
+
+def test_smtp_message_embeds_logo_images(monkeypatch):
+    sent_msgs = []
+
+    class Fake:
+        def __init__(self, *a, **k): ...
+        def __enter__(self): return self
+        def __exit__(self, *a): ...
+        def login(self, *a): ...
+        def send_message(self, m): sent_msgs.append(m)
+
+    monkeypatch.setenv("SMTP_HOST", "smtp.test")
+    monkeypatch.setenv("SMTP_PORT", "465")
+    monkeypatch.setattr(mail.smtplib, "SMTP_SSL", Fake)
+    text, html = mail.code_email("123456", 10)
+    mail.send("a@b.co", "s", text, html)
+    cids = {p["Content-ID"] for p in sent_msgs[0].walk() if p.get_content_maintype() == "image"}
+    assert cids == {"<wordmark>", "<mark>"}

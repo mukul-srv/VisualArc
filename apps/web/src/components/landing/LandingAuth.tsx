@@ -57,6 +57,24 @@ export default function LandingAuth() {
     if (open) dialog.current?.showModal();
   }, [open]);
 
+  // While the pop-up is open the page behind must not scroll (wheel, touch or keys).
+  useEffect(() => {
+    if (!open) return;
+    const html = document.documentElement;
+    const before = html.style.overflow;
+    html.style.overflow = "hidden";
+    const block = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const own = t.closest("input, textarea, select, button, a, [role=tab]");
+      if (e.key === "PageUp" || e.key === "PageDown" || (!own && ["Home", "End", " ", "ArrowUp", "ArrowDown"].includes(e.key))) e.preventDefault();
+    };
+    document.addEventListener("keydown", block);
+    return () => {
+      html.style.overflow = before;
+      document.removeEventListener("keydown", block);
+    };
+  }, [open]);
+
   const close = () => dialog.current?.close(); // the exit transition plays on the way out (CSS allow-discrete)
   const pick = (m: Mode) => {
     setMode(m);

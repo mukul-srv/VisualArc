@@ -35,6 +35,7 @@ export function AuthFormView(props: {
   const { mode, providers, next, errors, busy, onSubmit, embedded, onSwitch, pendingEmail, onVerify, onResend, notice } = props;
   const [v, setV] = useState({ email: "", password: "", name: "" });
   const [code, setCode] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const alertRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (errors.length > 0) alertRef.current?.focus(); // keyboard and screen-reader users land on the message
@@ -88,16 +89,23 @@ export function AuthFormView(props: {
         </label>
         <label>
           Password
-          <input
-            name="password"
-            type="password"
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-            required
-            minLength={mode === "register" ? 10 : undefined}
-            aria-describedby={mode === "register" ? "password-rule" : undefined}
-            value={v.password}
-            onChange={(e) => setV({ ...v, password: e.target.value })}
-          />
+          <span className={styles.pw}>
+            <input
+              name="password"
+              type={showPw ? "text" : "password"}
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+              required
+              minLength={mode === "register" ? 10 : undefined}
+              aria-describedby={mode === "register" ? "password-rule" : undefined}
+              value={v.password}
+              onChange={(e) => setV({ ...v, password: e.target.value })}
+            />
+            <button type="button" data-variant="icon" aria-pressed={showPw} aria-label={showPw ? "Hide password" : "Show password"} onClick={() => setShowPw(!showPw)}>
+              <svg className="icon" aria-hidden="true">
+                <use href={showPw ? "#i-eye-off" : "#i-eye"} />
+              </svg>
+            </button>
+          </span>
         </label>
         {mode === "register" && <small id="password-rule">At least 10 characters.</small>}
         <button type="submit" disabled={busy}>

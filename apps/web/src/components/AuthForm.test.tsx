@@ -7,7 +7,7 @@ const base = { next: "/viewer", errors: [] as string[] };
 test("login form has labelled email and password fields", () => {
   const html = renderToStaticMarkup(<AuthFormView mode="login" providers={{ github: false, google: false }} {...base} />);
   expect(html).toMatch(/<label>\s*Email\s*<input[^>]*type="email"/);
-  expect(html).toMatch(/<label>\s*Password\s*<input[^>]*type="password"/);
+  expect(html).toMatch(/<label>\s*Password\s*<span[^>]*>\s*<input[^>]*type="password"/);
   expect(html).toContain('href="/register?next=%2Fviewer"');
 });
 
