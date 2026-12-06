@@ -444,7 +444,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
   });
 
   // az/el are offsets from the approved view (radians), zoom scales the framing, dolly blends to the LIVING close view
-  const view = { az: 0, el: 0, zoom: 1, dolly: 0, top: 0, mix: 0, pan: V3(0, 0, 0), free: false, elMin: PHI0 - 1.35, elMax: PHI0 - 0.2 };  // free: full orbit, pan, deeper zoom (demo)  // mix: rest rect -> build rect (phone)
+  const view = { az: 0, el: 0, zoom: 1, dolly: 0, top: 0, mix: 0, pan: V3(0, 0, 0), walk: null, free: false, elMin: PHI0 - 1.35, elMax: PHI0 - 0.2 };  // free: full orbit, pan, deeper zoom (demo)  // mix: rest rect -> build rect (phone)
   let w = 1, h = 1;
 
   function orbitPosition() {
@@ -455,6 +455,18 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
   }
 
   function frame() {
+    camera.near = view.walk ? 0.05 : 1;
+    camera.far = view.walk ? 100 : 300;
+    if (view.walk) {  // first person: eye at 1.6 m, no framing
+      camera.position.set(view.walk.x, 1.6, view.walk.z);
+      camera.rotation.set(view.walk.pitch, view.walk.yaw, 0, 'YXZ');
+      camera.aspect = w / h;
+      camera.fov = 70;
+      camera.clearViewOffset();
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      return;
+    }
     const r = rect ? rect(w, h, view.mix) : { x: 0, y: 0, w, h };
     camera.position.copy(orbitPosition());
     camera.lookAt(TARGET);
@@ -691,7 +703,7 @@ function orbit(canvas, viewer, redraw, { wheel = false, free = false } = {}) {
   canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('pointermove', (e) => {
     const last = ptrs.get(e.pointerId);
-    if (!last || !e.buttons) return;
+    if (v.walk || !last || !e.buttons) return;
     if (free && ptrs.size === 2) {
       const [a, b] = [...ptrs.values()], other = a.pointerId === e.pointerId ? b : a;
       const gap = (p, q) => Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY);
@@ -703,6 +715,7 @@ function orbit(canvas, viewer, redraw, { wheel = false, free = false } = {}) {
   });
   if (free) canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('keydown', (e) => {
+    if (v.walk) return;
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
     if (d && free && e.shiftKey) { e.preventDefault(); pan(-d[0] * 40, -d[1] * 40); }
     else if (d) { e.preventDefault(); turn(d[0] * 0.06, d[1] * 0.04); }
@@ -711,8 +724,72 @@ function orbit(canvas, viewer, redraw, { wheel = false, free = false } = {}) {
   });
   if (wheel) canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    zoom(Math.exp(-e.deltaY * 0.001));
+    if (!v.walk) zoom(Math.exp(-e.deltaY * 0.001));
   }, { passive: false });
+}
+
+// First person at eye height 1.6 m. Collision uses the plan only: stand inside a room (0.2 m off its walls) or in a door's gap.
+// Arrows left/right turn, W/S/up/down move, A/D strafe, drag looks. No joystick: touch can look but not move.
+function walk(canvas, viewer, redraw) {
+  const v = viewer.view, keys = new Set(), R = 200, SPEED = 1.5, GAP = 300;
+  const seg = (a, b, [px, py]) => {  // distance from p to segment ab, and whether p projects inside it
+    const dx = b[0] - a[0], dy = b[1] - a[1], t = ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy);
+    const c = Math.min(1, Math.max(0, t));
+    return [Math.hypot(px - a[0] - c * dx, py - a[1] - c * dy), t >= 0 && t <= 1];
+  };
+  const inside = (p, [x, y]) => p.reduce((n, a, i) => { const b = p[(i + 1) % p.length]; return n ^ ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); }, 0);
+  const free = (q) => PLAN.rooms.some(({ polygon: p }) => inside(p, q) && p.every((a, i) => seg(a, p[(i + 1) % p.length], q)[0] >= R))
+    || PLAN.openings.some((o) => { const [d, on] = seg(o.start, o.end, q); return on && d <= GAP; });
+  let at = [0, 0], last = 0, raf = 0;  // plan mm
+  const place = () => { v.walk.x = at[0] / 1000; v.walk.z = -at[1] / 1000; };
+  const step = (t) => {
+    const dt = Math.min(0.1, (t - last) / 1000);
+    last = t;
+    const w = v.walk, k = (a, b) => Number([...a].some((x) => keys.has(x))) - Number([...b].some((x) => keys.has(x)));
+    w.yaw += k(['ArrowLeft'], ['ArrowRight']) * 1.8 * dt;
+    const f = k(['w', 'ArrowUp'], ['s', 'ArrowDown']), s = k(['d'], ['a']);
+    if (f || s) {
+      const sy = Math.sin(w.yaw), cy = Math.cos(w.yaw), len = Math.hypot(f, s);
+      // plan y runs opposite to three z: forward is (-sin, -cos) in three, (-sin, +cos) in plan
+      const dx = (-sy * f + cy * s) / len * SPEED * dt * 1000, dy = (cy * f + sy * s) / len * SPEED * dt * 1000;
+      const to = [[at[0] + dx, at[1] + dy], [at[0] + dx, at[1]], [at[0], at[1] + dy]].find(free);
+      if (to) at = to;
+    }
+    place();
+    redraw();
+    raf = requestAnimationFrame(step);
+  };
+  const key = (down) => (e) => {
+    if (!v.walk || e.target.closest?.('input, select, textarea')) return;
+    const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (!['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(name)) return;
+    e.preventDefault();
+    down ? keys.add(name) : keys.delete(name);
+  };
+  addEventListener('keydown', key(true));
+  addEventListener('keyup', key(false));
+  addEventListener('blur', () => keys.clear());
+  let look;
+  canvas.addEventListener('pointerdown', (e) => { look = e; });
+  canvas.addEventListener('pointerup', () => { look = null; });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!v.walk || !look || !e.buttons) return;
+    v.walk.yaw += (e.clientX - look.clientX) * 0.004;
+    v.walk.pitch = THREE.MathUtils.clamp(v.walk.pitch + (e.clientY - look.clientY) * 0.004, -1.2, 1.2);
+    look = e;
+    redraw();
+  });
+  return {
+    start(roomId) {
+      const xs = PLAN.rooms.find((r) => r.id === roomId).polygon;
+      at = [(Math.min(...xs.map((p) => p[0])) + Math.max(...xs.map((p) => p[0]))) / 2, (Math.min(...xs.map((p) => p[1])) + Math.max(...xs.map((p) => p[1]))) / 2];
+      v.walk = { x: 0, z: 0, yaw: 0, pitch: 0 };
+      place();
+      last = performance.now();
+      raf = requestAnimationFrame(step);
+    },
+    stop() { v.walk = null; keys.clear(); cancelAnimationFrame(raf); redraw(); },
+  };
 }
 
 function tween(ms, step) {
@@ -726,5 +803,5 @@ function tween(ms, step) {
   requestAnimationFrame(run);
 }
 
-return { DRAW, smooth, createViewer, orbit, tween };
+return { DRAW, smooth, createViewer, orbit, walk, tween };
 }

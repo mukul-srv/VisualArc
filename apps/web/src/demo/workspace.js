@@ -5,7 +5,7 @@ import { PLAN } from '../landing/data/hero/plan.js';
 import { CAMERA } from '../landing/data/hero/camera.js';
 import { PIECES } from '../landing/data/hero/pieces.js';
 
-const { createViewer, orbit, tween } = makeScene(null, { CAMERA, PLAN, PIECES });
+const { createViewer, orbit, walk, tween } = makeScene(null, { CAMERA, PLAN, PIECES });
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -237,6 +237,7 @@ async function start() {
       viewer.highlight(selected, alpha, true);
       viewer.render();
       const at = viewer.project(selected);
+      $('.pin').hidden = !!viewer.view.walk;
       $('.view .pin').style.translate = `calc(${at.x}px - 50%) calc(${at.y}px - 50%)`;
     };
     let last = selected;
@@ -247,21 +248,39 @@ async function start() {
     new ResizeObserver(() => { viewer.resize(); redraw(); }).observe(canvas);
     orbit(canvas, viewer, redraw, { wheel: true, free: true });
     buildFinishes(viewer.finish);
+    const walker = walk(canvas, viewer, redraw);
+    const exitWalk = () => {
+      if (!viewer.view.walk) return;
+      walker.stop();
+      $('#walk').setAttribute('aria-pressed', false);
+      $('#top').removeAttribute('aria-disabled');
+    };
+    $('#walk').onclick = () => {
+      if (viewer.view.walk) return exitWalk();
+      $('#walk').setAttribute('aria-pressed', true);
+      $('#top').setAttribute('aria-disabled', true);
+      if ($('#top').getAttribute('aria-pressed') === 'true') { $('#top').setAttribute('aria-pressed', false); viewer.view.top = 0; }
+      walker.start(selected);
+      canvas.focus();
+    };
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') exitWalk(); });
 
     let down;
     canvas.addEventListener('pointerdown', (e) => { if (e.isPrimary) down = [e.clientX, e.clientY]; });
     canvas.addEventListener('pointerup', (e) => {
-      if (!e.isPrimary || e.button !== 0 || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
+      if (viewer.view.walk || !e.isPrimary || e.button !== 0 || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
       const id = viewer.pickRoom(e.offsetX, e.offsetY);
       if (id) select(id);
     });
     $('#reset-view').onclick = () => {
+      if (viewer.view.walk) $('#walk').click();
       const v = viewer.view, tau = 2 * Math.PI;
       v.az = ((((v.az + Math.PI) % tau) + tau) % tau) - Math.PI;
       const from = { az: v.az, el: v.el, zoom: v.zoom, x: v.pan.x, z: v.pan.z };
       tween(500, (k) => { v.az = from.az * (1 - k); v.el = from.el * (1 - k); v.zoom = from.zoom + (1 - from.zoom) * k; v.pan.set(from.x * (1 - k), 0, from.z * (1 - k)); draw(); });
     };
     $('#top').onclick = () => {
+      if (viewer.view.walk) return;
       const on = $('#top').getAttribute('aria-pressed') !== 'true';
       $('#top').setAttribute('aria-pressed', on);
       const from = viewer.view.top;

@@ -8,7 +8,7 @@ test("the free demo lists rooms, provenance and issues without an account", asyn
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/demo");
   await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole("button", { name: "Walk" })).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("button", { name: "Roof" })).toHaveAttribute("aria-disabled", "true");
   await expect(page.getByText("0 blocking")).toBeVisible();
   await page.getByRole("complementary", { name: "Explorer" }).getByRole("button", { name: "MAJLIS" }).click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
@@ -93,4 +93,30 @@ test("furniture is lit on load and leaves no dark marks when hidden", async ({ p
   expect(await dark()).toBeLessThan(0.03);
   await page.getByLabel("Show furniture").uncheck();
   expect(await dark()).toBeLessThan(0.005);
+});
+
+test("walk mode moves at eye height, stays inside the walls and Escape returns to orbit", async ({ page }) => {
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  const walk = page.getByRole("button", { name: "Walk" });
+  await walk.click();
+  await expect(walk).toHaveAttribute("aria-pressed", "true");
+  const pos = () =>
+    page.evaluate(() => {
+      const v = (window as unknown as { __demo: { viewer: { view: { walk: { x: number; z: number } | null } } } }).__demo.viewer.view.walk;
+      return v && { x: v.x, z: v.z };
+    });
+  const start = await pos();
+  await page.keyboard.down("w");
+  await page.waitForTimeout(6000); // long enough to hit a wall from any room
+  await page.keyboard.up("w");
+  const end = await pos();
+  expect(Math.hypot(end!.x - start!.x, end!.z - start!.z)).toBeGreaterThan(0.5);
+  expect(end!.x).toBeGreaterThan(0.1);
+  expect(end!.x).toBeLessThan(15.9);
+  expect(end!.z).toBeLessThan(-0.1);
+  expect(end!.z).toBeGreaterThan(-11.9);
+  await page.keyboard.press("Escape");
+  await expect(walk).toHaveAttribute("aria-pressed", "false");
+  expect(await pos()).toBeNull();
 });
