@@ -6,6 +6,7 @@ import { can, sortFloors, viewerUrl, type Floor, type Role } from "../lib/projec
 import { HELP } from "../lib/help";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MoreMenu } from "./MoreMenu";
+import { PlanPreview } from "./PlanPreview";
 import { HelpLine, useHelp } from "./HelpLine";
 import styles from "./dashboard.module.css";
 
@@ -80,9 +81,11 @@ export function FloorList(p: {
   if (p.floors.length === 0)
     return <p>No floors yet.{edit && <> <Link href={`/app/new?project=${p.projectId}`}>Add the first floor</Link>.</>}</p>;
   return (
-    <ul aria-label="Floors">
+    <ul aria-label="Floors" className={styles.floorSheets}>
       {sortFloors(p.floors).map((f) => (
-        <li key={f.id} className={styles.row}>
+        <li key={f.id} className={styles.floorSheet}>
+          <PlanPreview projectId={p.projectId} version={f.generation_id} floorId={f.id} floors={1} />
+          <div className={styles.row}>
           {renaming?.id === f.id ? (
             <form className={styles.row} onSubmit={(e) => { e.preventDefault(); p.onRename(f.id, renaming.name.trim()); setRenaming(null); }}>
               <input aria-label={`New name for ${f.name}`} value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: f.id, name: e.target.value })} />
@@ -91,7 +94,7 @@ export function FloorList(p: {
             </form>
           ) : (
             <>
-              <span>{f.name} at {f.elevation.value} mm</span>
+              <span className={styles.floorName}>{f.name} at {f.elevation.value} mm</span>
               {p.onOpenModel ? <button type="button" onClick={() => p.onOpenModel!(f.id)}>View in 3D</button> : <Link href={viewerUrl(p.projectId, f.id)}>View in 3D</Link>}
               {edit && p.onEditPlan && <button type="button" disabled={p.busy} onClick={() => p.onEditPlan!(f.id)}>Edit plan</button>}
               {edit && (
@@ -108,6 +111,7 @@ export function FloorList(p: {
               )}
             </>
           )}
+          </div>
         </li>
       ))}
     </ul>

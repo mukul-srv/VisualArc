@@ -47,9 +47,11 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
         </div>
       ))}
       {p.progress}
-      <button type="button" disabled={p.busy} onClick={() => dialog.current?.close()}>Back to settings</button>{" "}
-      <button disabled={p.busy} onClick={p.onRerun}>Check again</button>{" "}
-      <button disabled={p.busy || draft.blocking || p.stale} data-variant="primary" onClick={p.onAccept}>Create 3D model</button>
+      <div className="review-actions">
+        <button type="button" disabled={p.busy} onClick={() => dialog.current?.close()}>Back to settings</button>
+        <button disabled={p.busy} onClick={p.onRerun}>Check again</button>
+        <button disabled={p.busy || draft.blocking || p.stale} data-variant="primary" onClick={p.onAccept}>Create 3D model</button>
+      </div>
       {p.stale && <p role="status">Press Check again: settings changed.</p>}
       {draft.blocking && <p role="status">Resolve the blocking issues, then check again.</p>}
     </section>
