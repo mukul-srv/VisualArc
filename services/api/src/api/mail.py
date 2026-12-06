@@ -23,8 +23,10 @@ def send(to: str, subject: str, body: str) -> None:
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(body)
-    with smtplib.SMTP(host, int(os.environ.get("SMTP_PORT", "587")), timeout=15) as s:
-        if os.environ.get("SMTP_STARTTLS", "1") != "0":
+    port = int(os.environ.get("SMTP_PORT", "587"))
+    # 465 = implicit TLS from the first byte; other ports start plain and upgrade
+    with (smtplib.SMTP_SSL(host, port, timeout=15) if port == 465 else smtplib.SMTP(host, port, timeout=15)) as s:
+        if port != 465 and os.environ.get("SMTP_STARTTLS", "1") != "0":
             s.starttls()
         if os.environ.get("SMTP_USER"):
             s.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
