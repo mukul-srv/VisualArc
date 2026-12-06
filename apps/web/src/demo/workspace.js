@@ -17,6 +17,90 @@ const roomIssue = (r) => (r.nameSource === 'defaulted' ? 'No label inside; name 
 let selected = 'room-008';
 let viewer, redraw = () => {};
 
+// Finishes: a curated palette applied live; state lives in memory only (viewer.finish owns the pixels).
+const SWATCHES = {
+  walls: ['Walls', [['Warm white', '#f1ece2'], ['Sage', '#a9b8a0'], ['Clay', '#c98f73'], ['Sky', '#9db4c8'], ['Charcoal', '#4a4d52']]],
+  floor: ['Floor', [['Oak', '#c9a26b'], ['Walnut', '#6b4a32'], ['Pale stone', '#d6d1c6'], ['Slate', '#5b6068']]],
+  1: ['Furniture', [['Navy', '#2f4160'], ['Olive', '#6b7048'], ['Terracotta', '#b5593c'], ['Sand', '#cdb99a']]],
+  2: ['Casework', [['Walnut', '#6b4a32'], ['White', '#eeeae2'], ['Graphite', '#3a3c40']]],
+  0: ['Rugs', [['Rust', '#a4502f'], ['Slate blue', '#5d7391'], ['Cream', '#e4dccb']]],
+};
+const freshFinish = () => ({ scope: 'all', walls: { all: null, rooms: {} }, floor: { all: null, rooms: {} }, 0: null, 1: null, 2: null, furn: true });
+const fin = freshFinish();
+const surface = (key) => (key === 'walls' || key === 'floor');
+const finCurrent = (key) => (surface(key) ? (fin.scope === 'room' ? fin[key].rooms[selected] ?? fin[key].all : fin[key].all) : fin[key]);
+function syncFinishes() {
+  for (const b of $$('#finishes [data-key]')) {
+    const key = surface(b.dataset.key) ? b.dataset.key : Number(b.dataset.key);
+    b.setAttribute('aria-pressed', (finCurrent(key) ?? '') === b.dataset.hex);
+  }
+  for (const b of $$('#finishes .seg button')) b.setAttribute('aria-pressed', b.dataset.scope === fin.scope);
+  const room = $('#finishes [data-scope=room]');
+  if (room) room.textContent = `This room (${PLAN.rooms.find((q) => q.id === selected).name})`;
+}
+function buildFinishes(finish) {
+  const host = $('#finishes');
+  const apply = (key, hex) => {
+    if (surface(key)) {
+      const t = fin[key];
+      if (fin.scope === 'room') t.rooms[selected] = hex; else { t.all = hex; t.rooms = {}; }
+      finish.surface(key, fin.scope === 'room' ? selected : null, hex);
+    } else { fin[key] = hex; finish.furniture(key, hex); }
+    syncFinishes();
+    redraw();
+  };
+  const seg = el('div', '', 'seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', 'Apply surface finishes to');
+  for (const [scope, label] of [['all', 'All rooms'], ['room', 'This room']]) {
+    const b = el('button', label);
+    b.type = 'button';
+    b.dataset.scope = scope;
+    b.onclick = () => { fin.scope = scope; syncFinishes(); };
+    seg.append(b);
+  }
+  host.replaceChildren(el('h3', 'Finishes'), seg);
+  for (const [key, [label, list]] of Object.entries(SWATCHES)) {
+    const group = el('div');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', label);
+    host.append(el('h3', label), group);
+    for (const [name, hex] of [['Original', ''], ...list]) {
+      const b = el('button', '', hex ? 'sw' : 'sw orig');
+      b.type = 'button';
+      b.title = name;
+      b.setAttribute('aria-label', `${label} ${name}`);
+      b.dataset.key = key;
+      b.dataset.hex = hex;
+      b.style.setProperty('--c', hex);
+      b.onclick = () => apply(surface(key) ? key : Number(key), hex || null);
+      group.append(b);
+    }
+  }
+  const switches = el('div');
+  for (const [label, change] of [['Textures', (v) => finish.plain(!v)], ['Show furniture', (v) => { fin.furn = v; }]]) {
+    const l = el('label');
+    const c = el('input');
+    c.type = 'checkbox';
+    c.checked = true;
+    c.onchange = () => { change(c.checked); redraw(); };
+    l.append(c, label);
+    switches.append(l);
+  }
+  const reset = el('button', 'Reset finishes', 'reset');
+  reset.type = 'button';
+  reset.onclick = () => {
+    finish.reset();
+    Object.assign(fin, freshFinish());
+    for (const c of $$('#finishes input')) c.checked = true;
+    syncFinishes();
+    redraw();
+  };
+  host.append(el('h3', 'Display'), switches, reset);
+  host.hidden = false;
+  syncFinishes();
+}
+
 function select(id) {
   selected = id;
   const r = PLAN.rooms.find((q) => q.id === id);
@@ -40,6 +124,7 @@ function select(id) {
   $('#props').replaceChildren(h, dl, ...(roomIssue(r) ? [el('p', `⚠ ${roomIssue(r)}`, 'issue')] : []));
   $('.pin').replaceChildren(r.name, el('span', r.area));
   redraw(true);
+  syncFinishes();
 }
 
 for (const list of $$('.rooms')) {
@@ -148,7 +233,7 @@ async function start() {
     let dusk = 0, alpha = 0.16, queued = false;
     const draw = () => {
       queued = false;
-      viewer.apply({ dusk });
+      viewer.apply({ dusk, furn: fin.furn ? 1 : 0 });
       viewer.highlight(selected, alpha, true);
       viewer.render();
       const at = viewer.project(selected);
@@ -160,15 +245,22 @@ async function start() {
       if (!queued) { queued = true; requestAnimationFrame(draw); }
     };
     new ResizeObserver(() => { viewer.resize(); redraw(); }).observe(canvas);
-    if (!narrow.matches) orbit(canvas, viewer, redraw, { wheel: true });
+    orbit(canvas, viewer, redraw, { wheel: true, free: true });
+    buildFinishes(viewer.finish);
 
     let down;
-    canvas.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
+    canvas.addEventListener('pointerdown', (e) => { if (e.isPrimary) down = [e.clientX, e.clientY]; });
     canvas.addEventListener('pointerup', (e) => {
-      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
+      if (!e.isPrimary || e.button !== 0 || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
       const id = viewer.pickRoom(e.offsetX, e.offsetY);
       if (id) select(id);
     });
+    $('#reset-view').onclick = () => {
+      const v = viewer.view, tau = 2 * Math.PI;
+      v.az = ((((v.az + Math.PI) % tau) + tau) % tau) - Math.PI;
+      const from = { az: v.az, el: v.el, zoom: v.zoom, x: v.pan.x, z: v.pan.z };
+      tween(500, (k) => { v.az = from.az * (1 - k); v.el = from.el * (1 - k); v.zoom = from.zoom + (1 - from.zoom) * k; v.pan.set(from.x * (1 - k), 0, from.z * (1 - k)); draw(); });
+    };
     $('#top').onclick = () => {
       const on = $('#top').getAttribute('aria-pressed') !== 'true';
       $('#top').setAttribute('aria-pressed', on);
