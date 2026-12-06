@@ -32,3 +32,37 @@ test("at 390 px the Inspector sheet opens and Escape closes it", async ({ page }
   await page.keyboard.press("Escape");
   await expect(tab).toBeHidden();
 });
+
+test("the demo lets the visitor change finishes, view and light", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  // light switch sits in the header beside the profile menu
+  const light = page.getByRole("switch", { name: "Evening light" });
+  await expect(light).toBeVisible();
+  await expect(page.getByLabel("Free demo menu")).toBeVisible();
+  // finishes apply live and reset
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const sage = inspector.getByRole("button", { name: "Walls Sage" });
+  await sage.click();
+  await expect(sage).toHaveAttribute("aria-pressed", "true");
+  await inspector.getByRole("button", { name: "This room" }).click();
+  await inspector.getByRole("button", { name: "Floor Walnut" }).click();
+  await inspector.getByRole("button", { name: "Furniture Navy" }).click();
+  await inspector.getByLabel("Textures").uncheck();
+  await inspector.getByLabel("Show furniture").uncheck();
+  await inspector.getByRole("button", { name: "Reset finishes" }).click();
+  await expect(sage).toHaveAttribute("aria-pressed", "false");
+  await expect(inspector.getByLabel("Textures")).toBeChecked();
+  // view controls: arrow keys, pan, reset
+  const canvas = page.getByRole("img", { name: /3D model/ });
+  await canvas.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("+");
+  await page.getByRole("button", { name: "Reset view" }).click();
+  await light.click();
+  await expect(light).toHaveAttribute("aria-checked", "true");
+  expect(errors).toEqual([]);
+});
