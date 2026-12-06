@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { furnish, type FloorIn, type Piece } from "./furnish";
+import { chooseModel, cloneModel, loadIndex, Models, propsFor, type Entry } from "./furniture-models";
 
 // Parametric furniture from boxes and cylinders: each piece is built to its own width, so it fits the wall exactly.
 // Local frame: x = width, z = front (the side a person faces), y = up. Metres.
@@ -200,24 +201,78 @@ export function buildPiece(p: Piece, y0: number): G {
   return g;
 }
 
-/** All furniture for a floor as one group; add it to the floor's root so offsets and ghosting follow. */
-export function buildFurniture(floor: FloorIn, y0: number): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"] } {
+type Caches = { mats: Map<string, THREE.MeshStandardMaterial>; geos: Map<string, THREE.BufferGeometry> };
+/** Remove a parametric piece's parts. Cached geometry and materials are shared by the group's other pieces: they are freed with the group. Anything else belongs to this piece. */
+function clearParts(g: G, keep: Caches): void {
+  const kg = new Set(keep.geos.values()), km = new Set(keep.mats.values());
+  for (const c of [...g.children]) {
+    c.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      if (!kg.has(m.geometry)) m.geometry.dispose();
+      for (const x of [m.material].flat()) if (!km.has(x as THREE.MeshStandardMaterial)) x.dispose();
+    });
+    g.remove(c);
+  }
+}
+
+/** Swap parametric pieces for scanned models where one fits, and set small props on tables. Any miss leaves the parametric piece. */
+export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[] | null, models: Models, keep: Caches = { mats, geos: rbCache }): Promise<void> {
+  if (!index || models.dead) return;
+  await Promise.all(
+    pairs.map(async ([p, g]) => {
+      const size = { w: p.w / 1000, d: p.d / 1000, h: p.h / 1000 };
+      let top = size.h;
+      const pick = chooseModel(index, p.kind, p.id, size);
+      const tpl = pick ? await models.get(pick.entry.file) : null;
+      if (models.dead) return;
+      if (pick && tpl) {
+        clearParts(g, keep);
+        g.add(cloneModel(tpl, pick.fit));
+        top = pick.entry.h * pick.fit.sy;
+        if (p.kind === "tv-unit") box(g, size.w * 0.55, 0.65, 0.04, 0, top, -size.d * 0.1, PAL.black, 0.3); // screen, as on the parametric unit
+      }
+      for (const pr of p.kind === "tv-unit" ? [] : propsFor(p.kind, p.id, size.w, size.d, index)) {
+        const t = await models.get(pr.entry.file);
+        if (models.dead) return;
+        if (!t) continue;
+        const o = cloneModel(t, { sx: pr.scale, sy: pr.scale, sz: pr.scale });
+        o.position.set(pr.x, top, 0);
+        g.add(o);
+      }
+    }),
+  );
+}
+
+/** All furniture for a floor as one group; add it to the floor's root so offsets and ghosting follow. Scanned models arrive later and replace the boxes. */
+export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"] } {
   const { pieces, skipped } = furnish(floor);
   mats = new Map();
   rbCache = new Map();
   const group = new THREE.Group();
   group.name = "staged-furniture";
   group.userData = { decor: true, furniture: true };
-  for (const p of pieces) group.add(buildPiece(p, y0));
+  const caches: Caches = { mats, geos: rbCache };
+  group.userData.caches = caches;
+  const pairs: [Piece, G][] = pieces.map((p) => [p, buildPiece(p, y0)]);
+  pairs.forEach(([, g]) => group.add(g));
+  if (pairs.length && typeof document !== "undefined") {
+    const models = new Models();
+    group.userData.models = models;
+    loadIndex().then((index) => upgradePieces(pairs, index, models, caches))
+      .then(() => (models.dead ? undefined : onUpgraded?.())) // new meshes need the ghost state and finishes pass
+      .catch(() => {}); // silent: the boxes stay
+  }
   return { group, count: pieces.length, skipped };
 }
 
-/** Free what a furniture group owns (geometries and materials); call when its model goes away. */
+/** Free what a furniture group owns (geometries, materials, loaded models); call when its model goes away. */
 export function disposeFurniture(group: THREE.Object3D): void {
+  (group.userData.models as Models | undefined)?.dispose();
   group.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    m.geometry.dispose();
+    if (!m.userData.sharedGeometry) m.geometry.dispose(); // scanned geometry belongs to the group's Models
     [m.material].flat().forEach((x) => x.dispose());
   });
   group.removeFromParent();
