@@ -67,6 +67,7 @@ Tried against the reader to find what real drawings need. Not in git (`.gitignor
 | apps/web/public/landing/sections/issues-*, workspace-* | Screenshots of this app showing `villa-gf.dxf` (LV Design Studio) | Apache-2.0 (plan) | Real app, no staging. |
 | apps/web/public/landing/sample/, sections/sample-end-*, src/landing/data/sample/ | Sample home drawn for this page | Self-authored | |
 | Furniture models, plants, vases, sky baked into the above | https://polyhaven.com | CC0 | Checked 2026-12-04. |
+| apps/web/public/furniture/ (staged furniture GLBs and index.json) | https://polyhaven.com, per-asset list in apps/web/public/licences/FURNITURE.md | CC0 | Checked 2026-12-06; built by apps/web/scripts/build-furniture.py. |
 | Surface textures baked into the above | https://ambientcg.com | CC0 1.0 | Checked 2026-12-04. |
 | apps/web/public/landing/draco/ | Draco decoder as distributed with three.js (`examples/jsm/libs/draco`) | Apache-2.0 | |
 | Noise function in the landing shader | after psrdnoise, Gustavson and McEwan | MIT | Credit kept in the footer. |

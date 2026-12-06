@@ -1,0 +1,281 @@
+[
+ {
+  "kind": "sofa",
+  "file": "sofa-1.glb",
+  "w": 2.731,
+  "d": 0.925,
+  "h": 1.118,
+  "tris": 6000,
+  "source": "sofa_03"
+ },
+ {
+  "kind": "sofa",
+  "file": "sofa-2.glb",
+  "w": 1.807,
+  "d": 0.818,
+  "h": 0.709,
+  "tris": 2728,
+  "source": "sofa_02"
+ },
+ {
+  "kind": "armchair",
+  "file": "armchair-1.glb",
+  "w": 0.82,
+  "d": 0.987,
+  "h": 1.023,
+  "tris": 6000,
+  "source": "modern_arm_chair_01"
+ },
+ {
+  "kind": "armchair",
+  "file": "armchair-2.glb",
+  "w": 1.009,
+  "d": 1.19,
+  "h": 1.169,
+  "tris": 6000,
+  "source": "mid_century_lounge_chair"
+ },
+ {
+  "kind": "coffee-table",
+  "file": "coffee-table-1.glb",
+  "w": 0.6,
+  "d": 1.202,
+  "h": 0.39,
+  "tris": 3000,
+  "source": "modern_coffee_table_01"
+ },
+ {
+  "kind": "coffee-table",
+  "file": "coffee-table-2.glb",
+  "w": 1.2,
+  "d": 1.2,
+  "h": 0.37,
+  "tris": 3000,
+  "source": "modern_coffee_table_02"
+ },
+ {
+  "kind": "coffee-table",
+  "file": "coffee-table-3.glb",
+  "w": 1.301,
+  "d": 1.301,
+  "h": 0.491,
+  "tris": 3000,
+  "source": "coffee_table_round_01"
+ },
+ {
+  "kind": "tv-unit",
+  "file": "tv-unit-1.glb",
+  "w": 2.44,
+  "d": 0.52,
+  "h": 0.68,
+  "tris": 4000,
+  "source": "modern_wooden_cabinet"
+ },
+ {
+  "kind": "sideboard",
+  "file": "tv-unit-1.glb",
+  "w": 2.44,
+  "d": 0.52,
+  "h": 0.68,
+  "tris": 4000,
+  "source": "modern_wooden_cabinet"
+ },
+ {
+  "kind": "console",
+  "file": "console-1.glb",
+  "w": 1.539,
+  "d": 0.59,
+  "h": 0.949,
+  "tris": 4000,
+  "source": "ClassicConsole_01"
+ },
+ {
+  "kind": "plant",
+  "file": "plant-1.glb",
+  "w": 0.587,
+  "d": 0.626,
+  "h": 1.357,
+  "tris": 4500,
+  "source": "potted_plant_01"
+ },
+ {
+  "kind": "plant",
+  "file": "plant-2.glb",
+  "w": 0.698,
+  "d": 0.658,
+  "h": 0.842,
+  "tris": 4500,
+  "source": "potted_plant_02"
+ },
+ {
+  "kind": "dining-table",
+  "file": "dining-table-1.glb",
+  "w": 2.256,
+  "d": 1.39,
+  "h": 0.877,
+  "tris": 1048,
+  "source": "dining_table"
+ },
+ {
+  "kind": "dining-table",
+  "file": "dining-table-2.glb",
+  "w": 1.134,
+  "d": 0.706,
+  "h": 0.8,
+  "tris": 196,
+  "source": "wooden_table_02"
+ },
+ {
+  "kind": "chair",
+  "file": "chair-1.glb",
+  "w": 0.433,
+  "d": 0.577,
+  "h": 0.973,
+  "tris": 5000,
+  "source": "dining_chair_02"
+ },
+ {
+  "kind": "chair",
+  "file": "chair-2.glb",
+  "w": 0.432,
+  "d": 0.54,
+  "h": 0.956,
+  "tris": 724,
+  "source": "painted_wooden_chair_01"
+ },
+ {
+  "kind": "chair",
+  "file": "chair-3.glb",
+  "w": 0.49,
+  "d": 0.491,
+  "h": 0.752,
+  "tris": 4000,
+  "source": "bar_chair_round_01"
+ },
+ {
+  "kind": "bookcase",
+  "file": "bookcase-1.glb",
+  "w": 1.374,
+  "d": 0.581,
+  "h": 2.063,
+  "tris": 5000,
+  "source": "wooden_bookshelf_worn"
+ },
+ {
+  "kind": "bookcase",
+  "file": "bookcase-2.glb",
+  "w": 1.097,
+  "d": 0.502,
+  "h": 2.141,
+  "tris": 4000,
+  "source": "steel_frame_shelves_01"
+ },
+ {
+  "kind": "bedside",
+  "file": "bedside-1.glb",
+  "w": 0.505,
+  "d": 0.509,
+  "h": 0.616,
+  "tris": 470,
+  "source": "painted_wooden_nightstand"
+ },
+ {
+  "kind": "bedside",
+  "file": "bedside-2.glb",
+  "w": 0.568,
+  "d": 0.424,
+  "h": 0.7,
+  "tris": 2002,
+  "source": "ClassicNightstand_01"
+ },
+ {
+  "kind": "bedside",
+  "file": "bedside-3.glb",
+  "w": 0.55,
+  "d": 0.45,
+  "h": 0.551,
+  "tris": 2756,
+  "source": "side_table_01"
+ },
+ {
+  "kind": "wardrobe",
+  "file": "wardrobe-1.glb",
+  "w": 2.021,
+  "d": 0.671,
+  "h": 2.236,
+  "tris": 6000,
+  "source": "vintage_cabinet_01"
+ },
+ {
+  "kind": "wardrobe",
+  "file": "wardrobe-2.glb",
+  "w": 0.997,
+  "d": 0.722,
+  "h": 2.569,
+  "tris": 966,
+  "source": "painted_wooden_cabinet_02"
+ },
+ {
+  "kind": "prop-vase",
+  "file": "prop-vase-1.glb",
+  "w": 0.168,
+  "d": 0.185,
+  "h": 0.268,
+  "tris": 3000,
+  "source": "potted_plant_04"
+ },
+ {
+  "kind": "prop-vase",
+  "file": "prop-vase-2.glb",
+  "w": 0.206,
+  "d": 0.206,
+  "h": 0.402,
+  "tris": 1500,
+  "source": "ceramic_vase_01"
+ },
+ {
+  "kind": "prop-vase",
+  "file": "prop-vase-3.glb",
+  "w": 0.218,
+  "d": 0.218,
+  "h": 0.309,
+  "tris": 1500,
+  "source": "ceramic_vase_02"
+ },
+ {
+  "kind": "prop-vase",
+  "file": "prop-vase-4.glb",
+  "w": 0.112,
+  "d": 0.112,
+  "h": 0.415,
+  "tris": 1500,
+  "source": "ceramic_vase_03"
+ },
+ {
+  "kind": "prop-vase",
+  "file": "prop-vase-5.glb",
+  "w": 0.182,
+  "d": 0.182,
+  "h": 0.343,
+  "tris": 1500,
+  "source": "ceramic_vase_04"
+ },
+ {
+  "kind": "prop-vase",
+  "file": "prop-vase-6.glb",
+  "w": 0.228,
+  "d": 0.228,
+  "h": 0.693,
+  "tris": 1500,
+  "source": "brass_vase_01"
+ },
+ {
+  "kind": "prop-books",
+  "file": "prop-books-1.glb",
+  "w": 0.553,
+  "d": 0.164,
+  "h": 0.237,
+  "tris": 2500,
+  "source": "book_encyclopedia_set_01"
+ }
+]
