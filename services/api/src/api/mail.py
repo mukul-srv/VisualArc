@@ -4,8 +4,8 @@ logged so local development works without a mail server."""
 import logging
 import os
 import smtplib
-from pathlib import Path
 from email.message import EmailMessage
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
