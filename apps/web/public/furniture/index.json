@@ -9,15 +9,6 @@
   "source": "sofa_03"
  },
  {
-  "kind": "sofa",
-  "file": "sofa-2.glb",
-  "w": 1.807,
-  "d": 0.818,
-  "h": 0.709,
-  "tris": 2728,
-  "source": "sofa_02"
- },
- {
   "kind": "armchair",
   "file": "armchair-1.glb",
   "w": 0.82,
@@ -144,15 +135,6 @@
   "source": "painted_wooden_chair_01"
  },
  {
-  "kind": "chair",
-  "file": "chair-3.glb",
-  "w": 0.49,
-  "d": 0.491,
-  "h": 0.752,
-  "tris": 4000,
-  "source": "bar_chair_round_01"
- },
- {
   "kind": "bookcase",
   "file": "bookcase-1.glb",
   "w": 1.374,
@@ -196,24 +178,6 @@
   "h": 0.551,
   "tris": 2756,
   "source": "side_table_01"
- },
- {
-  "kind": "wardrobe",
-  "file": "wardrobe-1.glb",
-  "w": 2.021,
-  "d": 0.671,
-  "h": 2.236,
-  "tris": 6000,
-  "source": "vintage_cabinet_01"
- },
- {
-  "kind": "wardrobe",
-  "file": "wardrobe-2.glb",
-  "w": 0.997,
-  "d": 0.722,
-  "h": 2.569,
-  "tris": 966,
-  "source": "painted_wooden_cabinet_02"
  },
  {
   "kind": "prop-vase",

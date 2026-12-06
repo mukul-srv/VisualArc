@@ -7,7 +7,6 @@ Changes for every file: glTF 1k source, parts joined, decimated to the triangle 
 | id | URL | licence | used as | file | tris |
 |---|---|---|---|---|---|
 | sofa_03 | https://polyhaven.com/a/sofa_03 | CC0 | sofa | sofa-1.glb | 6000 |
-| sofa_02 | https://polyhaven.com/a/sofa_02 | CC0 | sofa | sofa-2.glb | 2728 |
 | modern_arm_chair_01 | https://polyhaven.com/a/modern_arm_chair_01 | CC0 | armchair | armchair-1.glb | 6000 |
 | mid_century_lounge_chair | https://polyhaven.com/a/mid_century_lounge_chair | CC0 | armchair | armchair-2.glb | 6000 |
 | modern_coffee_table_01 | https://polyhaven.com/a/modern_coffee_table_01 | CC0 | coffee-table | coffee-table-1.glb | 3000 |
@@ -21,14 +20,11 @@ Changes for every file: glTF 1k source, parts joined, decimated to the triangle 
 | wooden_table_02 | https://polyhaven.com/a/wooden_table_02 | CC0 | dining-table | dining-table-2.glb | 196 |
 | dining_chair_02 | https://polyhaven.com/a/dining_chair_02 | CC0 | chair | chair-1.glb | 5000 |
 | painted_wooden_chair_01 | https://polyhaven.com/a/painted_wooden_chair_01 | CC0 | chair | chair-2.glb | 724 |
-| bar_chair_round_01 | https://polyhaven.com/a/bar_chair_round_01 | CC0 | chair | chair-3.glb | 4000 |
 | wooden_bookshelf_worn | https://polyhaven.com/a/wooden_bookshelf_worn | CC0 | bookcase | bookcase-1.glb | 5000 |
 | steel_frame_shelves_01 | https://polyhaven.com/a/steel_frame_shelves_01 | CC0 | bookcase | bookcase-2.glb | 4000 |
 | painted_wooden_nightstand | https://polyhaven.com/a/painted_wooden_nightstand | CC0 | bedside | bedside-1.glb | 470 |
 | ClassicNightstand_01 | https://polyhaven.com/a/ClassicNightstand_01 | CC0 | bedside | bedside-2.glb | 2002 |
 | side_table_01 | https://polyhaven.com/a/side_table_01 | CC0 | bedside | bedside-3.glb | 2756 |
-| vintage_cabinet_01 | https://polyhaven.com/a/vintage_cabinet_01 | CC0 | wardrobe | wardrobe-1.glb | 6000 |
-| painted_wooden_cabinet_02 | https://polyhaven.com/a/painted_wooden_cabinet_02 | CC0 | wardrobe | wardrobe-2.glb | 966 |
 | potted_plant_04 | https://polyhaven.com/a/potted_plant_04 | CC0 | prop-vase | prop-vase-1.glb | 3000 |
 | ceramic_vase_01 | https://polyhaven.com/a/ceramic_vase_01 | CC0 | prop-vase | prop-vase-2.glb | 1500 |
 | ceramic_vase_02 | https://polyhaven.com/a/ceramic_vase_02 | CC0 | prop-vase | prop-vase-3.glb | 1500 |
