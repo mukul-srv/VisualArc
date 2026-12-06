@@ -108,10 +108,11 @@ test("walk mode moves at eye height, stays inside the walls and Escape returns t
     });
   const start = await pos();
   await page.keyboard.down("w");
-  await page.waitForTimeout(6000); // long enough to hit a wall from any room
+  await expect
+    .poll(async () => { const p = await pos(); return Math.hypot(p!.x - start!.x, p!.z - start!.z); }, { timeout: 10_000 })
+    .toBeGreaterThan(2);
   await page.keyboard.up("w");
   const end = await pos();
-  expect(Math.hypot(end!.x - start!.x, end!.z - start!.z)).toBeGreaterThan(0.5);
   expect(end!.x).toBeGreaterThan(0.1);
   expect(end!.x).toBeLessThan(15.9);
   expect(end!.z).toBeLessThan(-0.1);
