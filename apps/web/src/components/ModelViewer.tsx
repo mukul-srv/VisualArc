@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { buildFloorFinishes, defaultMaterials, userChoseFloor } from "@/lib/finishes";
-import { applyCutaway, cutHeight, cutPlane } from "@/lib/cutaway";
+import { buildFloorFinishes, defaultMaterials, stagedLook, userChoseFloor } from "@/lib/finishes";
+import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
@@ -312,6 +312,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const cache = textureCache();
     let stagedShown = true; // the Furniture toggle: it also switches the staged finishes
     const staging = new Set<THREE.Object3D>(); // staged furniture groups, freed with the model
+    const looks = new Map<string, THREE.Texture>(); // procedural textures of the staged finishes
     const finishes = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged room-floor decals
     const highlight = (mesh: THREE.Mesh) => {
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
@@ -693,14 +694,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       return box;
     };
     // cutaway: one clip plane per floor root, at that floor's world height (floors move with the view)
-    const cutting = { user: false, walk: false, tops: new Map<THREE.Object3D, number>(), planes: new Map<THREE.Object3D, THREE.Plane>() };
+    const cutting = { user: false, walk: false, auto: false, tops: new Map<THREE.Object3D, number>(), planes: new Map<THREE.Object3D, THREE.Plane>() };
     const cutApply = () => {
       const on = cutting.user && !cutting.walk;
       roots.forEach((r) => {
         let plane = cutting.planes.get(r);
         if (!plane) cutting.planes.set(r, (plane = cutPlane(0)));
         plane.constant = cutHeight(r.position.y, cutting.tops.get(r) ?? 0);
-        applyCutaway(r, on ? plane : null);
+        applyCutaway(r, on ? plane : null, (cutting.tops.get(r) ?? 0) + CUT_M);
       });
     };
     setCut.current = (on) => {
@@ -791,7 +792,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const settings = clampTrace(raw);
         clearSelection();
         dropResult();
-        const { sz, note } = sized(settings.resolution);
+        const sized0 = sized(settings.resolution);
+        const sz = sized0.sz;
+        // the path tracer cannot clip: say so, the realtime screenshot does follow the Cutaway view
+        const note = [sized0.note, cutting.user && !cutting.walk ? "Path tracing ignores Cutaway: this image shows the walls at full height. The realtime screenshot follows the Cutaway view." : null].filter(Boolean).join(" ") || null;
         setRenderState({ ...IDLE_RENDER, phase: "building", size: sz, message: note });
         try {
           const st = await beginStill({
@@ -877,18 +881,21 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               const fl = floors?.length === 1 ? floors[0] : null;
               if (disposed || !fl?.rooms) return;
               const f = buildFurniture(fl, tops.get(l.id) ?? 0);
+              skippedRooms += f.skipped.length;
+              setStagedSkipped(skippedRooms);
               if (!f.count) return;
               root.add(f.group);
               staging.add(f.group);
-              const fin = buildFloorFinishes(fl, tops.get(l.id) ?? 0, (def) => cache.get(def));
+              const fin = buildFloorFinishes(fl, tops.get(l.id) ?? 0, (def) => stagedLook(def, cache, looks));
               root.add(fin.group);
               finishes.set(root, fin.group);
               total += f.count;
               skippedRooms += f.skipped.length;
               setStagedSkipped(skippedRooms);
               setStaged(total);
-              if (!cutting.user) {
-                cutting.user = true; // staged rooms read from above: cut the walls by default
+              if (!cutting.auto) {
+                cutting.auto = true; // once per model: staged rooms read from above, so cut by default; a later Off sticks
+                cutting.user = true;
                 setCutOn(true);
               }
               refresh(); // finishes, then ghosting reaches the new meshes
@@ -942,6 +949,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     ro.observe(el);
     return () => {
       disposed = true;
+      setStagedVisible.current = () => {};
       staging.forEach(disposeFurniture);
       staging.clear();
       finishes.forEach(disposeFurniture);
