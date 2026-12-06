@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { buildFloorFinishes, defaultMaterials, userChoseFloor } from "@/lib/finishes";
 import { applyCutaway, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
@@ -309,6 +310,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     let selected: { mesh: THREE.Mesh; original: THREE.Material | THREE.Material[] } | null = null;
     let overlay: THREE.Mesh | null = null;
     const cache = textureCache();
+    let stagedShown = true; // the Furniture toggle: it also switches the staged finishes
+    const staging = new Set<THREE.Object3D>(); // staged furniture groups, freed with the model
+    const finishes = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged room-floor decals
     const highlight = (mesh: THREE.Mesh) => {
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
       mat.emissive.set(accent);
@@ -319,7 +323,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     applyMats.current = (map) => {
       const keep = selected?.mesh; // the highlight sits on a clone of the old material: redo it
       if (keep) clearSelection();
-      roots.forEach((r, id) => applyMaterials(r, id, map, cache));
+      // staged finishes (walls plaster, room floors by name) only where the user chose nothing; never saved
+      const useDefaults = stagedShown && staging.size > 0 && QUALITY[lightState.current.quality].textures;
+      roots.forEach((r, id) => {
+        const fid = id ?? "unsaved"; // a standalone model has no floor id: it still shows the defaults, it cannot hold choices
+        applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map) : map, cache);
+        const fin = finishes.get(r);
+        if (fin) fin.visible = useDefaults && !userChoseFloor(r, fid, map);
+      });
       if (keep) highlight(keep);
       applyView.current(viewRef.current, false); // new materials need the ghost state
     };
@@ -807,7 +818,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         }
       },
     };
-    const staging = new Set<THREE.Object3D>(); // staged furniture groups, freed with the model
     const applyAll = () => roots.forEach((r, id) => applyMaterials(r, id, materialsRef.current, cache));
     const loader = new GLTFLoader();
     const parts = loads.map(() => 0);
@@ -848,7 +858,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         // staged furniture: rule-based from each floor's canonical rooms and openings; the GLB is untouched
         const tops = new Map([...roots].map(([id, root]) => [id, floorTop(root)]));
         roots.forEach((r, id) => cutting.tops.set(r, tops.get(id) ?? 0));
-        setStagedVisible.current = (on) => staging.forEach((g) => (g.visible = on));
+        const refresh = () => applyMats.current(QUALITY[lightState.current.quality].textures ? materialsRef.current : {});
+        setStagedVisible.current = (on) => {
+          stagedShown = on;
+          staging.forEach((g) => (g.visible = on));
+          refresh();
+        };
         let total = 0;
         let skippedRooms = 0;
         loads.forEach((l) => {
@@ -865,6 +880,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               if (!f.count) return;
               root.add(f.group);
               staging.add(f.group);
+              const fin = buildFloorFinishes(fl, tops.get(l.id) ?? 0, (def) => cache.get(def));
+              root.add(fin.group);
+              finishes.set(root, fin.group);
               total += f.count;
               skippedRooms += f.skipped.length;
               setStagedSkipped(skippedRooms);
@@ -873,7 +891,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                 cutting.user = true; // staged rooms read from above: cut the walls by default
                 setCutOn(true);
               }
-              applyView.current(viewRef.current, false); // ghosting reaches the new meshes
+              refresh(); // finishes, then ghosting reaches the new meshes
             })
             .catch(() => {}); // no furniture is not an error: the model shows as before
         });
@@ -926,6 +944,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       disposed = true;
       staging.forEach(disposeFurniture);
       staging.clear();
+      finishes.forEach(disposeFurniture);
+      finishes.clear();
       setStaged(0);
       setStagedSkipped(0);
       setStagedOn(true);

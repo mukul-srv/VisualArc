@@ -15,7 +15,7 @@ export const HELP = {
   walk: "Walk through the building with W A S D or the arrow keys; drag to look; E opens a nearby door.",
   roof: "Show or hide the roof to see inside.",
   cutaway: "Cut the walls low so the rooms read from above. A view only: the model and its measurements are unchanged. Walking shows full height.",
-  furniture: "Staged furniture, placed by rule from the room names. It is not in your drawing.",
+  furniture: "Staged furniture and default finishes (wood or tile floors, plaster walls), set by rule from the room names. Not in your drawing, not saved; your own material choices win.",
   topdown: "Look straight down at the plan.",
   measure: "Click two points to measure the distance between them.",
 } as const;

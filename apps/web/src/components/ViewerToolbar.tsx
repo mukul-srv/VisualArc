@@ -54,7 +54,7 @@ export function ViewerToolbar(p: Props) {
       <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
       {!!p.staged && (
         <small role="note">
-          {" "}Furniture is staged by rule from room names and is not part of your drawing.
+          {" "}Furniture and default finishes (floor by room name, plaster walls) are staged by rule, not from your drawing; your own material choices win.
           {!!p.skipped && ` ${p.skipped} ${p.skipped === 1 ? "room has" : "rooms have"} a name the rules do not know and stay empty.`}
         </small>
       )}
