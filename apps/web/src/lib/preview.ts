@@ -6,13 +6,21 @@ import { parseManifest, sortFloors } from "./project";
 export type Preview = { viewBox: string; walls: string; openings: string; size: number };
 
 export function previewOf(d: OverlayData): Preview | null {
-  const b = overlayBounds({ ...d, source: { ...d.source, segments: [] } });
-  if (!b || !d.model.walls.length) return null;
+  if (!d.model.walls.length) return null;
+  // walls stop short of their corners: the junction polygons close them
+  const polys = [...d.model.walls.map(wallCorners), ...d.model.junctions];
+  const drawn = [...d.model.boundaries, ...polys.map((polygon) => ({ polygon, inferred: false }))];
+  const b = overlayBounds({ ...d, source: { ...d.source, segments: [] }, model: { ...d.model, boundaries: drawn } })!;
   const w = b.maxX - b.minX, h = b.maxY - b.minY, pad = Math.max(w, h) * 0.06;
   const line = (pts: [number, number][]) => "M" + pts.map(([x, y]) => `${x} ${-y}`).join("L");
+  // one winding, so overlaps never punch holes
+  const solid = polys.map((q) => {
+    const area = q.reduce((a, [x, y], i) => a + x * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * y, 0);
+    return line(area < 0 ? [...q].reverse() : q) + "Z";
+  });
   return {
     viewBox: `${b.minX - pad} ${-b.maxY - pad} ${w + 2 * pad} ${h + 2 * pad}`,
-    walls: d.model.walls.map((x) => line(wallCorners(x)) + "Z").join(""),
+    walls: solid.join(""),
     openings: d.model.openings.map((o) => line([o.start, o.end])).join(""),
     size: Math.max(w, h) + 2 * pad,
   };
@@ -38,15 +46,18 @@ export function limiter(max: number) {
 const run = limiter(4);
 const cache = new Map<string, Promise<Preview | null>>();
 
-/** The lowest floor's walls and openings, cached per project and version. Failures are not cached. */
-export function planPreview(projectId: string, version: number): Promise<Preview | null> {
-  const key = `${projectId}:${version}`;
+/** One floor's walls and openings (default: the lowest), cached per project, version and floor. Failures are not cached. */
+export function planPreview(projectId: string, version: number | string, floorId?: string): Promise<Preview | null> {
+  const key = `${projectId}:${version}:${floorId ?? ""}`;
   let got = cache.get(key);
   if (!got) {
     got = run(async () => {
-      const r = await getProject(projectId);
-      const floor = r.ok ? sortFloors(parseManifest(r.manifest)?.floors ?? [])[0] : undefined;
-      const o = floor ? await getPlanOverlay(projectId, floor.id) : null;
+      let id = floorId;
+      if (!id) {
+        const r = await getProject(projectId);
+        id = r.ok ? sortFloors(parseManifest(r.manifest)?.floors ?? [])[0]?.id : undefined;
+      }
+      const o = id ? await getPlanOverlay(projectId, id) : null;
       const preview = o?.ok ? previewOf(o.overlay) : null;
       if (!preview) cache.delete(key);
       return preview;

@@ -158,16 +158,17 @@
   background: linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px, var(--panel); }
 .preview > span { font: 11px var(--mono); color: var(--ink-2); }
 .preview svg { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); fill: none; stroke: var(--plan-ink); transition: stroke var(--dur-2); }
-.preview path:first-child { stroke-dasharray: 1; animation: plan-draw 600ms var(--ease-io) both; }
-.preview path:first-child { fill: var(--plan-ink); fill-opacity: .12; }
+/* walls are solid (poché): the stroke in the same ink hides the seams between wall and junction */
+.preview path:first-child { fill: var(--plan-ink); transition: fill var(--dur-2); animation: plan-in 600ms var(--ease-io) both; }
 .preview .openings { stroke: var(--accent); opacity: .7; }
-@keyframes plan-draw { from { stroke-dashoffset: 1; } }
+@keyframes plan-in { from { opacity: 0; } }
 /* corner ticks draw in */
 .preview::before, .preview::after { content: ""; position: absolute; width: 12px; height: 12px; opacity: 0; scale: .4; transition: scale 300ms var(--spring-ui), opacity var(--dur-2); }
 .preview::before { top: -5px; left: -5px; border-top: 1.5px solid var(--accent); border-left: 1.5px solid var(--accent); }
 .preview::after { right: -5px; bottom: -5px; border-right: 1.5px solid var(--accent); border-bottom: 1.5px solid var(--accent); }
 .sheet:is(:hover, :focus-within) .preview::before, .sheet:is(:hover, :focus-within) .preview::after { opacity: 1; scale: 1; }
 .sheet:is(:hover, :focus-within) .preview svg { stroke: var(--accent); }
+.sheet:is(:hover, :focus-within) .preview path:first-child { fill: var(--accent); }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) { .sheet:hover { translate: 0 -2px; } }
 .titleStrip { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 8px; }
 .name { font: 400 18px/24px var(--serif); color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
@@ -191,3 +192,13 @@
 .rail li { flex: 1; padding: 8px 8px 0 0; font: 11px/16px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
 .rail li::before { content: counter(step, decimal-leading-zero) " " attr(data-label); }
 .rail li[data-on] { color: var(--ink); box-shadow: inset 0 2px 0 var(--accent); }
+
+/* project page: the same title block as the dashboard, then one ruled sheet per floor with its own linework */
+.projectName { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.titleBlock dd { text-transform: capitalize; }
+.floorSheets { display: flex; flex-direction: column; gap: 12px; margin: 16px 0; padding: 0; list-style: none; }
+.floorSheet { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 16px; align-items: center; }
+.floorSheet .preview { margin: 0; }
+.floorName { flex-basis: 100%; font: 400 20px/26px var(--serif); }
+.floorSheet .row { margin: 0; }
+@media (max-width: 600px) { .floorSheet { grid-template-columns: minmax(0, 1fr); } }
