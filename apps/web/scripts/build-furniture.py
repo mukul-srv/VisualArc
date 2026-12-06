@@ -17,7 +17,7 @@ SRC = ROOT / '.maverloom' / 'furniture-src'
 OUT = ROOT / 'apps' / 'web' / 'public' / 'furniture'
 LOCAL = ROOT / '.maverloom' / 'looktest' / 'hero' / 'src' / 'assets'
 API = 'https://api.polyhaven.com'
-HOSTS = {'dl.polyhaven.org'}  # downloads only from the Poly Haven CDN, over https
+HOSTS = {'api.polyhaven.com', 'dl.polyhaven.org'}  # Poly Haven API and CDN only, over https
 UA = {'User-Agent': 'furniture-build/1'}
 FILE_CAP, TOTAL_CAP = 250_000, 3_000_000
 
