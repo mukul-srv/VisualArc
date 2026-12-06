@@ -404,7 +404,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
   names.forEach((name, i) => {
     const mat = new THREE.ShaderMaterial({
       defines: name === 'furn' ? { FURN: '' } : {},
-      uniforms: { ...shared, uTint: { value: (tints[name] ?? tints.floor).tex }, uBox: { value: box }, uCls: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, uDay: { value: day[i] }, uEve: { value: day[i] }, uBare: { value: bare[name] ?? day[i] }, uStaged: { value: 1 }, uOpacity: { value: 1 } },
+      uniforms: { ...shared, uTint: { value: (tints[name] ?? tints.floor).tex }, uBox: { value: box }, uCls: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uDay: { value: day[i] }, uEve: { value: day[i] }, uBare: { value: bare[name] ?? day[i] }, uStaged: { value: 1 }, uOpacity: { value: 1 } },
       vertexShader: name === 'furn' ? FURN_VERT : VERT, fragmentShader: name === 'ground' && !SET ? GROUND_FRAG : FRAG,
       side: name === 'furn' ? THREE.DoubleSide : THREE.FrontSide,
     });

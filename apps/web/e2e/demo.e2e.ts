@@ -66,3 +66,31 @@ test("the demo lets the visitor change finishes, view and light", async ({ page 
   await expect(light).toHaveAttribute("aria-checked", "true");
   expect(errors).toEqual([]);
 });
+
+test("furniture is lit on load and leaves no dark marks when hidden", async ({ page }) => {
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  // draw and read in one task so the WebGL buffer is still valid
+  const dark = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { __demo: { draw: () => void; viewer: { renderer: { domElement: HTMLCanvasElement } } } };
+      w.__demo.draw();
+      const src = w.__demo.viewer.renderer.domElement;
+      const c = document.createElement("canvas");
+      c.width = src.width;
+      c.height = src.height;
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(src, 0, 0);
+      const px = ctx.getImageData(0, 0, c.width, c.height).data;
+      let model = 0, black = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] < 200) continue;
+        model++;
+        if (px[i] < 14 && px[i + 1] < 14 && px[i + 2] < 14) black++;
+      }
+      return black / model;
+    });
+  expect(await dark()).toBeLessThan(0.03);
+  await page.getByLabel("Show furniture").uncheck();
+  expect(await dark()).toBeLessThan(0.005);
+});
