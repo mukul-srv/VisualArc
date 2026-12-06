@@ -1,3 +1,4 @@
+import { skippedNote } from "../lib/furnish";
 import { HELP } from "../lib/help";
 import { HelpLine, useHelp } from "./HelpLine";
 
@@ -8,6 +9,12 @@ type Props = {
   measuring: boolean;
   roofPresent: boolean;
   roofOn: boolean;
+  staged?: number; // staged furniture pieces (0 = none to show)
+  stagedOn?: boolean;
+  skipped?: number; // rooms the furniture rules left empty (name not recognised)
+  onStaged?: () => void;
+  cutOn?: boolean;
+  onCut?: () => void;
   onWalk: () => void;
   onRoof: () => void;
   onTop: () => void;
@@ -28,6 +35,12 @@ export function ViewerToolbar(p: Props) {
         {p.roofPresent && (
           <button onClick={p.onRoof} aria-pressed={p.roofOn} {...about(HELP.roof)}>Roof</button>
         )}
+        {!!p.staged && (
+          <button onClick={p.onStaged} aria-pressed={p.stagedOn} {...about(HELP.furniture)}>Furniture (staged)</button>
+        )}
+        {p.onCut && (
+          <button onClick={p.onCut} aria-pressed={p.cutOn} disabled={p.walking} {...about(HELP.cutaway)}>Cutaway</button>
+        )}
         <details>
           <summary {...about(HELP.more)}>More</summary>
           <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
@@ -40,6 +53,12 @@ export function ViewerToolbar(p: Props) {
       </div>
       <HelpLine text={help} />
       <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
+      {!!p.staged && (
+        <small role="note">
+          {" "}Furniture and default finishes (floor by room name, plaster walls) are staged by rule, not from your drawing; your own material choices win.
+          {!!p.skipped && ` ${skippedNote(p.skipped)}`}
+        </small>
+      )}
     </div>
   );
 }
