@@ -20,7 +20,7 @@ def sent(monkeypatch):
     """Verification on; captured mail as a list of (to, body)."""
     monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
     box: list[tuple[str, str]] = []
-    monkeypatch.setattr(mail, "send", lambda to, subject, body: box.append((to, body)))
+    monkeypatch.setattr(mail, "send", lambda to, subject, body, html=None: box.append((to, body + (html or ""))))
     return box
 
 
@@ -99,3 +99,8 @@ def test_off_without_mailer_keeps_instant_login(client, monkeypatch):
     monkeypatch.delenv("SMTP_HOST", raising=False)
     assert _register(client, "o@verify.example").status_code == 201
     assert client.get(f"{A}/me").status_code == 200
+
+
+def test_email_has_html_part_with_code(client, sent):
+    _register(client, "h@verify.example")
+    assert "<table" in sent[-1][1] and f">{_code(sent)[0]}</td>" in sent[-1][1]

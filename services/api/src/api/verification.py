@@ -37,7 +37,8 @@ def send_code(email: str) -> bool:
             db.add(row)
         row.code_hash, row.attempts, row.sent_at, row.expires_at = _hash(email, code), 0, now, now + TTL
         db.commit()
-    mail.send(email, "Your Edifeye verification code", f"Your code is {code}. It expires in 10 minutes.")
+    text, html = mail.code_email(code, int(TTL.total_seconds() // 60))
+    mail.send(email, f"{code} is your Edifeye code", text, html)
     return True
 
 
