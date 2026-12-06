@@ -40,6 +40,13 @@ CATALOGUE = [
 ]
 
 
+def _get(url):
+    """HTTPS only, allow-listed hosts only (no file:// or other schemes)."""
+    u = urllib.parse.urlparse(url)
+    if u.scheme != 'https' or u.hostname not in HOSTS: sys.exit(f'refusing {url}')
+    return urllib.request.urlopen(urllib.request.Request(url, headers=UA)).read()  # nosemgrep: dynamic-urllib-use-detected (scheme and host checked above)
+
+
 def fetch(asset):
     """Local copy, else the 1k glTF from Poly Haven. Returns the .gltf path."""
     for d in (LOCAL / asset, SRC / asset):
@@ -49,7 +56,7 @@ def fetch(asset):
         alt = d / f'{asset}_1k.gltf'
         if alt.exists():
             return alt
-    files = json.load(urllib.request.urlopen(urllib.request.Request(f'{API}/files/{asset}', headers=UA)))
+    files = json.loads(_get(f'{API}/files/{asset}'))
     gl = files['gltf']['1k']['gltf']
     dst = (SRC / asset).resolve()
     (dst / 'textures').mkdir(parents=True, exist_ok=True)
@@ -58,7 +65,7 @@ def fetch(asset):
         if url.scheme != 'https' or url.hostname not in HOSTS: sys.exit(f'{asset}: refusing {f["url"]}')
         target = (dst / rel).resolve()
         if not target.is_relative_to(dst): sys.exit(f'{asset}: refusing path {rel}')  # no .. or absolute keys
-        target.write_bytes(urllib.request.urlopen(urllib.request.Request(f['url'], headers=UA)).read())
+        target.write_bytes(_get(f['url']))
     return dst / f'{asset}_1k.gltf'
 
 
