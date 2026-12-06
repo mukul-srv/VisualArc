@@ -34,6 +34,11 @@ export function roomType(name: string): RoomType | null {
   const n = name.split("\n")[0];
   return TYPES.find(([, re]) => re.test(n))?.[0] ?? null;
 }
+/** The groups to furnish: a combined label ("Living / Dining") gets both; otherwise the first type that matches. */
+export function roomTypes(name: string): RoomType[] {
+  const t = roomType(name);
+  return t === "living" && /dining/i.test(name.split("\n")[0]) ? ["living", "dining"] : t ? [t] : [];
+}
 
 // ---- geometry
 const area = (p: Pt[]) => p.reduce((s, a, i) => s + (a[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * a[1]), 0) / 2;
@@ -45,6 +50,13 @@ export function inside(pt: Pt, poly: Pt[]): boolean {
   }
   return hit;
 }
+const cross = (a: Pt, b: Pt, c: Pt, d: Pt) => {
+  const o = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+};
+/** True when a box edge properly crosses an edge of the ring (touching along a wall is allowed). */
+const edgesCross = (c: Pt[], ring: Pt[]) =>
+  c.some((p, i) => ring.some((q, j) => cross(p, c[(i + 1) % c.length], q, ring[(j + 1) % ring.length])));
 type Box = { x: number; y: number; rot: number; w: number; d: number };
 const corners = (b: Box, grow = 0): Pt[] => {
   const c = Math.cos(b.rot), s = Math.sin(b.rot), hw = b.w / 2 + grow, hd = b.d / 2 + grow;
@@ -79,10 +91,11 @@ type Ctx = { room: RoomIn; poly: Pt[]; zones: { box: Pt[]; tall: boolean }[]; pl
 function fits(ctx: Ctx, b: Box, kind: Kind, h: number, grow: number): boolean {
   const c = corners(b);
   if (!c.every((p) => inside(p, ctx.poly))) return false;
-  if (ctx.room.holes?.some((hole) => c.some((p) => inside(p, hole)))) return false;
+  if (edgesCross(c, ctx.poly)) return false; // an L-shaped room's re-entrant corner cuts between the corners
+  if (ctx.room.holes?.some((hole) => c.some((p) => inside(p, hole)) || edgesCross(c, hole) || hole.some((p) => inside(p, c)))) return false;
   const big = corners(b, grow);
   if (ctx.zones.some((z) => (z.tall ? h > 900 : true) && overlap(big, z.box))) return false;
-  if (SOFT.includes(kind)) return true;
+  if (SOFT.includes(kind) || kind === "wall-cabinet") return true; // upper cabinets hang above the counter they share a footprint with
   return !ctx.placed.some((o) => !SOFT.includes(o.kind) && overlap(corners(b, grow), corners(o, 0)));
 }
 function put(ctx: Ctx, kind: Kind, b: Box, grow: number, size?: [number, number, number], defaulted = false): Piece {
@@ -182,11 +195,12 @@ function centre(ctx: Ctx, kind: Kind, size?: [number, number, number], grow = 10
     if (l > L) { L = l; ang = Math.atan2(q[1] - p[1], q[0] - p[0]); }
   });
   const rot = ang + Math.PI / 2;
-  const c = best<Box & { score: number }>(
-    [0, 400, -400, 800, -800, 1200, -1200].flatMap((du) =>
-      [0, 400, -400, 800, -800].map((dv) => ({ x: cx + Math.cos(ang) * du + Math.cos(rot) * dv, y: cy + Math.sin(ang) * du + Math.sin(rot) * dv, rot, w, d, score: -Math.abs(du) - Math.abs(dv) })),
-    ).filter((b) => fits(ctx, b, kind, h, grow)),
-  );
+  // nearest free spot to the centroid on a 300 mm grid over the room's bounds (a shared room's far end when the near part is taken)
+  const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+  const cands: (Box & { score: number })[] = [];
+  for (let x = Math.min(...xs); x <= Math.max(...xs); x += 300)
+    for (let y = Math.min(...ys); y <= Math.max(...ys); y += 300) cands.push({ x, y, rot, w, d, score: -dist([x, y], [cx, cy]) });
+  const c = best(cands.filter((b) => fits(ctx, b, kind, h, grow)));
   return c ? put(ctx, kind, c, grow, size) : null;
 }
 
@@ -205,7 +219,7 @@ function living(ctx: Ctx) {
   corner(ctx, "plant");
   corner(ctx, "floor-lamp");
 }
-function dining(ctx: Ctx, room: RoomIn) {
+function dining(ctx: Ctx) {
   const t = centre(ctx, "dining-table", undefined, 600);
   if (!t) return;
   const n = ctx.poly && area(ctx.poly) > 14e6 ? 3 : 2;
@@ -215,7 +229,6 @@ function dining(ctx: Ctx, room: RoomIn) {
     tryRel(ctx, "chair", t, -t.d / 2 - 255, off, t.rot, 20);
   }
   onWall(ctx, "sideboard");
-  void room;
 }
 function bedroom(ctx: Ctx) {
   const small = area(ctx.poly) < 9e6;
@@ -239,7 +252,8 @@ function kitchen(ctx: Ctx) {
     if (!c) continue;
     const [fx, fy] = front(c.rot);
     const ub = { x: c.x - fx * (300 - 165), y: c.y - fy * (300 - 165), rot: c.rot, w, d: 330 };
-    ctx.out.push({ id: `${ctx.room.id}-wall-cabinet-${ctx.n++}`, room: ctx.room.id, kind: "wall-cabinet", x: Math.round(ub.x), y: Math.round(ub.y), rot: c.rot, w, d: 330, h: 700, source: "inferred" });
+    // hangs at 1.4 m+: a window above the run blocks it (the counter below stays)
+    if (fits(ctx, ub, "wall-cabinet", 2100, 0)) put(ctx, "wall-cabinet", ub, 0, [w, 330, 700]);
     for (const s of [1, -1]) if (tryRel(ctx, "fridge", c, -150, s * (w / 2 + 400), c.rot, 20)) break;
     break;
   }
@@ -272,8 +286,8 @@ export function furnish(floor: FloorIn): Result {
   const pieces: Piece[] = [];
   const skipped: Result["skipped"] = [];
   for (const room of floor.rooms) {
-    const type = roomType(room.name);
-    if (!type) {
+    const types = roomTypes(room.name);
+    if (!types.length) {
       skipped.push({ room: room.id, name: room.name.split("\n")[0], why: room.name_source === "defaulted" ? "no label in the drawing" : "unrecognised room name" });
       continue;
     }
@@ -287,7 +301,8 @@ export function furnish(floor: FloorIn): Result {
       return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 1800 : 300 }), tall: !door }];
     });
     const ctx: Ctx = { room, poly, zones, placed: [], out: pieces, n: 0 };
-    ({ living, bedroom, kitchen, bath, study, hall, dining: () => dining(ctx, room) } as Record<RoomType, (c: Ctx) => void>)[type](ctx);
+    const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining };
+    types.forEach((t) => run[t](ctx));
   }
   return { pieces, skipped };
 }

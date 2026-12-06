@@ -10,6 +10,7 @@ type Props = {
   roofOn: boolean;
   staged?: number; // staged furniture pieces (0 = none to show)
   stagedOn?: boolean;
+  skipped?: number; // rooms the furniture rules left empty (name not recognised)
   onStaged?: () => void;
   cutOn?: boolean;
   onCut?: () => void;
@@ -34,7 +35,7 @@ export function ViewerToolbar(p: Props) {
           <button onClick={p.onRoof} aria-pressed={p.roofOn} {...about(HELP.roof)}>Roof</button>
         )}
         {!!p.staged && (
-          <button onClick={p.onStaged} aria-pressed={p.stagedOn} {...about(HELP.furniture)}>Furniture</button>
+          <button onClick={p.onStaged} aria-pressed={p.stagedOn} {...about(HELP.furniture)}>Furniture (staged)</button>
         )}
         {p.onCut && (
           <button onClick={p.onCut} aria-pressed={p.cutOn} disabled={p.walking} {...about(HELP.cutaway)}>Cutaway</button>
@@ -51,6 +52,12 @@ export function ViewerToolbar(p: Props) {
       </div>
       <HelpLine text={help} />
       <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
+      {!!p.staged && (
+        <small role="note">
+          {" "}Furniture is staged by rule from room names and is not part of your drawing.
+          {!!p.skipped && ` ${p.skipped} ${p.skipped === 1 ? "room has" : "rooms have"} a name the rules do not know and stay empty.`}
+        </small>
+      )}
     </div>
   );
 }

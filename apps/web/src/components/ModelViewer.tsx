@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { applyCutaway, cutHeight, cutPlane } from "@/lib/cutaway";
-import { buildFurniture, floorTop } from "@/lib/furniture";
+import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, floorState, GAP, manifestBuilding, placements, walkableFloors, type View } from "@/lib/building-view";
@@ -100,6 +100,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [roofPresent, setRoofPresent] = useState(false);
   const [roofOn, setRoofOn] = useState(true);
   const [staged, setStaged] = useState(0); // pieces of staged furniture (inferred by rule, never from the drawing)
+  const [stagedSkipped, setStagedSkipped] = useState(0); // rooms left empty: their name is not one the rules know
   const [stagedOn, setStagedOn] = useState(true);
   const setStagedVisible = useRef<(on: boolean) => void>(() => {});
   const [cutOn, setCutOn] = useState(false); // walls cut low so rooms read from above (on once staged furniture arrives; walking shows full height)
@@ -806,6 +807,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         }
       },
     };
+    const staging = new Set<THREE.Object3D>(); // staged furniture groups, freed with the model
     const applyAll = () => roots.forEach((r, id) => applyMaterials(r, id, materialsRef.current, cache));
     const loader = new GLTFLoader();
     const parts = loads.map(() => 0);
@@ -846,22 +848,26 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         // staged furniture: rule-based from each floor's canonical rooms and openings; the GLB is untouched
         const tops = new Map([...roots].map(([id, root]) => [id, floorTop(root)]));
         roots.forEach((r, id) => cutting.tops.set(r, tops.get(id) ?? 0));
-        const staging = new Set<THREE.Object3D>();
         setStagedVisible.current = (on) => staging.forEach((g) => (g.visible = on));
         let total = 0;
+        let skippedRooms = 0;
         loads.forEach((l) => {
           const root = roots.get(l.id);
           if (!root || !l.url.includes("/artifacts/glb")) return;
           fetch(canonicalUrl(l.url), { credentials: "include" })
             .then((r) => (r.ok ? r.json() : null))
             .then((c) => {
-              const fl = c?.buildings?.[0]?.floors?.[0];
+              // every GLB is one generation with one canonical floor; a canonical with several is not matched, so nothing is staged
+              const floors = c?.buildings?.[0]?.floors;
+              const fl = floors?.length === 1 ? floors[0] : null;
               if (disposed || !fl?.rooms) return;
               const f = buildFurniture(fl, tops.get(l.id) ?? 0);
               if (!f.count) return;
               root.add(f.group);
               staging.add(f.group);
               total += f.count;
+              skippedRooms += f.skipped.length;
+              setStagedSkipped(skippedRooms);
               setStaged(total);
               if (!cutting.user) {
                 cutting.user = true; // staged rooms read from above: cut the walls by default
@@ -918,6 +924,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     ro.observe(el);
     return () => {
       disposed = true;
+      staging.forEach(disposeFurniture);
+      staging.clear();
+      setStaged(0);
+      setStagedSkipped(0);
+      setStagedOn(true);
+      setCutOn(false);
       applyView.current = () => {};
       applyMats.current = () => {};
       setCut.current = () => {};
@@ -1173,6 +1185,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             roofOn={roofOn}
             onWalk={() => toggleWalk.current()}
             staged={staged}
+            skipped={stagedSkipped}
             stagedOn={stagedOn}
             cutOn={cutOn}
             onCut={() => {

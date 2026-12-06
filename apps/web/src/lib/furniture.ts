@@ -7,7 +7,8 @@ const PAL = {
   oak: "#b9895c", walnut: "#6e4c36", oat: "#cdbfa6", clay: "#a65c42", graphite: "#383b40", white: "#f0eee8",
   steel: "#b8bbc0", stone: "#d9d3c7", leaf: "#5f7d54", black: "#1d1f22", glass: "#aac4cc", rug: "#d9cfbf", lamp: "#f3e3c3",
 };
-const mats = new Map<string, THREE.MeshStandardMaterial>();
+// caches live for one buildFurniture call: the group owns its geometries and materials (see disposeFurniture)
+let mats = new Map<string, THREE.MeshStandardMaterial>();
 function mat(color: string, rough = 0.85, metal = 0): THREE.MeshStandardMaterial {
   const k = `${color}/${rough}/${metal}`;
   let m = mats.get(k);
@@ -22,7 +23,7 @@ function box(g: G, w: number, h: number, d: number, x: number, y: number, z: num
   m.castShadow = m.receiveShadow = true;
   g.add(m);
 }
-const rbCache = new Map<string, THREE.BufferGeometry>();
+let rbCache = new Map<string, THREE.BufferGeometry>();
 function roundBox(w: number, h: number, d: number, r: number): THREE.BufferGeometry {
   const k = [w, h, d, r].map((n) => n.toFixed(3)).join("/");
   let geo = rbCache.get(k);
@@ -202,16 +203,24 @@ export function buildPiece(p: Piece, y0: number): G {
 /** All furniture for a floor as one group; add it to the floor's root so offsets and ghosting follow. */
 export function buildFurniture(floor: FloorIn, y0: number): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"] } {
   const { pieces, skipped } = furnish(floor);
+  mats = new Map();
+  rbCache = new Map();
   const group = new THREE.Group();
   group.name = "staged-furniture";
   group.userData = { decor: true, furniture: true };
   for (const p of pieces) group.add(buildPiece(p, y0));
-  const own = new Map<THREE.Material, THREE.Material>(); // ghosting edits materials: never share them across floors
+  return { group, count: pieces.length, skipped };
+}
+
+/** Free what a furniture group owns (geometries and materials); call when its model goes away. */
+export function disposeFurniture(group: THREE.Object3D): void {
   group.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.isMesh) m.material = own.get(m.material as THREE.Material) ?? own.set(m.material as THREE.Material, (m.material as THREE.Material).clone()).get(m.material as THREE.Material)!;
+    if (!m.isMesh) return;
+    m.geometry.dispose();
+    [m.material].flat().forEach((x) => x.dispose());
   });
-  return { group, count: pieces.length, skipped };
+  group.removeFromParent();
 }
 
 /** Top of the finished floor in a freshly loaded floor root (call while it sits at the origin). */
