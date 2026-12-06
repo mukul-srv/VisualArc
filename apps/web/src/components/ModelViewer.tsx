@@ -880,7 +880,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               const floors = c?.buildings?.[0]?.floors;
               const fl = floors?.length === 1 ? floors[0] : null;
               if (disposed || !fl?.rooms) return;
-              const f = buildFurniture(fl, tops.get(l.id) ?? 0);
+              const f = buildFurniture(fl, tops.get(l.id) ?? 0, () => !disposed && refresh());
               skippedRooms += f.skipped.length;
               setStagedSkipped(skippedRooms);
               if (!f.count) return;
