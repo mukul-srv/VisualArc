@@ -15,7 +15,7 @@ const mark = (source) => el('i', '', `mk ${source}`);
 const roomIssue = (r) => (r.nameSource === 'defaulted' ? 'No label inside; name assumed' : r.name === 'TRAY B' ? '2 labels found: TRAY B, HALL' : '');
 
 let selected = 'room-008';
-let viewer, redraw = () => {};
+let viewer, redraw = () => {}, stickRest = () => {};
 
 // Finishes: a curated palette applied live; state lives in memory only (viewer.finish owns the pixels).
 const SWATCHES = {
@@ -254,6 +254,7 @@ async function start() {
       if (!viewer.view.walk) return;
       walker.stop();
       $('.stick').hidden = true;
+      stickRest();
       $('#walk').setAttribute('aria-pressed', false);
       $('#top').removeAttribute('aria-disabled');
     };
@@ -268,18 +269,20 @@ async function start() {
     };
     addEventListener('keydown', (e) => { if (e.key === 'Escape') exitWalk(); });
     const stick = $('.stick'), knob = stick.firstElementChild;
+    let finger = null;  // one pointer owns the stick; other fingers are ignored
     const aim = (e) => {
+      if (!viewer.view.walk) return;
       const r = stick.getBoundingClientRect(), R = r.width / 2 - 22;
       const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2), k = Math.min(1, R / Math.max(Math.hypot(dx, dy), 1));
       knob.style.setProperty('--x', `${dx * k}px`);
       knob.style.setProperty('--y', `${dy * k}px`);
       walker.move(dx * k / R, -dy * k / R);
     };
-    const rest = () => { knob.style.removeProperty('--x'); knob.style.removeProperty('--y'); walker.move(0, 0); };
-    stick.addEventListener('pointerdown', (e) => { stick.setPointerCapture(e.pointerId); aim(e); });
-    stick.addEventListener('pointermove', (e) => { if (e.buttons) aim(e); });
-    stick.addEventListener('pointerup', rest);
-    stick.addEventListener('pointercancel', rest);
+    const rest = () => { finger = null; knob.style.removeProperty('--x'); knob.style.removeProperty('--y'); walker.move(0, 0); };
+    stick.addEventListener('pointerdown', (e) => { if (finger !== null) return; finger = e.pointerId; stick.setPointerCapture(e.pointerId); aim(e); });
+    stick.addEventListener('pointermove', (e) => { if (e.pointerId === finger) aim(e); });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) stick.addEventListener(type, (e) => { if (e.pointerId === finger) rest(); });
+    stickRest = rest;
 
     let down;
     canvas.addEventListener('pointerdown', (e) => { if (e.isPrimary) down = [e.clientX, e.clientY]; });

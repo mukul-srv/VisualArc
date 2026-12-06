@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { devices, expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -150,4 +150,45 @@ test("Original reverts one room under an all-rooms finish, and walk starts in ev
     await page.keyboard.up("w");
     await page.keyboard.press("Escape");
   }
+});
+
+test.describe("touch", () => {
+  const pixel = Object.fromEntries(Object.entries(devices["Pixel 7"]).filter(([k]) => k !== "defaultBrowserType"));
+  test.use(pixel);
+  test("the on-screen stick walks while held and leaves no drift when released or on exit", async ({ page }) => {
+    await page.goto("/demo");
+    await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+    const stick = page.getByRole("group", { name: /Move/ });
+    await expect(stick).toBeHidden();
+    await page.getByRole("button", { name: "Walk" }).click();
+    await expect(stick).toBeVisible();
+    const pos = () => page.evaluate(() => {
+      const v = (window as unknown as { __demo: { viewer: { view: { walk: { x: number; z: number } | null } } } }).__demo.viewer.view.walk;
+      return v && { x: v.x, z: v.z };
+    });
+    const frames = (n: number) => page.evaluate((k) => new Promise<void>((done) => { const tick = (i: number) => (i ? requestAnimationFrame(() => tick(i - 1)) : done()); tick(k); }), n);
+    const moved = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+    const box = (await stick.boundingBox())!;
+    const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", y: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: cx, y }] });
+    const start = (await pos())!;
+    await touch("touchStart", cy);
+    await touch("touchMove", cy - 40);
+    await expect.poll(async () => moved(start, (await pos())!)).toBeGreaterThan(0.2);
+    await touch("touchEnd", cy);
+    const stopped = (await pos())!;
+    await frames(30);
+    expect(moved(stopped, (await pos())!)).toBeLessThan(0.01);
+    // exit while held: no drift into the next walk
+    await touch("touchStart", cy);
+    await touch("touchMove", cy - 40);
+    await page.getByRole("button", { name: "Walk" }).evaluate((b: HTMLElement) => b.click());
+    await expect(stick).toBeHidden();
+    await touch("touchEnd", cy);
+    await page.getByRole("button", { name: "Walk" }).click();
+    const again = (await pos())!;
+    await frames(30);
+    expect(moved(again, (await pos())!)).toBeLessThan(0.01);
+  });
 });

@@ -731,7 +731,7 @@ function orbit(canvas, viewer, redraw, { wheel = false, free = false } = {}) {
 }
 
 // First person at eye height 1.6 m. Collision uses the plan only: stand inside a room (0.2 m off its walls) or in a door's gap.
-// Arrows left/right turn, W/S/up/down move, A/D strafe, drag looks. No joystick: touch can look but not move.
+// Arrows left/right turn, W/S/up/down move, A/D strafe, drag looks; the page's on-screen stick feeds move().
 function walk(canvas, viewer, redraw) {
   const v = viewer.view, keys = new Set(), R = 200, SPEED = 1.5, GAP = 300;
   const seg = (a, b, [px, py]) => {  // distance from p to segment ab, and whether p projects inside it
@@ -773,8 +773,9 @@ function walk(canvas, viewer, redraw) {
   addEventListener('keyup', key(false));
   addEventListener('blur', () => keys.clear());
   let look;
-  canvas.addEventListener('pointerdown', (e) => { look ??= e; });
-  canvas.addEventListener('pointerup', (e) => { if (look?.pointerId === e.pointerId) look = null; });
+  const drop = (e) => { if (look?.pointerId === e.pointerId) look = null; };
+  canvas.addEventListener('pointerdown', (e) => { look = e; });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, drop);
   canvas.addEventListener('pointermove', (e) => {
     if (!v.walk || look?.pointerId !== e.pointerId || !e.buttons) return;
     v.walk.yaw += (e.clientX - look.clientX) * 0.004;
@@ -794,6 +795,7 @@ function walk(canvas, viewer, redraw) {
           if (d < best && free([x, y])) { best = d; at = [x, y]; }
         }
       }
+      joy[0] = joy[1] = 0;
       v.walk = { x: 0, z: 0, yaw: 0, pitch: 0 };
       place();
       last = performance.now();
