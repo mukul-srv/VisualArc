@@ -8,6 +8,9 @@ type Props = {
   measuring: boolean;
   roofPresent: boolean;
   roofOn: boolean;
+  staged?: number; // staged furniture pieces (0 = none to show)
+  stagedOn?: boolean;
+  onStaged?: () => void;
   onWalk: () => void;
   onRoof: () => void;
   onTop: () => void;
@@ -27,6 +30,9 @@ export function ViewerToolbar(p: Props) {
         <button onClick={p.onWalk} aria-pressed={p.walking} disabled={!!p.walkBlocked} {...about(HELP.walk)}>Walk</button>
         {p.roofPresent && (
           <button onClick={p.onRoof} aria-pressed={p.roofOn} {...about(HELP.roof)}>Roof</button>
+        )}
+        {!!p.staged && (
+          <button onClick={p.onStaged} aria-pressed={p.stagedOn} {...about(HELP.furniture)}>Furniture</button>
         )}
         <details>
           <summary {...about(HELP.more)}>More</summary>

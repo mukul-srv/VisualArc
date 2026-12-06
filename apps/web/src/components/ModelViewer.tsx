@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { buildFurniture, floorTop } from "@/lib/furniture";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, floorState, GAP, manifestBuilding, placements, walkableFloors, type View } from "@/lib/building-view";
@@ -97,6 +98,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [pickedRoom, setPickedRoom] = useState<{ panel: Panel; name: string; floor: string | null } | null>(null);
   const [roofPresent, setRoofPresent] = useState(false);
   const [roofOn, setRoofOn] = useState(true);
+  const [staged, setStaged] = useState(0); // pieces of staged furniture (inferred by rule, never from the drawing)
+  const [stagedOn, setStagedOn] = useState(true);
+  const setStagedVisible = useRef<(on: boolean) => void>(() => {});
   const setRoof = useRef<(on: boolean) => void>(() => {});
   const [hint, setHint] = useState<string | null>(null); // a short message, e.g. why a door does not open
   const pinEl = useRef<HTMLParagraphElement>(null);
@@ -815,6 +819,29 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             setRoofVisible(r, on);
             applyCeilingVisibility(r, on); // roof off: open to the sky, so no ceilings either
           });
+        // staged furniture: rule-based from each floor's canonical rooms and openings; the GLB is untouched
+        const tops = new Map([...roots].map(([id, root]) => [id, floorTop(root)]));
+        const staging = new Set<THREE.Object3D>();
+        setStagedVisible.current = (on) => staging.forEach((g) => (g.visible = on));
+        let total = 0;
+        loads.forEach((l) => {
+          const root = roots.get(l.id);
+          if (!root || !l.url.includes("/artifacts/glb")) return;
+          fetch(canonicalUrl(l.url), { credentials: "include" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((c) => {
+              const fl = c?.buildings?.[0]?.floors?.[0];
+              if (disposed || !fl?.rooms) return;
+              const f = buildFurniture(fl, tops.get(l.id) ?? 0);
+              if (!f.count) return;
+              root.add(f.group);
+              staging.add(f.group);
+              total += f.count;
+              setStaged(total);
+              applyView.current(viewRef.current, false); // ghosting reaches the new meshes
+            })
+            .catch(() => {}); // no furniture is not an error: the model shows as before
+        });
         applyAll();
         applyLighting.current();
         applyView.current(viewRef.current, false);
@@ -1115,6 +1142,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             roofPresent={roofPresent}
             roofOn={roofOn}
             onWalk={() => toggleWalk.current()}
+            staged={staged}
+            stagedOn={stagedOn}
+            onStaged={() => {
+              setStagedOn(!stagedOn);
+              setStagedVisible.current(!stagedOn);
+            }}
             onRoof={() => {
               setRoofOn(!roofOn);
               setRoof.current(!roofOn);
