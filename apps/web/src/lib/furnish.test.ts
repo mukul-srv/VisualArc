@@ -1,0 +1,144 @@
+import * as THREE from "three";
+import { expect, test } from "vitest";
+import { furnish, inside, roomType, roomTypes, type FloorIn, type Piece, type Pt, type RoomIn } from "./furnish";
+import { buildFurniture, disposeFurniture } from "./furniture";
+import { collectColliders } from "./walk";
+import { collectSupports } from "./ground";
+import { pickElement } from "./pick";
+
+const rect = (x: number, y: number, w: number, h: number): Pt[] => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+const room = (name: string, polygon: Pt[], extra: Partial<RoomIn> = {}): RoomIn => ({ id: name.replace(/\W/g, "") || "r", name, polygon, ...extra });
+const door = (a: Pt, b: Pt) => ({ kind: "door", span: { start: a, end: b }, width: { value: Math.hypot(b[0] - a[0], b[1] - a[1]) } });
+const win = (a: Pt, b: Pt) => ({ kind: "window", span: { start: a, end: b }, width: { value: Math.hypot(b[0] - a[0], b[1] - a[1]) } });
+
+// local frame of a piece: u along its width, v along its front (matches furnish.ts)
+const local = (p: Piece, [x, y]: Pt): Pt => {
+  const c = Math.cos(p.rot), s = Math.sin(p.rot), dx = x - p.x, dy = y - p.y;
+  return [dx * -s + dy * c, dx * c + dy * s];
+};
+const hits = (p: Piece, q: Pt, grow = 0) => {
+  const [u, v] = local(p, q);
+  return Math.abs(u) < p.w / 2 + grow && Math.abs(v) < p.d / 2 + grow;
+};
+const rectCorners = (p: Piece): Pt[] => {
+  const c = Math.cos(p.rot), s = Math.sin(p.rot);
+  return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as Pt[]).map(([a, b]) => [p.x - s * a * (p.w / 2) + c * b * (p.d / 2), p.y + c * a * (p.w / 2) + s * b * (p.d / 2)]);
+};
+const flat = (p: Piece) => p.kind === "rug" || p.kind === "shower";
+
+test("room types come from the room's own label", () => {
+  expect(roomType("Master Bedroom")).toBe("bedroom");
+  expect(roomType("WC")).toBe("bath");
+  expect(roomType("Kitchen\n12 m2")).toBe("kitchen");
+  expect(roomType("Room 3")).toBeNull();
+  expect(roomTypes("Living / Dining")).toEqual(["living", "dining"]);
+  expect(roomTypes("Dining")).toEqual(["dining"]);
+  expect(roomTypes("Study")).toEqual(["study"]);
+});
+
+test("unknown, numbered and defaulted names get no pieces and are reported", () => {
+  const f: FloorIn = { rooms: [room("Room 3", rect(0, 0, 4000, 4000)), room("Room 4", rect(5000, 0, 4000, 4000), { name_source: "defaulted" })], openings: [] };
+  const r = furnish(f);
+  expect(r.pieces).toEqual([]);
+  expect(r.skipped.map((s) => s.name)).toEqual(["Room 3", "Room 4"]);
+  expect(r.skipped[1].why).toBe("no label in the drawing");
+});
+
+const house: FloorIn = {
+  rooms: [
+    room("Living / Dining", rect(0, 0, 8000, 5000)),
+    room("Master Bedroom", rect(9000, 0, 4000, 4000)),
+    room("Kitchen", rect(0, 6000, 4000, 3500)),
+    room("Bath", rect(5000, 6000, 2400, 2200)),
+    room("Study", rect(9000, 5000, 3000, 3000)),
+    room("Hall", rect(14000, 0, 1800, 5000)),
+  ],
+  openings: [door([3000, 0], [3900, 0]), door([9000, 1000], [9000, 1900]), win([8000, 3000], [8000, 4200]), door([2000, 6000], [2900, 6000]), win([0, 7000], [0, 8000])],
+};
+
+test("output is deterministic and every room type gets furniture", () => {
+  const a = furnish(house), b = furnish(house);
+  expect(a).toEqual(b);
+  const kinds = (id: string) => new Set(a.pieces.filter((p) => p.room === id).map((p) => p.kind));
+  expect(kinds("LivingDining")).toContain("sofa");
+  expect(kinds("LivingDining")).toContain("dining-table"); // both groups
+  expect(kinds("MasterBedroom")).toContain("bed");
+  expect(kinds("Kitchen")).toContain("counter");
+  expect(kinds("Bath")).toContain("toilet");
+  expect(a.pieces.every((p) => p.source === "inferred" || p.source === "defaulted")).toBe(true);
+});
+
+test("pieces stay inside their room, off each other and out of door swings", () => {
+  const { pieces } = furnish(house);
+  const byRoom = new Map(house.rooms.map((r) => [r.id, r]));
+  for (const p of pieces) {
+    const poly = byRoom.get(p.room)!.polygon;
+    for (const c of rectCorners(p)) expect(inside(c, poly) || poly.some((q) => Math.hypot(q[0] - c[0], q[1] - c[1]) < 1), `${p.id} corner`).toBe(true);
+  }
+  const solid = pieces.filter((p) => !flat(p) && p.kind !== "wall-cabinet");
+  for (const p of solid) for (const q of solid) {
+    if (p === q || p.room !== q.room) continue;
+    // sample q's interior: nothing of it may lie inside p
+    for (const [a, b] of [[0.3, 0.3], [-0.3, 0.3], [0.3, -0.3], [-0.3, -0.3], [0, 0]]) {
+      const c = Math.cos(q.rot), s = Math.sin(q.rot), u = a * q.w, v = b * q.d;
+      expect(hits(p, [q.x - s * u + c * v, q.y + c * u + s * v]), `${p.id} vs ${q.id}`).toBe(false);
+    }
+  }
+  for (const o of house.openings.filter((o) => o.kind === "door")) {
+    const [sx, sy] = o.span.start, [ex, ey] = o.span.end;
+    const along = Math.atan2(ey - sy, ex - sx), len = Math.hypot(ex - sx, ey - sy);
+    for (const side of [1, -1]) for (let t = 0.1; t <= 0.9; t += 0.2) for (let n = 200; n <= 800; n += 300) {
+      const pt: Pt = [sx + Math.cos(along) * len * t - Math.sin(along) * n * side, sy + Math.sin(along) * len * t + Math.cos(along) * n * side];
+      for (const p of solid) expect(hits(p, pt), `${p.id} in the swing of a door`).toBe(false);
+    }
+  }
+});
+
+test("an L-shaped room keeps pieces out of the missing corner", () => {
+  const L: Pt[] = [[0, 0], [6000, 0], [6000, 2500], [2500, 2500], [2500, 6000], [0, 6000]];
+  const { pieces } = furnish({ rooms: [room("Living", L)], openings: [] });
+  expect(pieces.length).toBeGreaterThan(0);
+  for (const p of pieces) {
+    for (const c of rectCorners(p)) expect(inside(c, L) || L.some((q) => Math.hypot(q[0] - c[0], q[1] - c[1]) < 1) || c[0] < 2501 || c[1] < 2501).toBe(true);
+    // no edge crosses the notch edge at x = 2500..6000, y = 2500
+    const cs = rectCorners(p);
+    expect(cs.some((c) => c[0] > 2600 && c[1] > 2600)).toBe(false);
+  }
+});
+
+test("a window blocks the wall cabinet, not the counter", () => {
+  const k = room("Kitchen", rect(0, 0, 4000, 3000));
+  const longWall = win([300, 0], [3700, 0]); // one window along the whole bottom wall
+  const a = furnish({ rooms: [k], openings: [longWall] });
+  const counter = a.pieces.find((p) => p.kind === "counter");
+  expect(counter).toBeDefined();
+  if (counter && Math.abs(counter.y - 300) < 200) expect(a.pieces.some((p) => p.kind === "wall-cabinet" && Math.abs(p.y - counter.y) < 200)).toBe(false);
+  expect(furnish({ rooms: [k], openings: [] }).pieces.some((p) => p.kind === "wall-cabinet")).toBe(true);
+});
+
+test("a hole in a room is not built over", () => {
+  const hole = rect(1500, 1500, 1500, 1500);
+  const { pieces } = furnish({ rooms: [room("Living", rect(0, 0, 4500, 4500), { holes: [hole] })], openings: [] });
+  for (const p of pieces) for (const c of rectCorners(p)) expect(inside(c, hole)).toBe(false);
+});
+
+test("furniture is decor: picking, collisions and supports ignore it, and it frees what it owns", () => {
+  const { group, count } = buildFurniture({ rooms: [room("Living", rect(0, 0, 5000, 4000))], openings: [] }, 0.1);
+  expect(count).toBeGreaterThan(0);
+  const root = new THREE.Group();
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(10, 0.1, 10), new THREE.MeshBasicMaterial());
+  floor.userData = { type: "floor_boundary", id: "f" };
+  root.add(floor, group);
+  root.updateMatrixWorld(true);
+  group.traverse((o) => expect(o.userData.type).toBeUndefined());
+  expect(collectColliders(root)).toEqual([]);
+  expect(collectSupports(root).every((m) => m === floor)).toBe(true);
+  const ray = new THREE.Ray(new THREE.Vector3(2.5, 5, -2), new THREE.Vector3(0, -1, 0)); // straight down onto the room
+  expect(pickElement(root, ray)?.mesh).toBe(floor);
+  const mesh = group.getObjectByProperty("isMesh", true) as THREE.Mesh;
+  let freed = 0;
+  mesh.geometry.addEventListener("dispose", () => freed++);
+  disposeFurniture(group);
+  expect(freed).toBe(1);
+  expect(group.parent).toBeNull();
+});
