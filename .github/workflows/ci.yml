@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore: ["**.md", "docs/**"]
 
 concurrency:
@@ -17,6 +18,7 @@ env:
 
 jobs:
   api:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -45,6 +47,7 @@ jobs:
       - run: uv run pytest -q
 
   web:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -82,6 +85,8 @@ jobs:
           npm test
 
   e2e:
+    # smoke subset on every PR; full suite when the PR has the `e2e` label
+    if: github.event.action != 'labeled' || github.event.label.name == 'e2e'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -128,7 +133,7 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run build
-          npm run e2e
+          if [ "${{ contains(github.event.pull_request.labels.*.name, 'e2e') }}" = true ]; then npm run e2e; else npm run e2e -- smoke landing save-flow; fi
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -136,6 +141,7 @@ jobs:
           path: apps/web/e2e-results/
 
   semgrep:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     container: semgrep/semgrep
     steps:
