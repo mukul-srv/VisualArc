@@ -16,14 +16,16 @@ export const cutHeight = (rootY: number, top: number) => rootY + top + CUT_M;
 export function applyCutaway(root: THREE.Object3D, plane: THREE.Plane | null): void {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh || !CLIPPED.has(mesh.userData?.type)) return;
+    // the outline lines of walls and openings are clipped with them (roof outlines stay: the roof is not cut)
+    const line = (o as THREE.Line).isLine && o.parent?.userData?.type !== "roof";
+    if (!(mesh.isMesh && CLIPPED.has(mesh.userData?.type)) && !line) return;
     for (const m of [mesh.material].flat()) {
       const want = plane ? [plane] : null;
       if ((m.clippingPlanes?.[0] ?? null) === (want?.[0] ?? null)) continue;
-      if (plane) {
+      if (!line && plane) {
         m.userData.cutSide ??= { side: m.side };
         m.side = THREE.DoubleSide;
-      } else if (m.userData.cutSide) {
+      } else if (!line && m.userData.cutSide) {
         m.side = m.userData.cutSide.side;
         delete m.userData.cutSide;
       }
