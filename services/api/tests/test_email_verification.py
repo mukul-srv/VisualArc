@@ -1,0 +1,101 @@
+import re
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+
+from api import mail, verification
+from api.db import EmailCodeRow, UserRow, session
+from api.main import app
+
+pytestmark = pytest.mark.anon
+
+A = "/api/v1/auth"
+PW = "correct horse battery"
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Verification on; captured mail as a list of (to, body)."""
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
+    box: list[tuple[str, str]] = []
+    monkeypatch.setattr(mail, "send", lambda to, subject, body: box.append((to, body)))
+    return box
+
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+def _code(sent) -> str:
+    return re.search(r"\b(\d{6})\b", sent[-1][1]).group(1)
+
+
+def _register(c, email="v@verify.example"):
+    return c.post(f"{A}/register", json={"email": email, "password": PW})
+
+
+def _expire_cooldown(email):
+    with session() as db:
+        db.execute(update(EmailCodeRow).where(EmailCodeRow.email == email).values(sent_at=datetime.now(UTC) - timedelta(minutes=2)))
+        db.commit()
+
+
+def test_register_waits_for_code_then_verify_logs_in(client, sent):
+    r = _register(client)
+    assert r.status_code == 202 and r.json() == {"verify": True, "email": "v@verify.example"}
+    assert client.get(f"{A}/me").status_code == 401  # no session before the code
+    v = client.post(f"{A}/verify", json={"email": "v@verify.example", "code": _code(sent)})
+    assert v.status_code == 200 and client.get(f"{A}/me").status_code == 200
+    with session() as db:
+        assert db.scalar(select(UserRow.email_verified_at).where(UserRow.email == "v@verify.example"))
+
+
+def test_wrong_code_and_attempt_cap(client, sent):
+    _register(client, "w@verify.example")
+    good = _code(sent)
+    bad = "000000" if good != "000000" else "111111"
+    for _ in range(verification.MAX_ATTEMPTS):
+        assert client.post(f"{A}/verify", json={"email": "w@verify.example", "code": bad}).status_code == 400
+    # locked: even the right code fails once the cap is hit
+    assert client.post(f"{A}/verify", json={"email": "w@verify.example", "code": good}).status_code == 400
+
+
+def test_expired_code_rejected(client, sent):
+    _register(client, "x@verify.example")
+    with session() as db:
+        db.execute(update(EmailCodeRow).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+        db.commit()
+    assert client.post(f"{A}/verify", json={"email": "x@verify.example", "code": _code(sent)}).status_code == 400
+
+
+def test_login_blocked_until_verified_and_resends(client, sent):
+    _register(client, "l@verify.example")
+    _expire_cooldown("l@verify.example")
+    r = client.post(f"{A}/login", json={"email": "l@verify.example", "password": PW})
+    assert r.status_code == 403 and r.json()["detail"] == "email_not_verified" and len(sent) == 2
+
+
+def test_resend_cooldown_and_no_enumeration(client, sent):
+    _register(client, "c@verify.example")
+    assert client.post(f"{A}/resend", json={"email": "c@verify.example"}).status_code == 204
+    assert len(sent) == 1  # cooldown
+    assert client.post(f"{A}/resend", json={"email": "nobody@verify.example"}).status_code == 204
+    assert len(sent) == 1
+
+
+def test_abandoned_signup_can_be_retaken_verified_cannot(client, sent):
+    _register(client, "a@verify.example")
+    _expire_cooldown("a@verify.example")
+    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": "another long password"}).status_code == 202
+    client.post(f"{A}/verify", json={"email": "a@verify.example", "code": _code(sent)})
+    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": PW}).status_code == 409
+
+
+def test_off_without_mailer_keeps_instant_login(client, monkeypatch):
+    monkeypatch.delenv("REQUIRE_EMAIL_VERIFICATION", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    assert _register(client, "o@verify.example").status_code == 201
+    assert client.get(f"{A}/me").status_code == 200

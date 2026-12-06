@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select
 
+from api import verification
 from api.access import claim_invites
 from api.db import OAuthAccountRow, SessionRow, UserRow, session
 from api.storage import new_id
@@ -174,18 +175,62 @@ def _login_response(user: UserRow, status_code: int = 200) -> Response:
 
 @router.post("/register", status_code=201, dependencies=[Depends(rate_limit)])
 def register(req: RegisterRequest):
-    user = UserRow(
-        id=new_id(),
-        email=req.email,
-        password_hash=_hasher.hash(req.password),
-        display_name=(req.display_name or req.email.split("@")[0]).strip(),
-    )
+    need = verification.required()
+    now = datetime.now(UTC)
+    name = (req.display_name or req.email.split("@")[0]).strip()
     with session() as db:
-        if db.scalar(select(UserRow.id).where(UserRow.email == req.email)):
+        user = db.scalar(select(UserRow).where(UserRow.email == req.email))
+        if user is None:
+            user = UserRow(id=new_id(), email=req.email, password_hash=_hasher.hash(req.password),
+                           display_name=name, email_verified_at=None if need else now)
+            db.add(user)
+        elif need and user.password_hash and user.email_verified_at is None:
+            # abandoned sign-up: nobody has proved this address, so the newest attempt replaces it
+            user.password_hash, user.display_name = _hasher.hash(req.password), name
+        else:
             raise HTTPException(409, "an account with this email already exists")
-        db.add(user)
         db.commit()
+        db.refresh(user)
+    if need:
+        verification.send_code(user.email)
+        return JSONResponse({"verify": True, "email": user.email}, status_code=202)
     return _login_response(user, 201)
+
+
+class VerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+    _email = field_validator("email")(lambda cls, v: _norm_email(v))
+
+
+class ResendRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str
+
+    _email = field_validator("email")(lambda cls, v: _norm_email(v))
+
+
+@router.post("/verify", dependencies=[Depends(rate_limit)])
+def verify(req: VerifyRequest):
+    user = verification.check_code(req.email, req.code)
+    if user is None:
+        raise HTTPException(400, "that code is wrong or has expired")
+    with session() as db:
+        claim_invites(db, db.merge(user))  # the address is now proven, so pending invites may convert
+        db.commit()
+    return _login_response(user)
+
+
+@router.post("/resend", status_code=204, dependencies=[Depends(rate_limit)])
+def resend(req: ResendRequest):
+    with session() as db:
+        user = db.scalar(select(UserRow).where(UserRow.email == req.email))
+    # same answer whether or not the address exists
+    if user and user.password_hash and user.email_verified_at is None and verification.required():
+        verification.send_code(user.email)
+    return Response(status_code=204)
 
 
 @router.post("/login", dependencies=[Depends(rate_limit)])
@@ -200,6 +245,9 @@ def login(req: Credentials):
         ok = False
     if not ok or user is None:
         raise HTTPException(401, "invalid email or password")
+    if user.email_verified_at is None and verification.required():
+        verification.send_code(user.email)
+        raise HTTPException(403, "email_not_verified")
     return _login_response(user)
 
 
@@ -372,6 +420,7 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
             user = UserRow(
                 id=new_id(), email=email, password_hash=None,
                 display_name=(p.name or email.split("@")[0]).strip()[:100],
+                email_verified_at=datetime.now(UTC),  # provider-verified
             )
             db.add(user)
             db.flush()

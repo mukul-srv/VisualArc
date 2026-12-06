@@ -13,7 +13,7 @@ const toApp = () => window.location.assign("/app");
 
 function Panel({ mode, onSwitch }: { mode: Mode; onSwitch: () => void }) {
   const f = useAuthForm(mode, "/app", toApp);
-  return <AuthFormView embedded mode={mode} providers={f.providers} next="/app" errors={f.errors} busy={f.busy} onSubmit={f.submit} onSwitch={onSwitch} />;
+  return <AuthFormView embedded mode={mode} providers={f.providers} next="/app" errors={f.errors} busy={f.busy} onSubmit={f.submit} onSwitch={onSwitch} pendingEmail={f.pendingEmail} onVerify={f.verify} onResend={f.resend} notice={f.notice} />;
 }
 
 /** The landing header's account control (static markup): "Dashboard" when signed in, else it opens the pop-up.

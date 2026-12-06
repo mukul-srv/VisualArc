@@ -28,8 +28,24 @@ const call = (path: string, method: string, body: unknown, f: Fetch) =>
 export const login = (email: string, password: string, f: Fetch = fetch) =>
   send<User>(() => call("/login", "POST", { email, password }, f));
 
+// With email verification on, register answers 202 `{verify, email}` (no session yet) instead of the user.
+export type Registered = User | { verify: true; email: string };
+
 export const register = (email: string, password: string, display_name: string, f: Fetch = fetch) =>
-  send<User>(() => call("/register", "POST", { email, password, ...(display_name ? { display_name } : {}) }, f));
+  send<Registered>(() => call("/register", "POST", { email, password, ...(display_name ? { display_name } : {}) }, f));
+
+export const verifyEmail = (email: string, code: string, f: Fetch = fetch) =>
+  send<User>(() => call("/verify", "POST", { email, code }, f));
+
+export const resendCode = async (email: string, f: Fetch = fetch) => {
+  try {
+    return (await call("/resend", "POST", { email }, f)).ok;
+  } catch {
+    return false;
+  }
+};
+
+export const NOT_VERIFIED = "email_not_verified"; // login's 403 detail
 
 export const me = (f: Fetch = fetch) => send<User>(() => f("/api/v1/auth/me", { credentials: "include" }));
 

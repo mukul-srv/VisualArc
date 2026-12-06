@@ -37,6 +37,18 @@ class UserRow(Base):
     password_hash: Mapped[str | None] = mapped_column(String(255))  # None: OAuth-only account
     display_name: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # None: code not yet entered
+
+
+class EmailCodeRow(Base):
+    """One pending sign-up code per email; only a keyed hash is stored."""
+
+    __tablename__ = "email_codes"
+    email: Mapped[str] = mapped_column(String(254), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(default=0)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class OAuthAccountRow(Base):
