@@ -30,6 +30,6 @@ export default defineConfig({
       reuseExistingServer: !ci,
       timeout: 120_000,
     },
-    { command: "npm run dev", url: "http://localhost:3000", reuseExistingServer: !ci, stdout: "ignore", timeout: 120_000 },
+    { command: ci ? "npm run start" : "npm run dev", url: "http://localhost:3000", reuseExistingServer: !ci, stdout: "ignore", timeout: 120_000 },
   ],
 });
