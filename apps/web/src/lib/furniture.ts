@@ -201,21 +201,23 @@ export function buildPiece(p: Piece, y0: number): G {
   return g;
 }
 
-/** Free a parametric piece's own parts (before a scanned model replaces them). */
-function clearParts(g: G): void {
+type Caches = { mats: Map<string, THREE.MeshStandardMaterial>; geos: Map<string, THREE.BufferGeometry> };
+/** Remove a parametric piece's parts. Cached geometry and materials are shared by the group's other pieces: they are freed with the group. Anything else belongs to this piece. */
+function clearParts(g: G, keep: Caches): void {
+  const kg = new Set(keep.geos.values()), km = new Set(keep.mats.values());
   for (const c of [...g.children]) {
     c.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
-      m.geometry.dispose();
-      [m.material].flat().forEach((x) => x.dispose());
+      if (!kg.has(m.geometry)) m.geometry.dispose();
+      for (const x of [m.material].flat()) if (!km.has(x as THREE.MeshStandardMaterial)) x.dispose();
     });
     g.remove(c);
   }
 }
 
 /** Swap parametric pieces for scanned models where one fits, and set small props on tables. Any miss leaves the parametric piece. */
-export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[] | null, models: Models): Promise<void> {
+export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[] | null, models: Models, keep: Caches = { mats, geos: rbCache }): Promise<void> {
   if (!index || models.dead) return;
   await Promise.all(
     pairs.map(async ([p, g]) => {
@@ -225,7 +227,7 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
       const tpl = pick ? await models.get(pick.entry.file) : null;
       if (models.dead) return;
       if (pick && tpl) {
-        clearParts(g);
+        clearParts(g, keep);
         g.add(cloneModel(tpl, pick.fit));
         top = pick.entry.h * pick.fit.sy;
         if (p.kind === "tv-unit") box(g, size.w * 0.55, 0.65, 0.04, 0, top, -size.d * 0.1, PAL.black, 0.3); // screen, as on the parametric unit
@@ -250,12 +252,14 @@ export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => vo
   const group = new THREE.Group();
   group.name = "staged-furniture";
   group.userData = { decor: true, furniture: true };
+  const caches: Caches = { mats, geos: rbCache };
+  group.userData.caches = caches;
   const pairs: [Piece, G][] = pieces.map((p) => [p, buildPiece(p, y0)]);
   pairs.forEach(([, g]) => group.add(g));
   if (pairs.length && typeof document !== "undefined") {
     const models = new Models();
     group.userData.models = models;
-    loadIndex().then((index) => upgradePieces(pairs, index, models))
+    loadIndex().then((index) => upgradePieces(pairs, index, models, caches))
       .then(() => (models.dead ? undefined : onUpgraded?.())) // new meshes need the ghost state and finishes pass
       .catch(() => {}); // silent: the boxes stay
   }

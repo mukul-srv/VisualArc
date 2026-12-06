@@ -6,9 +6,9 @@ Run with Blender's Python module (bpy), e.g. from the repo root:
 Poly Haven only (all assets are CC0, https://polyhaven.com/license). Sources are fetched through the public API
 into .maverloom/furniture-src/<id>/ (cached; gitignored). Each model is joined, decimated to a triangle cap,
 moved to the origin at floor centre-bottom with its front toward glTF +z (Blender -y), written as Draco GLB
-with JPEG textures (no normal maps), and listed in public/furniture/index.json. Metres, y up.
+with JPEG textures (no normal maps; 512 px, shrinking to 384/256/128 px until a file is <=250 KB; sofa_03 re-tinted 85% toward oat), and listed in public/furniture/index.json. Metres, y up.
 """
-import json, math, pathlib, sys, urllib.request
+import json, math, pathlib, sys, urllib.parse, urllib.request
 import bpy
 from mathutils import Matrix, Vector
 
@@ -17,6 +17,7 @@ SRC = ROOT / '.maverloom' / 'furniture-src'
 OUT = ROOT / 'apps' / 'web' / 'public' / 'furniture'
 LOCAL = ROOT / '.maverloom' / 'looktest' / 'hero' / 'src' / 'assets'
 API = 'https://api.polyhaven.com'
+HOSTS = {'dl.polyhaven.org'}  # downloads only from the Poly Haven CDN, over https
 UA = {'User-Agent': 'furniture-build/1'}
 FILE_CAP, TOTAL_CAP = 250_000, 3_000_000
 
@@ -50,10 +51,14 @@ def fetch(asset):
             return alt
     files = json.load(urllib.request.urlopen(urllib.request.Request(f'{API}/files/{asset}', headers=UA)))
     gl = files['gltf']['1k']['gltf']
-    dst = SRC / asset
+    dst = (SRC / asset).resolve()
     (dst / 'textures').mkdir(parents=True, exist_ok=True)
     for rel, f in [(f'{asset}_1k.gltf', gl)] + list(gl['include'].items()):
-        (dst / rel).write_bytes(urllib.request.urlopen(urllib.request.Request(f['url'], headers=UA)).read())
+        url = urllib.parse.urlparse(f['url'])
+        if url.scheme != 'https' or url.hostname not in HOSTS: sys.exit(f'{asset}: refusing {f["url"]}')
+        target = (dst / rel).resolve()
+        if not target.is_relative_to(dst): sys.exit(f'{asset}: refusing path {rel}')  # no .. or absolute keys
+        target.write_bytes(urllib.request.urlopen(urllib.request.Request(f['url'], headers=UA)).read())
     return dst / f'{asset}_1k.gltf'
 
 
@@ -147,7 +152,7 @@ def ledger(index):
         'All models are from Poly Haven (https://polyhaven.com), licence CC0 1.0 (https://polyhaven.com/license: every asset on the site is CC0; '
         'the API record carries no per-asset licence field, so the site licence page is the evidence, checked 2026-12-06). '
         'Built by `apps/web/scripts/build-furniture.py` (build time only, Blender bpy). Furniture is staging inferred by rule, never source geometry.\n\n'
-        'Changes for every file: glTF 1k source, parts joined, decimated to the triangle count shown, normal maps dropped, textures shrunk to <=512 px JPEG, '
+        'Changes for every file: glTF 1k source, parts joined, decimated to the triangle count shown, normal maps dropped, textures shrunk to <=512 px JPEG (384/256/128 px when a file would exceed 250 KB), sofa_03 base colour re-tinted 85% toward oat (#cdbfa6), '
         'moved to floor centre-bottom with the front toward +z, Draco compressed. `steel_frame_shelves_01` additionally scaled by 0.1 (source ships at 10x).\n\n'
         '| id | URL | licence | used as | file | tris |\n|---|---|---|---|---|---|\n' + rows)
 
