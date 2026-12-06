@@ -25,7 +25,7 @@ export function Inspector({ tab, onTab, rootRef, provenanceRef, projectId = null
   const panel = (t: InspectorTab) => ({ role: "tabpanel", id: `inspector-panel-${t}`, "aria-labelledby": `inspector-tab-${t}`, hidden: tab !== t });
   return (
     <>
-      <div role="tablist" aria-label="Inspector sections" className={styles.inspectorTabs} onKeyDown={onKeyDown}>
+      <div role="tablist" aria-label="Inspector sections" data-segmented className={styles.inspectorTabs} onKeyDown={onKeyDown}>
         {TABS.map((t) => (
           <button key={t} type="button" role="tab" id={`inspector-tab-${t}`} aria-selected={tab === t} aria-controls={`inspector-panel-${t}`} tabIndex={tab === t ? 0 : -1} onClick={() => onTab(t)}>
             {t}

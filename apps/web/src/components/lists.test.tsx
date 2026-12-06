@@ -9,7 +9,8 @@ test("dashboard lists my projects with floors, version and updated", () => {
   const html = renderToStaticMarkup(<ProjectList projects={[project]} />);
   expect(html).toContain(`href="/app/projects/${project.id}"`);
   expect(html).toContain(">House<");
-  expect(html).toContain("<td>2</td>");
+  expect(html).toContain('aria-label="My projects"');
+  expect(html).toContain("2 floors");
   expect(html).toContain("v3");
   expect(html).toContain("2026-05-01 10:20 UTC");
 });
@@ -18,7 +19,8 @@ test("no projects: empty state links to /app/new", () => {
   const html = renderToStaticMarkup(<ProjectList projects={[]} />);
   expect(html).toContain("No projects yet");
   expect(html).toContain('href="/app/new"');
-  expect(html).not.toContain("<table");
+  expect(html).toContain('href="/demo"');
+  expect(html).not.toContain("<ul");
 });
 
 test("recent buildings link to the project floor or the standalone model", () => {

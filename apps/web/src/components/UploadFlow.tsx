@@ -20,6 +20,7 @@ import { PdfScalePanel } from "./PdfScalePanel";
 import type { PdfBody } from "@/lib/pdf-scale";
 import { ReviewPanel } from "./ReviewPanel";
 import { UploadForm } from "./UploadForm";
+import DropZone from "./DropZone";
 
 /** What the shell supplies: the project a tab adds floors to (instead of reading the URL) and what to do with the finished model
  *  (open it as a tab instead of navigating to the viewer page). Without it the flow behaves as a standalone page. */
@@ -104,6 +105,8 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     if (r.resetConventions) applyConventions(DEFAULT_CONVENTIONS);
   }
   // Re-run the preflight under the chosen conventions: the mapping can resolve blocking issues.
+  const [fileName, setFileName] = useState<string>();
+  const [fileSize, setFileSize] = useState<number>();
   async function applyConventions(spec: ConventionsSpec, uploadId = pre?.upload_id, units = form.units) {
     setConv(spec);
     if (!uploadId || pre?.kind === "ifc") return; // layers and units are DXF-only
@@ -114,6 +117,15 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setLayers(r.layers);
     setPre((cur) => (cur && cur.upload_id === uploadId ? { ...cur, issues: r.issues, needs: r.needs, floor_candidates: r.floor_candidates } : cur));
     setRows((cur) => (cur.length === r.floor_candidates.length ? cur : initialRows(r.floor_candidates)));
+  }
+
+  // a drop skips the picker's accept list, so check the same list here
+  function choose(file: File | undefined) {
+    if (!file) return;
+    if (!/\.(dxf|dwg|ifc|pdf)$/i.test(file.name)) return setFailure({ ok: false, issues: [], kind: "rejected", message: "Choose a .dxf, .dwg, .ifc or .pdf file." });
+    setFileName(file.name);
+    setFileSize(file.size);
+    onFile(file);
   }
 
   async function onFile(file: File | undefined) {
@@ -293,10 +305,17 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       </main>
     );
   return (
-    <main style={{ maxWidth: 760, margin: "32px auto", padding: "0 16px", font: "15px system-ui" }}>
+    <main className={styles.upload}>
       <h1>{addingTo ? `Add a floor to ${addingTo.name}` : "Turn a floor plan into a 3D model"}</h1>
       <p role="status"><strong>{uploadStep(pre !== null, busy, addingTo !== null, review !== null && !reviewStale(review.key, inputs))}</strong></p>
-      <input type="file" aria-label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" autoComplete="off" disabled={busy} onChange={(e) => onFile(e.target.files?.[0])} />
+      {/* the status line above says the same in words */}
+      <ol className={styles.rail} aria-hidden="true">
+        {["Choose", "Check", "Review", "Build"].map((l, i) => (
+          <li key={l} data-label={l} data-on={i === (!pre ? (busy ? 1 : 0) : review === null ? 1 : busy ? 3 : 2) || undefined} />
+        ))}
+      </ol>
+      <DropZone label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" disabled={busy} file={fileName} size={fileSize} onFile={choose} />
+      {busy && <span className="viewer-line" data-unknown={!job || undefined} aria-hidden="true"><i style={job ? { scale: `${job.progress / 100} 1` } : undefined} /></span>}
       {busy && (
         <p role="status">
           {job && "Large drawings can take a minute; keep this page open. "}
@@ -305,7 +324,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
         </p>
       )}
       {failure && (
-        <p role="alert" style={{ color: "#b00020" }}>
+        <p role="alert" className="error-text">
           <strong>{failure.kind === "rejected" ? "File rejected:" : "Error:"}</strong> {failure.message}
         </p>
       )}
@@ -317,7 +336,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
           <IssueList issues={shown} />
           <p>Storeys (each becomes a floor; names, elevations and sizes come from the file):</p>
           <ul>{(pre.storeys ?? []).map((s) => <li key={s.key}>{s.name}{s.elevation === null ? "" : `, elevation ${s.elevation} mm`}</li>)}</ul>
-          {errors.map((e) => <p key={e} role="alert" style={{ color: "#b00020" }}>{e}</p>)}
+          {errors.map((e) => <p key={e} role="alert" className="error-text">{e}</p>)}
           <label>Project name <input value={projectName} maxLength={100} onChange={(e) => setProjectName(e.target.value)} /></label>{" "}
           <button disabled={busy || shown.some((i) => i.severity === "blocking")} onClick={onImportIfc}>Import IFC</button>
           {shown.some((i) => i.severity === "blocking") && <p>Fix the blocking issues in the file and upload it again.</p>}

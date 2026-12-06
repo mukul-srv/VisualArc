@@ -1,0 +1,648 @@
+// Shared 3D: baked lightmaps on four meshes, flying furniture, plan lines, room overlays, approved camera.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+
+// SET is null for the hero and 'sample' for the table scene; each call is its own instance
+export function makeScene(SET, { CAMERA, PLAN, PIECES }) {
+const DIR = SET ? `/landing/${SET}/` : '/landing/';
+// default is the pen; ?lines=r6 is the flowing flight, ?lines=r3 the older one (hero only)
+const OLD = new URLSearchParams(location.search).get('lines');
+const DRAW = SET || !['r3', 'r6'].includes(OLD) ? 1 : 0;
+let pens;  // CSS line colours, re-read after a theme switch
+document.addEventListener('theme', () => { pens = null; });
+const readPens = () => {
+  const day = getComputedStyle(document.documentElement), eve = getComputedStyle(document.querySelector('.force-eve') ?? document.body);
+  const c = (s, name) => new THREE.Color(s.getPropertyValue(name).trim());
+  return { ink: c(day, '--plan-ink'), eveInk: c(eve, '--ink'), dot: c(day, '--pen-day'), eveDot: c(day, '--pen-eve') };
+};
+
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+const at = (xmm, ymm, y = 0) => V3(xmm / 1000, y, -ymm / 1000);
+const lerp = THREE.MathUtils.lerp;
+const PALE = new THREE.Color(0xf4f1ea);
+const smooth = (a, b, v) => THREE.MathUtils.smoothstep(v, a, b);
+
+// Blender (x, y, z) -> three (x, z, -y): same viewpoint as the approved still.
+const TARGET = V3(CAMERA.target[0], CAMERA.target[2], -CAMERA.target[1]);
+const REST = V3(CAMERA.position[0], CAMERA.position[2], -CAMERA.position[1]).sub(TARGET);
+const [BX, BY, BZ] = CAMERA.bounds ?? [[-0.1, 16.1], [-0.3, 1.35], [0.1, -12.1]];
+const BOUNDS = BX.flatMap((x) => BY.flatMap((y) => BZ.map((z) => V3(x, y, z))));
+
+// close view, pulled back 12 % along the view ray (texel density)
+const END_LOOK = V3(8.75, 0.6, -9);
+const END_POS = V3(5, 9, -14).sub(END_LOOK).multiplyScalar(1.12).add(END_LOOK);
+
+// Staged lamp starts: R1 living, Y1 majlis, Y2 kitchen, then the table and floor lamps.
+const LAMPS = [
+  ...[6687.5, 8062.5, 9437.5, 10812.5].flatMap((x) => [7375, 10125].map((y) => [x, y, 3.4])),
+  ...[1000, 3000, 5000].flatMap((x) => [7375, 10125].map((y) => [x, y, 3.55])),
+  ...[1250, 3750].flatMap((x) => [1000, 3000].map((y) => [x, y, 3.7])),
+  ...[[7150, 4200], [5250, 3500], [9725, 350], [11875, 350], [4800, 5775], [11500, 5775], [15675, 10300],
+    [10600, 8600], [600, 6500], [5500, 6500], [6900, 8400], [13900, 9700], [2825, 420], [14225, 2200]]
+    .map(([x, y]) => [x, y, 3.85]),
+].map(([x, y, t]) => new THREE.Vector3(x / 1000, -y / 1000, t));
+
+const VERT = `varying vec2 vUv; varying vec3 vW;
+void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+// Each furniture piece glides in from beyond a top corner; pure function of uFurn, so it reverses exactly.
+const FURN_VERT = `attribute float _piece;  // GLTFLoader lower-cases _PIECE
+uniform highp sampler2D uPieces; uniform float uFurn;
+varying vec2 vUv; varying vec3 vW;
+void main(){
+  vUv = uv;
+  int i = int(_piece + .5);
+  vec4 a = texelFetch(uPieces, ivec2(i, 0), 0), b = texelFetch(uPieces, ivec2(i, 1), 0);
+  float k = clamp((uFurn - b.w) / .45, 0., 1.), e = 1. - pow(1. - k, 3.), u = 1. - e;
+  if (uFurn >= 1.) { k = 1.; e = 1.; u = 0.; }
+  vec3 F = b.xyz, S = a.xyz, C = vec3(F.x, S.y, F.z);
+  vec3 P = u*u*S + 2.*u*e*C + e*e*F;
+  float x = clamp((k - .80) / .20, 0., 1.);
+  P.y -= .02 * 16. * x * x * (1. - x) * (1. - x);  // settle dip, zero slope at both ends
+  float r = a.w * .6 * u * u;
+  vec3 l = position - F; l.xz = mat2(cos(r), -sin(r), sin(r), cos(r)) * l.xz;
+  vec4 w = modelMatrix * vec4(P + l, 1.); vW = w.xyz;
+  gl_Position = k > 0. ? projectionMatrix * viewMatrix * w : vec4(2., 2., 2., 1.);  // not yet launched: never peek in
+}`;
+// Each group (a boundary edge, or one door's arc and leaf) flies in as a flowing line and settles exactly rigid.
+// position = (s along the segment, side, end cap). Pure function of uDraw, so it reverses exactly.
+const SUB = 48;
+const FLOW = OLD === 'r3' ? 0 : 1;
+const EXTENT = [0, 1].map((i) => { const v = PLAN.boundaries.flat().map((q) => q[i] / 1000); return [Math.min(...v), Math.max(...v) - Math.min(...v)]; });
+const W = EXTENT[0][1];
+// vortices: plan-extent fractions (x, y), spin in rad, radius in m
+const VORTICES = [[0.22, 0.30, 2.6, 0.30], [0.74, 0.62, -2.1, 0.34], [0.48, 1.15, 1.6, 0.45]].map(([fx, fy, G, s]) =>
+  `vortex(Q.xz, vec2(${(EXTENT[0][0] + fx * EXTENT[0][1]).toFixed(3)}, ${(-(EXTENT[1][0] + fy * EXTENT[1][1])).toFixed(3)}), ${G.toFixed(2)} * w, ${(s * W).toFixed(3)});`).join('\n    ');
+const LINE_VERT = `#define FLOW ${FLOW}
+#define DRAW ${DRAW}
+attribute vec3 iA, iB, iD, iN; attribute float iDelay, iDoor, iS0, iS1, iLen, iLead;
+uniform float uDraw, uPx; uniform vec2 uRes;
+varying float vA;
+float k, gW, gTail, gTwist;
+#if FLOW
+// 2D simplex noise gradient, after psrdnoise2 (c) 2021 Stefan Gustavson and Ian McEwan, MIT licence.
+vec3 m289(vec3 x){ return x - floor(x / 289.) * 289.; }
+vec3 noise(vec2 v){  // (value, d/dx, d/dy)
+  vec2 uv = vec2(v.x + v.y * .5, v.y), i0 = floor(uv), f0 = uv - i0;
+  float c = step(f0.y, f0.x);
+  vec2 o1 = vec2(c, 1. - c);
+  vec2 v0 = vec2(i0.x - i0.y * .5, i0.y), v1 = v0 + vec2(o1.x - o1.y * .5, o1.y), v2 = v0 + vec2(.5, 1.);
+  vec2 x0 = v - v0, x1 = v - v1, x2 = v - v2;
+  vec3 h = m289(vec3(i0.x, i0.x + o1.x, i0.x + 1.));
+  h = m289((h * 51. + 2.) * h + vec3(i0.y, i0.y + o1.y, i0.y + 1.));
+  h = m289((h * 34. + 10.) * h) * .07482;
+  vec2 g0 = vec2(cos(h.x), sin(h.x)), g1 = vec2(cos(h.y), sin(h.y)), g2 = vec2(cos(h.z), sin(h.z));
+  vec3 w = max(.8 - vec3(dot(x0, x0), dot(x1, x1), dot(x2, x2)), 0.), w3 = w * w * w, w4 = w3 * w;
+  vec3 gx = vec3(dot(g0, x0), dot(g1, x1), dot(g2, x2)), dw = -8. * w3 * gx;
+  return 10.9 * vec3(dot(w4, gx), w4.x * g0 + dw.x * x0 + w4.y * g1 + dw.y * x1 + w4.z * g2 + dw.z * x2);
+}
+vec2 curl(vec2 v){ vec3 n = noise(v); return vec2(n.z, -n.y); }
+void vortex(inout vec2 q, vec2 c, float G, float s){
+  vec2 d = q - c;
+  float th = G * exp(-dot(d, d) / (s * s)), cs = cos(th), sn = sin(th);
+  q = c + mat2(cs, sn, -sn, cs) * d;
+}
+#endif
+vec4 along(float s){
+  vec3 X = mix(iA, iB, s), P = X;
+  float u = mix(iS0, iS1, s), ul = mix(u, 1. - u, iLead);
+  gW = 0.; gTail = 0.; gTwist = 1.;
+#if !DRAW
+  if (k < 1.) {
+#if FLOW
+    float ks = clamp((k - .45 * ul) / .55, 0., 1.), r = pow(1. - ks, 3.), w = pow(1. - ks, 2.);
+    gW = w; gTail = (1. - ks) * ul; gTwist = .45 + .55 * abs(cos(3.1 * u + 4. * (1. - ks)));
+    vec3 Q = X + iD * r;
+    ${VORTICES}
+    const float f = .16;
+    Q.xz += 1.4 * .35 * w * (curl(Q.xz * f + vec2(0., 1.9 * k)) + .25 * curl(Q.xz * 2. * f + vec2(3.1, -2.3 * k)));
+    Q.y += .6 * w * noise(Q.xz * f + vec2(7.7, 1.3 * k)).x;
+    P = Q;
+#else
+    float ks = clamp((k - .30 * ul) / .70, 0., 1.), e = 1. - pow(1. - ks, 3.);
+    float amp = min(.18 * iLen, .55) * pow(1. - k, 2.);
+    float wave = amp * sin(6.2832 * (1.25 * u - 1.6 * k)) * sin(3.1416 * u);
+    P += iD * (1. - e) + iN * wave + vec3(0., .35 * pow(1. - e, 2.) * sin(3.1416 * u), 0.);
+#endif
+  }
+#endif
+  return projectionMatrix * viewMatrix * vec4(P, 1.);
+}
+void main(){
+#if DRAW
+  // iLen carries the group's duration here; only the part the pen has reached exists
+  k = clamp((uDraw - iDelay) / iLen, 0., 1.);
+  float kk = clamp((k - .12) / .80, 0., 1.), e = .5 - .5 * cos(3.14159265 * kk);  // dot lands, line grows, dot leaves
+  float sMax = clamp((e - iS0) / max(iS1 - iS0, 1e-4), 0., 1.);
+  float s = min(position.x, sMax), d = .5 / ${SUB}.;
+#else
+  k = uDraw >= 1. ? 1. : clamp((uDraw - iDelay) / .45, 0., 1.);
+  float s = position.x, d = .5 / ${SUB}.;
+#endif
+  vec4 a = along(s - d), b = along(s + d), p = along(s);
+  vec2 dir = normalize((b.xy / b.w - a.xy / a.w) * uRes);
+  float width = mix(1.6, 1.2, iDoor) * uPx;
+  // ribbon: twist and tail taper, both exactly 1 at landing
+  width *= mix(1., gTwist, gW);
+  width *= mix(1., .55, gTail);
+  vec2 push = vec2(-dir.y, dir.x) * position.y * width + dir * position.z * width * .5;
+  p.xy += push / uRes * p.w;
+#if DRAW
+  vA = sMax <= 0. ? 0. : mix(.92, .7, iDoor);
+#else
+  vA = smoothstep(0., .2, k) * mix(.92, .7, iDoor) * mix(1., .30, gTail);
+#endif
+  gl_Position = p;
+}`;
+const LINE_FRAG = `uniform vec3 uColor; uniform float uAlpha; varying float vA;
+void main(){ gl_FragColor = vec4(uColor, vA * uAlpha);
+  #include <colorspace_fragment>
+}`;
+const FRAG = `uniform sampler2D uDay, uEve, uBare; uniform float uStaged, uDusk, uIntro, uTime, uOpacity; uniform vec3 uLamps[${LAMPS.length}];
+varying vec2 vUv; varying vec3 vW;
+void main(){
+  float reveal = 0.;
+  for (int i = 0; i < ${LAMPS.length}; i++) {
+    float k = clamp((uTime - uLamps[i].z) / .8, 0., 1.);
+    float r = 4. * (1. - pow(1. - k, 3.));
+    if (r > 0.) reveal = max(reveal, 1. - smoothstep(r, r + .6, distance(vW.xz, uLamps[i].xy)));
+  }
+  float f = max(uDusk, uIntro * reveal);
+  vec3 c = mix(mix(texture2D(uBare, vUv).rgb, texture2D(uDay, vUv).rgb, uStaged), texture2D(uEve, vUv).rgb, f);
+  c += 0.012 * (1. - f) * pow(1. - c, vec3(8.));  // diffuse-only bake crushes dark leather and wood
+  gl_FragColor = vec4(c, uOpacity);
+  #include <colorspace_fragment>
+}`;
+const GROUND_FRAG = `uniform sampler2D uDay, uEve; uniform float uDusk, uOpacity; varying vec2 vUv;
+void main(){ gl_FragColor = vec4(0.,0.,0., uOpacity * 0.6 * mix(texture2D(uDay,vUv).r, texture2D(uEve,vUv).r, uDusk)); }`;
+
+function planLines(y) {
+  const segs = [], groups = [];
+  const group = (points, door) => {
+    points.forEach((v) => v.setY(y));
+    const lengths = points.slice(1).map((v, i) => v.distanceTo(points[i]));
+    const len = lengths.reduce((a, b) => a + b, 0);
+    const chord = points.at(-1).clone().sub(points[0]).normalize();
+    const g = { len, door, N: V3(-chord.z, 0, chord.x), A: points[0], B: points.at(-1) };
+    g.mid = points.length === 2 ? points[0].clone().add(points[1]).multiplyScalar(0.5) : points[Math.floor(points.length / 2)].clone();
+    let run = 0;
+    lengths.forEach((l, i) => { segs.push({ a: points[i], b: points[i + 1], g, s0: run / len, s1: (run + l) / len }); run += l; });
+    groups.push(g);
+  };
+  const doors = PLAN.openings.filter((o) => o.hinge && o.toward).map((o) => {
+    const [h, far] = o.hinge === 'start' ? [o.start, o.end] : [o.end, o.start];
+    const w = Math.hypot(far[0] - h[0], far[1] - h[1]);
+    const u = [(far[0] - h[0]) / w, (far[1] - h[1]) / w];
+    const v = [0, 0];
+    v[o.toward.endsWith('x') ? 0 : 1] = o.toward[0] === '-' ? -1 : 1;
+    const arc = (a) => [h[0] + w * (u[0] * Math.cos(a) + v[0] * Math.sin(a)), h[1] + w * (u[1] * Math.cos(a) + v[1] * Math.sin(a))];
+    // arc, then the leaf back to the hinge: one continuous path (plan mm)
+    return [...Array.from({ length: 17 }, (_, i) => arc((i / 16) * Math.PI / 2)), h];
+  });
+  const stroke = (mm, door) => group(mm.map((q) => at(...q)), door);
+  if (DRAW) penStrokes(stroke, doors);
+  else {
+    for (const poly of PLAN.boundaries) poly.forEach((v, i) => stroke([v, poly[(i + 1) % poly.length]], 0));
+    for (const d of doors) stroke(d, 1);
+  }
+  if (DRAW) {
+    // one pen: strokes follow each other by length, slightly overlapped
+    const drawn = SET ? groups.slice(1) : groups;
+    const L = drawn.reduce((a, g) => a + g.len, 0);
+    let cum = 0, T = 0;
+    for (const g of drawn) {
+      Object.assign(g, { delay: cum / L, span: Math.max(2.2 * g.len / L, 0.025) });
+      cum += g.len;
+      T = Math.max(T, g.delay + g.span);
+    }
+    for (const g of drawn) {
+      g.delay /= T;
+      g.span /= T;
+      if (SET) Object.assign(g, { delay: 0.10 + 0.30 * g.delay, span: 0.30 * g.span });
+    }
+    if (SET) Object.assign(groups[0], { delay: 0, span: 0.15 });  // border and title block first
+  }
+  const n = segs.length;
+  const g = new THREE.InstancedBufferGeometry();
+  g.instanceCount = n;
+  const verts = [];
+  for (let i = 0; i < SUB; i++) {
+    const a = i / SUB, b = (i + 1) / SUB, ca = i === 0 ? -1 : 0, cb = i === SUB - 1 ? 1 : 0;
+    verts.push(a, -1, ca, b, -1, cb, b, 1, cb, a, -1, ca, b, 1, cb, a, 1, ca);
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  const inst = (name, size, fill) => {
+    const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size);
+    segs.forEach((s, i) => a.array.set(fill(s), i * size));
+    g.setAttribute(name, a);
+    return a;
+  };
+  inst('iA', 3, (s) => s.a.toArray());
+  inst('iB', 3, (s) => s.b.toArray());
+  inst('iN', 3, (s) => s.g.N.toArray());
+  inst('iS0', 1, (s) => [s.s0]);
+  inst('iS1', 1, (s) => [s.s1]);
+  inst('iLen', 1, (s) => [DRAW ? s.g.span : s.g.len]);
+  inst('iDoor', 1, (s) => [s.g.door]);
+  const entry = { iD: inst('iD', 3, () => [0, 0, 0]), iDelay: inst('iDelay', 1, (s) => [s.g.delay ?? 0]), iLead: inst('iLead', 1, () => [0]) };
+  const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    uniforms: { uDraw: { value: 1 }, uAlpha: { value: 0 }, uPx: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) }, uColor: { value: new THREE.Color(0x2b2722) } },
+    vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+  }));
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  return { mesh, segs, groups, entry, dots: DRAW ? penDots(groups, segs) : null };
+}
+
+// Pen order. Each shape is walked once round its perimeter from the vertex nearest the pen; shared edges are drawn once.
+// shortcut: collinear partial overlaps (T-junctions) are not merged, only edges with the same two ends.
+function penStrokes(stroke, doors) {
+  const key = (q) => `${Math.round(q[0] / 10)},${Math.round(q[1] / 10)}`;
+  const edge = (a, b) => [key(a), key(b)].sort().join('|');
+  const drawn = new Set();
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const shapes = (SET ? PLAN.faces : PLAN.boundaries).map((s) => (key(s[0]) === key(s.at(-1)) ? s.slice(0, -1) : s));
+  let pen;
+  if (SET) {
+    const border = PLAN.sheet.flat();
+    stroke(border, -1);
+    border.slice(1).forEach((q, i) => drawn.add(edge(border[i], q)));
+    pen = border.at(-1);
+  } else pen = shapes.flat().reduce((m, q) => (q[0] < m[0] || (q[0] === m[0] && q[1] > m[1]) ? q : m));  // drawing's top left
+  while (shapes.length) {
+    let best = [Infinity, 0, 0];
+    shapes.forEach((s, i) => s.forEach((q, j) => { const d = dist(q, pen); if (d < best[0]) best = [d, i, j]; }));
+    const [shape] = shapes.splice(best[1], 1);
+    const walk = [...shape.slice(best[2]), ...shape.slice(0, best[2]), shape[best[2]]];
+    let run = [];
+    const flush = () => { if (run.length > 1) { stroke(run, 0); pen = run.at(-1); } run = []; };
+    walk.slice(1).forEach((b, i) => {
+      const a = walk[i], k = edge(a, b);
+      if (drawn.has(k)) return flush();
+      drawn.add(k);
+      if (!run.length) run.push(a);
+      run.push(b);
+    });
+    flush();
+  }
+  const left = [...doors];
+  while (left.length) {
+    const i = left.reduce((m, d, j) => (dist(d[0], pen) < dist(left[m][0], pen) ? j : m), 0);
+    const [door] = left.splice(i, 1);
+    stroke(door, 1);
+    pen = door.at(-1);
+  }
+}
+
+// One dot per stroke at the pen tip; a pure function of uDraw.
+function penDots(groups, segs) {
+  const paths = groups.map((g) => segs.filter((s) => s.g === g));
+  const geo = new THREE.BufferGeometry();
+  const attr = (name, size) => {
+    const a = new THREE.BufferAttribute(new Float32Array(groups.length * size), size).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute(name, a);
+    return a;
+  };
+  const pos = attr('position', 3), size = attr('aSize', 1), alpha = attr('aAlpha', 1), ring = attr('aRing', 1);
+  const points = new THREE.Points(geo, new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color() }, uAlpha: { value: 0 } },
+    vertexShader: `attribute float aSize, aAlpha, aRing; varying float vAlpha, vRing;
+void main(){ vAlpha = aAlpha; vRing = aRing; gl_PointSize = aSize; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uAlpha; varying float vAlpha, vRing;
+void main(){ float d = length(gl_PointCoord - .5) * 2.;
+  float core = 1. - smoothstep(.40, .48, d), ring = (1. - smoothstep(.06, .10, abs(d - .85))) * vRing;
+  gl_FragColor = vec4(uColor, max(core, ring) * vAlpha * uAlpha);
+  #include <colorspace_fragment>
+}`,
+    transparent: true, depthTest: false, depthWrite: false,
+  }));
+  points.frustumCulled = false;
+  points.renderOrder = 3;
+  const v = new THREE.Vector3();
+  const update = (uDraw, px) => {
+    groups.forEach((g, i) => {
+      const k = Math.min(1, Math.max(0, (uDraw - g.delay) / g.span));
+      const e = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, (k - 0.12) / 0.80)));
+      const path = paths[i];
+      const s = path.find((q) => e <= q.s1) ?? path.at(-1);
+      v.lerpVectors(s.a, s.b, Math.min(1, Math.max(0, (e - s.s0) / Math.max(s.s1 - s.s0, 1e-4))));
+      pos.setXYZ(i, v.x, v.y, v.z);
+      let scale = 1;
+      if (k < 0.12) { const x = k / 0.12 - 1; scale = 1 + 2.4 * x * x * x + 1.4 * x * x; }  // ease out back
+      else if (k > 0.92) scale = 1 - Math.pow((k - 0.92) / 0.08, 3);
+      const live = k > 0 && k < 1;
+      size.setX(i, live ? Math.max(0, scale) * px : 0);
+      alpha.setX(i, live ? 1 : 0);
+      ring.setX(i, 0.35 * (1 - smooth(0.12, 0.30, k)));
+    });
+    pos.needsUpdate = size.needsUpdate = alpha.needsUpdate = ring.needsUpdate = true;
+  };
+  return { points, update };
+}
+
+async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(20, 1, 1, 300);
+  const textures = new THREE.TextureLoader();
+  const size = innerWidth <= 600 ? 1024 : 2048;
+
+  const tex = async (name, srgb = true) => {
+    let t = await textures.loadAsync(`${DIR}lightmaps/${name}`);
+    if (size === 1024 && t.image.width > 1024) {
+      const c = Object.assign(document.createElement('canvas'), { width: 1024, height: 1024 });
+      c.getContext('2d').drawImage(t.image, 0, 0, 1024, 1024);
+      t.dispose();
+      t = new THREE.CanvasTexture(c);
+    }
+    t.flipY = false;
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    return t;
+  };
+
+  const draco = new DRACOLoader().setDecoderPath('/landing/draco/');
+  const gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync(`${DIR}${SET ? 'sample.glb' : 'villa-hero.glb'}`, (e) => onProgress?.(e.loaded / (e.total || 1.4e6)));
+  draco.dispose();
+  const geometry = Object.fromEntries(['floor', 'walls', 'furn', 'ground'].map((n) => [n, gltf.scene.getObjectByName(`bake_${n}`).geometry]));
+  const names = ['floor', 'walls', 'furn', 'ground'];
+  // the hero's ground is a shadow mask; a set's ground (table and sheet) is a coloured picture
+  const map = (n, state) => (n === 'ground' && !SET ? tex(`ground_${state}.png`, false) : tex(`${n}_${state}.webp`));
+  const day = await Promise.all(names.map((n) => map(n, 'day')));
+
+  const bare = { floor: await tex('floor_bare_day.webp'), walls: await tex('walls_bare_day.webp') };
+  if (SET) bare.ground = await tex('ground_bare_day.webp');
+  const shared = { uDusk: { value: 0 }, uIntro: { value: 0 }, uTime: { value: 0 }, uLamps: { value: LAMPS } };
+  const parts = {};
+  const pieceData = new Float32Array(PIECES.length * 8);
+  const pieceTex = new THREE.DataTexture(pieceData, PIECES.length, 2, THREE.RGBAFormat, THREE.FloatType);
+  names.forEach((name, i) => {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { ...shared, uDay: { value: day[i] }, uEve: { value: day[i] }, uBare: { value: bare[name] ?? day[i] }, uStaged: { value: 1 }, uOpacity: { value: 1 } },
+      vertexShader: name === 'furn' ? FURN_VERT : VERT, fragmentShader: name === 'ground' && !SET ? GROUND_FRAG : FRAG,
+      side: name === 'furn' ? THREE.DoubleSide : THREE.FrontSide,
+    });
+    // floor and ground stay in the transparent list for good: flipping it at opacity 1 popped
+    if (name === 'floor' || (name === 'ground' && !SET)) mat.transparent = true;
+    if (name === 'ground' && !SET) mat.depthWrite = false;
+    if (name === 'furn') Object.assign(mat.uniforms, { uPieces: { value: pieceTex }, uFurn: { value: 1 } });
+    const node = new THREE.Mesh(geometry[name], mat);
+    node.frustumCulled = name !== 'furn';  // pieces leave the static bounds
+    if (name === 'ground') node.renderOrder = -1;
+    scene.add(node);
+    parts[name] = { node, mat };
+  });
+  geometry.floor.computeBoundingBox();
+  const floorTop = geometry.floor.boundingBox.max.y;
+
+  geometry.ground.computeBoundingBox();
+  const plan = planLines((SET ? geometry.ground.boundingBox.max.y : floorTop) + 0.002);
+  const lines = plan.mesh;
+  scene.add(lines);
+  if (plan.dots) scene.add(plan.dots.points);
+
+  const overlays = PLAN.rooms.map((r) => {
+    const shape = new THREE.Shape(r.polygon.map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000)));
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0, depthWrite: false }));
+    const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(r.polygon.map(([x, y]) => at(x, y, 0.004))),
+      new THREE.LineBasicMaterial({ color: accent, transparent: true, depthTest: false }));
+    edge.visible = false;
+    mesh.position.y = floorTop + 0.03;
+    mesh.userData.id = r.id;
+    mesh.add(edge);
+    mesh.renderOrder = 1;  // above the (transparent) floor
+    mesh.visible = false;  // raycast ignores visibility, so picking still works
+    scene.add(mesh);
+    return { id: r.id, mesh, edge };
+  });
+
+  // az/el are offsets from the approved view (radians), zoom scales the framing, dolly blends to the LIVING close view
+  const view = { az: 0, el: 0, zoom: 1, dolly: 0, top: 0, mix: 0 };  // mix: rest rect -> build rect (phone)
+  let w = 1, h = 1;
+
+  function orbitPosition() {
+    const s = new THREE.Spherical().setFromVector3(REST);
+    s.theta += view.az * (1 - view.top);
+    s.phi = lerp(THREE.MathUtils.clamp(s.phi - view.el, 0.35, Math.max(0.87, s.phi)), 0.012, view.top);
+    return new THREE.Vector3().setFromSpherical(s).add(TARGET);
+  }
+
+  function frame() {
+    const r = rect ? rect(w, h, view.mix) : { x: 0, y: 0, w, h };
+    camera.position.copy(orbitPosition());
+    camera.lookAt(TARGET);
+    camera.clearViewOffset();
+    camera.aspect = w / h;
+    camera.fov = 20;
+    const bbox = () => {
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      const b = new THREE.Box2();
+      for (const c of BOUNDS) { const q = c.clone().project(camera); b.expandByPoint(new THREE.Vector2((q.x + 1) / 2 * w, (1 - q.y) / 2 * h)); }
+      return b;
+    };
+    const s = bbox().getSize(new THREE.Vector2());
+    const k = Math.min(r.w / s.x, r.h / s.y) * view.zoom;
+    camera.fov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(10)) / k) * 180 / Math.PI;
+    const c = bbox().getCenter(new THREE.Vector2());
+    let ox = c.x - (r.x + r.w / 2), oy = c.y - (r.y + r.h / 2);
+    const d = view.dolly;
+    if (d > 0) {
+      camera.position.lerp(END_POS, d);
+      camera.lookAt(TARGET.clone().lerp(END_LOOK, d));
+      camera.fov = lerp(camera.fov, w < h ? 62 : 40, d);
+      ox *= 1 - d;
+      oy = lerp(oy, w < h ? h * 0.14 : 0, d);
+    }
+    camera.setViewOffset(w, h, ox, oy, w, h);
+    camera.updateMatrixWorld();
+  }
+
+  const raycaster = new THREE.Raycaster();
+  const toScreen = (v) => { const q = v.clone().project(camera); return { x: (q.x + 1) / 2 * w, y: (1 - q.y) / 2 * h }; };
+  const onPlane = (px, py, y) => {
+    raycaster.setFromCamera(new THREE.Vector2(px / w * 2 - 1, 1 - py / h * 2), camera);
+    const { origin, direction } = raycaster.ray;
+    return origin.clone().addScaledVector(direction, (y - origin.y) / direction.y);
+  };
+
+  // Where each piece and plan line starts. Flights are measured at the rest rect, lines at the build rect.
+  function recompute() {
+    if (SET) return drops();
+    const { dolly, mix } = view;
+    view.dolly = 0;
+    view.mix = 1;
+    frame();
+    const built = camera.clone();
+    // the pen needs no start points; only the old flights do
+    if (!DRAW) {
+    plan.groups.forEach((g) => {
+      const s = toScreen(g.mid);
+      const edges = [[s.x, -80, s.y, 0], [w - s.x, w + 80, s.y, 1], [s.y, s.x, -80, 2], [h - s.y, s.x, h + 80, 3]];
+      const [dist, ex, ey, side] = edges.reduce((m, e) => (e[0] < m[0] ? e : m));
+      const away = (v) => { const q = toScreen(v); return [q.x, w - q.x, q.y, h - q.y][side]; };
+      Object.assign(g, { dist, off: onPlane(ex, ey, g.mid.y).sub(g.mid), lead: away(g.B) < away(g.A) ? 1 : 0 });
+    });
+    [...plan.groups].sort((a, b) => a.dist - b.dist).forEach((g, rank) => {
+      const k = rank / (plan.groups.length - 1);
+      g.delay = 0.55 * k * k * k * (k * (6 * k - 15) + 10);
+    });
+    plan.segs.forEach(({ g }, i) => {
+      plan.entry.iD.array.set(g.off.toArray(), i * 3);
+      plan.entry.iDelay.array[i] = g.delay;
+      plan.entry.iLead.array[i] = g.lead;
+    });
+    for (const a of Object.values(plan.entry)) a.needsUpdate = true;
+    }
+
+    view.mix = 0;
+    frame();
+    const flights = PIECES.map(([id, cls, , x0, y0, z0, x1, y1, z1]) => {
+      const F = V3((x0 + x1) / 2, y0, (z0 + z1) / 2);
+      const s = toScreen(F);
+      const left = Math.hypot(s.x, s.y) <= Math.hypot(w - s.x, s.y);
+      // push the start outward until the whole piece is above the screen under both rects
+      const box = [x0, x1].flatMap((x) => [y0, y1].flatMap((y) => [z0, z1].map((z) => V3(x, y, z).sub(F))));
+      const above = (S, cam) => box.every((c) => c.clone().add(S).project(cam).y > 1);
+      let S, push = 1;
+      do {
+        S = onPlane(left ? -0.12 * w * push : w + 0.12 * w * push, -0.18 * h * push, 4.2);
+        push += 0.25;
+      } while (push < 5 && !(above(S, camera) && above(S, built)));
+      return { id, cls, F, S, far: Math.hypot(s.x - (left ? 0 : w), s.y) };
+    });
+    const order = { 0: 0, 2: 1, 1: 2 };  // rugs, tall casework, the rest
+    flights.sort((a, b) => order[a.cls] - order[b.cls] || a.far - b.far);
+    flights.forEach((f, rank) => {
+      pieceData.set([f.S.x, f.S.y, f.S.z, rank % 2 ? -1 : 1], f.id * 4);
+      pieceData.set([f.F.x, f.F.y, f.F.z, 0.55 * rank / (flights.length - 1)], (PIECES.length + f.id) * 4);
+    });
+    pieceTex.needsUpdate = true;
+    Object.assign(view, { dolly, mix });
+  }
+
+  // table scene: each room's furniture falls straight down 1.5 m together, room by room from the back.
+  // Together, because a rug's baked colour is dark wherever something stands on it.
+  function drops() {
+    const list = PIECES.map(([id, , room, x0, y0, z0, x1, , z1]) => ({ id, room, F: V3((x0 + x1) / 2, y0, (z0 + z1) / 2) }));
+    const rooms = PLAN.rooms.map((r, i) => ({ i, k: r.polygon.reduce((a, [x, y]) => a + x - y, 0) })).sort((a, b) => a.k - b.k).map((r) => r.i);
+    list.forEach(({ id, room, F }) => {
+      pieceData.set([F.x, F.y + 1.5, F.z, 0], id * 4);
+      pieceData.set([F.x, F.y, F.z, 0.55 * rooms.indexOf(room) / (rooms.length - 1)], (PIECES.length + id) * 4);
+    });
+    pieceTex.needsUpdate = true;
+  }
+
+  function resize() {
+    w = canvas.clientWidth; h = canvas.clientHeight;
+    const ratio = Math.min(devicePixelRatio, innerWidth <= 600 ? 1.5 : 2);
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(w, h, false);
+    lines.material.uniforms.uPx.value = ratio;
+    lines.material.uniforms.uRes.value.set(w * ratio, h * ratio);
+    recompute();
+  }
+
+  const fade = (part, o) => {
+    part.node.visible = o > 0;
+    part.mat.uniforms.uOpacity.value = o;
+  };
+
+  function apply({ draw = 1, lineAlpha = 0, floor = 1, walls = 1, furn = 1, staged = furn, dusk = 0, intro = 0, time = 0 } = {}) {
+    lines.material.uniforms.uDraw.value = draw;
+    lines.material.uniforms.uAlpha.value = lineAlpha;
+    pens ??= readPens();
+    // ink on paper, pale at evening; the table's sheet is blue, so its ink stays pale and its dot light
+    lines.material.uniforms.uColor.value.copy(SET ? PALE : pens.ink).lerp(SET ? PALE : pens.eveInk, dusk);
+    lines.visible = lineAlpha > 0 && draw > 0;
+    if (plan.dots) {
+      const { points, update } = plan.dots, u = points.material.uniforms;
+      points.visible = lines.visible && draw < 1;
+      if (points.visible) update(draw, (innerWidth <= 900 ? 10 : 12) * lines.material.uniforms.uPx.value);
+      u.uAlpha.value = lineAlpha;
+      u.uColor.value.copy(SET ? pens.eveDot : pens.dot).lerp(pens.eveDot, dusk);
+    }
+    fade(parts.floor, floor);
+    parts.walls.node.visible = walls > 0;
+    parts.walls.node.scale.y = Math.max(walls, 1e-4);
+    parts.furn.node.visible = furn > 0;
+    parts.furn.mat.uniforms.uFurn.value = furn;
+    parts.floor.mat.uniforms.uStaged.value = parts.walls.mat.uniforms.uStaged.value = staged;  // contact shadows arrive with the furniture
+    if (SET) parts.ground.mat.uniforms.uStaged.value = walls;  // its shadows rise with the walls
+    else fade(parts.ground, floor);
+    shared.uDusk.value = dusk; shared.uIntro.value = intro; shared.uTime.value = time;
+  }
+
+  const render = () => { frame(); renderer.render(scene, camera); };
+
+  let evening;
+  const loadEvening = () => (evening ??= Promise.all(names.map((n) => map(n, 'eve')))
+    .then((e) => { names.forEach((n, i) => { parts[n].mat.uniforms.uEve.value = e[i]; renderer.initTexture(e[i]); }); return true; })
+    .catch(() => false));
+
+  function pickRoom(px, py) {
+    raycaster.setFromCamera(new THREE.Vector2(px / w * 2 - 1, 1 - py / h * 2), camera);
+    return raycaster.intersectObjects(overlays.map((o) => o.mesh), false)[0]?.object.userData.id;
+  }
+  const project = (roomId, y = 1) => {
+    const r = PLAN.rooms.find((q) => q.id === roomId);
+    const xs = r.polygon.map((p) => p[0]), ys = r.polygon.map((p) => p[1]);
+    const q = at((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, y).project(camera);
+    return { x: (q.x + 1) / 2 * w, y: (1 - q.y) / 2 * h };
+  };
+  const highlight = (id, alpha, outline = false) => overlays.forEach((o) => {
+    const on = o.id === id;
+    o.mesh.material.opacity = on ? alpha : 0;
+    o.mesh.visible = on && (alpha > 0.001 || outline);
+    o.edge.visible = on && outline;
+  });
+
+  resize();
+  // compile and upload the line program now, not as a hitch when the lines first appear
+  apply({ draw: 0.5, lineAlpha: 0.001 });
+  render();
+  apply({});
+  const screen = (xmm, ymm, y = floorTop) => toScreen(at(xmm, ymm, y));
+  return { renderer, camera, pieceData, view, strokes: plan.groups, apply, render, resize, loadEvening, pickRoom, project, screen, highlight };
+}
+
+// Drag to turn, arrows for keyboard. No pan; wheel zoom only where the page does not scroll.
+function orbit(canvas, viewer, redraw, { wheel = false } = {}) {
+  const v = viewer.view;
+  const turn = (dx, dy) => {
+    v.az = THREE.MathUtils.clamp(v.az + dx, -0.45, 0.45);
+    v.el = THREE.MathUtils.clamp(v.el + dy, -0.18, 0.3);
+    redraw();
+  };
+  let last;
+  canvas.addEventListener('pointerdown', (e) => { last = e; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!last || !e.buttons) return;
+    turn((last.clientX - e.clientX) * 0.004, (e.clientY - last.clientY) * 0.003);
+    last = e;
+  });
+  canvas.addEventListener('keydown', (e) => {
+    const d = { ArrowLeft: [-0.06, 0], ArrowRight: [0.06, 0], ArrowUp: [0, 0.04], ArrowDown: [0, -0.04] }[e.key];
+    if (d) { e.preventDefault(); turn(...d); }
+  });
+  if (wheel) canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    v.zoom = THREE.MathUtils.clamp(v.zoom * Math.exp(-e.deltaY * 0.001), 0.8, 2);
+    redraw();
+  }, { passive: false });
+}
+
+function tween(ms, step) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { step(1); return; }
+  const t0 = performance.now();
+  const run = (t) => {
+    const k = Math.min(1, (t - t0) / ms);
+    step(k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+    if (k < 1) requestAnimationFrame(run);
+  };
+  requestAnimationFrame(run);
+}
+
+return { DRAW, smooth, createViewer, orbit, tween };
+}

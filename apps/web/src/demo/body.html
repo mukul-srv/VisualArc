@@ -1,0 +1,91 @@
+<noscript><p style="padding:24px">The workspace needs JavaScript. <a href="/">Back to the showcase</a></p></noscript>
+<div class="app">
+  <div class="menubar">
+    <a class="btn secondary back" href="/" aria-label="Back"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span>Back</span></a>
+    <i class="rule"></i>
+    <span class="mark"><svg class="wm" role="img" aria-label="Edifeye"><use href="#edifeye"/></svg></span>
+    <span class="badge chip">Free demo</span>
+    <span class="project">villa-gf</span>
+    <details class="profile">
+      <summary class="btn icon" aria-label="Free demo menu"><span class="face"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 20c1.5-4 4.5-5 8-5s6.5 1 8 5"/></svg></span></summary>
+      <div class="popover">
+        <p><b>Free demo</b></p>
+        <p>Sample project villa-gf. Nothing here is saved.</p>
+        <a href="/">Back to home</a>
+        <a href="/">Watch the build again</a>
+        <a href="/viewer?model=demo_villa">Open the engine build</a>
+      </div>
+    </details>
+  </div>
+  <nav class="activity" aria-label="Panels">
+    <button type="button" data-panel="explorer" aria-pressed="true" aria-label="Explorer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v13a2 2 0 0 0 2 2h4M4 9h6M12 6h8v6h-8zM12 16h8v5h-8z"/></svg><span>Explorer</span></button>
+    <button type="button" data-panel="viewer" class="narrow" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 21 8v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8"/></svg><span>Model</span></button>
+    <button type="button" data-panel="inspector" aria-pressed="true" aria-label="Inspector">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM15 4v16"/></svg><span>Inspector</span></button>
+    <button type="button" data-panel="bottom" class="narrow" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2 20h20zM12 10v4M12 17v.5"/></svg><span>Issues</span></button>
+  </nav>
+  <aside class="explorer panel" aria-label="Explorer">
+    <button type="button" class="close">Close</button>
+    <h2>Explorer</h2>
+    <h3>Starred</h3><ul><li class="row">villa-gf</li></ul>
+    <h3>Recent</h3>
+    <ul>
+      <li class="row">▾ Projects</li>
+      <li class="row" style="--d:1">▾ villa-gf</li>
+      <li class="row" style="--d:2">▾ Level 0</li>
+    </ul>
+    <ul class="rooms" data-depth="3"></ul>
+  </aside>
+  <main class="editor">
+    <div class="tabs etabs" role="group" aria-label="Open editors">
+      <button type="button" aria-disabled="true" data-off>Welcome</button>
+      <button type="button" aria-disabled="true" data-off>villa-gf · Project</button>
+      <button type="button" aria-current="page">Level 0 · Model</button>
+      <button type="button" aria-disabled="true" data-off>Level 0 · Plan</button>
+    </div>
+    <p class="crumbs">villa-gf / Level 0 / <b></b></p>
+    <div class="view">
+      <canvas tabindex="0" role="img" aria-label="3D model of the sample villa's ground floor, furnished for display. Drag or use arrow keys to turn; pick rooms from the room lists."></canvas>
+      <p class="loading" role="status">Loading the 3D model</p>
+      <p class="title"><b>Level 0</b> <span id="state">Loading</span></p>
+      <div class="toolbar">
+        <button type="button" aria-disabled="true" data-off>Walk</button>
+        <button type="button" aria-disabled="true" data-off>Roof</button>
+        <button type="button" id="top" aria-pressed="false">Top-down</button>
+        <details class="more"><summary>More<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></summary>
+          <div><button type="button" aria-disabled="true" data-off>Measure</button><button type="button" aria-disabled="true" data-off>Export OBJ</button><button type="button" aria-disabled="true" data-off>Export IFC</button></div>
+        </details>
+        <i></i>
+        <div class="light"></div>
+      </div>
+      <p class="pin" aria-hidden="true"></p>
+    </div>
+  </main>
+  <aside class="inspector panel" aria-label="Inspector">
+    <button type="button" class="close">Close</button>
+    <div class="tabs" role="tablist" aria-label="Inspector">
+      <button type="button" role="tab" aria-selected="true" aria-controls="t-prop">Properties</button>
+      <button type="button" role="tab" aria-selected="false" aria-controls="t-prov">Provenance</button>
+      <button type="button" role="tab" aria-selected="false" aria-controls="t-ver">Versions</button>
+      <button type="button" role="tab" aria-selected="false" aria-controls="t-com">Comments</button>
+    </div>
+    <div id="t-prop" role="tabpanel"><div id="props"></div><h3>Rooms</h3><ul class="rooms" data-area></ul></div>
+    <div id="t-prov" role="tabpanel" hidden><h3>Where this value comes from</h3><ul id="prov"></ul><p class="muted">Values set by you or typical values are not in the drawing.</p></div>
+    <div id="t-ver" role="tabpanel" hidden><p class="muted">Versions are kept per project. This look test has one.</p></div>
+    <div id="t-com" role="tabpanel" hidden><p class="muted">Comments are off in this look test.</p></div>
+  </aside>
+  <section class="bottom panel" aria-label="Issues and jobs">
+    <button type="button" class="close">Close</button>
+    <div class="tabs" role="tablist" aria-label="Bottom panel">
+      <button type="button" role="tab" aria-selected="true" aria-controls="t-iss">Issues</button>
+      <button type="button" role="tab" aria-selected="false" aria-controls="t-job">Jobs</button>
+    </div>
+    <div id="t-iss" role="tabpanel"><p class="summary"></p><details open><summary>Warnings and notes</summary><div id="issues"></div></details></div>
+    <div id="t-job" role="tabpanel" hidden><p class="muted">No jobs yet.</p></div>
+  </section>
+  <footer class="statusbar"><span>Free demo · view only · furniture added for display</span><span class="counts"></span></footer>
+  <div class="backdrop" hidden></div>
+</div>

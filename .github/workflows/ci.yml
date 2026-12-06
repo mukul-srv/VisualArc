@@ -127,4 +127,4 @@ jobs:
     container: semgrep/semgrep
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: semgrep scan --config p/default --error --metrics=off
+      - run: semgrep scan --config p/default --error --metrics=off --exclude apps/web/public/landing/draco

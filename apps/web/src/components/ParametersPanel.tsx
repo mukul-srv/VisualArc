@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "./Icon";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { changeParametersJob, STAGE_LABEL } from "../lib/jobs";
@@ -111,7 +112,7 @@ export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId:
       )}
       {readOnly ? <p>Only editors and the owner can change parameters.</p> : <button type="button" disabled={busy || legacy.length > 0} title={legacy.length > 0 ? "Add the older floors again first (see the note above)" : undefined} onClick={save}>Save and regenerate</button>}
       {status && <p role="status">{status}…</p>}
-      {saved !== null && <p role="status">Regenerated every floor as version {saved}. Open the viewer to see the new model.</p>}
+      {saved !== null && <p role="status"><Icon name="check" className="draw-check" /> Regenerated every floor as version {saved}. Open the viewer to see the new model.</p>}
       {issues.length > 0 && <IssueList issues={issues} />}
     </section>
   );

@@ -109,7 +109,7 @@ export function LightPlan({ projectId, floors, share, lights, selectedId, onSele
         tabIndex={0}
         role="group"
         aria-label={`Light plan, square view of the floor. ${canEdit ? "Use Add light source, drag a marker to move it, arrow keys move the selected light, Delete removes it." : "Read only."}`}
-        style={{ background: "#16181d", border: "1px solid #444", cursor: "default", touchAction: "none", maxWidth: "100%" }}
+        style={{ background: "var(--raised)", border: "1px solid var(--hair-strong)", cursor: "default", touchAction: "none", maxWidth: "100%" }}
         onPointerDown={() => onSelect(null)}
         onPointerMove={(e) => {
           if (!drag.current) return;
@@ -132,13 +132,13 @@ export function LightPlan({ projectId, floors, share, lights, selectedId, onSele
         }}
       >
         {data?.model.boundaries.map((b, i) => (
-          <polygon key={`b${i}`} points={b.polygon.map(([x, y]) => pt(x, y)).join(" ")} fill="rgba(70,110,200,0.12)" stroke="rgba(70,110,200,0.5)" strokeWidth={0.8} />
+          <polygon key={`b${i}`} points={b.polygon.map(([x, y]) => pt(x, y)).join(" ")} fill="var(--selection)" stroke="var(--accent)" strokeWidth={0.8} />
         ))}
         {data?.model.rooms?.map((r) => (
-          <polygon key={r.id} points={r.polygon.map(([x, y]) => pt(x, y)).join(" ")} fill="none" stroke="rgba(200,200,200,0.25)" strokeWidth={0.6} strokeDasharray="3 3" />
+          <polygon key={r.id} points={r.polygon.map(([x, y]) => pt(x, y)).join(" ")} fill="none" stroke="var(--hair-strong)" strokeWidth={0.6} strokeDasharray="3 3" />
         ))}
         {data?.model.walls.map((w) => (
-          <polygon key={w.id} points={wallCorners(w).map(([x, y]) => pt(x, y)).join(" ")} fill="rgba(217,83,79,0.35)" />
+          <polygon key={w.id} points={wallCorners(w).map(([x, y]) => pt(x, y)).join(" ")} fill="var(--plan-ink)" />
         ))}
         {mine.map((l) => {
           const [cx, cy] = planToScreen(f, l.x_mm, l.y_mm);
@@ -156,8 +156,8 @@ export function LightPlan({ projectId, floors, share, lights, selectedId, onSele
               }}
               style={{ cursor: canEdit ? "grab" : "pointer" }}
             >
-              <circle cx={cx} cy={cy} r={on ? 9 : 6} fill={l.color} stroke={on ? "#fff" : "#000"} strokeWidth={on ? 2.5 : 1} />
-              {l.kind === "spot" && <circle cx={cx} cy={cy} r={2} fill="#000" />}
+              <circle cx={cx} cy={cy} r={on ? 9 : 6} fill={l.color} stroke={on ? "var(--accent)" : "var(--ink)"} strokeWidth={on ? 2.5 : 1} />
+              {l.kind === "spot" && <circle cx={cx} cy={cy} r={2} fill="var(--ink)" />}
               <title>{`${l.kind} ${l.id}`}</title>
             </g>
           );

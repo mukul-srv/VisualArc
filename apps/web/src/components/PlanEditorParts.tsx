@@ -107,7 +107,7 @@ export function PlanInspector(p: {
           }} />}
         </div>
       )}
-      {error && <p role="alert" style={{ color: "#b00020" }}>{error}</p>}
+      {error && <p role="alert" className="error-text">{error}</p>}
     </section>
   );
 }

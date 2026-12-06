@@ -2,6 +2,7 @@
   position: fixed;
   right: 16px;
   bottom: 40px;
+
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -9,31 +10,18 @@
   gap: 8px;
 }
 
-.launcher {
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: transform 0.15s;
-}
-
-.launcher:hover {
-  transform: scale(1.08);
-}
-
 .popover {
   width: min(320px, calc(100vw - 32px));
   max-height: 50vh;
   overflow: auto;
   padding: 8px;
-  background: Canvas;
-  color: CanvasText;
-  border: 1px solid;
-  border-radius: 8px;
-  animation: pop 0.12s ease-out;
+  border-radius: 12px;
+  transform-origin: bottom right;
+  animation: pop 240ms var(--spring-ui);
+  transition: opacity 160ms var(--ease-in), scale 160ms var(--ease-in);
+  background: var(--glass-fill);
+  box-shadow: var(--glass-edge), var(--shadow-2);
+  backdrop-filter: var(--glass-blur);
 }
 
 .popover input {
@@ -48,14 +36,18 @@
 }
 
 .popover li {
-  min-height: 24px;
-  padding: 2px 4px;
+  min-height: var(--row);
+  padding: 6px 8px;
   cursor: pointer;
 }
 
+.popover li:hover {
+  background: var(--hover);
+}
+
 .popover li[aria-selected="true"] {
-  font-weight: 600;
-  outline: 1px solid;
+  background: var(--selection);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .answer {
@@ -66,17 +58,31 @@
 @keyframes pop {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    scale: 0.96;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .launcher,
-  .popover {
-    transition: none;
-    animation: none;
-  }
-  .launcher:hover {
-    transform: none;
-  }
+[data-closing] > .popover {
+  opacity: 0;
+  scale: 0.96;
 }
+
+.launcher {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+}
+
+.pupil {
+  transform-box: fill-box;
+  transform-origin: center;
+  translate: var(--look, 0 0);
+  transition: translate 160ms var(--ease-out), scale 240ms var(--spring-ui);
+}
+
+.launcher[aria-expanded="true"] .pupil {
+  scale: 1.5;
+}
+
+/* clear of the phone instrument bar */
+@media (max-width: 900px) { .root { bottom: 92px; right: 8px; } }

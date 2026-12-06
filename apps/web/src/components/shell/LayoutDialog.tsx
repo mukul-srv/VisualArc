@@ -1,5 +1,6 @@
 "use client";
 
+import { leaveDialog } from "../../lib/leave-dialog";
 import { useEffect, useRef, useState } from "react";
 import type { SavedLayout } from "../../lib/layouts";
 
@@ -16,6 +17,7 @@ export function LayoutDialog({ mode, layouts, exists, onSave, onLoad, onDelete, 
     d?.showModal();
     return () => {
       d?.close();
+      leaveDialog(d);
       opener?.focus?.();
     };
   }, []);

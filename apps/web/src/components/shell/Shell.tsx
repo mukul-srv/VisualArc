@@ -30,6 +30,8 @@ import { MenuBar } from "./MenuBar";
 import { ShellContext, type ShellSlots } from "./slots";
 import { Splitter } from "./Splitter";
 import styles from "./shell.module.css";
+import Icon from "../Icon";
+import { useExit } from "../../lib/use-exit";
 
 type Layout = { side: number; sideOpen: boolean; bottom: number; bottomOpen: boolean; inspectorOpen: boolean; inspectorTab: InspectorTab };
 const NARROW = "(max-width: 900px)";
@@ -82,7 +84,7 @@ function parseLayout(raw: unknown): Layout {
 
 // The URL names the focused group's active tab (back button, refresh and deep links work); the open-tab list, the layout and
 // the second group live in localStorage per user.
-export function Shell({ userId }: { userId: string }) {
+export function Shell({ userId, userName }: { userId: string; userName: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams().toString();
@@ -253,12 +255,12 @@ export function Shell({ userId }: { userId: string }) {
   const side = !narrow ? sideHref(tabs.tabs.find((t) => t.key === tabs.active), crumbs?.[1]?.href) : null;
   const activeKind = tabs.tabs.find((t) => t.key === tabs.active)?.kind ?? null;
   const inspectable = activeKind === "project" || activeKind === "plan" || activeKind === "model"; // elsewhere there is nothing to inspect
-  // narrow: the inspector drawer covers the editor tab strip, so it closes on becoming narrow and on every tab change
+  // narrow: drawers cover the editor, so both close on becoming narrow and the inspector also on every tab change
   const drawerFor = narrow ? tabs.active : null;
   const [closedFor, setClosedFor] = useState(drawerFor);
   if (closedFor !== drawerFor) {
     setClosedFor(drawerFor);
-    if (drawerFor) patch({ inspectorOpen: false });
+    if (drawerFor) patch({ inspectorOpen: false, ...(closedFor === null && { sideOpen: false }) });
   }
   const activeIssues = (tabs.active && issuesByTab[tabs.active]) || NO_ISSUES; // one source for the Issues panel and the mascot
   const showPalette = (mode: "commands" | "search") => {
@@ -324,20 +326,44 @@ export function Shell({ userId }: { userId: string }) {
     if (window.matchMedia(NARROW).matches) patch({ sideOpen: false }); // the drawer gets out of the way
   };
 
+  // narrow screens: the side panels are drawers over the editor
+  const drawer = useExit(layout.sideOpen, narrow ? 200 : 0);
+  const sideBtn = useRef<HTMLButtonElement>(null);
+  const inspectorBtn = useRef<HTMLButtonElement>(null);
+  const closeDrawers = () => {
+    (layout.sideOpen ? sideBtn : inspectorBtn).current?.focus();
+    patch({ sideOpen: false, inspectorOpen: false });
+  };
+  const drawerKeys = (e: React.KeyboardEvent) => {
+    if (!narrow || e.key !== "Escape" || e.defaultPrevented || (e.target as Element).closest("dialog")) return;
+    e.preventDefault();
+    closeDrawers();
+  };
+
   return (
     <ShellContext.Provider value={slots}>
     <div className={styles.shell}>
-      <MenuBar ctx={ctx} />
+      <MenuBar ctx={ctx} project={crumbs?.[0]?.label} userName={userName} />
       <nav aria-label="Activity bar" className={styles.activity}>
-        <button type="button" aria-expanded={layout.sideOpen} aria-controls="shell-side" onClick={() => patch({ sideOpen: !layout.sideOpen })}>
-          Explorer
+        <button ref={sideBtn} type="button" aria-expanded={layout.sideOpen} aria-controls="shell-side" title="Explorer" data-variant="ghost" data-on={layout.sideOpen || undefined} onClick={() => patch({ sideOpen: !layout.sideOpen })}>
+          <Icon name="explorer" />
+          <span className={styles.activityLabel}>Explorer</span>
         </button>
-        <button type="button" aria-expanded={layout.inspectorOpen} aria-controls="shell-inspector" onClick={() => patch({ inspectorOpen: !layout.inspectorOpen })}>
-          Inspector
+        <button ref={inspectorBtn} type="button" aria-expanded={layout.inspectorOpen} aria-controls="shell-inspector" title="Inspector" data-variant="ghost" data-on={layout.inspectorOpen || undefined} onClick={() => patch({ inspectorOpen: !layout.inspectorOpen })}>
+          <Icon name="inspector" />
+          <span className={styles.activityLabel}>Inspector</span>
         </button>
       </nav>
-      {layout.sideOpen && (
-        <aside id="shell-side" aria-label="Explorer" className={styles.side} style={{ width: layout.side }}>
+      {narrow && (layout.sideOpen || (layout.inspectorOpen && inspectable)) && <div className={styles.backdrop} aria-hidden="true" onClick={closeDrawers} />}
+      {drawer.mounted && (
+        <aside id="shell-side" aria-label="Explorer" className={`${styles.side} scroll-shadow`} style={{ width: layout.side }} onKeyDown={drawerKeys}
+          data-closing={drawer.closing || undefined} inert={drawer.closing} aria-hidden={drawer.closing || undefined}>
+          {narrow && (
+            <button type="button" data-variant="icon" aria-label="Close Explorer" className={styles.drawerClose} onClick={closeDrawers}>
+              <Icon name="close" />
+            </button>
+          )}
+          <h2 className={styles.sideTitle}>Explorer</h2>
           <Explorer
             onOpen={openFromExplorer}
             stars={stars}
@@ -355,7 +381,12 @@ export function Shell({ userId }: { userId: string }) {
       <EditorArea state={tabs} dirty={dirty} welcomeKey={welcomeKey} actions={actions} onSelect={select} onClose={requestClose} onChange={setTabs} crumbs={crumbs}
         split={split} onFocusPane={focusPane} onDropTab={(key, onto) => apply((w) => (split ? dropTab(w, key, onto) : { ...w, tabs: dropTab({ tabs: w.tabs, split: null }, key, onto).tabs }))} onResize={(size) => setWs((w) => (w.split ? { ...w, split: { ...w.split, size } } : w))} />
       {/* always mounted so the portal target exists; the element is hidden (not removed) when closed */}
-      <aside id="shell-inspector" aria-label="Inspector" className={styles.inspector} hidden={!layout.inspectorOpen || !inspectable}>
+      <aside id="shell-inspector" aria-label="Inspector" className={`${styles.inspector} scroll-shadow`} hidden={!layout.inspectorOpen || !inspectable} onKeyDown={drawerKeys}>
+        {narrow && (
+          <button type="button" data-variant="icon" aria-label="Close inspector" className={styles.drawerClose} onClick={closeDrawers}>
+            <Icon name="close" />
+          </button>
+        )}
         <Inspector projectId={layout.inspectorOpen && inspectable ? projectOfTab(tabs.tabs.find((t) => t.key === tabs.active)) : null} anchor={(tabs.active && anchorByTab[tabs.active]) || null} tab={layout.inspectorTab} onTab={(inspectorTab) => patch({ inspectorTab })} rootRef={setInspectorEl} provenanceRef={setProvenanceEl} />
       </aside>
       {layout.bottomOpen && (

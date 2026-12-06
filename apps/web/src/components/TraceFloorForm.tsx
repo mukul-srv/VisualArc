@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { emitProjectsChanged } from "../lib/shell-events";
 import { createTraceFloor } from "../lib/underlay";
+import DropZone from "./DropZone";
 
 /** Add an empty floor with a picture (PNG, JPEG or a PDF scan) to trace over. Nothing is detected from the picture. */
 export function TraceFloorForm({ projectId, onCreated }: { projectId: string; onCreated: (floorId: string) => void }) {
@@ -31,11 +32,11 @@ export function TraceFloorForm({ projectId, onCreated }: { projectId: string; on
   return (
     <form onSubmit={(e) => { e.preventDefault(); submit(); }} aria-label="Trace a floor from an image">
       <p><small>For a scan or photo of a plan: it becomes a picture under an empty floor. You set its scale with two points, then trace walls, doors and windows by hand. Nothing is detected from the picture.</small></p>
-      <input type="file" accept="image/png,image/jpeg,application/pdf" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />{" "}
+      <DropZone accept="image/png,image/jpeg,application/pdf" disabled={busy} file={file?.name} onFile={(f) => setFile(f ?? null)} />
       <label>Floor name <input value={name} maxLength={100} disabled={busy} onChange={(e) => setName(e.target.value)} /></label>{" "}
       <label>Elevation (mm) <input inputMode="decimal" size={8} placeholder="default" value={elevation} disabled={busy} onChange={(e) => setElevation(e.target.value)} /></label>{" "}
       <button disabled={busy}>{busy ? "Adding…" : "Add traced floor"}</button>
-      {error && <p role="alert" style={{ color: "#b00020" }}>{error}</p>}
+      {error && <p role="alert" className="error-text">{error}</p>}
     </form>
   );
 }

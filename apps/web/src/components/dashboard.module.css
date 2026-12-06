@@ -1,9 +1,8 @@
 .page {
   width: 100%; /* auto margins in the flex-column body would shrink-to-fit the table and clip it */
-  max-width: 760px;
+  max-width: 1120px;
   margin: 32px auto;
   padding: 0 16px;
-  font: 15px system-ui;
 }
 
 .table {
@@ -15,12 +14,15 @@
 .table td {
   text-align: left;
   padding: 6px 8px;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--hair);
 }
 
-.versions li {
-  margin: 6px 0;
-}
+/* a revision column, like a title block */
+.versions { margin: 12px 0; padding: 0; list-style: none; background: var(--raised); border: 1px solid var(--ink-2); }
+.versions li { padding: 10px 12px; font: 12px/20px var(--mono); }
+.versions li + li { border-top: 1px solid var(--hair); }
+.versions li strong { margin-right: 4px; font: 600 14px var(--ui); }
+.versions li em { color: var(--accent); text-transform: uppercase; font-style: normal; }
 
 .row {
   display: flex;
@@ -39,7 +41,7 @@
 }
 
 .error {
-  color: #b00020;
+  color: var(--danger);
 }
 
 .actions {
@@ -55,7 +57,7 @@
 
 .more > summary {
   cursor: pointer;
-  list-style: revert;
+  padding: 0 6px;
 }
 
 .moreBody {
@@ -73,10 +75,10 @@
   height: 1.2em;
   line-height: 1.2em;
   text-align: center;
-  border: 1px solid #888;
+  border: 1px solid var(--ink-2);
   border-radius: 50%;
   font-size: 0.75em;
-  color: #555;
+  color: var(--ink-2);
   cursor: help;
 }
 
@@ -93,12 +95,15 @@
   width: max-content;
   max-width: 22em;
   padding: 4px 8px;
-  background: #222;
-  color: #fff;
+  background: var(--ink);
+  color: var(--page);
   font-size: 0.8rem;
-  border-radius: 4px;
+  border-radius: 2px;
   /* hidden visually until hover or focus, but kept for screen readers (aria-describedby) */
   clip-path: inset(50%);
+  opacity: 0;
+  translate: 0 2px;
+  transition: opacity 100ms var(--ease-in), translate 100ms var(--ease-in);
   white-space: nowrap;
   overflow: hidden;
   height: 1px;
@@ -107,6 +112,9 @@
 .hintWrap:hover .hintText,
 .hintWrap:focus-within .hintText {
   clip-path: none;
+  opacity: 1;
+  translate: 0 0;
+  transition-duration: 160ms;
   white-space: normal;
   overflow: visible;
   height: auto;
@@ -115,3 +123,82 @@
 .scroll {
   overflow-x: auto;
 }
+
+.table td button {
+  min-height: var(--row);
+}
+
+.page h1 {
+  margin-bottom: 8px;
+}
+
+.page h2 {
+  margin: 24px 0 8px;
+}
+
+/* More closes with the same short fade it opens with (instant where ::details-content is unsupported) */
+.more::details-content { transition: opacity 120ms var(--ease-in), content-visibility 120ms allow-discrete; }
+.more:not([open])::details-content { opacity: 0; }
+
+/* the dashboard is a drawing sheet: a title block, then one sheet per project */
+.titleBlock { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--ink); }
+.page .titleBlock h1 { margin: 0; font-size: 40px; line-height: 44px; }
+.titleBlock dl { display: flex; flex-wrap: wrap; margin: 0; background: var(--raised); border: 1px solid var(--ink-2); font: 11px/16px var(--mono); }
+.titleBlock dl div { padding: 6px 12px; }
+.titleBlock dl div + div { border-left: 1px solid var(--ink-2); }
+.titleBlock dt { color: var(--ink-2); text-transform: uppercase; letter-spacing: .08em; font-size: 10px; }
+.titleBlock dd { margin: 0; font-size: 13px; }
+.sheets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 20px; list-style: none; }
+.page .sheets { margin-top: 20px; padding: 0; }
+.sheet { position: relative; display: flex; flex-direction: column; min-width: 0; background: var(--raised); border: 1px solid var(--hair); transition: translate 300ms var(--spring-ui), border-color var(--dur-2); }
+/* the 8 px chamfer is painted, not clipped, so the More menu can leave the sheet */
+.sheet::after { content: ""; position: absolute; top: -1px; right: -1px; width: 9px; height: 9px; background: linear-gradient(45deg, transparent calc(50% - 1px), var(--hair) 50%, var(--page) calc(50% + 1px)); }
+.sheet:hover, .sheet:focus-within { z-index: 1; border-color: var(--hair-strong); }
+.preview { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; margin: 12px 12px 0; border: 1px solid var(--hair);
+  background: linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px, var(--panel); }
+.preview > span { font: 11px var(--mono); color: var(--ink-2); }
+.preview svg { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); fill: none; stroke: var(--plan-ink); transition: stroke var(--dur-2); }
+/* walls are solid (poché): the stroke in the same ink hides the seams between wall and junction */
+.preview path:first-child { fill: var(--plan-ink); transition: fill var(--dur-2); animation: plan-in 600ms var(--ease-io) both; }
+.preview .openings { stroke: var(--accent); opacity: .7; }
+@keyframes plan-in { from { opacity: 0; } }
+/* corner ticks draw in */
+.preview::before, .preview::after { content: ""; position: absolute; width: 12px; height: 12px; opacity: 0; scale: .4; transition: scale 300ms var(--spring-ui), opacity var(--dur-2); }
+.preview::before { top: -5px; left: -5px; border-top: 1.5px solid var(--accent); border-left: 1.5px solid var(--accent); }
+.preview::after { right: -5px; bottom: -5px; border-right: 1.5px solid var(--accent); border-bottom: 1.5px solid var(--accent); }
+.sheet:is(:hover, :focus-within) .preview::before, .sheet:is(:hover, :focus-within) .preview::after { opacity: 1; scale: 1; }
+.sheet:is(:hover, :focus-within) .preview svg { stroke: var(--accent); }
+.sheet:is(:hover, :focus-within) .preview path:first-child { fill: var(--accent); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) { .sheet:hover { translate: 0 -2px; } }
+.titleStrip { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 8px; }
+.name { font: 400 18px/24px var(--serif); color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.name:hover { color: var(--accent); text-decoration: underline; }
+.facts { font: 11px/16px var(--mono); color: var(--ink-2); }
+.sheet .actions { justify-content: space-between; margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--hair); }
+.sheet .actions a { display: inline-block; line-height: var(--row); }
+
+.empty { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 16px; padding: 40px 16px; text-align: center; border: 1px dashed var(--hair-strong); background: var(--raised); }
+.emptyActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+.unsaved { list-style: none; margin-top: 8px; }
+/* unsaved models: smaller sheets without a preview */
+.page .unsaved { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; padding: 0; }
+.unsaved li { padding: 10px 12px; background: var(--raised); border: 1px dashed var(--hair-strong); overflow-wrap: anywhere; }
+
+/* upload: one sheet, a numbered rail of the flow's stages */
+.upload { width: 100%; max-width: 760px; margin: 32px auto; padding: 0 20px; }
+.upload h1 { font-size: 36px; line-height: 42px; }
+.rail { display: flex; margin: 8px 0 0; padding: 0; list-style: none; counter-reset: step; border-top: 1px solid var(--ink-2); }
+.rail li { counter-increment: step; }
+.rail li { flex: 1; padding: 8px 8px 0 0; font: 11px/16px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.rail li::before { content: counter(step, decimal-leading-zero) " " attr(data-label); }
+.rail li[data-on] { color: var(--ink); box-shadow: inset 0 2px 0 var(--accent); }
+
+/* project page: the same title block as the dashboard, then one ruled sheet per floor with its own linework */
+.projectName { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.titleBlock dd { text-transform: capitalize; }
+.floorSheets { display: flex; flex-direction: column; gap: 12px; margin: 16px 0; padding: 0; list-style: none; }
+.floorSheet { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 16px; align-items: center; }
+.floorSheet .preview { margin: 0; }
+.floorName { flex-basis: 100%; font: 400 20px/26px var(--serif); }
+.floorSheet .row { margin: 0; }
+@media (max-width: 600px) { .floorSheet { grid-template-columns: minmax(0, 1fr); } }

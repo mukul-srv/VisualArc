@@ -1,0 +1,190 @@
+// Workspace shell: room selection, inspector, issues. All values come from data/plan.js.
+import { makeScene } from '../landing/scene.js';
+import { lightToggle, setLight } from '../landing/toggle.js';
+import { PLAN } from '../landing/data/hero/plan.js';
+import { CAMERA } from '../landing/data/hero/camera.js';
+import { PIECES } from '../landing/data/hero/pieces.js';
+
+const { createViewer, orbit, tween } = makeScene(null, { CAMERA, PLAN, PIECES });
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls ?? '' });
+const WORDS = { source_extracted: 'from your drawing', user_provided: 'set by you', defaulted: 'typical value', inferred: 'worked out by us' };
+const mark = (source) => el('i', '', `mk ${source}`);
+const roomIssue = (r) => (r.nameSource === 'defaulted' ? 'No label inside; name assumed' : r.name === 'TRAY B' ? '2 labels found: TRAY B, HALL' : '');
+
+let selected = 'room-008';
+let viewer, redraw = () => {};
+
+function select(id) {
+  selected = id;
+  const r = PLAN.rooms.find((q) => q.id === id);
+  $('.crumbs b').textContent = r.name;
+  for (const b of $$('.rooms button')) b.dataset.id === id ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current');
+  const h = el('h4', r.name);
+  h.append(el('span', 'room'));
+  const dl = el('dl');
+  for (const [label, value, source] of [
+    ['Name', r.name, r.nameSource], ['Area', r.area, 'inferred'], ['Source entities', r.labels.join(', ') || 'none'],
+  ]) {
+    const row = el('div');
+    row.append(el('dt', label), el('dd', value));
+    if (source) {
+      const dd = el('dd', '', 'src');
+      dd.append(mark(source), WORDS[source]);
+      row.append(dd);
+    }
+    dl.append(row);
+  }
+  $('#props').replaceChildren(h, dl, ...(roomIssue(r) ? [el('p', `⚠ ${roomIssue(r)}`, 'issue')] : []));
+  $('.pin').replaceChildren(r.name, el('span', r.area));
+  redraw(true);
+}
+
+for (const list of $$('.rooms')) {
+  for (const r of PLAN.rooms) {
+    const li = el('li');
+    const b = el('button');
+    b.type = 'button';
+    b.dataset.id = r.id;
+    b.append(el('span', r.name));
+    if ('area' in list.dataset) b.append(el('span', r.area, 'area'));
+    b.onclick = () => { select(r.id); if (list.dataset.depth) closeSheets(); };
+    li.append(b);
+    list.append(li);
+  }
+}
+for (const [source, count] of Object.entries(PLAN.provenance)) {
+  const li = el('li');
+  li.append(mark(source), WORDS[source], el('b', count));
+  $('#prov').append(li);
+}
+const warnings = PLAN.issues.filter((i) => i.severity === 'warning').length;
+const blocking = PLAN.issues.filter((i) => i.severity === 'blocking').length;
+$('.summary').textContent = `${blocking} blocking · ${warnings} warnings`;
+$('.counts').textContent = `Level 0 · ${PLAN.rooms.length} rooms · ${PLAN.walls} walls · ${PLAN.doors} doors`;
+for (const [code, list] of Map.groupBy(PLAN.issues, (i) => i.code)) {
+  const d = el('details');
+  const s = el('summary');
+  s.append(el('code', code), el('b', list.length), el('span', list[0].message));
+  d.append(s, ...list.map((i) => el('p', `${i.message} [${i.sources.join(', ') || 'no source'}]`)));
+  $('#issues').append(d);
+}
+
+for (const b of $$('[data-off]')) b.title = 'Not available in the free demo';
+
+for (const list of $$('[role="tablist"]')) {
+  const tabs = [...list.querySelectorAll('[role="tab"]')];
+  list.style.setProperty('--n', tabs.length);
+  const pick = (tab) => tabs.forEach((t, i) => {
+    if (t === tab) list.style.setProperty('--i', i);
+    t.setAttribute('aria-selected', t === tab);
+    t.tabIndex = t === tab ? 0 : -1;
+    document.getElementById(t.getAttribute('aria-controls')).hidden = t !== tab;
+  });
+  tabs.forEach((t) => (t.onclick = () => pick(t)));
+  list.onkeydown = (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step) return;
+    const next = tabs[(tabs.indexOf(e.target) + step + tabs.length) % tabs.length];
+    next.focus();
+    pick(next);
+  };
+  pick(tabs[0]);
+}
+
+const narrow = matchMedia('(max-width: 900px)');
+function closeSheets() {
+  if (!narrow.matches) return;
+  for (const p of $$('.panel')) p.classList.remove('open');
+  $('.backdrop').hidden = true;
+  for (const b of $$('.activity button')) b.setAttribute('aria-pressed', b.dataset.panel === 'viewer');
+}
+for (const button of $$('.activity button')) {
+  button.onclick = () => {
+    const name = button.dataset.panel;
+    if (narrow.matches) {
+      closeSheets();
+      if (name === 'viewer') return;
+      $(`.${name}`).classList.add('open');
+      $('.backdrop').hidden = false;
+      for (const b of $$('.activity button')) b.setAttribute('aria-pressed', b === button);
+      $(`.${name} .close`).focus();
+    } else {
+      const off = $('.app').classList.toggle(name === 'explorer' ? 'no-ex' : 'no-in');
+      button.setAttribute('aria-pressed', !off);
+    }
+  };
+}
+for (const b of $$('.close, .backdrop')) b.onclick = closeSheets;
+const profile = $('.profile');
+addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSheets(); profile.open = false; } });
+addEventListener('pointerdown', (e) => { if (!profile.contains(e.target)) profile.open = false; });
+const layout = () => {
+  for (const b of $$('.activity button')) b.setAttribute('aria-pressed', narrow.matches ? b.dataset.panel === 'viewer' : !b.classList.contains('narrow'));
+  $('.app').classList.remove('no-ex', 'no-in');
+  closeSheets();
+};
+narrow.addEventListener('change', layout);
+layout();
+select(selected);
+
+async function start() {
+  const canvas = $('canvas');
+  try {
+    viewer = await createViewer(canvas, {
+      rect: (w, h) => (narrow.matches ? { x: 6, y: 80, w: w - 12, h: h - 190 } : { x: 20, y: 80, w: w - 40, h: h - 150 }),
+    });
+  } catch (e) {
+    console.error(e);
+    $('.loading').textContent = '3D view could not start in this browser. The room lists and issues still work.';
+    $('#state').textContent = 'No 3D view';
+  }
+
+  if (viewer) {
+    $('.loading').hidden = true;
+    $('#state').textContent = 'Model ready';
+    let dusk = 0, alpha = 0.16, queued = false;
+    const draw = () => {
+      queued = false;
+      viewer.apply({ dusk });
+      viewer.highlight(selected, alpha, true);
+      viewer.render();
+      const at = viewer.project(selected);
+      $('.view .pin').style.translate = `calc(${at.x}px - 50%) calc(${at.y}px - 50%)`;
+    };
+    let last = selected;
+    redraw = () => {
+      if (last !== selected) { last = selected; tween(150, (k) => { alpha = 0.16 * k; draw(); }); return; }
+      if (!queued) { queued = true; requestAnimationFrame(draw); }
+    };
+    new ResizeObserver(() => { viewer.resize(); redraw(); }).observe(canvas);
+    if (!narrow.matches) orbit(canvas, viewer, redraw, { wheel: true });
+
+    let down;
+    canvas.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
+    canvas.addEventListener('pointerup', (e) => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
+      const id = viewer.pickRoom(e.offsetX, e.offsetY);
+      if (id) select(id);
+    });
+    $('#top').onclick = () => {
+      const on = $('#top').getAttribute('aria-pressed') !== 'true';
+      $('#top').setAttribute('aria-pressed', on);
+      const from = viewer.view.top;
+      tween(900, (k) => { viewer.view.top = from + (Number(on) - from) * k; draw(); });
+    };
+    lightToggle($('.light'), async (eve) => {
+      if (eve && !(await viewer.loadEvening())) return false;
+      const from = dusk;
+      tween(600, (k) => { dusk = from + (Number(eve) - from) * k; setLight(dusk); draw(); });
+    });
+    setLight(0);
+    window.__demo = { ready: false, viewer, draw };
+    draw();
+    (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); window.__demo.ready = true; }, { timeout: 2000 });
+  }
+}
+start();
+export {};

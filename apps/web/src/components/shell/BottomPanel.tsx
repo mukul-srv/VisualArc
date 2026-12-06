@@ -18,7 +18,7 @@ export function BottomPanel({ issues, tab, onTab: setTab }: { issues: Issue[]; t
   const jobs = useJobs();
   return (
     <>
-      <div role="tablist" aria-label="Panel sections">
+      <div role="tablist" aria-label="Panel sections" data-segmented>
         {TABS.map((t) => (
           <button key={t} type="button" role="tab" id={`bottom-tab-${t}`} aria-selected={tab === t} aria-controls="bottom-panel-body" onClick={() => setTab(t)}>
             {t}

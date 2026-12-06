@@ -51,7 +51,7 @@ export function UnderlayPanel(p: Props) {
           <button type="button" disabled={p.busy} onClick={() => p.setCalib(null)}>Cancel</button>
         </div>
       )}
-      {p.error && <p role="alert" style={{ color: "#b00020" }}>{p.error}</p>}
+      {p.error && <p role="alert" className="error-text">{p.error}</p>}
     </fieldset>
   );
 }

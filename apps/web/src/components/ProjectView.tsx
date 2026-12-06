@@ -118,10 +118,17 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
   const shown: TabId = tabsFor(role).some((t) => t.id === tab) ? tab : "floors";
   return (
     <main className={styles.page}>
-      <div className={styles.row}>
-        <h1>{manifest.name}</h1>
-        {edit && <button type="button" disabled={busy} onClick={() => setRenaming(true)}>Rename</button>}
-      </div>
+      <header className={styles.titleBlock}>
+        <div className={styles.projectName}>
+          <h1>{manifest.name}</h1>
+          {edit && <button type="button" disabled={busy} onClick={() => setRenaming(true)}>Rename</button>}
+        </div>
+        <dl>
+          <div><dt>Floors</dt><dd>{manifest.floors.length}</dd></div>
+          {versions.length > 0 && <div><dt>Version</dt><dd>v{Math.max(...versions.map((v) => v.number))}</dd></div>}
+          <div><dt>Your role</dt><dd>{role}</dd></div>
+        </dl>
+      </header>
       {!edit && <p>You have view-only access to this project.</p>}
       <ProjectToolbar id={id} role={role} floors={manifest.floors} busy={busy}
         onOpenModel={() => nav.openModel(sortFloors(manifest.floors)[0]?.id)}

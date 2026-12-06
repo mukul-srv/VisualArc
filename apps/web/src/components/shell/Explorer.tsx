@@ -11,6 +11,7 @@ import { recent, starred, type Visits } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { MoreMenu } from "../MoreMenu";
 import { can, type Role } from "../../lib/project";
+import Icon from "../Icon";
 
 const rowId = (id: string) => `explorer-${id}`;
 
@@ -107,10 +108,10 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
         list.length === 0 ? null : (
           <section key={title} aria-label={title}>
             <b>{title}</b>
-            <ul style={{ listStyle: "none", margin: "0 0 8px", paddingLeft: 12 }}>
+            <ul style={{ listStyle: "none", margin: "0 0 8px", padding: 0 }}>
               {list.map((p) => (
                 <li key={p.id}>
-                  <button type="button" title={p.name} style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  <button type="button" data-variant="ghost" data-size="s" title={p.name} style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     onClick={() => { setSelected(p.id); onOpen(hrefs.project(p.id)); }}>
                     {p.name}
                   </button>
@@ -134,7 +135,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
             aria-setsize={r.setsize}
             aria-expanded={r.expandable ? r.expanded : undefined}
             title={r.label}
-            style={{ paddingLeft: (r.level - 1) * 12, cursor: r.href || r.expandable ? "pointer" : "default", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+            style={{ paddingLeft: 12 + (r.level - 1) * 16, cursor: r.href || r.expandable ? "pointer" : "default", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
             onClick={() => activate(r)}
             onFocus={() => setFocus(r.id)}
             onKeyDown={(e) => onKeyDown(e, r)}
@@ -146,7 +147,8 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
       {project && (
         <div role="group" aria-label="Project actions">
           <button type="button" aria-pressed={stars.includes(project.id)} aria-label={`Star ${project.name}`} onClick={() => onToggleStar(project.id)}>
-            {stars.includes(project.id) ? "★ Starred" : "☆ Star"}
+            <Icon name={stars.includes(project.id) ? "star-filled" : "star"} />
+            {stars.includes(project.id) ? "Starred" : "Star"}
           </button>
           <MoreMenu label={`Actions for ${project.name}`}>
             {edit && <button type="button" disabled={busy} onClick={() => setRenaming({ id: project.id, name: project.name })}>Rename</button>}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { leaveDialog } from "../../lib/leave-dialog";
 import { filterCommands, keyHint, type CmdCtx } from "../../lib/commands";
 import { listProjects, type ProjectSummary } from "../../lib/projects";
 import { searchGaps, searchHits, SESSION_ENDED, type ProjectIndex, type SearchIndex } from "../../lib/search";
@@ -59,6 +60,7 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
     d?.showModal();
     return () => {
       d?.close();
+      leaveDialog(d);
       opener?.focus?.();
     };
   }, []);
@@ -80,7 +82,7 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
     }
   };
   return (
-    <dialog ref={ref} aria-label={search ? "Search" : "Command palette"} onClose={() => !ref.current?.open && onClose()}>
+    <dialog className="palette" ref={ref} aria-label={search ? "Search" : "Command palette"} onClose={() => !ref.current?.open && onClose()}>
       <input
         role="combobox"
         aria-label={search ? "Search projects, floors, rooms and commands" : "Search commands"}

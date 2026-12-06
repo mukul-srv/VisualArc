@@ -57,3 +57,18 @@ Tried against the reader to find what real drawings need. Not in git (`.gitignor
 | local/cadcraft-sample-house.dxf | https://github.com/getcadcraft/cadcraft, `app/samples/sample-house.dxf` | Apache-2.0 | Sample house, door/window INSERT blocks, inches. |
 | local/villa-gf.dxf, local/villa-ff.dxf | https://github.com/Pdhruv15/LV-Design-Studio, `electron/samples/sample-villa-{gf,ff}.dxf` | Apache-2.0 | Villa ground and first floor. |
 | local/draftcraft-apartment.dxf | https://github.com/DraftCraft-DEV/DraftCraft, `examples/apartment.dxf` | Apache-2.0 | Apartment. |
+
+## Landing page and web UI assets (committed)
+
+| File | Source | Licence | Notes |
+|---|---|---|---|
+| apps/web/public/models/demo_villa.glb | Engine build of `villa-gf.dxf`, LV Design Studio (https://github.com/Pdhruv15/LV-Design-Studio) | Apache-2.0 | Free demo model; build report 0 blocking issues. |
+| apps/web/public/landing/villa-hero.glb, lightmaps/, poster/, sections/ (villa images), src/landing/data/hero/ | Derived from the same villa; staged and baked for display | Apache-2.0 (plan); added assets below | Furniture, finishes and lamps are staging, labelled on the page. |
+| apps/web/public/landing/sections/issues-*, workspace-* | Screenshots of this app showing `villa-gf.dxf` (LV Design Studio) | Apache-2.0 (plan) | Real app, no staging. |
+| apps/web/public/landing/sample/, sections/sample-end-*, src/landing/data/sample/ | Sample home drawn for this page | Self-authored | |
+| Furniture models, plants, vases, sky baked into the above | https://polyhaven.com | CC0 | Checked 2026-12-04. |
+| Surface textures baked into the above | https://ambientcg.com | CC0 1.0 | Checked 2026-12-04. |
+| apps/web/public/landing/draco/ | Draco decoder as distributed with three.js (`examples/jsm/libs/draco`) | Apache-2.0 | |
+| Noise function in the landing shader | after psrdnoise, Gustavson and McEwan | MIT | Credit kept in the footer. |
+| Gloock, Schibsted Grotesk, IBM Plex Mono (fetched at build by next/font) | Google Fonts | OFL 1.1 | Texts in apps/web/public/licences/. |
+| three (npm) | https://github.com/mrdoob/three.js | MIT | |

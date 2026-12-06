@@ -17,7 +17,7 @@ import { ViewerNav } from "@/components/ViewerNav";
 import { MetadataPanel } from "@/components/MetadataPanel";
 import { ProvenancePanel, useCanonical } from "@/components/ProvenancePanel";
 import { MaterialPicker } from "@/components/MaterialPicker";
-import { applyMaterials, materialKey, putMaterials, textureCache, type MaterialMap } from "@/lib/materials";
+import { applyMaterials, LIBRARY, materialKey, putMaterials, textureCache, type MaterialMap } from "@/lib/materials";
 import { RoomList } from "@/components/RoomList";
 import { ViewerToolbar } from "@/components/ViewerToolbar";
 import { orbitLimits, planFrustum } from "@/lib/camera";
@@ -28,10 +28,14 @@ import { applyCeilingVisibility, hasRoof, setRoofVisible } from "@/lib/roof";
 import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
+import Wordmark from "@/components/Wordmark";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
 import { ActiveOnly, InspectorPortal, useInShell, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
+import { applyWarmPalette } from "@/lib/warm-palette";
+import { addRelief, setReliefVisible } from "@/lib/relief";
+import { getPlanOverlay } from "@/lib/overlay";
 import { createRig } from "@/lib/rig";
 import { IDLE_RENDER, RenderPanel, type RenderState } from "@/components/RenderPanel";
 import { beginStill, maxRenderDim, type Still } from "@/lib/render-gl";
@@ -41,7 +45,9 @@ import { daylight, sunDirection, sunPosition } from "@/lib/solar";
 import { NO_LIGHTING, putLighting, type SiteLighting } from "@/lib/site-lighting";
 import { CEILING_LAYER, collectColliders, layerCeilings, makeDoubleSided, modelBox, moveWithCollision, spawnPoint, WALK } from "@/lib/walk";
 import { measure, snapPoint, type Measurement, type SnapKind } from "@/lib/measure";
-import { describeElement, describeOpening, describeRoom, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
+import { describeElement, describeOpening, describeRoom, m2, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
+import { themeColor } from "@/lib/theme-color";
+import "@/styles/viewer.css";
 
 // Viewer only renders. GLB is already metres, Y-up (ADR-001); no unit/axis fixes here.
 
@@ -79,6 +85,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [walking, setWalking] = useState(false);
   const [top, setTopState] = useState(false);
   const [status, setStatus] = useState("loading…");
+  const [noGl, setNoGl] = useState(false);
+  const [attempt, setAttempt] = useState(0); // "Try again" after a WebGL failure rebuilds the scene
+  const [progress, setProgress] = useState<number | null>(null);
   const [walkable, setWalkable] = useState(true); // false: no floor outline to walk on, so Walk is disabled with a reason
   const [missing, setMissing] = useState(false); // the id is malformed or the API says 404: "not found", other errors show their reason
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -90,6 +99,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [roofOn, setRoofOn] = useState(true);
   const setRoof = useRef<(on: boolean) => void>(() => {});
   const [hint, setHint] = useState<string | null>(null); // a short message, e.g. why a door does not open
+  const pinEl = useRef<HTMLParagraphElement>(null);
+  const pinRoom = useRef<{ floor: string | null; x: number; y: number; elevationMm: number } | null>(null);
   const lowestMm = useRef<number | null>(null); // lowest floor of the project: the grid sits there
   const toggleMeasure = useRef<() => void>(() => {});
   const [measuring, setMeasuring] = useState(false);
@@ -235,14 +246,24 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const { loads, stem } = target;
     const el = mount.current!;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1e1e22);
     const persp = new THREE.PerspectiveCamera(50, el.clientWidth / el.clientHeight, 0.1, 500);
     persp.position.set(10, 8, 10);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
     let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = persp;
     let planBox: THREE.Box3 | null = null;
     let saved3d: { position: THREE.Vector3; target: THREE.Vector3 } | null = null;
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    // transparent: the stage gradient and grid behind the canvas are CSS (viewer.css)
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch {
+      queueMicrotask(() => setNoGl(true));
+      return;
+    }
+    renderer.setClearAlpha(0);
+    const onLost = () => setNoGl(true);
+    renderer.domElement.addEventListener("webglcontextlost", onLost);
+    const accent = themeColor("accent", "#a3442a");
     renderer.setSize(el.clientWidth, el.clientHeight);
     el.appendChild(renderer.domElement);
     const controls = new OrbitControls(persp as THREE.Camera, renderer.domElement);
@@ -253,8 +274,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const fill = new THREE.AmbientLight(WALK_FILL.color, WALK_FILL.intensity);
     let grid = new THREE.GridHelper(20, 20); // 1 cell = 1 m; resized to the model once loaded
     scene.add(grid);
-    const axes = new THREE.AxesHelper(2); // R=X, G=Y(up), B=Z
-    scene.add(axes);
+    // catches the building's shadow so it sits on the drafting paper
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.3 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
 
     // --- selection: click (not drag) picks a mesh; a hit inside a wall's aperture picks the opening
     let model: THREE.Object3D | null = null;
@@ -278,7 +302,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const cache = textureCache();
     const highlight = (mesh: THREE.Mesh) => {
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
-      mat.emissive.set(0xffaa00);
+      mat.emissive.set(accent);
       mat.emissiveIntensity = 0.6;
       selected = { mesh, original: mesh.material };
       mesh.material = mat;
@@ -303,7 +327,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const showOpening = (o: OpeningData, thicknessMm: number, baseY: number, shift: THREE.Vector2) => {
       overlay = new THREE.Mesh(
         new THREE.BoxGeometry(1, 1, 1),
-        new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.45 }),
+        new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.45 }),
       );
       const { box, yaw } = openingFrame(o, thicknessMm, baseY, shift);
       box.getCenter(overlay.position);
@@ -342,7 +366,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (pts.length === 2) clearMeasure();
       const s = snapPoint(hit, mesh, camera, { width: canvas.clientWidth, height: canvas.clientHeight }, 12);
       pts.push({ p: s.point, snap: s.snap });
-      const mk = new THREE.Mesh(new THREE.SphereGeometry(0.05), new THREE.MeshBasicMaterial({ color: 0xff3366, depthTest: false }));
+      const mk = new THREE.Mesh(new THREE.SphereGeometry(0.05), new THREE.MeshBasicMaterial({ color: accent, depthTest: false }));
       mk.position.copy(s.point);
       mk.renderOrder = 1;
       scene.add(mk);
@@ -350,7 +374,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (pts.length < 2) return;
       const ln = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([pts[0].p, pts[1].p]),
-        new THREE.LineBasicMaterial({ color: 0xff3366, depthTest: false }),
+        new THREE.LineBasicMaterial({ color: themeColor("ink", "#191a1c"), depthTest: false }),
       );
       ln.renderOrder = 1;
       scene.add(ln);
@@ -608,7 +632,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         persp.position.copy(saved3d.position);
         controls.target.copy(saved3d.target);
       } else if (!isTop) {
-        const d = size * 1.5; // initial 3D framing
+        const d = (size * 1.05) / Math.min(1, persp.aspect); // initial 3D framing: fills the pane, narrow ones included
         controls.target.copy(center);
         persp.position.set(center.x + d, center.y + d * 0.7, center.z + d);
       }
@@ -631,7 +655,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const cells = Math.max(20, Math.ceil((size * 3) / 2) * 2);
       scene.remove(grid);
       grid.dispose();
-      grid = new THREE.GridHelper(cells, cells);
+      const hair = themeColor("ink-2", "#55575c");
+      grid = new THREE.GridHelper(cells, cells, hair, hair);
+      Object.assign(grid.material as THREE.Material, { transparent: true, opacity: 0.08 });
+      ground.position.set(center.x, box.min.y - 0.005, center.z);
+      ground.scale.set(cells, cells, 1);
       // at the floor level (top of the slab), not the model's lowest point: the slab is below grade
       grid.position.set(center.x, Math.min(groundLevel(model, lowestMm.current), box.max.y) - 0.002, center.z);
       scene.add(grid);
@@ -668,6 +696,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         day = daylight(p.elevation);
       }
       lastSky = day.sky;
+      const wood = LIBRARY.find((d) => d.id === "wood-floor");
+      roots.forEach((r) => {
+        applyWarmPalette(r, q.textures, wood && cache.get(wood).map);
+        setReliefVisible(r, q.textures);
+      });
       rig.update(
         { quality: q, sunDir, sunStrength: day.sun, skyStrength: day.sky, lights: st.lights, selectedLight: sel },
         { rootOf: (id) => roots.get(id), elevationMm: (id) => manifestRef.current?.floors.find((f) => f.id === id)?.elevation.value ?? 0 },
@@ -723,7 +756,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         try {
           const st = await beginStill({
             scene, camera, settings, size: sz, accuracy: lightState.current.quality === "accuracy", skyStrength: lastSky,
-            hide: [grid, axes, rig.hemi, fill],
+            hide: [grid, ground, rig.hemi, fill, ...scene.getObjectsByProperty("type", "LineSegments"), ...[...roots.values()].flatMap((r) => r.children.filter((c) => c.userData.decor))],
             isCancelled: cancelled,
             isPaused: () => !activeRef.current,
             onStatus: (status) => setRenderState((r) => (r.phase === "building" || r.phase === "running" ? { ...r, phase: "running", status } : r)),
@@ -747,8 +780,18 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     const applyAll = () => roots.forEach((r, id) => applyMaterials(r, id, materialsRef.current, cache));
     const loader = new GLTFLoader();
-    Promise.all(loads.map((l) => loader.loadAsync(l.url)))
+    const parts = loads.map(() => 0);
+    Promise.all(
+      loads.map((l, i) =>
+        loader.loadAsync(l.url, (e) => {
+          if (disposed || !e.lengthComputable) return; // unknown size: the line stays indeterminate
+          parts[i] = e.loaded / e.total;
+          setProgress(parts.reduce((a, b) => a + b, 0) / parts.length);
+        }),
+      ),
+    )
       .then((gltfs) => {
+        setProgress(null);
         if (disposed) return;
         const group = new THREE.Group();
         scene.add(group);
@@ -764,6 +807,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           doors.push(...buildDoors(root));
           applyCeilingVisibility(root, true); // ceilings share the roof's underside plane: the roof shows instead
         });
+        addRelief([...roots.values()]); // after the doors are rigged, while the floors sit at the origin
         setRoofPresent([...roots.values()].some(hasRoof)); // only the top floor has one
         setRoofOn(true);
         setRoof.current = (on) =>
@@ -781,12 +825,25 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       })
       .catch(() => setStatus(`error: could not load ${loads.map((l) => l.url).join(", ")} (missing, unreachable or not a valid GLB). For API models check the backend is running; for ?model= build it and copy it to apps/web/public/models/`));
 
+    // the selected room's name and area ride on its label point
+    const pinAt = new THREE.Vector3();
+    const placePin = () => {
+      const el2 = pinEl.current;
+      const at = pinRoom.current;
+      const root = at && roots.get(at.floor);
+      if (!el2) return;
+      el2.hidden = !at || !root || !root.visible;
+      if (el2.hidden || !at || !root) return;
+      pinAt.set(at.x / 1000, (at.elevationMm + 1000) / 1000, -at.y / 1000).add(root.position).project(camera);
+      el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
+    };
     const loop = () => {
       const t = performance.now();
       animateDoors(doors, Math.min(0.05, (t - lastFrame) / 1000));
       lastFrame = t;
       stepWalk();
       rig.render(scene, camera, persp);
+      placePin();
     };
     setLoop.current = (on) => {
       if (on) lastFrame = performance.now(); // no huge door-animation step after a pause
@@ -837,10 +894,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setLoop.current = () => {};
       renderer.setAnimationLoop(null);
       controls.dispose();
+      renderer.domElement.removeEventListener("webglcontextlost", onLost);
       renderer.dispose();
       el.removeChild(renderer.domElement);
     };
-  }, [target, setSite]);
+  }, [target, setSite, attempt]);
 
   // The model of a project floor can be regenerated elsewhere (Parameters tab, another tab): when this
   // tab regains focus, reload the manifest and building, and reload the models if a floor changed.
@@ -917,6 +975,22 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setHint(`Could not save material: ${r.message}`);
     }
   };
+
+  // the pin shows only for a room picked on the shown floor whose label point is known
+  const pinned = panel && pickedRoom && pickedRoom.panel === panel && pickedRoom.floor === floorId ? rooms.find((r) => r.id === panel.id) : undefined;
+  // the label point comes with the floor's plan overlay (projects only); unknown means no pin
+  useEffect(() => {
+    pinRoom.current = null;
+    if (!pinned || !manifest || !floorId) return;
+    let live = true;
+    getPlanOverlay(manifest.id, floorId, fetch, shareToken).then((r) => {
+      const p = r.ok ? r.overlay.model.rooms?.find((x) => x.id === pinned.id)?.label_point : undefined;
+      if (live && p) pinRoom.current = { floor: floorId, x: p[0], y: p[1], elevationMm: manifest.floors.find((f) => f.id === floorId)?.elevation.value ?? 0 };
+    });
+    return () => {
+      live = false;
+    };
+  }, [pinned, floorId, manifest, shareToken]);
 
   // exports are the current state, so not offered while looking at an older version
   const failed = status.startsWith("error");
@@ -1012,37 +1086,71 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     </>
   );
   return (
-    <div style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
-      <div ref={mount} style={{ width: "100%", height: "100%" }} />
-      <div style={{ position: "absolute", top: 12, left: 12, color: "#eee", font: "14px monospace" }}>
-        {failed ? (
-          <main role="alert">
+    <div className="viewer-root" style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
+      <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
+      {!failed && !noGl && status.startsWith("loading") && (
+        <div className="viewer-loading" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="72" height="72">
+            <use href="#edifeye-mark" />
+          </svg>
+          <span className="viewer-line" data-unknown={progress === null || undefined}>
+            <i style={progress === null ? undefined : { scale: `${progress} 1` }} />
+          </span>
+          <span>{progress === null ? "" : `${Math.round(progress * 100)}%`}</span>
+        </div>
+      )}
+      <p ref={pinEl} key={pinned?.id ?? "none"} className="viewer-pin" aria-hidden="true" hidden>
+        {pinned?.name}
+        {pinned && <span>{m2(pinned.area)}</span>}
+      </p>
+      {/* tools and title share one flow, so neither can ever cover the other */}
+      <div className={inShell ? "viewer-top" : "viewer-top viewer-top-stacked"}>
+      {!failed && !noGl && (
+        <div className="viewer-bar">
+          <ViewerToolbar
+            walking={walking}
+            walkBlocked={walkable ? null : "Walking needs a floor outline; this model has none."}
+            top={top}
+            measuring={measuring}
+            roofPresent={roofPresent}
+            roofOn={roofOn}
+            onWalk={() => toggleWalk.current()}
+            onRoof={() => {
+              setRoofOn(!roofOn);
+              setRoof.current(!roofOn);
+            }}
+            onTop={() => {
+              setTopState(!top);
+              setTop.current(!top);
+            }}
+            onMeasure={() => toggleMeasure.current()}
+            exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
+          />
+        </div>
+      )}
+      <div className="viewer-hud">
+        {noGl ? (
+          <main role="alert" className="glass viewer-card">
+            <h1>3D could not start in this browser (WebGL is unavailable). Try another browser or turn on hardware acceleration.</h1>
+            <button type="button" data-variant="primary" onClick={() => { setNoGl(false); setAttempt((n) => n + 1); }}>Try again</button>{" "}
+            <Link href="/app">Back to projects</Link>
+          </main>
+        ) : failed ? (
+          <main role="alert" className="glass viewer-card">
             <h1>{missing ? "This model could not be found." : `This model could not be shown: ${status.replace(/^error:\s*/, "")}`}</h1>
             <Link href="/app">Back to projects</Link>
           </main>
         ) : (
           <>
-        <ViewerToolbar
-          walking={walking}
-          walkBlocked={walkable ? null : "Walking needs a floor outline; this model has none."}
-          top={top}
-          measuring={measuring}
-          roofPresent={roofPresent}
-          roofOn={roofOn}
-          onWalk={() => toggleWalk.current()}
-          onRoof={() => {
-            setRoofOn(!roofOn);
-            setRoof.current(!roofOn);
-          }}
-          onTop={() => {
-            setTopState(!top);
-            setTop.current(!top);
-          }}
-          onMeasure={() => toggleMeasure.current()}
-          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
-        />
+        {!inShell && (
+          <p className="viewer-brand">
+            <Link href="/" aria-label="Edifeye home"><Wordmark size="menu" /></Link>
+            <span>3D viewer</span>
+          </p>
+        )}
+        {current && <b className="viewer-title">{current.name}</b>}
         <span role="heading" aria-level={1}>{walking ? "WASD/arrows move, drag to look, E opens a door" : status}</span>
-        {hint && <div role="status" style={{ color: "#ffcc66" }}>{hint}</div>}
+        {hint && <div role="status" style={{ color: "var(--warn)" }}>{hint}</div>}
         <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} />
         {building && building.floors.length > 1 && (
           <BuildingControls view={view} disabled={walking} onChange={changeView} />
@@ -1061,6 +1169,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         )}
       </>)}
       </div>
+      </div>
       {inShell ? (
         !failed && (
           <>
@@ -1072,22 +1181,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         )
       ) : (
         <div
-          className="viewer-panel"
+          className="viewer-panel glass"
           hidden={failed}
-          style={{
-            position: "absolute",
-            top: 12,
-            right: 12,
-            maxWidth: 380,
-            maxHeight: "calc(100vh - 24px)", // taller than the window: scroll the panel, not the page
-            overflowY: "auto",
-            boxSizing: "border-box",
-            padding: 10,
-            background: "rgba(20,20,24,0.9)",
-            color: "#eee",
-            font: "13px monospace",
-          }}
         >
+          <h2 className="viewer-panel-head">Model sheet</h2>
           {panelBody}
         </div>
       )}

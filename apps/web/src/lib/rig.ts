@@ -31,6 +31,7 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const sun = new THREE.DirectionalLight(SUN_LIGHT.color, SUN_LIGHT.intensity);
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = 3; // soft edge (PCF)
   scene.add(hemi, sun, sun.target);
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -160,7 +161,9 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     },
     update(input: RigInput, roots: { rootOf: (floorId: string) => THREE.Object3D | undefined; elevationMm: (floorId: string) => number }) {
       const next = input.quality;
-      const shadowsChanged = !q || (q.shadowMap > 0) !== (next.shadowMap > 0);
+      // a tone-mapping change needs the same material rebuild as switching shadows
+      const shadowsChanged = !q || (q.shadowMap > 0) !== (next.shadowMap > 0) || q.textures !== next.textures;
+      renderer.toneMapping = next.textures ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; // Accuracy: colours as stored
       if (!q || q.shadowMap !== next.shadowMap) {
         renderer.shadowMap.enabled = next.shadowMap > 0;
         sun.castShadow = next.shadowMap > 0;

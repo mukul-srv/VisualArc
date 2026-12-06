@@ -10,67 +10,65 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { MoreMenu } from "./MoreMenu";
 import { HELP } from "../lib/help";
 import styles from "./dashboard.module.css";
+import EmptyMark from "./EmptyMark";
+import { PlanPreview } from "./PlanPreview";
 
-/** My projects (and those shared with me), newest first, each row with its actions by role:
+/** My projects (and those shared with me), newest first, each sheet with its actions by role:
  *  Open (all), Add floor (editor+), Share and Delete (owner). */
 export function ProjectList({ projects, onDelete, busy }: { projects: ProjectSummary[]; onDelete?: (p: ProjectSummary) => void; busy?: boolean }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   if (projects.length === 0)
     return (
-      <p>
-        No projects yet. <Link href="/app/new">Create your first project</Link> from a floor plan.
-      </p>
+      <div className={styles.empty}>
+        <EmptyMark />
+        <p>No projects yet</p>
+        <span className={styles.emptyActions}>
+          <Link data-button data-variant="primary" href="/app/new">Upload a floor plan</Link>
+          {/* a full load keeps the demo stylesheet off app pages */}
+          <a data-button href="/demo">Try the free demo</a>
+        </span>
+      </div>
     );
   return (
-    <div className={styles.scroll} role="region" aria-label="Projects table" tabIndex={0}>
-    <table className={styles.table}>
-      <caption className={styles.sr}>My projects</caption>
-      <thead>
-        <tr>
-          <th scope="col">Name</th>
-          <th scope="col">Floors</th>
-          <th scope="col">Version</th>
-          <th scope="col">Updated</th>
-          <th scope="col">Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {projects.map((p) => {
-          const role = (p.role ?? "viewer") as Role;
-          const { edit, manage } = can(role);
-          return (
-            <tr key={p.id}>
-              <td><Link href={hrefs.project(p.id)}>{p.name}</Link>{role !== "owner" ? ` (shared: ${role})` : ""}</td>
-              <td>{p.floor_count}</td>
-              <td>v{p.version}</td>
-              <td>{shortDate(p.updated_at)}</td>
-              <td>
-                <span className={styles.actions}>
-                  {p.floor_count > 0 ? <Link href={hrefs.model(p.id)}>Open</Link> : <span title="Add a floor first" aria-disabled="true">Open (no floors)</span>}
-                  {edit && !manage && <Link href={hrefs.newFloor(p.id)}>Add floor</Link>}
-                  {manage && (
-                    <MoreMenu title={HELP.more}>
-                      {edit && <Link href={hrefs.newFloor(p.id)}>Add floor</Link>}
-                      {manage && <Link href={hrefs.project(p.id, "sharing")}>Share</Link>}
-                      {manage && onDelete && (
-                        <button type="button" disabled={busy} aria-label={`Delete ${p.name}`} onClick={() => setConfirming(p.id)}>Delete</button>
-                      )}
-                      {manage && onDelete && confirming === p.id && (
-                        <ConfirmDialog label={`Confirm delete ${p.name}`} confirmLabel="Confirm delete" busy={busy}
-                          onConfirm={() => { onDelete(p); setConfirming(null); }} onCancel={() => setConfirming(null)}>
-                          Delete &quot;{p.name}&quot;?
-                        </ConfirmDialog>
-                      )}
-                    </MoreMenu>
-                  )}
-                </span>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-    </div>
+    <ul aria-label="My projects" className={styles.sheets}>
+      {projects.map((p) => {
+        const role = (p.role ?? "viewer") as Role;
+        const { edit, manage } = can(role);
+        return (
+          <li key={p.id} className={styles.sheet}>
+            <PlanPreview projectId={p.id} version={p.version} floors={p.floor_count} />
+            <div className={styles.titleStrip}>
+              <span>
+                <Link href={hrefs.project(p.id)} title={p.name} className={styles.name}>{p.name}</Link>
+                {role !== "owner" ? <small> (shared: {role})</small> : ""}
+              </span>
+              <p className={styles.facts}>
+                <span>{count(p.floor_count, "floor")}</span> · <span>v{p.version}</span> · <span>{shortDate(p.updated_at)}</span>
+              </p>
+              <span className={styles.actions}>
+                {p.floor_count > 0 ? <Link href={hrefs.model(p.id)}>Open</Link> : <span title="Add a floor first" aria-disabled="true">Open (no floors)</span>}
+                {edit && !manage && <Link href={hrefs.newFloor(p.id)}>Add floor</Link>}
+                {manage && (
+                  <MoreMenu title={HELP.more}>
+                    {edit && <Link href={hrefs.newFloor(p.id)}>Add floor</Link>}
+                    {manage && <Link href={hrefs.project(p.id, "sharing")}>Share</Link>}
+                    {manage && onDelete && (
+                      <button type="button" disabled={busy} aria-label={`Delete ${p.name}`} onClick={() => setConfirming(p.id)}>Delete</button>
+                    )}
+                    {manage && onDelete && confirming === p.id && (
+                      <ConfirmDialog label={`Confirm delete ${p.name}`} confirmLabel="Confirm delete" busy={busy}
+                        onConfirm={() => { onDelete(p); setConfirming(null); }} onCancel={() => setConfirming(null)}>
+                        Delete &quot;{p.name}&quot;?
+                      </ConfirmDialog>
+                    )}
+                  </MoreMenu>
+                )}
+              </span>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -103,9 +101,9 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
     setPending(false);
     if (ok !== false) setSaving(null);
   }
-  if (items.length === 0) return <p>No buildings generated yet. Choose New project, upload a DXF floor plan and generate it; it will appear here.</p>;
+  if (items.length === 0) return <p><EmptyMark /><br />No buildings generated yet. Choose New project, upload a DXF floor plan and generate it; it will appear here.</p>;
   return (
-    <ul aria-label="Unsaved models">
+    <ul aria-label="Unsaved models" className={styles.unsaved}>
       {items.map((g) => (
         <li key={g.generation_id}>
           <Link href={g.project_id ? hrefs.model(g.project_id, g.floor_id ?? undefined) : hrefs.generation(g.generation_id)}>

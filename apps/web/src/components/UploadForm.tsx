@@ -172,13 +172,13 @@ export function UploadForm(p: Props) {
         )}
       </details>
       {listErrors.length > 0 && (
-        <ul role="alert" style={{ color: "#b00020" }}>
+        <ul role="alert" className="error-text">
           {listErrors.map((e) => (
             <li key={e}>{e}</li>
           ))}
         </ul>
       )}
-      <button type="button" id="check-plan" disabled={p.disabled} onClick={p.reviewed && p.onShowReview ? p.onShowReview : p.onSubmit}>
+      <button type="button" id="check-plan" disabled={p.disabled} data-variant="primary" onClick={p.reviewed && p.onShowReview ? p.onShowReview : p.onSubmit}>
         {p.reviewed ? "Show review" : "Check my plan"}
       </button>
     </>

@@ -88,12 +88,13 @@ export function CommentsPanel({ projectId, anchor, choice, setChoice, drafts, se
       {data.comments.length === 0 ? (
         <p>No comments yet.</p>
       ) : (
-        <ul aria-label="Comment list" style={{ paddingLeft: 18 }}>
+        <ul aria-label="Comment list" className="notes">
           {data.comments.map((c) => (
-            <li key={c.id} style={{ marginBottom: 8 }}>
-              <b>{c.author}</b> <small>{shortDate(c.created_at)}</small>
-              <div style={{ whiteSpace: "pre-wrap" }}>{c.body}</div>
-              <small>
+            <li key={c.id}>
+              <span className="note-face" aria-hidden="true">{c.author.charAt(0).toUpperCase()}</span>
+              <b>{c.author}</b> <small className="note-time">{shortDate(c.created_at)}</small>
+              <div className="note-body">{c.body}</div>
+              <small className="note-anchor">
                 {anchorText(c)}
                 {anchorNote(c) && <>. {anchorNote(c)}</>}
               </small>
@@ -112,6 +113,7 @@ export function CommentsPanel({ projectId, anchor, choice, setChoice, drafts, se
       )}
       {(!blocked || text || !target) && (
         <form
+          className="composer"
           onSubmit={(e) => {
             e.preventDefault();
             post();

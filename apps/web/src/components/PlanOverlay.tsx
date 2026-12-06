@@ -100,7 +100,7 @@ export function PlanOverlay({ projectId = "", floors = [], share, overlay }: { p
   if (!overlay && !floors.length) return <p>No floors.</p>;
   return (
     <div>
-      <div className={styles.row}>
+      <div className={`${styles.row} plan-toggles`}>
         {!overlay && <label>
           Floor{" "}
           <select value={floorId} onChange={(e) => setFloorId(e.target.value)}>
@@ -120,8 +120,8 @@ export function PlanOverlay({ projectId = "", floors = [], share, overlay }: { p
       {data?.source.truncated && (
         <p role="status">Only {data.source.segments.length} of {data.source.total} source lines are drawn (wall layers first).</p>
       )}
-      <canvas ref={canvas} width={W} height={H} aria-label="Plan of the drawing with the built model over it" style={{ background: "#fff", maxWidth: "100%", border: "1px solid #ccc" }} />
-      <ul aria-label="Legend" style={{ listStyle: "none", padding: 0, display: "flex", gap: 12, flexWrap: "wrap" }}>
+      <canvas ref={canvas} width={W} height={H} aria-label="Plan of the drawing with the built model over it" style={{ background: "var(--raised)", maxWidth: "100%", border: "1px solid var(--hair-strong)" }} />
+      <ul aria-label="Legend" className="plan-legend" style={{ listStyle: "none", padding: 0, display: "flex", gap: 12, flexWrap: "wrap" }}>
         {LEGEND.map((l) => (
           <li key={l.key}>
             <span style={{ display: "inline-block", width: 12, height: 12, background: l.color, marginRight: 4 }} />

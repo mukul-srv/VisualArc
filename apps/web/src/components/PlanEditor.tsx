@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "./Icon";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import type { Issue } from "../lib/api";
 import { saveEditsJob, STAGE_LABEL, type JobProgress } from "../lib/jobs";
@@ -19,6 +20,7 @@ import { InspectorPortal, useInShell, useReportIssues, useTabAnchor, useTabEleme
 import { EditorToolbar, PlanInspector, type Tool } from "./PlanEditorParts";
 import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
 import { planElement } from "../lib/provenance-why";
+import { themeColor } from "@/lib/theme-color";
 
 const W = 720;
 const H = 520;
@@ -142,6 +144,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       pts.forEach((p, i) => (i ? ctx.lineTo(...S(p)) : ctx.moveTo(...S(p))));
       if (close) ctx.closePath();
     };
+    const color = { accent: themeColor("accent"), guide: themeColor("hair"), ink2: themeColor("ink-2"), changed: themeColor("prov-modified"), ok: themeColor("ok"), wall: themeColor("plan-ink") };
     if (under && img && !hideImg) {
       const q = imageRect(under);
       const [x, y] = S([q.x0, q.y1]);
@@ -150,7 +153,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.globalAlpha = 1;
     }
     if (under && calib) {
-      ctx.strokeStyle = "#d4006a";
+      ctx.strokeStyle = color.accent;
       ctx.lineWidth = 2;
       for (const [px, py] of calib.pts) {
         const [cx, cy] = S(pxToPlan(under, px, py));
@@ -163,20 +166,20 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       }
     }
     ctx.lineWidth = 1;
-    ctx.strokeStyle = "#c4c4c4";
+    ctx.strokeStyle = color.guide;
     ctx.beginPath();
     for (const s of data.source.segments) {
       ctx.moveTo(...S([s.p[0], s.p[1]]));
       ctx.lineTo(...S([s.p[2], s.p[3]]));
     }
     ctx.stroke();
-    ctx.fillStyle = "#555";
-    ctx.font = "12px system-ui";
+    ctx.fillStyle = color.ink2;
+    ctx.font = "12px sans-serif";
     for (const r of now.rooms) ctx.fillText(r.name, ...S(r.label_point));
     const changed = (w: { provenance: string; handles: string[] }) => w.handles.some((h) => allOps.some((o) => o.id === h));
     for (const w of now.walls) {
-      ctx.fillStyle = changed(w) ? "rgba(140,90,210,0.55)" : "rgba(217,83,79,0.5)";
-      ctx.strokeStyle = sel?.kind === "wall" && sel.id === w.id ? "#1a55c8" : "#a33";
+      ctx.fillStyle = changed(w) ? color.changed : color.wall;
+      ctx.strokeStyle = sel?.kind === "wall" && sel.id === w.id ? color.accent : color.wall;
       ctx.lineWidth = sel?.kind === "wall" && sel.id === w.id ? 3 : 1;
       ctx.beginPath();
       path(wallCorners(w));
@@ -184,7 +187,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.stroke();
     }
     for (const o of now.openings) {
-      ctx.strokeStyle = sel?.kind === "opening" && sel.id === o.id ? "#1a55c8" : changed(o) ? "#8c5ad2" : "#2e9e44";
+      ctx.strokeStyle = sel?.kind === "opening" && sel.id === o.id ? color.accent : changed(o) ? color.changed : color.ok;
       ctx.lineWidth = 5;
       ctx.beginPath();
       path([o.start, o.end], false);
@@ -192,11 +195,11 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     }
     const w = sel?.kind === "wall" ? now.walls.find((x) => x.id === sel.id) : undefined;
     if (w) {
-      ctx.fillStyle = "#1a55c8";
+      ctx.fillStyle = color.accent;
       for (const p of [w.start, w.end]) ctx.fillRect(S(p)[0] - 4, S(p)[1] - 4, 8, 8);
     }
     if (tool === "wall" && anchor && hover) {
-      ctx.strokeStyle = "#1a55c8";
+      ctx.strokeStyle = color.accent;
       ctx.lineWidth = EDIT.defaultThicknessMm * view.scale;
       ctx.globalAlpha = 0.35;
       ctx.beginPath();
@@ -333,8 +336,9 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       <InspectorPortal slot="provenance">
         <ProvenancePanel panel={record} issues={canonical && canonical.issues} empty={noRecord} note={hist.done.length > 0 ? "Shows the saved model: unsaved changes are not included." : undefined} />
       </InspectorPortal>
-      <h3>Edit plan: {floor.name} <button type="button" onClick={() => (hist.done.length === 0 ? onClose() : setAsking("close"))} disabled={busy}>Close</button></h3>
-      <p><small>Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version.</small></p>
+      <h3 className="sr-only">Edit plan: {floor.name}</h3>
+      <div style={{ float: "right", marginLeft: 12 }}><button type="button" onClick={() => (hist.done.length === 0 ? onClose() : setAsking("close"))} disabled={busy}>Close</button></div>
+      <p style={{ margin: "4px 0 12px", maxWidth: "80ch", color: "var(--ink-2)" }}><small>Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version.</small></p>
       {under && side(
         <UnderlayPanel underlay={under} opacity={opacity} setOpacity={setOpacity} hidden={hideImg} setHidden={setHideImg} locked={locked} setLocked={setLocked}
           calib={calib} setCalib={(c) => { setCalib(c); setCalibError(null); }} onSaveCalibration={saveCalibration} busy={busy} error={calibError} />
@@ -357,10 +361,10 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         </ConfirmDialog>
       )}
       {busy && <p role="status">{job ? `${STAGE_LABEL[job.stage] ?? job.stage} (${job.progress}%)` : "Saving…"}</p>}
-      {error && <p role="alert" style={{ color: "#b00020" }}>{error}</p>}
+      {error && <p role="alert" className="error-text">{error}</p>}
       {saved && (
         <div role="status">
-          <p>Saved. Edits the drawing could not apply, and other notes about the result, are listed here:</p>
+          <p><Icon name="check" className="draw-check" /> Saved. Edits the drawing could not apply, and other notes about the result, are listed here:</p>
           <IssueList issues={saved.filter((i) => i.code.startsWith("edit_"))} />
           <details><summary>All issues of the saved floor ({saved.length})</summary><IssueList issues={saved} /></details>
         </div>
@@ -372,7 +376,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         </div>
       )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "#fff", maxWidth: "100%", border: "1px solid #ccc", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
+        <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "var(--raised)", maxWidth: "100%", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
         {side(<PlanInspector base={base} committed={committed} now={now} sel={sel} allOps={allOps} onOp={commit} disabled={busy} />)}
       </div>

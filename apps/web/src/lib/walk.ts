@@ -38,7 +38,7 @@ export function modelBox(model: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3();
   model.updateWorldMatrix(true, true);
   model.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh && o.userData?.type !== "ceiling") box.expandByObject(o);
+    if ((o as THREE.Mesh).isMesh && o.userData?.type !== "ceiling" && !o.userData?.decor) box.expandByObject(o);
   });
   return box;
 }

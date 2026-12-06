@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-const LINK = { color: "#8cf" } as const;
+const LINK = { color: "var(--accent)" } as const;
 
 // Notes over the viewer: the share-link label, the past-version banner and the unsaved-model hint. Navigation lives in the
 // shell (tabs, explorer, menus). `shared` is null until the URL has been read: nothing account-related renders before that,
