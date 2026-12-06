@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { furnish, inside, roomType, roomTypes, type FloorIn, type Piece, type Pt, type RoomIn } from "./furnish";
+import { furnish, inside, roomType, roomTypes, skippedNote, type FloorIn, type Piece, type Pt, type RoomIn } from "./furnish";
 import { buildFurniture, disposeFurniture } from "./furniture";
 import { collectColliders } from "./walk";
 import { collectSupports } from "./ground";
@@ -141,4 +141,12 @@ test("furniture is decor: picking, collisions and supports ignore it, and it fre
   disposeFurniture(group);
   expect(freed).toBe(1);
   expect(group.parent).toBeNull();
+});
+
+test("skipped rooms are counted once each and the note says so", () => {
+  const f: FloorIn = { rooms: [room("Room 3", rect(0, 0, 3000, 3000)), room("TRAY B", rect(4000, 0, 3000, 3000)), room("Kitchen", rect(8000, 0, 4000, 3500))], openings: [] };
+  const { skipped } = buildFurniture(f, 0);
+  expect(skipped).toHaveLength(2);
+  expect(skippedNote(skipped.length)).toBe("2 rooms have a name the rules do not know, or none, and stay empty.");
+  expect(skippedNote(1)).toBe("1 room has a name the rules do not know, or none, and stays empty.");
 });

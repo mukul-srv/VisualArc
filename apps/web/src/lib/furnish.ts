@@ -321,3 +321,6 @@ function distToSeg(p: Pt, a: Pt, b: Pt): number {
   const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
   return dist(p, [a[0] + t * dx, a[1] + t * dy]);
 }
+
+/** The viewer's note on rooms left empty (the name is one the rules do not know, or there is none). */
+export const skippedNote = (n: number) => `${n} ${n === 1 ? "room has a name the rules do not know, or none, and stays" : "rooms have a name the rules do not know, or none, and stay"} empty.`;

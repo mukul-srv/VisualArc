@@ -56,6 +56,7 @@ export function applyCutaway(root: THREE.Object3D, plane: THREE.Plane | null, ca
       let cap = mesh.userData.cap as THREE.Mesh | null | undefined;
       if (plane && (cap === undefined || (cap && cap.userData.y !== capY - CAP_LOWER))) {
         cap?.geometry.dispose();
+        (cap?.material as THREE.Material | undefined)?.dispose();
         cap?.removeFromParent();
         cap = capOf(mesh, capY - CAP_LOWER);
         mesh.userData.cap = cap;

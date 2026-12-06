@@ -1,3 +1,4 @@
+import { skippedNote } from "../lib/furnish";
 import { HELP } from "../lib/help";
 import { HelpLine, useHelp } from "./HelpLine";
 
@@ -55,7 +56,7 @@ export function ViewerToolbar(p: Props) {
       {!!p.staged && (
         <small role="note">
           {" "}Furniture and default finishes (floor by room name, plaster walls) are staged by rule, not from your drawing; your own material choices win.
-          {!!p.skipped && ` ${p.skipped} ${p.skipped === 1 ? "room has no usable name and stays" : "rooms have no usable name and stay"} empty.`}
+          {!!p.skipped && ` ${skippedNote(p.skipped)}`}
         </small>
       )}
     </div>

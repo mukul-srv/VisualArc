@@ -800,7 +800,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         try {
           const st = await beginStill({
             scene, camera, settings, size: sz, accuracy: lightState.current.quality === "accuracy", skyStrength: lastSky,
-            hide: [grid, ground, rig.hemi, fill, ...scene.getObjectsByProperty("type", "LineSegments"), ...[...roots.values()].flatMap((r) => r.children.filter((c) => c.userData.decor))],
+            hide: [grid, ground, rig.hemi, fill, ...scene.getObjectsByProperty("type", "LineSegments"), ...[...roots.values()].flatMap((r) => r.children.filter((c) => c.userData.decor)), ...scene.getObjectsByProperty("isMesh", true).filter((m) => m.userData.cap)], // lids sit inside the full-height walls: out of the trace
             isCancelled: cancelled,
             isPaused: () => !activeRef.current,
             onStatus: (status) => setRenderState((r) => (r.phase === "building" || r.phase === "running" ? { ...r, phase: "running", status } : r)),
@@ -890,8 +890,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               root.add(fin.group);
               finishes.set(root, fin.group);
               total += f.count;
-              skippedRooms += f.skipped.length;
-              setStagedSkipped(skippedRooms);
               setStaged(total);
               if (!cutting.auto) {
                 cutting.auto = true; // once per model: staged rooms read from above, so cut by default; a later Off sticks
@@ -954,6 +952,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       staging.clear();
       finishes.forEach(disposeFurniture);
       finishes.clear();
+      looks.forEach((t) => t.dispose());
+      looks.clear();
       setStaged(0);
       setStagedSkipped(0);
       setStagedOn(true);
