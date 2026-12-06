@@ -17,7 +17,7 @@ import { ViewerNav } from "@/components/ViewerNav";
 import { MetadataPanel } from "@/components/MetadataPanel";
 import { ProvenancePanel, useCanonical } from "@/components/ProvenancePanel";
 import { MaterialPicker } from "@/components/MaterialPicker";
-import { applyMaterials, materialKey, putMaterials, textureCache, type MaterialMap } from "@/lib/materials";
+import { applyMaterials, LIBRARY, materialKey, putMaterials, textureCache, type MaterialMap } from "@/lib/materials";
 import { RoomList } from "@/components/RoomList";
 import { ViewerToolbar } from "@/components/ViewerToolbar";
 import { orbitLimits, planFrustum } from "@/lib/camera";
@@ -28,11 +28,13 @@ import { applyCeilingVisibility, hasRoof, setRoofVisible } from "@/lib/roof";
 import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
+import Wordmark from "@/components/Wordmark";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
 import { ActiveOnly, InspectorPortal, useInShell, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
 import { applyWarmPalette } from "@/lib/warm-palette";
+import { addRelief, setReliefVisible } from "@/lib/relief";
 import { getPlanOverlay } from "@/lib/overlay";
 import { createRig } from "@/lib/rig";
 import { IDLE_RENDER, RenderPanel, type RenderState } from "@/components/RenderPanel";
@@ -273,7 +275,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     let grid = new THREE.GridHelper(20, 20); // 1 cell = 1 m; resized to the model once loaded
     scene.add(grid);
     // catches the building's shadow so it sits on the drafting paper
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.18 }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.3 }));
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
@@ -630,7 +632,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         persp.position.copy(saved3d.position);
         controls.target.copy(saved3d.target);
       } else if (!isTop) {
-        const d = size * 1.5; // initial 3D framing
+        const d = (size * 1.05) / Math.min(1, persp.aspect); // initial 3D framing: fills the pane, narrow ones included
         controls.target.copy(center);
         persp.position.set(center.x + d, center.y + d * 0.7, center.z + d);
       }
@@ -694,7 +696,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         day = daylight(p.elevation);
       }
       lastSky = day.sky;
-      roots.forEach((r) => applyWarmPalette(r, q.textures));
+      const wood = LIBRARY.find((d) => d.id === "wood-floor");
+      roots.forEach((r) => {
+        applyWarmPalette(r, q.textures, wood && cache.get(wood).map);
+        setReliefVisible(r, q.textures);
+      });
       rig.update(
         { quality: q, sunDir, sunStrength: day.sun, skyStrength: day.sky, lights: st.lights, selectedLight: sel },
         { rootOf: (id) => roots.get(id), elevationMm: (id) => manifestRef.current?.floors.find((f) => f.id === id)?.elevation.value ?? 0 },
@@ -750,7 +756,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         try {
           const st = await beginStill({
             scene, camera, settings, size: sz, accuracy: lightState.current.quality === "accuracy", skyStrength: lastSky,
-            hide: [grid, ground, rig.hemi, fill],
+            hide: [grid, ground, rig.hemi, fill, ...scene.getObjectsByProperty("type", "LineSegments"), ...[...roots.values()].flatMap((r) => r.children.filter((c) => c.userData.decor))],
             isCancelled: cancelled,
             isPaused: () => !activeRef.current,
             onStatus: (status) => setRenderState((r) => (r.phase === "building" || r.phase === "running" ? { ...r, phase: "running", status } : r)),
@@ -801,6 +807,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           doors.push(...buildDoors(root));
           applyCeilingVisibility(root, true); // ceilings share the roof's underside plane: the roof shows instead
         });
+        addRelief([...roots.values()]); // after the doors are rigged, while the floors sit at the origin
         setRoofPresent([...roots.values()].some(hasRoof)); // only the top floor has one
         setRoofOn(true);
         setRoof.current = (on) =>
@@ -1135,6 +1142,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           </main>
         ) : (
           <>
+        {!inShell && (
+          <p className="viewer-brand">
+            <Link href="/" aria-label="Edifeye home"><Wordmark size="menu" /></Link>
+            <span>3D viewer</span>
+          </p>
+        )}
         {current && <b className="viewer-title">{current.name}</b>}
         <span role="heading" aria-level={1}>{walking ? "WASD/arrows move, drag to look, E opens a door" : status}</span>
         {hint && <div role="status" style={{ color: "var(--warn)" }}>{hint}</div>}
@@ -1171,6 +1184,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           className="viewer-panel glass"
           hidden={failed}
         >
+          <h2 className="viewer-panel-head">Model sheet</h2>
           {panelBody}
         </div>
       )}

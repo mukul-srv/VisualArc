@@ -7,7 +7,7 @@ export const GHOST_OPACITY = 0.12;
 export function setGhost(root: THREE.Object3D, on: boolean): void {
   root.userData.ghost = on;
   root.traverse((o) => {
-    if (!(o as THREE.Mesh).isMesh) return;
+    if (!(o as THREE.Mesh).isMesh && !(o as THREE.LineSegments).isLineSegments) return;
     for (const m of [(o as THREE.Mesh).material].flat()) {
       m.userData.orig ??= { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite };
       const t = on ? { transparent: true, opacity: GHOST_OPACITY, depthWrite: false } : m.userData.orig;

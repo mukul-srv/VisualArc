@@ -10,10 +10,11 @@ export type AmbientLight = { kind: "ambient"; color: number; intensity: number }
 export type DirectionalLight = { kind: "directional"; color: number; intensity: number; dir: [number, number, number] };
 export type Light = HemisphereLight | AmbientLight | DirectionalLight;
 
+// A low side sun over a dim sky: faces read apart and the shadow falls where the default camera sees it.
 export const BACKGROUND = 0x1e1e22;
 // Each light has its own precise type, so the viewer needs no casts to build the three.js lights.
-export const SKY_LIGHT: HemisphereLight = { kind: "hemisphere", sky: 0xffffff, ground: 0x444455, intensity: 1.2 };
-export const SUN_LIGHT: DirectionalLight = { kind: "directional", color: 0xffffff, intensity: 1.5, dir: [5, 10, 5] };
+export const SKY_LIGHT: HemisphereLight = { kind: "hemisphere", sky: 0xffffff, ground: 0x444455, intensity: 0.9 };
+export const SUN_LIGHT: DirectionalLight = { kind: "directional", color: 0xfff4e6, intensity: 2.2, dir: [-6, 8, 4] };
 /** Lights of the orbit view (the viewer adds exactly these). */
 export const BASE_LIGHTS: Light[] = [SKY_LIGHT, SUN_LIGHT];
 /** Added in walk mode: inside, down-facing surfaces (roof underside, ceilings) get no sun or sky. */

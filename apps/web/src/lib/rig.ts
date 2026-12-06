@@ -31,6 +31,7 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const sun = new THREE.DirectionalLight(SUN_LIGHT.color, SUN_LIGHT.intensity);
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = 3; // soft edge (PCF)
   scene.add(hemi, sun, sun.target);
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
