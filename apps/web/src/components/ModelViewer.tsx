@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { applyCutaway, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, floorTop } from "@/lib/furniture";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
@@ -101,6 +102,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [staged, setStaged] = useState(0); // pieces of staged furniture (inferred by rule, never from the drawing)
   const [stagedOn, setStagedOn] = useState(true);
   const setStagedVisible = useRef<(on: boolean) => void>(() => {});
+  const [cutOn, setCutOn] = useState(false); // walls cut low so rooms read from above (on once staged furniture arrives; walking shows full height)
+  const setCut = useRef<(on: boolean) => void>(() => {});
   const setRoof = useRef<(on: boolean) => void>(() => {});
   const [hint, setHint] = useState<string | null>(null); // a short message, e.g. why a door does not open
   const pinEl = useRef<HTMLParagraphElement>(null);
@@ -265,6 +268,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       return;
     }
     renderer.setClearAlpha(0);
+    renderer.localClippingEnabled = true; // the cutaway clips per material
     const onLost = () => setNoGl(true);
     renderer.domElement.addEventListener("webglcontextlost", onLost);
     const accent = themeColor("accent", "#a3442a");
@@ -471,6 +475,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       walk.restore();
       persp.layers.disable(CEILING_LAYER);
       setWalkFill(scene, fill, false);
+      cutting.walk = false;
+      cutApply();
       keys.clear();
       camera.position.copy(walk.saved.position);
       controls.target.copy(walk.saved.target);
@@ -514,6 +520,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         restore: makeDoubleSided([...colliders, ...doors.map((d) => d.leaf)]),
         saved: { position: camera.position.clone(), target: controls.target.clone() },
       };
+      cutting.walk = true; // walking shows the walls at full height
+      cutApply();
       persp.layers.enable(CEILING_LAYER); // ceilings are drawn only while walking
       setWalkFill(scene, fill, true); // inside, down-facing surfaces get no sun or sky
       controls.enabled = false;
@@ -672,6 +680,21 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       else if (reframe) place(false);
       return box;
     };
+    // cutaway: one clip plane per floor root, at that floor's world height (floors move with the view)
+    const cutting = { user: false, walk: false, tops: new Map<THREE.Object3D, number>(), planes: new Map<THREE.Object3D, THREE.Plane>() };
+    const cutApply = () => {
+      const on = cutting.user && !cutting.walk;
+      roots.forEach((r) => {
+        let plane = cutting.planes.get(r);
+        if (!plane) cutting.planes.set(r, (plane = cutPlane(0)));
+        plane.constant = cutHeight(r.position.y, cutting.tops.get(r) ?? 0);
+        applyCutaway(r, on ? plane : null);
+      });
+    };
+    setCut.current = (on) => {
+      cutting.user = on;
+      cutApply();
+    };
     applyView.current = (v, reframe) => {
       if (!model) return;
       const b = buildingRef.current;
@@ -684,6 +707,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setGhost(root, state === "ghost");
       }
       model.updateMatrixWorld(true);
+      cutApply();
       clearSelection();
       setPanel(null);
       frame(reframe);
@@ -821,6 +845,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           });
         // staged furniture: rule-based from each floor's canonical rooms and openings; the GLB is untouched
         const tops = new Map([...roots].map(([id, root]) => [id, floorTop(root)]));
+        roots.forEach((r, id) => cutting.tops.set(r, tops.get(id) ?? 0));
         const staging = new Set<THREE.Object3D>();
         setStagedVisible.current = (on) => staging.forEach((g) => (g.visible = on));
         let total = 0;
@@ -838,6 +863,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               staging.add(f.group);
               total += f.count;
               setStaged(total);
+              if (!cutting.user) {
+                cutting.user = true; // staged rooms read from above: cut the walls by default
+                setCutOn(true);
+              }
               applyView.current(viewRef.current, false); // ghosting reaches the new meshes
             })
             .catch(() => {}); // no furniture is not an error: the model shows as before
@@ -891,6 +920,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       disposed = true;
       applyView.current = () => {};
       applyMats.current = () => {};
+      setCut.current = () => {};
       applyLighting.current = () => {};
       renderApi.current.reset();
       renderApi.current = { start() {}, stop() {}, shot() {}, reset() {} };
@@ -1144,6 +1174,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             onWalk={() => toggleWalk.current()}
             staged={staged}
             stagedOn={stagedOn}
+            cutOn={cutOn}
+            onCut={() => {
+              setCutOn(!cutOn);
+              setCut.current(!cutOn);
+            }}
             onStaged={() => {
               setStagedOn(!stagedOn);
               setStagedVisible.current(!stagedOn);
