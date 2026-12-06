@@ -21,6 +21,7 @@ def sent(monkeypatch):
     monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
     box: list[tuple[str, str]] = []
     monkeypatch.setattr(mail, "send", lambda to, subject, body, html=None, **kw: box.append((to, body + (html or ""))))
+    monkeypatch.setattr(verification, "_spawn", lambda fn, *a: fn(*a))
     return box
 
 
@@ -123,3 +124,14 @@ def test_smtp_message_embeds_logo_images(monkeypatch):
     mail.send("a@b.co", "s", text, html)
     cids = {p["Content-ID"] for p in sent_msgs[0].walk() if p.get_content_maintype() == "image"}
     assert cids == {"<wordmark>", "<mark>"}
+
+
+def test_resend_does_not_reset_guess_count(client, sent):
+    _register(client)
+    email = "v@verify.example"
+    for _ in range(verification.MAX_ATTEMPTS):
+        client.post(f"{A}/verify", json={"email": email, "code": "000000"})
+    _expire_cooldown(email)
+    n = len(sent)
+    client.post(f"{A}/resend", json={"email": email})
+    assert len(sent) == n  # locked until the window ends: no fresh code, no fresh guesses

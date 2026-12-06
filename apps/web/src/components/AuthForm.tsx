@@ -62,7 +62,7 @@ export function AuthFormView(props: {
           >
             <label>
               6-digit code sent to {pendingEmail}
-              <input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />
+              <input name="code" autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />
             </label>
             <button type="submit" disabled={busy}>{busy ? "Please wait…" : "Verify"}</button>
           </form>
@@ -92,6 +92,7 @@ export function AuthFormView(props: {
           <span className={styles.pw}>
             <input
               name="password"
+              aria-label="Password"
               type={showPw ? "text" : "password"}
               autoComplete={mode === "login" ? "current-password" : "new-password"}
               required

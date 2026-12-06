@@ -22,7 +22,9 @@ INLINE = ("wordmark", "mark")
 def send(to: str, subject: str, body: str, html: str | None = None) -> None:
     host = os.environ.get("SMTP_HOST")
     if not host:
-        log.warning("mail not configured (SMTP_HOST); would send to %s: %s | %s", to, subject, body)
+        log.warning("mail not configured (SMTP_HOST); would send to %s: %s", to, subject)
+        if os.environ.get("REQUIRE_EMAIL_VERIFICATION") != "1":  # dev only: never put codes in prod logs
+            log.warning("body: %s", body)
         return
     msg = EmailMessage()
     msg["From"] = os.environ.get("SMTP_FROM", "Edifeye <no-reply@localhost>")
