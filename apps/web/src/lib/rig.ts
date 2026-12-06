@@ -16,6 +16,9 @@ import type { ArtificialLight } from "./site-lighting";
 // Everything heavy is switched by a Quality preset and released in dispose().
 export const LIGHT_UNIT = 8; // three.js intensity per unit of the user's intensity slider (decay 2, metres)
 export const MAX_SHADOW_POINT_LIGHTS = 4;
+export const AO_TUNING = { radius: 0.6, distanceExponent: 1.5, scale: 1.3 };
+/** Bounce colour from the floor: warm under the textured looks, the plain grey-blue for Accuracy. */
+export const WARM_GROUND = 0x6e5a48;
 
 export type RigInput = {
   quality: Quality;
@@ -103,7 +106,9 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
           composer.setPixelRatio(renderer.getPixelRatio());
           composer.setSize(size.w, size.h);
           composer.addPass(new RenderPass(scene3, camera));
-          composer.addPass(new GTAOPass(scene3, camera, size.w, size.h));
+          const ao = new GTAOPass(scene3, camera, size.w, size.h);
+          ao.updateGtaoMaterial(AO_TUNING); // contact darkening sized for 2.5 m rooms and furniture
+          composer.addPass(ao);
           composer.addPass(new OutputPass());
         }
         composer.render();
@@ -187,6 +192,7 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       place();
       sun.intensity = SUN_LIGHT.intensity * input.sunStrength;
       hemi.intensity = SKY_LIGHT.intensity * input.skyStrength;
+      hemi.groundColor.setHex(next.textures ? WARM_GROUND : SKY_LIGHT.ground);
 
       dropLights();
       if (!next.artificial) return;
