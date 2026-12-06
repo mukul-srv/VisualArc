@@ -13,7 +13,7 @@ const toApp = () => window.location.assign("/app");
 
 function Panel({ mode, onSwitch }: { mode: Mode; onSwitch: () => void }) {
   const f = useAuthForm(mode, "/app", toApp);
-  return <AuthFormView embedded mode={mode} providers={f.providers} next="/app" errors={f.errors} busy={f.busy} onSubmit={f.submit} onSwitch={onSwitch} />;
+  return <AuthFormView embedded mode={mode} providers={f.providers} next="/app" errors={f.errors} busy={f.busy} onSubmit={f.submit} onSwitch={onSwitch} pendingEmail={f.pendingEmail} onVerify={f.verify} onResend={f.resend} notice={f.notice} />;
 }
 
 /** The landing header's account control (static markup): "Dashboard" when signed in, else it opens the pop-up.
@@ -55,6 +55,24 @@ export default function LandingAuth() {
 
   useEffect(() => {
     if (open) dialog.current?.showModal();
+  }, [open]);
+
+  // While the pop-up is open the page behind must not scroll (wheel, touch or keys).
+  useEffect(() => {
+    if (!open) return;
+    const html = document.documentElement;
+    const before = html.style.overflow;
+    html.style.overflow = "hidden";
+    const block = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const own = t.closest("input, textarea, select, button, a, [role=tab]");
+      if (e.key === "PageUp" || e.key === "PageDown" || (!own && ["Home", "End", " ", "ArrowUp", "ArrowDown"].includes(e.key))) e.preventDefault();
+    };
+    document.addEventListener("keydown", block);
+    return () => {
+      html.style.overflow = before;
+      document.removeEventListener("keydown", block);
+    };
   }, [open]);
 
   const close = () => dialog.current?.close(); // the exit transition plays on the way out (CSS allow-discrete)

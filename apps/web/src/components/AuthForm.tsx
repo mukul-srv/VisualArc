@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { credentialErrors, getProviders, login, me, oauthUrl, register, safeNext, type Providers } from "../lib/auth";
+import { NOT_VERIFIED, credentialErrors, getProviders, login, me, oauthUrl, register, resendCode, safeNext, verifyEmail, type Providers } from "../lib/auth";
 import styles from "./auth.module.css";
 import Wordmark from "./Wordmark";
 
@@ -27,14 +27,20 @@ export function AuthFormView(props: {
   onSubmit?: (v: Credentials) => void;
   embedded?: boolean; // inside the landing pop-up: no page frame, and the other form is a tab switch
   onSwitch?: () => void;
+  pendingEmail?: string | null; // set: a code was emailed; show the code step instead of the credentials
+  onVerify?: (code: string) => void;
+  onResend?: () => void;
+  notice?: string;
 }) {
-  const { mode, providers, next, errors, busy, onSubmit, embedded, onSwitch } = props;
+  const { mode, providers, next, errors, busy, onSubmit, embedded, onSwitch, pendingEmail, onVerify, onResend, notice } = props;
   const [v, setV] = useState({ email: "", password: "", name: "" });
+  const [code, setCode] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const alertRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (errors.length > 0) alertRef.current?.focus(); // keyboard and screen-reader users land on the message
   }, [errors]);
-  const title = mode === "login" ? "Log in" : "Create account";
+  const title = pendingEmail ? "Check your email" : mode === "login" ? "Log in" : "Create account";
   const other = mode === "login" ? "register" : "login";
   const suffix = next === DEFAULT_NEXT ? "" : `?next=${encodeURIComponent(next)}`;
   const fields = (
@@ -46,6 +52,25 @@ export function AuthFormView(props: {
           ))}
         </ul>
       )}
+      {pendingEmail ? (
+        <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onVerify?.(code.trim());
+            }}
+          >
+            <label>
+              6-digit code sent to {pendingEmail}
+              <input name="code" autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />
+            </label>
+            <button type="submit" disabled={busy}>{busy ? "Please wait…" : "Verify"}</button>
+          </form>
+          {notice && <p role="status">{notice}</p>}
+          <button type="button" data-variant="ghost" onClick={onResend}>Send a new code</button>
+        </>
+      ) : (
+      <>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -64,16 +89,24 @@ export function AuthFormView(props: {
         </label>
         <label>
           Password
-          <input
-            name="password"
-            type="password"
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-            required
-            minLength={mode === "register" ? 10 : undefined}
-            aria-describedby={mode === "register" ? "password-rule" : undefined}
-            value={v.password}
-            onChange={(e) => setV({ ...v, password: e.target.value })}
-          />
+          <span className={styles.pw}>
+            <input
+              name="password"
+              aria-label="Password"
+              type={showPw ? "text" : "password"}
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+              required
+              minLength={mode === "register" ? 10 : undefined}
+              aria-describedby={mode === "register" ? "password-rule" : undefined}
+              value={v.password}
+              onChange={(e) => setV({ ...v, password: e.target.value })}
+            />
+            <button type="button" data-variant="icon" aria-pressed={showPw} aria-label={showPw ? "Hide password" : "Show password"} onClick={() => setShowPw(!showPw)}>
+              <svg className="icon" aria-hidden="true">
+                <use href={showPw ? "#i-eye-off" : "#i-eye"} />
+              </svg>
+            </button>
+          </span>
         </label>
         {mode === "register" && <small id="password-rule">At least 10 characters.</small>}
         <button type="submit" disabled={busy}>
@@ -87,6 +120,8 @@ export function AuthFormView(props: {
             Continue with {LABEL[p]}
           </a>
         ))}
+      </>
+      )}
       <p>
         {mode === "login" ? "No account? " : "Already registered? "}
         {embedded ? (
@@ -125,6 +160,8 @@ export function useAuthForm(mode: "login" | "register", next: string, onDone: (n
   const [providers, setProviders] = useState<Providers>({ github: false, google: false });
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     getProviders().then(setProviders);
@@ -135,18 +172,42 @@ export function useAuthForm(mode: "login" | "register", next: string, onDone: (n
     if (bad.length) return setErrors(bad);
     setBusy(true);
     const r = mode === "login" ? await login(email, password) : await register(email, password, name.trim());
-    if (r.ok) return onDone(next);
     setBusy(false);
+    if (r.ok && "verify" in r) return askCode(r.email);
+    if (r.ok) return onDone(next);
+    if (r.message === NOT_VERIFIED) return askCode(email.trim().toLowerCase()); // login re-sent the code
     setErrors([r.message]);
   }
 
-  return { providers, errors, setErrors, busy, submit };
+  function askCode(email: string) {
+    setErrors([]);
+    setNotice("");
+    setPendingEmail(email);
+  }
+
+  async function verify(code: string) {
+    if (!pendingEmail) return;
+    setBusy(true);
+    const r = await verifyEmail(pendingEmail, code);
+    setBusy(false);
+    if (r.ok) return onDone(next);
+    setErrors([r.message]);
+  }
+
+  async function resend() {
+    if (!pendingEmail) return;
+    setErrors([]);
+    const ok = await resendCode(pendingEmail);
+    setNotice(ok ? "If the address is registered, a new code is on its way (one per minute)." : "Could not send. Try again.");
+  }
+
+  return { providers, errors, setErrors, busy, submit, pendingEmail, verify, resend, notice };
 }
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
   const [next, setNext] = useState(DEFAULT_NEXT);
-  const { providers, errors, setErrors, busy, submit } = useAuthForm(mode, next, (n) => router.replace(n));
+  const { providers, errors, setErrors, busy, submit, pendingEmail, verify, resend, notice } = useAuthForm(mode, next, (n) => router.replace(n));
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -159,5 +220,5 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
   }, []);
 
-  return <AuthFormView mode={mode} providers={providers} next={next} errors={errors} busy={busy} onSubmit={submit} />;
+  return <AuthFormView mode={mode} providers={providers} next={next} errors={errors} busy={busy} onSubmit={submit} pendingEmail={pendingEmail} onVerify={verify} onResend={resend} notice={notice} />;
 }

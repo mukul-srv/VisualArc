@@ -1,0 +1,17 @@
+.wrap { display: grid; justify-items: center; gap: 12px; min-height: 60vh; align-content: center; color: var(--ink-2); }
+.plan { width: 72px; height: 72px; fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.plan path { stroke-dasharray: 1; stroke-dashoffset: 0; }
+.dot { fill: var(--accent); stroke: none; transform-origin: 44px 41px; }
+.label { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .plan path { stroke-dashoffset: 1; opacity: 0; animation: trace 2.4s var(--ease-io) infinite backwards; }
+  .dot { animation: beat 1.2s var(--ease-io) infinite; }
+}
+@keyframes trace {
+  0% { stroke-dashoffset: 1; opacity: 0; }
+  2% { stroke-dashoffset: 1; opacity: 1; } /* hidden until it starts: round caps would leave dots */
+  50%, 85% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes beat { 50% { scale: 1.5; opacity: .6; } }

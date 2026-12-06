@@ -7,7 +7,7 @@ const base = { next: "/viewer", errors: [] as string[] };
 test("login form has labelled email and password fields", () => {
   const html = renderToStaticMarkup(<AuthFormView mode="login" providers={{ github: false, google: false }} {...base} />);
   expect(html).toMatch(/<label>\s*Email\s*<input[^>]*type="email"/);
-  expect(html).toMatch(/<label>\s*Password\s*<input[^>]*type="password"/);
+  expect(html).toMatch(/<label>\s*Password\s*<span[^>]*>\s*<input[^>]*type="password"/);
   expect(html).toContain('href="/register?next=%2Fviewer"');
 });
 
@@ -32,4 +32,14 @@ test("register form adds a name field and a minimum password length; errors are 
 
 test("oauth callback error codes map to readable messages", () => {
   expect(OAUTH_ERRORS.email_exists).toBe("An account with this email exists. Sign in with your password.");
+});
+
+test("a pending email shows the code step instead of the credentials", () => {
+  const html = renderToStaticMarkup(
+    <AuthFormView mode="register" providers={{ github: false, google: true }} {...base} pendingEmail="a@b.co" />,
+  );
+  expect(html).toContain("6-digit code sent to a@b.co");
+  expect(html).toContain('autoComplete="one-time-code"');
+  expect(html).not.toContain('type="password"');
+  expect(html).not.toContain("Continue with");
 });

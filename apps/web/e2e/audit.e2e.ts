@@ -106,6 +106,8 @@ test("many open tabs: one row, each close button right after its tab", async ({ 
     await page.keyboard.press("Enter");
   }
   await expect(page.getByRole("tab", { name: "Profile", selected: true })).toBeVisible({ timeout: 30_000 });
+  // a new tab slides in (tab-in, 6px): measure only once the finite animations are done
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
   const tabs = page.getByRole("tab");
   const n = await tabs.count();
   expect(n).toBeGreaterThanOrEqual(2);

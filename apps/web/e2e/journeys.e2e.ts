@@ -67,7 +67,7 @@ test.describe("unauthenticated", () => {
     await page.goto("/login");
     await expect(page.getByRole("heading", { name: "Log in", level: 1 })).toBeVisible();
     await expect(page.getByLabel("Email")).toBeVisible();
-    await expect(page.getByLabel("Password")).toBeVisible();
+    await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
     await expectNoA11yViolations(page);
     await page.getByRole("button", { name: "Log in" }).click();
     // the inputs are `required`: native validation blocks submit (the app shows no alert of its own)

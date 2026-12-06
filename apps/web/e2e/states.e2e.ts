@@ -7,7 +7,7 @@ const KNOWN_SUMMARY_SIZE = ["target-size"]; // <details> summaries under 24px, s
 
 test("404: page not found with a way back", async ({ page }) => {
   await page.goto("/no-such-page");
-  await expect(page.getByRole("heading", { name: "Page not found", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Oops, wrong address.", level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to projects" })).toBeVisible();
   await expectNoA11yViolations(page);
 });
