@@ -29,10 +29,11 @@ const freshFinish = () => ({ scope: 'all', walls: { all: null, rooms: {} }, floo
 const fin = freshFinish();
 const surface = (key) => (key === 'walls' || key === 'floor');
 const finCurrent = (key) => (surface(key) ? (fin.scope === 'room' ? fin[key].rooms[selected] ?? fin[key].all : fin[key].all) : fin[key]);
+const orig = (v) => (v === 'original' ? null : v);
 function syncFinishes() {
   for (const b of $$('#finishes [data-key]')) {
     const key = surface(b.dataset.key) ? b.dataset.key : Number(b.dataset.key);
-    b.setAttribute('aria-pressed', (finCurrent(key) ?? '') === b.dataset.hex);
+    b.setAttribute('aria-pressed', (orig(finCurrent(key)) ?? '') === b.dataset.hex);
   }
   for (const b of $$('#finishes .seg button')) b.setAttribute('aria-pressed', b.dataset.scope === fin.scope);
   const room = $('#finishes [data-scope=room]');
@@ -43,7 +44,7 @@ function buildFinishes(finish) {
   const apply = (key, hex) => {
     if (surface(key)) {
       const t = fin[key];
-      if (fin.scope === 'room') t.rooms[selected] = hex; else { t.all = hex; t.rooms = {}; }
+      if (fin.scope === 'room') t.rooms[selected] = hex ?? 'original'; else { t.all = hex; t.rooms = {}; }
       finish.surface(key, fin.scope === 'room' ? selected : null, hex);
     } else { fin[key] = hex; finish.furniture(key, hex); }
     syncFinishes();
@@ -252,6 +253,7 @@ async function start() {
     const exitWalk = () => {
       if (!viewer.view.walk) return;
       walker.stop();
+      $('.stick').hidden = true;
       $('#walk').setAttribute('aria-pressed', false);
       $('#top').removeAttribute('aria-disabled');
     };
@@ -261,9 +263,23 @@ async function start() {
       $('#top').setAttribute('aria-disabled', true);
       if ($('#top').getAttribute('aria-pressed') === 'true') { $('#top').setAttribute('aria-pressed', false); viewer.view.top = 0; }
       walker.start(selected);
+      $('.stick').hidden = false;
       canvas.focus();
     };
     addEventListener('keydown', (e) => { if (e.key === 'Escape') exitWalk(); });
+    const stick = $('.stick'), knob = stick.firstElementChild;
+    const aim = (e) => {
+      const r = stick.getBoundingClientRect(), R = r.width / 2 - 22;
+      const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2), k = Math.min(1, R / Math.max(Math.hypot(dx, dy), 1));
+      knob.style.setProperty('--x', `${dx * k}px`);
+      knob.style.setProperty('--y', `${dy * k}px`);
+      walker.move(dx * k / R, -dy * k / R);
+    };
+    const rest = () => { knob.style.removeProperty('--x'); knob.style.removeProperty('--y'); walker.move(0, 0); };
+    stick.addEventListener('pointerdown', (e) => { stick.setPointerCapture(e.pointerId); aim(e); });
+    stick.addEventListener('pointermove', (e) => { if (e.buttons) aim(e); });
+    stick.addEventListener('pointerup', rest);
+    stick.addEventListener('pointercancel', rest);
 
     let down;
     canvas.addEventListener('pointerdown', (e) => { if (e.isPrimary) down = [e.clientX, e.clientY]; });
@@ -276,8 +292,9 @@ async function start() {
       if (viewer.view.walk) $('#walk').click();
       const v = viewer.view, tau = 2 * Math.PI;
       v.az = ((((v.az + Math.PI) % tau) + tau) % tau) - Math.PI;
-      const from = { az: v.az, el: v.el, zoom: v.zoom, x: v.pan.x, z: v.pan.z };
-      tween(500, (k) => { v.az = from.az * (1 - k); v.el = from.el * (1 - k); v.zoom = from.zoom + (1 - from.zoom) * k; v.pan.set(from.x * (1 - k), 0, from.z * (1 - k)); draw(); });
+      const from = { az: v.az, el: v.el, zoom: v.zoom, x: v.pan.x, z: v.pan.z, top: v.top };
+      $('#top').setAttribute('aria-pressed', false);
+      tween(500, (k) => { v.top = from.top * (1 - k); v.az = from.az * (1 - k); v.el = from.el * (1 - k); v.zoom = from.zoom + (1 - from.zoom) * k; v.pan.set(from.x * (1 - k), 0, from.z * (1 - k)); draw(); });
     };
     $('#top').onclick = () => {
       if (viewer.view.walk) return;

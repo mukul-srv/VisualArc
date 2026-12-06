@@ -121,3 +121,33 @@ test("walk mode moves at eye height, stays inside the walls and Escape returns t
   await expect(walk).toHaveAttribute("aria-pressed", "false");
   expect(await pos()).toBeNull();
 });
+
+test("Original reverts one room under an all-rooms finish, and walk starts in every room", async ({ page }) => {
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await inspector.getByRole("button", { name: "Walls Sage" }).click();
+  await inspector.getByRole("button", { name: "This room" }).click();
+  await expect(inspector.getByRole("button", { name: "Walls Sage" })).toHaveAttribute("aria-pressed", "true");
+  await inspector.getByRole("button", { name: "Walls Original" }).click();
+  await expect(inspector.getByRole("button", { name: "Walls Original" })).toHaveAttribute("aria-pressed", "true");
+  await expect(inspector.getByRole("button", { name: "Walls Sage" })).toHaveAttribute("aria-pressed", "false");
+  await inspector.getByRole("button", { name: "All rooms" }).click();
+  await expect(inspector.getByRole("button", { name: "Walls Sage" })).toHaveAttribute("aria-pressed", "true");
+
+  const walk = page.getByRole("button", { name: "Walk" });
+  const pos = () => page.evaluate(() => {
+    const v = (window as unknown as { __demo: { viewer: { view: { walk: { x: number; z: number } | null } } } }).__demo.viewer.view.walk;
+    return v && { x: v.x, z: v.z };
+  });
+  const rooms = page.getByRole("complementary", { name: "Explorer" }).getByRole("button");
+  for (const i of [0, 4, 6]) {
+    await rooms.nth(i).click();
+    await walk.click();
+    const start = await pos();
+    await page.keyboard.down("w");
+    await expect.poll(async () => { const p = await pos(); return Math.hypot(p!.x - start!.x, p!.z - start!.z); }, { timeout: 5000 }).toBeGreaterThan(0.1);
+    await page.keyboard.up("w");
+    await page.keyboard.press("Escape");
+  }
+});

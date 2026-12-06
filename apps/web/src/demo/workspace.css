@@ -116,6 +116,9 @@ details:not(.more, .profile) > summary { min-height: 32px; padding: 6px 12px; }
 @media (pointer: coarse) { .row, .rooms button, details:not(.more, .profile) > summary, #issues summary { height: auto; min-height: 44px; } }
 @media (max-width: 900px) { .light { margin-left: auto; } .back { width: 44px; padding: 0; } }
 
+.stick { position: absolute; left: 20px; bottom: 20px; width: 112px; height: 112px; border-radius: 50%; border: 2px solid var(--hair); background: color-mix(in srgb, var(--panel) 70%, transparent); touch-action: none; display: none; }
+.stick i { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; background: var(--accent); translate: var(--x, 0) var(--y, 0); }
+@media (pointer: coarse) { .stick:not([hidden]) { display: block; } }
 #finishes { padding: 0 12px; }
 #finishes h3 { margin: 14px 0 4px; }
 #finishes .seg { display: flex; gap: 4px; margin: 6px 0; }

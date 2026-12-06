@@ -624,9 +624,11 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
       ctx.beginPath();
       r.polygon.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo']((x / 1000 - box.x) * PPM, (y / 1000 - box.y) * PPM));
       ctx.closePath();
-      ctx.fillStyle = ctx.strokeStyle = t.rooms[r.id];
+      ctx.globalCompositeOperation = t.rooms[r.id] === 'original' ? 'destination-out' : 'source-over';
+      ctx.fillStyle = ctx.strokeStyle = t.rooms[r.id] === 'original' ? '#000' : t.rooms[r.id];
       ctx.fill();
       if (walls) { ctx.lineWidth = 0.2 * PPM; ctx.stroke(); }  // walls sit in the gap between room polygons
+      ctx.globalCompositeOperation = 'source-over';
     }
     t.tex.needsUpdate = true;
   }
@@ -634,7 +636,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
   const finish = {
     surface(target, room, hex) {
       const t = tints[target];
-      if (room) t.rooms[room] = hex; else { t.all = hex; t.rooms = {}; }
+      if (room) t.rooms[room] = hex ?? 'original'; else { t.all = hex; t.rooms = {}; }  // 'original' punches the room back to the bake
       paint(t, target === 'walls');
     },
     furniture(cls, hex) { parts.furn.mat.uniforms.uCls.value[cls].set(...(hex ? [...new THREE.Color(hex).toArray(), 1] : [0, 0, 0, 0])); },
@@ -741,15 +743,16 @@ function walk(canvas, viewer, redraw) {
   const free = (q) => PLAN.rooms.some(({ polygon: p }) => inside(p, q) && p.every((a, i) => seg(a, p[(i + 1) % p.length], q)[0] >= R))
     || PLAN.openings.some((o) => { const [d, on] = seg(o.start, o.end, q); return on && d <= GAP; });
   let at = [0, 0], last = 0, raf = 0;  // plan mm
+  const joy = [0, 0];  // on-screen stick: right, forward (-1..1)
   const place = () => { v.walk.x = at[0] / 1000; v.walk.z = -at[1] / 1000; };
   const step = (t) => {
     const dt = Math.min(0.1, (t - last) / 1000);
     last = t;
     const w = v.walk, k = (a, b) => Number([...a].some((x) => keys.has(x))) - Number([...b].some((x) => keys.has(x)));
     w.yaw += k(['ArrowLeft'], ['ArrowRight']) * 1.8 * dt;
-    const f = k(['w', 'ArrowUp'], ['s', 'ArrowDown']), s = k(['d'], ['a']);
+    const f = k(['w', 'ArrowUp'], ['s', 'ArrowDown']) + joy[1], s = k(['d'], ['a']) + joy[0];
     if (f || s) {
-      const sy = Math.sin(w.yaw), cy = Math.cos(w.yaw), len = Math.hypot(f, s);
+      const sy = Math.sin(w.yaw), cy = Math.cos(w.yaw), len = Math.max(1, Math.hypot(f, s));
       // plan y runs opposite to three z: forward is (-sin, -cos) in three, (-sin, +cos) in plan
       const dx = (-sy * f + cy * s) / len * SPEED * dt * 1000, dy = (cy * f + sy * s) / len * SPEED * dt * 1000;
       const to = [[at[0] + dx, at[1] + dy], [at[0] + dx, at[1]], [at[0], at[1] + dy]].find(free);
@@ -770,10 +773,10 @@ function walk(canvas, viewer, redraw) {
   addEventListener('keyup', key(false));
   addEventListener('blur', () => keys.clear());
   let look;
-  canvas.addEventListener('pointerdown', (e) => { look = e; });
-  canvas.addEventListener('pointerup', () => { look = null; });
+  canvas.addEventListener('pointerdown', (e) => { look ??= e; });
+  canvas.addEventListener('pointerup', (e) => { if (look?.pointerId === e.pointerId) look = null; });
   canvas.addEventListener('pointermove', (e) => {
-    if (!v.walk || !look || !e.buttons) return;
+    if (!v.walk || look?.pointerId !== e.pointerId || !e.buttons) return;
     v.walk.yaw += (e.clientX - look.clientX) * 0.004;
     v.walk.pitch = THREE.MathUtils.clamp(v.walk.pitch + (e.clientY - look.clientY) * 0.004, -1.2, 1.2);
     look = e;
@@ -782,13 +785,22 @@ function walk(canvas, viewer, redraw) {
   return {
     start(roomId) {
       const xs = PLAN.rooms.find((r) => r.id === roomId).polygon;
-      at = [(Math.min(...xs.map((p) => p[0])) + Math.max(...xs.map((p) => p[0]))) / 2, (Math.min(...xs.map((p) => p[1])) + Math.max(...xs.map((p) => p[1]))) / 2];
+      const [x0, x1] = [Math.min(...xs.map((p) => p[0])), Math.max(...xs.map((p) => p[0]))], [y0, y1] = [Math.min(...xs.map((p) => p[1])), Math.max(...xs.map((p) => p[1]))];
+      at = [(x0 + x1) / 2, (y0 + y1) / 2];
+      if (!free(at)) {  // the box centre can lie outside an L-shaped room: take the walkable grid point nearest to it
+        let best = Infinity;
+        for (let x = x0; x <= x1; x += 100) for (let y = y0; y <= y1; y += 100) {
+          const d = Math.hypot(x - (x0 + x1) / 2, y - (y0 + y1) / 2);
+          if (d < best && free([x, y])) { best = d; at = [x, y]; }
+        }
+      }
       v.walk = { x: 0, z: 0, yaw: 0, pitch: 0 };
       place();
       last = performance.now();
       raf = requestAnimationFrame(step);
     },
-    stop() { v.walk = null; keys.clear(); cancelAnimationFrame(raf); redraw(); },
+    move(right, ahead) { joy[0] = right; joy[1] = ahead; },
+    stop() { v.walk = null; keys.clear(); joy[0] = joy[1] = 0; cancelAnimationFrame(raf); redraw(); },
   };
 }
 
