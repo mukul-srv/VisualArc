@@ -18,8 +18,12 @@ test("the seam between two wall pieces gets no edge; outer corners keep theirs",
   expect(xs.some(([a, b]) => a === 0 && b === 0)).toBe(true);
   // decor is never picked and can be switched off for the measured look
   expect(new THREE.Raycaster(new THREE.Vector3(0, 1.5, 5), new THREE.Vector3(0, 0, -1)).intersectObject(lines)).toEqual([]);
+  const staged = new THREE.Group(); // someone else's decor: its own switch rules it, not this one
+  staged.userData.decor = true;
+  root.add(staged);
   setReliefVisible(root, false);
   expect(lines.visible).toBe(false);
+  expect(staged.visible).toBe(true);
   expect(root.children[0].visible).toBe(true);
 });
 

@@ -231,6 +231,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   // the scene reads the current view and building through refs; changing either re-places the floors
   useEffect(() => {
     materialsRef.current = materials;
+    lightState.current.quality = quality; // applyMats reads it, and the effect that stores the rest runs after this one
     applyMats.current(QUALITY[quality].textures ? materials : {}); // accuracy: no textures, plain palette
   }, [materials, quality]);
 
@@ -327,7 +328,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const keep = selected?.mesh; // the highlight sits on a clone of the old material: redo it
       if (keep) clearSelection();
       // staged finishes (walls plaster, room floors by name) only where the user chose nothing; never saved
-      const useDefaults = stagedShown && staging.size > 0 && QUALITY[lightState.current.quality].textures;
+      const stagedLooks = stagedShown && QUALITY[lightState.current.quality].textures; // Accuracy shows nothing staged
+      staging.forEach((g) => (g.visible = stagedLooks));
+      const useDefaults = stagedLooks && staging.size > 0;
       roots.forEach((r, id) => {
         const fid = id ?? "unsaved"; // a standalone model has no floor id: it still shows the defaults, it cannot hold choices
         applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map) : map, cache);
@@ -867,7 +870,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const refresh = () => applyMats.current(QUALITY[lightState.current.quality].textures ? materialsRef.current : {});
         setStagedVisible.current = (on) => {
           stagedShown = on;
-          staging.forEach((g) => (g.visible = on));
           refresh();
         };
         let total = 0;
