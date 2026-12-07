@@ -14,8 +14,8 @@ export const BAKE_VERSION = 1;
 const OPEN_TOP = new Set(["roof", "ceiling"]);
 
 export type Light = "day" | "eve" | "live";
-export type BakeState = { enabled: boolean; available: boolean; light: Light; busy: string | null; note: string | null };
-export const NO_BAKE: BakeState = { enabled: false, available: false, light: "day", busy: null, note: null };
+export type BakeState = { enabled: boolean; canBake: boolean; available: boolean; light: Light; busy: string | null; note: string | null };
+export const NO_BAKE: BakeState = { enabled: false, canBake: false, available: false, light: "day", busy: null, note: null };
 
 type Mat = THREE.MeshStandardMaterial;
 /** `matrix`: the mesh in its floor root's frame, with doors closed. */
@@ -32,7 +32,9 @@ function signature(mesh: THREE.Mesh, matrix: THREE.Matrix4): string {
     v.fromBufferAttribute(pos, i).applyMatrix4(matrix);
     for (const c of [v.x, v.y, v.z]) h = Math.imul(h ^ Math.round(c * 1000), 16777619); // millimetres
   }
-  const look = [m.color.r, m.color.g, m.color.b, m.roughness, m.metalness].map((n) => n.toFixed(3));
+  // the side as first seen (or before the cut): the cutaway and walking flip it for a while
+  const side = (m.userData.bakeSide ??= m.userData.cutSide?.side ?? m.side) as number;
+  const look = [m.color.r, m.color.g, m.color.b, m.roughness, m.metalness, m.alphaTest, side].map((n) => n.toFixed(3));
   return [mesh.userData.type ?? "", pos.count, mesh.geometry.index?.count ?? 0, h >>> 0, ...look, m.map?.name ?? ""].join(",");
 }
 
@@ -86,7 +88,7 @@ export function exportGroup(items: BakeItem[]): THREE.Group {
   return group;
 }
 
-async function exportGlb(group: THREE.Group): Promise<ArrayBuffer> {
+export async function exportGlb(group: THREE.Group): Promise<ArrayBuffer> {
   const materials = group.children.map((c) => (c as THREE.Mesh).material as Mat);
   const deadline = Date.now() + 30_000;
   while (materials.some((m) => m.map && !m.map.image)) {
@@ -94,10 +96,20 @@ async function exportGlb(group: THREE.Group): Promise<ArrayBuffer> {
     await new Promise((r) => setTimeout(r, 200));
   }
   // textures only tint the bounced light: small JPEGs keep the upload to a few MB (PNG only where alpha matters)
-  for (const m of materials) if (m.map && !m.alphaTest) m.map.userData.mimeType = "image/jpeg";
+  // the textures are the live scene's own: the hint is taken back after the export
+  const hinted = new Map<THREE.Texture, unknown>();
+  for (const m of materials)
+    if (m.map && !m.alphaTest && !hinted.has(m.map)) {
+      hinted.set(m.map, m.map.userData.mimeType);
+      m.map.userData.mimeType = "image/jpeg";
+    }
   try {
     return (await new GLTFExporter().parseAsync(group, { binary: true, maxTextureSize: 256 })) as ArrayBuffer;
   } finally {
+    hinted.forEach((was, texture) => {
+      if (was === undefined) delete texture.userData.mimeType;
+      else texture.userData.mimeType = was;
+    });
     group.children.forEach((c) => (c as THREE.Mesh).geometry.dispose());
     materials.forEach((m) => m.dispose());
   }
@@ -141,18 +153,37 @@ export function selfLight(root: THREE.Object3D, on: boolean): void {
   });
 }
 
+function disposeBake(b: Loaded): void {
+  b.geometries.forEach((g) => g.dispose());
+  b.day.texture.dispose();
+  b.eve.texture.dispose();
+}
+
 async function loadBake(url: (name: string) => string, scales: { day_scale: number; eve_scale: number }, items: BakeItem[]): Promise<Loaded> {
   const draco = new DRACOLoader().setDecoderPath("/landing/draco/");
+  const made: { dispose: () => void }[] = [];
   const atlas = async (name: "day" | "eve") => {
     const texture = await new THREE.TextureLoader().loadAsync(url(name));
+    made.push(texture);
     Object.assign(texture, { colorSpace: THREE.SRGBColorSpace, flipY: false, channel: 1 });
     return { texture, scale: scales[`${name}_scale`] };
   };
+  const model = async () => {
+    const { scene } = await new GLTFLoader().setDRACOLoader(draco).loadAsync(url("glb"));
+    scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      made.push(mesh.geometry);
+      [mesh.material].flat().forEach((m) => m.dispose()); // the viewer's own materials are used, never these
+    });
+    return scene;
+  };
+  const parts = [model(), atlas("day"), atlas("eve")] as const;
   try {
-    const [gltf, day, eve] = await Promise.all([new GLTFLoader().setDRACOLoader(draco).loadAsync(url("glb")), atlas("day"), atlas("eve")]);
+    const [scene, day, eve] = await Promise.all(parts);
     const geometries: THREE.BufferGeometry[] = [];
-    gltf.scene.updateMatrixWorld(true);
-    gltf.scene.traverse((o) => {
+    scene.updateMatrixWorld(true);
+    scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       const id = mesh.userData.bake as number | undefined;
       if (!mesh.isMesh || id === undefined || !items[id] || !mesh.geometry.getAttribute("uv1")) return;
@@ -161,6 +192,10 @@ async function loadBake(url: (name: string) => string, scales: { day_scale: numb
     // a mesh without its bake would render black: all or nothing
     if (items.some((_, i) => !geometries[i])) throw new Error("the bake does not cover the whole scene");
     return { geometries, day, eve };
+  } catch (e) {
+    await Promise.allSettled(parts); // what is still loading must land before it can be freed
+    made.forEach((x) => x.dispose());
+    throw e;
   } finally {
     draco.dispose();
   }
@@ -177,7 +212,7 @@ export type BakeHost = {
   share: string | null;
   load?: typeof loadBake; // injectable for tests (the real one needs a browser)
 };
-type Meta = { enabled: boolean; bake: { day_scale: number; eve_scale: number } | null };
+type Meta = { enabled: boolean; can_bake: boolean; bake: { day_scale: number; eve_scale: number } | null };
 
 /** Keeps the scene on the right light: re-hash after a scene change, swap when the view allows it. */
 export function createBaker(host: BakeHost) {
@@ -188,7 +223,7 @@ export function createBaker(host: BakeHost) {
   let current: { root: THREE.Object3D; items: BakeItem[]; bake: Loaded }[] | null = null;
   let shown: { light: Light; undo: (() => void)[] } | null = null;
   let found = false;
-  const cache = new Map<string, Loaded>();
+  const cache = new Map<string, Promise<Loaded>>(); // the promise, so a second check joins a load in flight
   const set = (change: Partial<BakeState>) => {
     s = { ...s, ...change };
     if (!dead) host.state(s);
@@ -235,13 +270,17 @@ export function createBaker(host: BakeHost) {
       const metas = await Promise.all(scanned.map((f) => send<Meta>(() => fetch(base(f.generation, f.key) + query, { credentials: "include" }))));
       if (mine !== token || dead) return;
       const ready = metas.flatMap((m) => (m.ok && m.bake ? [m.bake] : []));
-      set({ enabled: metas.every((m) => m.ok && m.enabled) });
+      set({ enabled: metas.every((m) => m.ok && m.enabled), canBake: metas.every((m) => m.ok && m.can_bake) });
       if (ready.length !== scanned.length) return;
       const loaded = await Promise.all(scanned.map(async (f, i) => {
         const at = `${f.generation}/${f.key}`;
-        const bake = cache.get(at) ?? (await (host.load ?? loadBake)((name) => `${base(f.generation, f.key)}/${name}${query}`, ready[i], f.items));
-        cache.set(at, bake);
-        return { root: f.root, items: f.items, bake };
+        let load = cache.get(at);
+        if (!load) {
+          load = (host.load ?? loadBake)((name) => `${base(f.generation, f.key)}/${name}${query}`, ready[i], f.items);
+          cache.set(at, load);
+          load.catch(() => cache.delete(at)); // try again next time
+        }
+        return { root: f.root, items: f.items, bake: await load };
       }));
       if (mine !== token || dead) return;
       current = loaded;
@@ -303,11 +342,7 @@ export function createBaker(host: BakeHost) {
     dispose() {
       stale();
       dead = true;
-      cache.forEach((b) => {
-        b.geometries.forEach((g) => g.dispose());
-        b.day.texture.dispose();
-        b.eve.texture.dispose();
-      });
+      cache.forEach((load) => void load.then(disposeBake, () => {})); // one still loading is freed when it lands
       cache.clear();
     },
   };

@@ -1353,7 +1353,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               restyle.current();
             }}
             bake={bake}
-            onBake={canEdit || (generationId !== null && shared === false) ? () => void baker.current?.bake() : undefined}
+            onBake={bake.canBake && viewing === null && shared === false ? () => void baker.current?.bake() : undefined}
             onLight={(l: Light) => {
               if (l !== "live" && roofPresent && roofOn) {
                 setRoofOn(false);

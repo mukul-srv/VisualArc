@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { afterEach, expect, test, vi } from "vitest";
-import { bakeItems, createBaker, exportGroup, sceneKey, selfLight, swapBake, type BakeHost, type BakeState, type Loaded } from "./bake";
+import { bakeItems, createBaker, exportGlb, exportGroup, sceneKey, selfLight, swapBake, type BakeHost, type BakeState, type Loaded } from "./bake";
 
 const mesh = (x: number, type = "wall", opts: THREE.MeshStandardMaterialParameters = {}) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial(opts));
@@ -53,6 +53,7 @@ test("the key follows geometry, material and finish, not the view", async () => 
     () => (wall.position.x += 0.01),
     () => (wall.material as THREE.MeshStandardMaterial).color.set("#8d857b"),
     () => ((wall.material as THREE.MeshStandardMaterial).map = Object.assign(new THREE.Texture(), { name: "carpet/color" })),
+    () => ((wall.material as THREE.MeshStandardMaterial).alphaTest = 0.5),
     () => (wall.visible = false), // furniture switched off
   ];
   let last = key;
@@ -62,6 +63,22 @@ test("the key follows geometry, material and finish, not the view", async () => 
     expect(next).not.toBe(last);
     last = next;
   }
+});
+
+test("the side a material was made with is part of the key", async () => {
+  const a = floor(), b = floor();
+  ((b.root.children[0] as THREE.Mesh).material as THREE.Material).side = THREE.DoubleSide;
+  expect(await keyOf(a.root, a.pivot)).not.toBe(await keyOf(b.root, b.pivot));
+});
+
+test("exporting leaves the live textures as they were", async () => {
+  const live = Object.assign(new THREE.Texture(), { image: {} });
+  const kept = Object.assign(new THREE.Texture(), { image: {}, userData: { mimeType: "image/webp" } });
+  const group = new THREE.Group();
+  for (const map of [live, live, kept]) group.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map })));
+  await exportGlb(group).catch(() => {}); // no canvas here: the export itself fails, the clean-up still runs
+  expect(live.userData).toEqual({});
+  expect(kept.userData).toEqual({ mimeType: "image/webp" });
 });
 
 const fakeBake = (n: number): Loaded => ({
@@ -101,7 +118,7 @@ afterEach(() => {
 });
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const have = { enabled: true, bake: { day_scale: 1, eve_scale: 1 } };
+const have = { enabled: true, can_bake: true, bake: { day_scale: 1, eve_scale: 1 } };
 
 function setup(fetcher: () => Promise<Response>) {
   vi.stubGlobal("fetch", vi.fn(fetcher));
@@ -153,6 +170,37 @@ test("a late answer for a scene that changed or a model that closed is dropped",
     answer(reply(have));
     await settle();
     expect(t.baked()).toBe(false);
+  }
+});
+
+test("a second look at the same scene joins the load in flight", async () => {
+  const t = setup(async () => reply(have));
+  let loads = 0;
+  let finish: () => void = () => {};
+  const bake = fakeBake(2);
+  const freed = vi.spyOn(bake.day.texture, "dispose");
+  t.host.load = () => {
+    loads++;
+    return new Promise((r) => (finish = () => r(bake)));
+  };
+  t.baker.changed();
+  await settle();
+  t.baker.changed();
+  await settle();
+  expect(loads).toBe(1);
+  t.baker.dispose(); // closed while loading
+  finish();
+  await settle();
+  expect(freed).toHaveBeenCalledTimes(1);
+  expect(t.baked()).toBe(false);
+});
+
+test("who may bake comes from the server", async () => {
+  for (const can_bake of [true, false]) {
+    const t = setup(async () => reply({ enabled: true, can_bake, bake: null }));
+    t.baker.changed();
+    await settle();
+    expect(t.states.at(-1)?.canBake).toBe(can_bake);
   }
 });
 
