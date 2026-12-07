@@ -13,6 +13,7 @@ export function textureCache(load: (url: string) => THREE.Texture = (u) => new T
   const sets = new Map<string, Maps>();
   const tex = (def: MaterialDef, name: string, srgb: boolean) => {
     const t = load(`/materials/${def.id}/${name}.jpg`);
+    t.name = `${def.id}/${name}`; // tells two finishes apart in the bake's scene key
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(1 / def.tile_m, 1 / def.tile_m);
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;

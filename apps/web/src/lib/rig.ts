@@ -27,6 +27,7 @@ export type RigInput = {
   skyStrength: number; // multiplies the default sky intensity
   lights: ArtificialLight[];
   selectedLight: string | null;
+  baked?: boolean; // light maps carry the sun and sky: the live ones, reflections and shadows are off
 };
 
 export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
@@ -181,17 +182,18 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
         pmrem = new THREE.PMREMGenerator(renderer);
         env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       }
-      scene.environment = next.env ? env : null;
+      sun.castShadow = next.shadowMap > 0 && !input.baked;
+      scene.environment = next.env && !input.baked ? env : null;
       scene.environmentIntensity = 0.35;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, next.pixelRatioMax));
       resize(size.w, size.h); // the drawing buffer follows the pixel ratio
-      if (!next.ssao) setComposer(false);
-      q = next;
+      q = input.baked ? { ...next, ssao: false } : next; // the bake has its own contact shading
+      if (!q.ssao) setComposer(false);
 
       dir = input.sunDir ? new THREE.Vector3(...input.sunDir).normalize() : new THREE.Vector3(...SUN_LIGHT.dir).normalize();
       place();
-      sun.intensity = SUN_LIGHT.intensity * input.sunStrength;
-      hemi.intensity = SKY_LIGHT.intensity * input.skyStrength;
+      sun.intensity = input.baked ? 0 : SUN_LIGHT.intensity * input.sunStrength;
+      hemi.intensity = input.baked ? 0 : SKY_LIGHT.intensity * input.skyStrength;
       hemi.groundColor.setHex(next.textures ? WARM_GROUND : SKY_LIGHT.ground);
 
       dropLights();

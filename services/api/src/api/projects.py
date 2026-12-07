@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from api.access import owned, project_role
 from api.auth import CurrentUser, current_user
+from api.bakes import delete_bakes
 from api.db import (
     CommentRow,
     GenerationRow,
@@ -410,9 +411,13 @@ def remove_floor(pid: str, floor_id: str, user: CurrentUser):
 
 @router.delete("/projects/{pid}", status_code=204)
 def delete_project(pid: str, user: CurrentUser):
-    """Soft delete: the row, versions and blobs stay; the project disappears for everyone."""
+    """Soft delete: the row, versions and blobs stay; the project disappears for everyone.
+    Its light bakes (a rebuildable cache) are removed."""
     with session() as db, db.begin():
         owned(db, ProjectRow, pid, user.id, "unknown project", lock=True).deleted_at = datetime.now(UTC)
+        snapshots = db.scalars(select(ProjectVersionRow.snapshot).where(ProjectVersionRow.project_id == pid))
+        used = {gid for s in snapshots for gid in s.get("generation_ids", [])}
+    delete_bakes(used)
     return Response(status_code=204)
 
 

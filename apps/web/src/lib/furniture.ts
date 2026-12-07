@@ -359,7 +359,7 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
 }
 
 /** All furniture for a floor as one group; add it to the floor's root so offsets and ghosting follow. Scanned models arrive later and replace the boxes. */
-export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"] } {
+export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"]; ready: Promise<void> } {
   const { pieces, skipped } = furnish(floor);
   mats = new Map();
   geos = new Map();
@@ -370,14 +370,15 @@ export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => vo
   group.userData.caches = caches;
   const pairs: [Piece, G][] = pieces.map((p) => [p, buildPiece(p, y0)]);
   pairs.forEach(([, g]) => group.add(g));
+  let ready = Promise.resolve(); // resolves when no more models will be swapped in
   if (pairs.length && typeof document !== "undefined") {
     const models = new Models();
     group.userData.models = models;
-    loadIndex().then((index) => upgradePieces(pairs, index, models, caches))
+    ready = loadIndex().then((index) => upgradePieces(pairs, index, models, caches))
       .then(() => (models.dead ? undefined : onUpgraded?.())) // new meshes need the ghost state and finishes pass
       .catch(() => {}); // silent: the boxes stay
   }
-  return { group, count: pieces.length, skipped };
+  return { group, count: pieces.length, skipped, ready };
 }
 
 /** Free what a furniture group owns (geometries, materials, loaded models); call when its model goes away. */

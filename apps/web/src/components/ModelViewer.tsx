@@ -6,6 +6,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { buildFloorFinishes, defaultMaterials, paintStaged, STYLES, userChoseFloor, type StyleId } from "@/lib/finishes";
 import { buildTrim } from "@/lib/trim";
+import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
@@ -116,6 +117,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const restyle = useRef<() => void>(() => {});
   const [cutOn, setCutOn] = useState(false); // walls cut low so rooms read from above (on once staged furniture arrives; walking shows full height)
   const setCut = useRef<(on: boolean) => void>(() => {});
+  const [bake, setBake] = useState<BakeState>(NO_BAKE);
+  const baker = useRef<Baker | null>(null);
   const setRoof = useRef<(on: boolean) => void>(() => {});
   const [hint, setHint] = useState<string | null>(null); // a short message, e.g. why a door does not open
   const pinEl = useRef<HTMLParagraphElement>(null);
@@ -328,6 +331,35 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const trims = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged skirting and casings
     const dressers = new Map<THREE.Object3D, () => number>(); // per floor: (re)build its style-dependent staging
     let ceilingShown = true; // the Ceiling toggle (drawn only while walking)
+    // --- baked light (lib/bake.ts): shown only in the plain open-top view, live light everywhere else
+    const view3d = { walking: false, roof: true, rendering: false };
+    const unstaged = new Set<string | null>(loads.map((l) => l.id)); // floors whose staging is not settled yet
+    const generationOf = (id: string | null) => loads.find((l) => l.id === id)?.url.match(/generations\/([0-9a-f]{32})\/artifacts\/glb/)?.[1];
+    const bk = createBaker({
+      floors: () => {
+        if (!roots.size || unstaged.size) return null;
+        const all = [...roots].map(([id, root]) => ({ root, generation: generationOf(id)! }));
+        return all.every((f) => f.generation) ? all : null;
+      },
+      doorPivots: () => new Set(doors.map((d) => d.pivot)),
+      allowed: () => !view3d.walking && !view3d.rendering && !measureOn && !(view3d.roof && [...roots.values()].some(hasRoof)) && QUALITY[lightState.current.quality].textures,
+      around: (swap) => {
+        const keep = selected?.mesh;
+        if (keep) clearSelection();
+        swap();
+        if (keep) highlight(keep);
+        applyLighting.current();
+        roots.forEach((r) => setGhost(r, !!r.userData.ghost));
+        cutApply();
+      },
+      found: () => {
+        setRoofOn(false);
+        setRoof.current(false);
+      },
+      state: setBake,
+      share: share.current,
+    });
+    baker.current = bk;
     const highlight = (mesh: THREE.Mesh) => {
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
       mat.emissive.set(accent);
@@ -338,6 +370,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     applyMats.current = (map) => {
       const keep = selected?.mesh; // the highlight sits on a clone of the old material: redo it
       if (keep) clearSelection();
+      bk.stale(); // the live materials are about to change
       // staged finishes (walls plaster, room floors by name) only where the user chose nothing; never saved
       const stagedLooks = stagedShown && QUALITY[lightState.current.quality].textures; // Accuracy shows nothing staged
       staging.forEach((g) => (g.visible = stagedLooks));
@@ -354,6 +387,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       });
       if (keep) highlight(keep);
       applyView.current(viewRef.current, false); // new materials need the ghost state
+      bk.changed();
     };
     const clearSelection = () => {
       if (selected) selected.mesh.material = selected.original;
@@ -396,6 +430,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const setMeasure = (on: boolean) => {
       if (on && walk) return;
       measureOn = on;
+      bk.sync(); // measuring always reads the exact, unbaked geometry
       if (on) {
         clearSelection();
         setPanel(null);
@@ -517,6 +552,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls.update();
       walk = null;
       setWalking(false);
+      view3d.walking = false;
+      bk.sync();
     };
     const enterWalk = () => {
       if (!model) return;
@@ -530,6 +567,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const home = roots.get(v.activeId) ?? walkRoots[0];
       const spawn = home && spawnPoint(home);
       if (!spawn) return setStatus("walk mode needs a floor boundary in the model");
+      view3d.walking = true;
+      bk.sync(); // before the walk touches the materials
       setMeasure(false);
       clearSelection();
       setPanel(null);
@@ -722,6 +761,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (!plane) cutting.planes.set(r, (plane = cutPlane(0)));
         plane.constant = cutHeight(r.position.y, cutting.tops.get(r) ?? 0);
         applyCutaway(r, on ? plane : null, (cutting.tops.get(r) ?? 0) + CUT_M);
+        if (bk.on()) selfLight(r, true); // glass and the lids made just now
       });
     };
     setCut.current = (on) => {
@@ -760,10 +800,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
       roots.forEach((r) => {
         applyWarmPalette(r, q.textures, wood && cache.get(wood).map);
-        setReliefVisible(r, q.textures);
+        setReliefVisible(r, q.textures && !bk.on());
       });
+      ground.visible = !bk.on();
       rig.update(
-        { quality: q, sunDir, sunStrength: day.sun, skyStrength: day.sky, lights: st.lights, selectedLight: sel },
+        { quality: q, sunDir, sunStrength: day.sun, skyStrength: day.sky, lights: st.lights, selectedLight: sel, baked: bk.on() },
         { rootOf: (id) => roots.get(id), elevationMm: (id) => manifestRef.current?.floors.find((f) => f.id === id)?.elevation.value ?? 0 },
       );
     };
@@ -790,6 +831,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         epoch.cancel();
         still?.dispose(); // stops the sampling loop first
         still = null;
+        view3d.rendering = false;
+        bk.sync();
         dropResult();
         setRenderState(IDLE_RENDER);
       },
@@ -810,6 +853,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const mine = epoch.next();
         const cancelled = () => !epoch.isCurrent(mine);
         const settings = clampTrace(raw);
+        view3d.rendering = true; // the path tracer lights the scene itself: it needs the live lights
+        bk.sync();
         clearSelection();
         dropResult();
         const sized0 = sized(settings.resolution);
@@ -878,7 +923,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         addRelief([...roots.values()]); // after the doors are rigged, while the floors sit at the origin
         setRoofPresent([...roots.values()].some(hasRoof)); // only the top floor has one
         setRoofOn(true);
-        setRoof.current = (on) => roots.forEach((r) => setRoofVisible(r, on));
+        setRoof.current = (on) => {
+          view3d.roof = on;
+          roots.forEach((r) => setRoofVisible(r, on));
+          bk.sync();
+        };
         setCeilingPresent([...roots.values()].some(hasCeiling));
         setCeilingOn(true);
         setCeiling.current = (on) => {
@@ -900,6 +949,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         let total = 0;
         let skippedRooms = 0;
         let untrimmed = 0;
+        const settled = (id: string | null) => {
+          if (disposed) return;
+          unstaged.delete(id);
+          if (!unstaged.size) bk.changed();
+        };
         loads.forEach((l) => {
           const root = roots.get(l.id);
           if (!root || !l.url.includes("/artifacts/glb")) return;
@@ -909,11 +963,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               // every GLB is one generation with one canonical floor; a canonical with several is not matched, so nothing is staged
               const floors = c?.buildings?.[0]?.floors;
               const fl = floors?.length === 1 ? floors[0] : null;
-              if (disposed || !fl?.rooms) return;
+              if (disposed) return;
+              if (!fl?.rooms) return settled(l.id);
               const f = buildFurniture(fl, tops.get(l.id) ?? 0, () => !disposed && refresh());
               skippedRooms += f.skipped.length;
               setStagedSkipped(skippedRooms);
-              if (!f.count) return;
+              if (!f.count) return settled(l.id);
               root.add(f.group);
               staging.add(f.group);
               const dress = () => {
@@ -940,6 +995,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                 setCutOn(true);
               }
               refresh(); // finishes, then ghosting reaches the new meshes
+              f.ready.then(() => settled(l.id));
             })
             .catch(() => {}); // no furniture is not an error: the model shows as before
         });
@@ -990,6 +1046,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     ro.observe(el);
     return () => {
       disposed = true;
+      bk.dispose(); // first: the live materials go back on the meshes freed below
+      baker.current = null;
+      setBake(NO_BAKE);
       setStagedVisible.current = () => {};
       staging.forEach(disposeFurniture);
       staging.clear();
@@ -1292,6 +1351,15 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               setStyle(v);
               styleRef.current = v;
               restyle.current();
+            }}
+            bake={bake}
+            onBake={bake.canBake && viewing === null && shared === false ? () => void baker.current?.bake() : undefined}
+            onLight={(l: Light) => {
+              if (l !== "live" && roofPresent && roofOn) {
+                setRoofOn(false);
+                setRoof.current(false);
+              }
+              baker.current?.setLight(l);
             }}
             cutOn={cutOn}
             onCut={() => {

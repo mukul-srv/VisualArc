@@ -17,6 +17,7 @@ from api import exports as _exports  # noqa: F401
 from api import plan_overlay as _plan_overlay  # noqa: F401
 from api import underlays as _underlays  # noqa: F401
 from api.auth import router as auth_router
+from api.bakes import public_router as bakes_public
 from api.generations import public_router as generations_public
 from api.generations import router as generations_router
 from api.jobs import recover_jobs
@@ -75,6 +76,7 @@ app.include_router(generations_router)
 app.include_router(projects_router)
 app.include_router(projects_public)
 app.include_router(generations_public)
+app.include_router(bakes_public)
 app.include_router(sharing_router)
 app.include_router(jobs_router)
 app.include_router(conventions_router)
