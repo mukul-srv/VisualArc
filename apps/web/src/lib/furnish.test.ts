@@ -286,6 +286,13 @@ test("tight rooms with a door keep their key pieces", () => {
   }
 });
 
+test("a bedroom too tight for the 1.8 m wardrobe gets a narrower one", () => {
+  const openings = [door([100, -100], [900, -100])];
+  const width = (w: number, h: number) => furnish({ rooms: [room("Bedroom", rect(0, 0, w, h))], openings }).pieces.find((p) => p.kind === "wardrobe")?.w;
+  expect(width(2400, 4800)).toBe(1200);
+  expect(width(4000, 4000)).toBe(1800);
+});
+
 test("a 20-room floor is furnished quickly", () => {
   const names = ["Living / Dining", "Bedroom", "Kitchen", "Study", "Bath"];
   const rooms = Array.from({ length: 20 }, (_, i) => ({ ...room(names[i % 5], rect(i * 7000, 0, 6000, 5000)), id: `r${i}` }));

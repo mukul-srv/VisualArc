@@ -366,7 +366,7 @@ function bedroom(ctx: Ctx) {
     }
     tryRel(ctx, "rug", bed, bed.d * 0.15, 0, bed.rot, 0, [bed.w + 800, 1600, 10]);
   }
-  onWall(ctx, "wardrobe", undefined, 600);
+  [1800, 1200, 900].some((w) => onWall(ctx, "wardrobe", [w, 600, 2100], 600)); // narrower before none
   if (!small) onWall(ctx, "sideboard", undefined, 400); // a dresser
   if (area(ctx.poly) > 16e6) corner(ctx, "armchair");
   corner(ctx, "plant");
