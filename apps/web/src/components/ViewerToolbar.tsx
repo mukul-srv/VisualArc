@@ -1,3 +1,4 @@
+import { STYLES, type StyleId } from "../lib/finishes";
 import { skippedNote } from "../lib/furnish";
 import { HELP } from "../lib/help";
 import { HelpLine, useHelp } from "./HelpLine";
@@ -13,6 +14,8 @@ type Props = {
   stagedOn?: boolean;
   skipped?: number; // rooms the furniture rules left empty (name not recognised)
   onStaged?: () => void;
+  style?: StyleId | null; // the staged look's palette; null: this quality preset shows none
+  onStyle?: (s: StyleId) => void;
   cutOn?: boolean;
   onCut?: () => void;
   onWalk: () => void;
@@ -46,6 +49,14 @@ export function ViewerToolbar(p: Props) {
         {!!p.staged && (
           <button onClick={p.onStaged} aria-pressed={p.stagedOn} {...about(HELP.furniture)}>Furniture (staged)</button>
         )}
+        {!!p.staged && p.stagedOn && p.style && (
+          <label {...about(HELP.style)}>
+            Style{" "}
+            <select value={p.style} onChange={(e) => p.onStyle?.(e.target.value as StyleId)}>
+              {Object.entries(STYLES).map(([id, s]) => <option key={id} value={id}>{s.label}</option>)}
+            </select>
+          </label>
+        )}
         {p.onCut && (
           <button onClick={p.onCut} aria-pressed={p.cutOn} disabled={p.walking} {...about(HELP.cutaway)}>Cutaway</button>
         )}
@@ -64,7 +75,7 @@ export function ViewerToolbar(p: Props) {
       <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
       {!!p.staged && (
         <small role="note">
-          {" "}Furniture and default finishes (floor by room name, plaster walls) are staged by rule, not from your drawing; your own material choices win.
+          {" "}Furniture and default finishes (floor by room name, wall and ceiling colour by style) are staged by rule, not from your drawing; your own material choices win.
           {!!p.skipped && ` ${skippedNote(p.skipped)}`}
         </small>
       )}

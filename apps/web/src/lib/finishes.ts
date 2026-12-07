@@ -1,17 +1,35 @@
 // Staged default finishes: used only where the user made no choice, never saved, switched with the furniture.
 // Floors: the engine's floor mesh is one piece per floor, so per-room floors are thin decals laid on the
-// room polygons (viewer-only, not pickable); walls get plaster through the normal material path.
+// room polygons (viewer-only, not pickable); walls get the style's material through the normal material path.
 import * as THREE from "three";
 import { roomTypes, type FloorIn, type RoomType } from "./furnish";
 import { LIBRARY, materialKey, type MaterialDef, type MaterialMap } from "./material-library";
 
-export const WALL_DEFAULT = "plaster";
-const FLOOR: Record<RoomType, string> = { living: "wood-floor-oak", dining: "wood-floor-oak", study: "wood-floor-oak", bedroom: "carpet", hall: "marble", kitchen: "travertine", bath: "tile-white" };
+export type StyleId = "warm" | "light" | "dark";
+export type Style = { label: string; floor: Record<RoomType, string>; wall: { material: string; tint: string }; trim: string; ceiling: string };
+
+export const STYLES: Record<StyleId, Style> = {
+  warm: {
+    label: "Warm",
+    floor: { living: "wood-floor-oak", dining: "wood-floor-oak", study: "wood-floor-oak", bedroom: "carpet", hall: "marble", kitchen: "travertine", bath: "tile-white" },
+    wall: { material: "plaster", tint: "#f6ecdd" }, trim: "#f4efe6", ceiling: "#f4f0e8",
+  },
+  light: {
+    label: "Light",
+    floor: { living: "travertine", dining: "travertine", study: "travertine", bedroom: "carpet", hall: "marble", kitchen: "tile-white", bath: "marble" },
+    wall: { material: "paint", tint: "#ffffff" }, trim: "#ffffff", ceiling: "#fbfbf9",
+  },
+  dark: {
+    label: "Dark",
+    floor: { living: "wood-floor", dining: "wood-floor", study: "wood-floor", bedroom: "wood-floor", hall: "marble", kitchen: "marble", bath: "travertine" },
+    wall: { material: "plaster", tint: "#8d857b" }, trim: "#3b332d", ceiling: "#cdc6bb",
+  },
+};
 
 /** Library id for a room's own label (null: the name says nothing, the floor is left as it is). */
-export const floorFinish = (name: string): string | null => {
+export const floorFinish = (name: string, style: StyleId = "warm"): string | null => {
   const t = roomTypes(name)[0];
-  return t ? FLOOR[t] : null;
+  return t ? STYLES[style].floor[t] : null;
 };
 
 const ofType = (root: THREE.Object3D, type: string) => {
@@ -20,14 +38,33 @@ const ofType = (root: THREE.Object3D, type: string) => {
   return out;
 };
 
-/** Plaster for every wall the user left alone; a user's own entry is never overridden. */
-export function defaultMaterials(root: THREE.Object3D, floorId: string, user: MaterialMap): MaterialMap {
+const walls = (root: THREE.Object3D) => [...ofType(root, "wall"), ...ofType(root, "junction")];
+
+/** The style's wall material for every wall and junction the user left alone; a user's own entry is never overridden. */
+export function defaultMaterials(root: THREE.Object3D, floorId: string, user: MaterialMap, style: StyleId = "warm"): MaterialMap {
   const out: MaterialMap = {};
-  for (const w of ofType(root, "wall")) {
+  for (const w of walls(root)) {
     const k = materialKey(floorId, w.userData.id);
-    if (!user[k]) out[k] = WALL_DEFAULT;
+    if (!user[k]) out[k] = STYLES[style].wall.material;
   }
   return { ...out, ...user };
+}
+
+/** The style's wall tint and ceiling colour, after the materials are applied. `style` null (not staged) restores
+ *  both; a wall or ceiling with the user's own material keeps its true colour. */
+export function paintStaged(root: THREE.Object3D, floorId: string, user: MaterialMap, style: StyleId | null): void {
+  const chosen = (m: THREE.Mesh) => !!user[materialKey(floorId, m.userData.id)];
+  for (const w of walls(root)) {
+    if (!w.userData.appliedMaterial) continue; // the engine's own material: never recoloured here
+    (w.material as THREE.MeshStandardMaterial).color.set(style && !chosen(w) ? STYLES[style].wall.tint : "#ffffff");
+  }
+  root.traverse((o) => {
+    const c = o as THREE.Mesh;
+    if (!c.isMesh || c.userData.type !== "ceiling" || c.userData.appliedMaterial) return;
+    const m = c.material as THREE.MeshStandardMaterial;
+    const engine = (m.userData.engineColor ??= m.color.getHex()) as number;
+    m.color.set(style && !chosen(c) ? STYLES[style].ceiling : engine);
+  });
 }
 
 /** True when the user chose a material for this floor's own floor mesh: the room decals then stay off. */
@@ -35,13 +72,13 @@ export const userChoseFloor = (root: THREE.Object3D, floorId: string, user: Mate
   ofType(root, "floor_boundary").some((m) => !!user[materialKey(floorId, m.userData.id)]);
 
 /** One decal per named room, grouped by finish. `y0` is the finished floor; textures come from the shared cache. */
-export function buildFloorFinishes(floor: FloorIn, y0: number, textures: (def: MaterialDef) => Partial<THREE.MeshStandardMaterialParameters>): { group: THREE.Group; count: number } {
+export function buildFloorFinishes(floor: FloorIn, y0: number, textures: (def: MaterialDef) => Partial<THREE.MeshStandardMaterialParameters>, style: StyleId = "warm"): { group: THREE.Group; count: number } {
   const group = new THREE.Group();
   group.name = "staged-finishes";
   group.userData = { decor: true, finishes: true };
   const mats = new Map<string, THREE.MeshStandardMaterial>(); // one per finish and floor: ghosting edits its material
   for (const r of floor.rooms) {
-    const id = floorFinish(r.name);
+    const id = floorFinish(r.name, style);
     const def = LIBRARY.find((m) => m.id === id);
     if (!def || r.polygon.length < 3) continue;
     const ring = (p: [number, number][]) => p.map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000));

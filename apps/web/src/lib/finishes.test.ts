@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { buildFloorFinishes, defaultMaterials, floorFinish, userChoseFloor } from "./finishes";
+import { buildFloorFinishes, defaultMaterials, floorFinish, paintStaged, STYLES, userChoseFloor } from "./finishes";
+import { LIBRARY } from "./material-library";
 
 const mesh = (type: string, id: string) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
@@ -18,7 +19,7 @@ test("floors follow the room's own label; unknown names get none", () => {
   expect(floorFinish("Room 3")).toBeNull();
 });
 
-test("walls default to plaster except where the user chose, whose entry is kept", () => {
+test("walls default to the style material except where the user chose, whose entry is kept", () => {
   const g = new THREE.Group();
   g.add(mesh("wall", "w1"), mesh("wall", "w2"), mesh("floor_boundary", "f1"));
   const out = defaultMaterials(g, "L0", { "L0/w2": "brick" });
@@ -37,4 +38,22 @@ test("one decal per named room, flat on the floor, unnamed rooms left alone", ()
   expect(box.max.y).toBeCloseTo(0.102); // laid flat
   expect(box.min.z).toBeCloseTo(-3); // plan y is three -z
   expect(group.children.every((m) => m.userData.decor)).toBe(true);
+});
+
+test("every style uses library sets only", () => {
+  for (const s of Object.values(STYLES))
+    for (const id of [...Object.values(s.floor), s.wall.material]) expect(LIBRARY.some((m) => m.id === id), id).toBe(true);
+});
+
+test("tint and ceiling colour follow the style, spare the user's choice, and come off again", () => {
+  const g = new THREE.Group();
+  const plain = mesh("wall", "w1"), own = mesh("wall", "w2"), ceiling = mesh("ceiling", "c1");
+  for (const w of [plain, own]) w.userData.appliedMaterial = w.material;
+  (ceiling.material as THREE.MeshBasicMaterial).color.set("#123456");
+  g.add(plain, own, ceiling);
+  const hex = (m: THREE.Mesh) => "#" + (m.material as THREE.MeshBasicMaterial).color.getHexString();
+  paintStaged(g, "L0", { "L0/w2": "brick" }, "dark");
+  expect([hex(plain), hex(own), hex(ceiling)]).toEqual([STYLES.dark.wall.tint, "#ffffff", STYLES.dark.ceiling]);
+  paintStaged(g, "L0", {}, null);
+  expect([hex(plain), hex(ceiling)]).toEqual(["#ffffff", "#123456"]);
 });
