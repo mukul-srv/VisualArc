@@ -186,6 +186,7 @@ test("a closed door blocks the walker, E opens it and the walker passes", async 
 });
 
 test("the service stair climbs to the roof deck, the parapet holds and the walker comes back down", async ({ page }) => {
+  test.slow(); // the longest walk: counted in frames, it runs past 120 s on CI's software GPU
   await page.goto("/demo");
   await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "Walk" }).click();
