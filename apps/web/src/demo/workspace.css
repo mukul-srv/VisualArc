@@ -84,7 +84,6 @@ details:not(.more, .profile) > summary { min-height: 32px; padding: 6px 12px; }
   .app .panel.open { display: block; }
   .close { display: block; margin-left: auto; min-height: 44px; padding: 0 16px; }
   .backdrop { position: fixed; inset: 0 0 84px; background: rgba(28,26,23,.32); z-index: 4; }
-  canvas { touch-action: pan-y; }
   .toolbar { top: 40px; left: 8px; right: 8px; justify-content: center; }
   .toolbar > button[data-off], .more, .toolbar > i { display: none; }
   .row, .rooms button { height: 44px; }
@@ -103,7 +102,8 @@ details:not(.more, .profile) > summary { min-height: 32px; padding: 6px 12px; }
 .face { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .popover { position: absolute; right: 0; top: 52px; z-index: 8; width: 260px; padding: 16px; display: grid; gap: 8px; border-radius: var(--r-m); line-height: 1.45; }
 .popover a { display: flex; align-items: center; min-height: 44px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; text-decoration: none; font-weight: 500; }
-.toolbar .light { display: flex; }
+.light { display: flex; margin-left: 8px; }
+.light .toggle { border-radius: 10px; }
 .more div { border-radius: var(--r-s); }
 .tabs button { position: relative; border: 0; }
 .etabs button::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); transform: scaleX(0); transition: transform 450ms var(--spring-ui); }
@@ -114,4 +114,20 @@ details:not(.more, .profile) > summary { min-height: 32px; padding: 6px 12px; }
   .etabs button:not([aria-disabled]):hover { color: var(--ink); }
 }
 @media (pointer: coarse) { .row, .rooms button, details:not(.more, .profile) > summary, #issues summary { height: auto; min-height: 44px; } }
-@media (max-width: 900px) { .profile { margin-left: auto; } .back { width: 44px; padding: 0; } }
+@media (max-width: 900px) { .light { margin-left: auto; } .back { width: 44px; padding: 0; } }
+
+.stick { position: absolute; left: 20px; bottom: 20px; width: 112px; height: 112px; border-radius: 50%; border: 2px solid var(--hair); background: color-mix(in srgb, var(--panel) 70%, transparent); touch-action: none; display: none; }
+.stick i { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; background: var(--accent); translate: var(--x, 0) var(--y, 0); }
+@media (pointer: coarse) { .stick:not([hidden]) { display: block; } }
+#finishes { padding: 0 12px; }
+#finishes h3 { margin: 14px 0 4px; }
+#finishes .seg { display: flex; gap: 4px; margin: 6px 0; }
+#finishes .seg button, #finishes .reset { min-height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--hair); }
+#finishes .seg [aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); border-color: var(--accent); }
+#finishes [role='group'] { display: flex; flex-wrap: wrap; gap: 6px; }
+.sw { width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 2px solid var(--hair); background: var(--c); }
+.sw[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sw.orig { background: repeating-linear-gradient(135deg, var(--hair) 0 2px, transparent 2px 6px); }
+#finishes label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+#finishes .reset { margin-top: 12px; }
+@media (pointer: coarse) { .sw, #finishes .seg button, #finishes .reset { min-width: 44px; min-height: 44px; } }

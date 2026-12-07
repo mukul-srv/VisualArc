@@ -27,6 +27,7 @@ const smooth = (a, b, v) => THREE.MathUtils.smoothstep(v, a, b);
 const TARGET = V3(CAMERA.target[0], CAMERA.target[2], -CAMERA.target[1]);
 const REST = V3(CAMERA.position[0], CAMERA.position[2], -CAMERA.position[1]).sub(TARGET);
 const [BX, BY, BZ] = CAMERA.bounds ?? [[-0.1, 16.1], [-0.3, 1.35], [0.1, -12.1]];
+const PHI0 = new THREE.Spherical().setFromVector3(REST).phi;
 const BOUNDS = BX.flatMap((x) => BY.flatMap((y) => BZ.map((z) => V3(x, y, z))));
 
 // close view, pulled back 12 % along the view ray (texel density)
@@ -48,10 +49,11 @@ void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.); vW = w.xyz; gl_
 // Each furniture piece glides in from beyond a top corner; pure function of uFurn, so it reverses exactly.
 const FURN_VERT = `attribute float _piece;  // GLTFLoader lower-cases _PIECE
 uniform highp sampler2D uPieces; uniform float uFurn;
-varying vec2 vUv; varying vec3 vW;
+varying vec2 vUv; varying vec3 vW; varying float vCls;
 void main(){
   vUv = uv;
   int i = int(_piece + .5);
+  vCls = texelFetch(uPieces, ivec2(i, 2), 0).x;  // row 2: the piece's class, for finishes
   vec4 a = texelFetch(uPieces, ivec2(i, 0), 0), b = texelFetch(uPieces, ivec2(i, 1), 0);
   float k = clamp((uFurn - b.w) / .45, 0., 1.), e = 1. - pow(1. - k, 3.), u = 1. - e;
   if (uFurn >= 1.) { k = 1.; e = 1.; u = 0.; }
@@ -158,8 +160,13 @@ const LINE_FRAG = `uniform vec3 uColor; uniform float uAlpha; varying float vA;
 void main(){ gl_FragColor = vec4(uColor, vA * uAlpha);
   #include <colorspace_fragment>
 }`;
-const FRAG = `uniform sampler2D uDay, uEve, uBare; uniform float uStaged, uDusk, uIntro, uTime, uOpacity; uniform vec3 uLamps[${LAMPS.length}];
+const FRAG = `uniform sampler2D uDay, uEve, uBare; uniform float uStaged, uDusk, uIntro, uTime, uOpacity, uPlain; uniform vec3 uLamps[${LAMPS.length}];
 varying vec2 vUv; varying vec3 vW;
+#ifdef FURN
+varying float vCls; uniform vec4 uCls[3];
+#else
+uniform sampler2D uTint; uniform vec4 uBox;
+#endif
 void main(){
   float reveal = 0.;
   for (int i = 0; i < ${LAMPS.length}; i++) {
@@ -168,8 +175,17 @@ void main(){
     if (r > 0.) reveal = max(reveal, 1. - smoothstep(r, r + .6, distance(vW.xz, uLamps[i].xy)));
   }
   float f = max(uDusk, uIntro * reveal);
-  vec3 c = mix(mix(texture2D(uBare, vUv).rgb, texture2D(uDay, vUv).rgb, uStaged), texture2D(uEve, vUv).rgb, f);
+  float bias = uPlain * 4.;  // textures off: a blurred, desaturated bake keeps the light and drops the grain
+  vec3 c = mix(mix(texture2D(uBare, vUv, bias).rgb, texture2D(uDay, vUv, bias).rgb, uStaged), texture2D(uEve, vUv, bias).rgb, f);
   c += 0.012 * (1. - f) * pow(1. - c, vec3(8.));  // diffuse-only bake crushes dark leather and wood
+  float L = dot(c, vec3(.2126, .7152, .0722));
+  c = mix(c, vec3(L), .8 * uPlain);
+#ifdef FURN
+  vec4 t = uCls[int(vCls + .5)];
+#else
+  vec4 t = texture2D(uTint, (vec2(vW.x, -vW.z) - uBox.xy) / uBox.zw);
+#endif
+  c = mix(c, t.rgb * (L / .55), t.a);  // finish: the swatch, lit by the bake
   gl_FragColor = vec4(c, uOpacity);
   #include <colorspace_fragment>
 }`;
@@ -372,13 +388,23 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
 
   const bare = { floor: await tex('floor_bare_day.webp'), walls: await tex('walls_bare_day.webp') };
   if (SET) bare.ground = await tex('ground_bare_day.webp');
-  const shared = { uDusk: { value: 0 }, uIntro: { value: 0 }, uTime: { value: 0 }, uLamps: { value: LAMPS } };
+  const shared = { uPlain: { value: 0 }, uDusk: { value: 0 }, uIntro: { value: 0 }, uTime: { value: 0 }, uLamps: { value: LAMPS } };
   const parts = {};
-  const pieceData = new Float32Array(PIECES.length * 8);
-  const pieceTex = new THREE.DataTexture(pieceData, PIECES.length, 2, THREE.RGBAFormat, THREE.FloatType);
+  const pieceData = new Float32Array(PIECES.length * 12);  // rows: start, finish + delay, class
+  PIECES.forEach(([id, cls]) => { pieceData[(2 * PIECES.length + id) * 4] = cls; });
+  const pieceTex = new THREE.DataTexture(pieceData, PIECES.length, 3, THREE.RGBAFormat, THREE.FloatType);
+  // finishes: one colour map per surface over the plan extent (alpha 0 = keep the bake)
+  const PPM = 40, box = new THREE.Vector4(EXTENT[0][0] - 1, EXTENT[1][0] - 1, EXTENT[0][1] + 2, EXTENT[1][1] + 2);
+  const tints = Object.fromEntries(['floor', 'walls'].map((n) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: Math.ceil(box.z * PPM), height: Math.ceil(box.w * PPM) });
+    const tex = new THREE.CanvasTexture(canvas);
+    Object.assign(tex, { flipY: false, colorSpace: THREE.SRGBColorSpace, generateMipmaps: false, minFilter: THREE.LinearFilter });
+    return [n, { canvas, tex, all: null, rooms: {} }];
+  }));
   names.forEach((name, i) => {
     const mat = new THREE.ShaderMaterial({
-      uniforms: { ...shared, uDay: { value: day[i] }, uEve: { value: day[i] }, uBare: { value: bare[name] ?? day[i] }, uStaged: { value: 1 }, uOpacity: { value: 1 } },
+      defines: name === 'furn' ? { FURN: '' } : {},
+      uniforms: { ...shared, uTint: { value: (tints[name] ?? tints.floor).tex }, uBox: { value: box }, uCls: { value: [0, 1, 2].map(() => new THREE.Vector4(0, 0, 0, 0)) }, uDay: { value: day[i] }, uEve: { value: day[i] }, uBare: { value: bare[name] ?? day[i] }, uStaged: { value: 1 }, uOpacity: { value: 1 } },
       vertexShader: name === 'furn' ? FURN_VERT : VERT, fragmentShader: name === 'ground' && !SET ? GROUND_FRAG : FRAG,
       side: name === 'furn' ? THREE.DoubleSide : THREE.FrontSide,
     });
@@ -418,17 +444,29 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
   });
 
   // az/el are offsets from the approved view (radians), zoom scales the framing, dolly blends to the LIVING close view
-  const view = { az: 0, el: 0, zoom: 1, dolly: 0, top: 0, mix: 0 };  // mix: rest rect -> build rect (phone)
+  const view = { az: 0, el: 0, zoom: 1, dolly: 0, top: 0, mix: 0, pan: V3(0, 0, 0), walk: null, free: false, elMin: PHI0 - 1.35, elMax: PHI0 - 0.2 };  // free: full orbit, pan, deeper zoom (demo)  // mix: rest rect -> build rect (phone)
   let w = 1, h = 1;
 
   function orbitPosition() {
     const s = new THREE.Spherical().setFromVector3(REST);
     s.theta += view.az * (1 - view.top);
-    s.phi = lerp(THREE.MathUtils.clamp(s.phi - view.el, 0.35, Math.max(0.87, s.phi)), 0.012, view.top);
+    s.phi = lerp(THREE.MathUtils.clamp(s.phi - view.el, view.free ? 0.2 : 0.35, view.free ? 1.35 : Math.max(0.87, s.phi)), 0.012, view.top);
     return new THREE.Vector3().setFromSpherical(s).add(TARGET);
   }
 
   function frame() {
+    camera.near = view.walk ? 0.05 : 1;
+    camera.far = view.walk ? 100 : 300;
+    if (view.walk) {  // first person: eye at 1.6 m, no framing
+      camera.position.set(view.walk.x, 1.6, view.walk.z);
+      camera.rotation.set(view.walk.pitch, view.walk.yaw, 0, 'YXZ');
+      camera.aspect = w / h;
+      camera.fov = 70;
+      camera.clearViewOffset();
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      return;
+    }
     const r = rect ? rect(w, h, view.mix) : { x: 0, y: 0, w, h };
     camera.position.copy(orbitPosition());
     camera.lookAt(TARGET);
@@ -455,6 +493,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
       ox *= 1 - d;
       oy = lerp(oy, w < h ? h * 0.14 : 0, d);
     }
+    camera.position.add(view.pan);  // after framing: a pure shift, so the fit is not undone
     camera.setViewOffset(w, h, ox, oy, w, h);
     camera.updateMatrixWorld();
   }
@@ -576,6 +615,39 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
 
   const render = () => { frame(); renderer.render(scene, camera); };
 
+  function paint(t, walls) {
+    const ctx = t.canvas.getContext('2d');
+    ctx.clearRect(0, 0, t.canvas.width, t.canvas.height);
+    if (t.all) { ctx.fillStyle = t.all; ctx.fillRect(0, 0, t.canvas.width, t.canvas.height); }
+    for (const r of PLAN.rooms) {
+      if (!t.rooms[r.id]) continue;
+      ctx.beginPath();
+      r.polygon.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo']((x / 1000 - box.x) * PPM, (y / 1000 - box.y) * PPM));
+      ctx.closePath();
+      ctx.globalCompositeOperation = t.rooms[r.id] === 'original' ? 'destination-out' : 'source-over';
+      ctx.fillStyle = ctx.strokeStyle = t.rooms[r.id] === 'original' ? '#000' : t.rooms[r.id];
+      ctx.fill();
+      if (walls) { ctx.lineWidth = 0.2 * PPM; ctx.stroke(); }  // walls sit in the gap between room polygons
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    t.tex.needsUpdate = true;
+  }
+  // target: 'walls' | 'floor'; room null = every room (clears per-room picks); hex null = original
+  const finish = {
+    surface(target, room, hex) {
+      const t = tints[target];
+      if (room) t.rooms[room] = hex ?? 'original'; else { t.all = hex; t.rooms = {}; }  // 'original' punches the room back to the bake
+      paint(t, target === 'walls');
+    },
+    furniture(cls, hex) { parts.furn.mat.uniforms.uCls.value[cls].set(...(hex ? [...new THREE.Color(hex).toArray(), 1] : [0, 0, 0, 0])); },
+    plain(on) { shared.uPlain.value = on ? 1 : 0; },
+    reset() {
+      for (const [n, t] of Object.entries(tints)) { t.all = null; t.rooms = {}; paint(t, n === 'walls'); }
+      for (const c of [0, 1, 2]) finish.furniture(c, null);
+      finish.plain(false);
+    },
+  };
+
   let evening;
   const loadEvening = () => (evening ??= Promise.all(names.map((n) => map(n, 'eve')))
     .then((e) => { names.forEach((n, i) => { parts[n].mat.uniforms.uEve.value = e[i]; renderer.initTexture(e[i]); }); return true; })
@@ -604,33 +676,134 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
   render();
   apply({});
   const screen = (xmm, ymm, y = floorTop) => toScreen(at(xmm, ymm, y));
-  return { renderer, camera, pieceData, view, strokes: plan.groups, apply, render, resize, loadEvening, pickRoom, project, screen, highlight };
+  return { renderer, camera, pieceData, view, finish, strokes: plan.groups, apply, render, resize, loadEvening, pickRoom, project, screen, highlight };
 }
 
-// Drag to turn, arrows for keyboard. No pan; wheel zoom only where the page does not scroll.
-function orbit(canvas, viewer, redraw, { wheel = false } = {}) {
-  const v = viewer.view;
+// Drag to turn, arrows for keyboard, wheel zoom only where the page does not scroll.
+// free: 360 yaw, pitch limits, pan (right drag, shift drag, two fingers), pinch, +/- keys.
+function orbit(canvas, viewer, redraw, { wheel = false, free = false } = {}) {
+  const v = viewer.view, clamp = THREE.MathUtils.clamp;
+  v.free = free;
   const turn = (dx, dy) => {
-    v.az = THREE.MathUtils.clamp(v.az + dx, -0.45, 0.45);
-    v.el = THREE.MathUtils.clamp(v.el + dy, -0.18, 0.3);
+    v.az = free ? v.az + dx : clamp(v.az + dx, -0.45, 0.45);
+    v.el = free ? clamp(v.el + dy, v.elMin, v.elMax) : clamp(v.el + dy, -0.18, 0.3);
     redraw();
   };
-  let last;
-  canvas.addEventListener('pointerdown', (e) => { last = e; canvas.setPointerCapture(e.pointerId); });
+  const zoom = (f) => { v.zoom = clamp(v.zoom * f, free ? 0.5 : 0.8, free ? 4 : 2); redraw(); };
+  const pan = (dx, dy) => {  // screen px: the scene follows the pointer
+    const cam = viewer.camera, k = 2 * cam.position.distanceTo(TARGET) * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) / canvas.clientHeight;
+    const right = V3(1, 0, 0).applyQuaternion(cam.quaternion).setY(0).normalize();
+    const ahead = V3(-right.z, 0, right.x).negate();
+    v.pan.addScaledVector(right, -dx * k).addScaledVector(ahead, dy * k);
+    v.pan.set(clamp(v.pan.x, -14, 14), 0, clamp(v.pan.z, -14, 14));
+    redraw();
+  };
+  const ptrs = new Map();
+  canvas.addEventListener('pointerdown', (e) => { ptrs.set(e.pointerId, e); canvas.setPointerCapture(e.pointerId); });
+  const up = (e) => ptrs.delete(e.pointerId);
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('pointermove', (e) => {
-    if (!last || !e.buttons) return;
-    turn((last.clientX - e.clientX) * 0.004, (e.clientY - last.clientY) * 0.003);
-    last = e;
+    const last = ptrs.get(e.pointerId);
+    if (v.walk || !last || !e.buttons) return;
+    if (free && ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()], other = a.pointerId === e.pointerId ? b : a;
+      const gap = (p, q) => Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY);
+      zoom(gap(e, other) / Math.max(gap(last, other), 1));
+      pan((e.clientX - last.clientX) / 2, (e.clientY - last.clientY) / 2);
+    } else if (free && (e.buttons & 2 || e.shiftKey)) pan(e.clientX - last.clientX, e.clientY - last.clientY);
+    else turn((last.clientX - e.clientX) * 0.004, (e.clientY - last.clientY) * 0.003);
+    ptrs.set(e.pointerId, e);
   });
+  if (free) canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('keydown', (e) => {
-    const d = { ArrowLeft: [-0.06, 0], ArrowRight: [0.06, 0], ArrowUp: [0, 0.04], ArrowDown: [0, -0.04] }[e.key];
-    if (d) { e.preventDefault(); turn(...d); }
+    if (v.walk) return;
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    if (d && free && e.shiftKey) { e.preventDefault(); pan(-d[0] * 40, -d[1] * 40); }
+    else if (d) { e.preventDefault(); turn(d[0] * 0.06, d[1] * 0.04); }
+    else if (free && '+='.includes(e.key)) zoom(1.1);
+    else if (free && e.key === '-') zoom(1 / 1.1);
   });
   if (wheel) canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    v.zoom = THREE.MathUtils.clamp(v.zoom * Math.exp(-e.deltaY * 0.001), 0.8, 2);
-    redraw();
+    if (!v.walk) zoom(Math.exp(-e.deltaY * 0.001));
   }, { passive: false });
+}
+
+// First person at eye height 1.6 m. Collision uses the plan only: stand inside a room (0.2 m off its walls) or in a door's gap.
+// Arrows left/right turn, W/S/up/down move, A/D strafe, drag looks; the page's on-screen stick feeds move().
+function walk(canvas, viewer, redraw) {
+  const v = viewer.view, keys = new Set(), R = 200, SPEED = 1.5, GAP = 300;
+  const seg = (a, b, [px, py]) => {  // distance from p to segment ab, and whether p projects inside it
+    const dx = b[0] - a[0], dy = b[1] - a[1], t = ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy);
+    const c = Math.min(1, Math.max(0, t));
+    return [Math.hypot(px - a[0] - c * dx, py - a[1] - c * dy), t >= 0 && t <= 1];
+  };
+  const inside = (p, [x, y]) => p.reduce((n, a, i) => { const b = p[(i + 1) % p.length]; return n ^ ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); }, 0);
+  const free = (q) => PLAN.rooms.some(({ polygon: p }) => inside(p, q) && p.every((a, i) => seg(a, p[(i + 1) % p.length], q)[0] >= R))
+    || PLAN.openings.some((o) => { const [d, on] = seg(o.start, o.end, q); return on && d <= GAP; });
+  let at = [0, 0], last = 0, raf = 0;  // plan mm
+  const joy = [0, 0];  // on-screen stick: right, forward (-1..1)
+  const place = () => { v.walk.x = at[0] / 1000; v.walk.z = -at[1] / 1000; };
+  const step = (t) => {
+    const dt = Math.min(0.1, (t - last) / 1000);
+    last = t;
+    const w = v.walk, k = (a, b) => Number([...a].some((x) => keys.has(x))) - Number([...b].some((x) => keys.has(x)));
+    w.yaw += k(['ArrowLeft'], ['ArrowRight']) * 1.8 * dt;
+    const f = k(['w', 'ArrowUp'], ['s', 'ArrowDown']) + joy[1], s = k(['d'], ['a']) + joy[0];
+    if (f || s) {
+      const sy = Math.sin(w.yaw), cy = Math.cos(w.yaw), len = Math.max(1, Math.hypot(f, s));
+      // plan y runs opposite to three z: forward is (-sin, -cos) in three, (-sin, +cos) in plan
+      const dx = (-sy * f + cy * s) / len * SPEED * dt * 1000, dy = (cy * f + sy * s) / len * SPEED * dt * 1000;
+      const to = [[at[0] + dx, at[1] + dy], [at[0] + dx, at[1]], [at[0], at[1] + dy]].find(free);
+      if (to) at = to;
+    }
+    place();
+    redraw();
+    raf = requestAnimationFrame(step);
+  };
+  const key = (down) => (e) => {
+    if (!v.walk || e.target.closest?.('input, select, textarea')) return;
+    const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (!['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(name)) return;
+    e.preventDefault();
+    down ? keys.add(name) : keys.delete(name);
+  };
+  addEventListener('keydown', key(true));
+  addEventListener('keyup', key(false));
+  addEventListener('blur', () => keys.clear());
+  let look;
+  const drop = (e) => { if (look?.pointerId === e.pointerId) look = null; };
+  canvas.addEventListener('pointerdown', (e) => { look = e; });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, drop);
+  canvas.addEventListener('pointermove', (e) => {
+    if (!v.walk || look?.pointerId !== e.pointerId || !e.buttons) return;
+    v.walk.yaw += (e.clientX - look.clientX) * 0.004;
+    v.walk.pitch = THREE.MathUtils.clamp(v.walk.pitch + (e.clientY - look.clientY) * 0.004, -1.2, 1.2);
+    look = e;
+    redraw();
+  });
+  return {
+    start(roomId) {
+      const xs = PLAN.rooms.find((r) => r.id === roomId).polygon;
+      const [x0, x1] = [Math.min(...xs.map((p) => p[0])), Math.max(...xs.map((p) => p[0]))], [y0, y1] = [Math.min(...xs.map((p) => p[1])), Math.max(...xs.map((p) => p[1]))];
+      at = [(x0 + x1) / 2, (y0 + y1) / 2];
+      if (!free(at)) {  // the box centre can lie outside an L-shaped room: take the walkable grid point nearest to it
+        let best = Infinity;
+        for (let x = x0; x <= x1; x += 100) for (let y = y0; y <= y1; y += 100) {
+          const d = Math.hypot(x - (x0 + x1) / 2, y - (y0 + y1) / 2);
+          if (d < best && free([x, y])) { best = d; at = [x, y]; }
+        }
+      }
+      joy[0] = joy[1] = 0;
+      v.walk = { x: 0, z: 0, yaw: 0, pitch: 0 };
+      place();
+      last = performance.now();
+      raf = requestAnimationFrame(step);
+    },
+    move(right, ahead) { joy[0] = right; joy[1] = ahead; },
+    stop() { v.walk = null; keys.clear(); joy[0] = joy[1] = 0; cancelAnimationFrame(raf); redraw(); },
+  };
 }
 
 function tween(ms, step) {
@@ -644,5 +817,5 @@ function tween(ms, step) {
   requestAnimationFrame(run);
 }
 
-return { DRAW, smooth, createViewer, orbit, tween };
+return { DRAW, smooth, createViewer, orbit, walk, tween };
 }

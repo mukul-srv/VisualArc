@@ -6,6 +6,7 @@
     <span class="mark"><svg class="wm" role="img" aria-label="Edifeye"><use href="#edifeye"/></svg></span>
     <span class="badge chip">Free demo</span>
     <span class="project">villa-gf</span>
+    <div class="light"></div>
     <details class="profile">
       <summary class="btn icon" aria-label="Free demo menu"><span class="face"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 20c1.5-4 4.5-5 8-5s6.5 1 8 5"/></svg></span></summary>
       <div class="popover">
@@ -48,19 +49,19 @@
     </div>
     <p class="crumbs">villa-gf / Level 0 / <b></b></p>
     <div class="view">
-      <canvas tabindex="0" role="img" aria-label="3D model of the sample villa's ground floor, furnished for display. Drag or use arrow keys to turn; pick rooms from the room lists."></canvas>
+      <canvas tabindex="0" role="img" aria-label="3D model of the sample villa's ground floor, furnished for display. Drag or use arrow keys to turn, right-drag or shift with arrow keys to pan, scroll or plus and minus to zoom; pick rooms from the room lists."></canvas>
       <p class="loading" role="status">Loading the 3D model</p>
       <p class="title"><b>Level 0</b> <span id="state">Loading</span></p>
       <div class="toolbar">
-        <button type="button" aria-disabled="true" data-off>Walk</button>
         <button type="button" aria-disabled="true" data-off>Roof</button>
         <button type="button" id="top" aria-pressed="false">Top-down</button>
         <details class="more"><summary>More<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></summary>
           <div><button type="button" aria-disabled="true" data-off>Measure</button><button type="button" aria-disabled="true" data-off>Export OBJ</button><button type="button" aria-disabled="true" data-off>Export IFC</button></div>
         </details>
-        <i></i>
-        <div class="light"></div>
+        <button type="button" id="walk" aria-pressed="false">Walk</button>
+        <button type="button" id="reset-view">Reset view</button>
       </div>
+      <div class="stick" role="group" aria-label="Move: drag to walk" hidden><i></i></div>
       <p class="pin" aria-hidden="true"></p>
     </div>
   </main>
@@ -72,7 +73,7 @@
       <button type="button" role="tab" aria-selected="false" aria-controls="t-ver">Versions</button>
       <button type="button" role="tab" aria-selected="false" aria-controls="t-com">Comments</button>
     </div>
-    <div id="t-prop" role="tabpanel"><div id="props"></div><h3>Rooms</h3><ul class="rooms" data-area></ul></div>
+    <div id="t-prop" role="tabpanel"><div id="props"></div><section id="finishes" aria-label="Finishes" hidden></section><h3>Rooms</h3><ul class="rooms" data-area></ul></div>
     <div id="t-prov" role="tabpanel" hidden><h3>Where this value comes from</h3><ul id="prov"></ul><p class="muted">Values set by you or typical values are not in the drawing.</p></div>
     <div id="t-ver" role="tabpanel" hidden><p class="muted">Versions are kept per project. This look test has one.</p></div>
     <div id="t-com" role="tabpanel" hidden><p class="muted">Comments are off in this look test.</p></div>
