@@ -445,11 +445,14 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
   });
 
   // Openable door leaves (demo walk only, not in the bakes): hinged at the hinge end, closed until toggled. Plan mm; t = swing 0..1.
+  // the bakes cut the walls below head height: leaves stop at the wall tops instead of standing out of them
+  geometry.walls.computeBoundingBox();
+  const leafHeight = Math.min(2.1, geometry.walls.boundingBox.max.y);
   const doors = withDoors ? PLAN.openings.filter((o) => o.hinge && o.toward).map((o) => {
     const [h, far] = o.hinge === 'start' ? [o.start, o.end] : [o.end, o.start];
     const w = Math.hypot(far[0] - h[0], far[1] - h[1]), u = [(far[0] - h[0]) / w, (far[1] - h[1]) / w];
     const v = o.toward.endsWith('x') ? [o.toward[0] === '-' ? -1 : 1, 0] : [0, o.toward[0] === '-' ? -1 : 1];
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w / 1000, 2.1, 0.04).translate(w / 2000, 1.05, 0), new THREE.MeshBasicMaterial({ color: 0xc9b08c }));
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w / 1000, leafHeight, 0.04).translate(w / 2000, leafHeight / 2, 0), new THREE.MeshBasicMaterial({ color: 0xc9b08c }));
     const pivot = new THREE.Group();
     pivot.add(leaf);
     pivot.position.copy(at(h[0], h[1]));
@@ -481,13 +484,16 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
     // eye base height (mm) on the stair at local (s, t)
     const height = (s, t) => (s >= FL ? half : t < TW ? half * s / FL : half + half * (FL - s) / FL);
     const col = (day, eve) => ({ m: new THREE.MeshBasicMaterial({ color: day, side: THREE.DoubleSide }), day: new THREE.Color(day), eve: new THREE.Color(eve) });
-    const tones = { deck: col(0xd9d4ca, 0x3c3d4c), rail: col(0xc4beb2, 0x32333f), step: col(0xcdc6b8, 0x363744) };
+    const tones = { deck: col(0xd9d4ca, 0x55526a), rail: col(0xc4beb2, 0x8d7378), step: col(0xcdc6b8, 0x6f6874) };
+    const ink = new THREE.LineBasicMaterial({ color: 0x4a443c });  // unlit boxes read as one blob without their edges
+    const outline = (m) => m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), ink));
     const group = new THREE.Group();
     const box = (s0, s1, t0, t1, top, tone, y0 = 0) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry((s1 - s0) / 1000, (top - y0) / 1000, (t1 - t0) / 1000), tones[tone].m);
       const c = at(O[0] + (s0 + s1) / 2 * r[0] + (t0 + t1) / 2 * l[0], O[1] + (s0 + s1) / 2 * r[1] + (t0 + t1) / 2 * l[1], (y0 + top) / 2000);
       m.position.copy(c);
       m.rotation.y = Math.atan2(r[1], r[0]);
+      outline(m);
       group.add(m);
     };
     for (let i = 0; i < N; i++) {
@@ -505,6 +511,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
     for (const [x0, x1, y0, y1] of [[D[0][0], D[0][1], D[1][0], D[1][0] + 100], [D[0][0], D[0][1], D[1][1] - 100, D[1][1]], [D[0][0], D[0][0] + 100, D[1][0], D[1][1]], [D[0][1] - 100, D[0][1], D[1][0], D[1][1]]]) {  // parapet, 1 m
       const m = new THREE.Mesh(new THREE.BoxGeometry((x1 - x0) / 1000, 1, (y1 - y0) / 1000), tones.rail.m);
       m.position.copy(at((x0 + x1) / 2, (y0 + y1) / 2, RISE / 1000 + 0.5));
+      outline(m);
       group.add(m);
     }
     group.visible = false;  // shown while the walker is on the stair or deck: the ground storey keeps its open sky
@@ -527,6 +534,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
 
   function frame() {
     if (stair) stair.group.visible = !!view.walk?.up;
+    for (const d of doors) d.leaf.visible = !!view.walk;  // from above the bakes' own open leaves are enough
     camera.near = view.walk ? 0.05 : 1;
     camera.far = view.walk ? 100 : 300;
     if (view.walk) {  // first person: eye at 1.6 m, no framing
