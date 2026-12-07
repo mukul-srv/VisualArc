@@ -2,7 +2,7 @@
 
 All models are from Poly Haven (https://polyhaven.com), licence CC0 1.0 (https://polyhaven.com/license: every asset on the site is CC0; the API record carries no per-asset licence field, so the site licence page is the evidence, checked 2026-12-06). Built by `apps/web/scripts/build-furniture.py` (build time only, Blender bpy). Furniture is staging inferred by rule, never source geometry.
 
-Changes for every file: glTF 1k source, parts joined, decimated to the triangle count shown, normal maps dropped, textures shrunk to <=512 px JPEG (384/256/128 px when a file would exceed 250 KB), `sofa_03` base colour re-tinted 85% toward oat (#cdbfa6), moved to floor centre-bottom with the front toward +z, Draco compressed. `steel_frame_shelves_01` additionally scaled by 0.1 (source ships at 10x).
+Changes for every file: glTF 1k source, parts joined, decimated to the triangle count shown, normal maps dropped, textures shrunk to <=512 px JPEG (384/256/128 px when a file would not be under 200 KB), `sofa_03` base colour re-tinted 85% toward oat (#cdbfa6), moved to floor centre-bottom with the front toward +z, Draco compressed. `steel_frame_shelves_01` additionally scaled by 0.1 (source ships at 10x).
 
 | id | URL | licence | used as | file | tris |
 |---|---|---|---|---|---|
