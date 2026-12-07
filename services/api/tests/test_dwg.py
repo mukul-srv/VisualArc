@@ -103,3 +103,14 @@ def test_converter_failure_and_timeout_are_clear_errors(client, fake, monkeypatc
 def test_exit_zero_without_output_is_a_failure(client, fake, monkeypatch):
     monkeypatch.setattr(convert.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""))
     assert client.post("/api/v1/uploads", content=DWG).status_code == 422
+
+
+@pytest.mark.parametrize(("platform", "offscreen"), [("win32", None), ("linux", "offscreen")])
+def test_offscreen_qt_only_off_windows(client, fake, tmp_path, monkeypatch, platform, offscreen):
+    """The Windows converter exits without converting when asked for the offscreen Qt plugin."""
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    monkeypatch.setattr(convert.sys, "platform", platform)
+    f = tmp_path / "plan.dwg"
+    f.write_bytes(DWG)
+    convert.convert_in_place(f)
+    assert fake[0][1]["env"].get("QT_QPA_PLATFORM") == offscreen
