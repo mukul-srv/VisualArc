@@ -17,6 +17,7 @@ type Props = {
   stagedOn?: boolean;
   skipped?: number; // rooms the furniture rules left empty (name not recognised)
   onStaged?: () => void;
+  untrimmed?: number; // openings the staged trim left out (wall thickness unknown)
   style?: StyleId | null; // the staged look's palette; null: this quality preset shows none
   onStyle?: (s: StyleId) => void;
   cutOn?: boolean;
@@ -81,8 +82,9 @@ export function ViewerToolbar(p: Props) {
       <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
       {!!p.staged && (
         <small role="note">
-          {" "}Furniture and default finishes (floor by room name, wall and ceiling colour by style) are staged by rule, not from your drawing; your own material choices win.
+          {" "}Furniture, skirting, door and window casings and default finishes (floor by room name, wall and ceiling colour by style) are staged by rule, not from your drawing; your own material choices win.
           {!!p.skipped && ` ${skippedNote(p.skipped)}`}
+          {!!p.untrimmed && ` Openings without trim (wall thickness unknown): ${p.untrimmed}.`}
         </small>
       )}
     </div>

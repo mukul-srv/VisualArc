@@ -50,7 +50,7 @@ export function applyCutaway(root: THREE.Object3D, plane: THREE.Plane | null, ca
     const mesh = o as THREE.Mesh;
     // outlines: the walls' own lines (children of the floor root) and the ones on door and window parts
     const line = (o as THREE.Line).isLine && (o.parent === root || CLIPPED.has(o.parent?.userData?.type));
-    const solid = mesh.isMesh && CLIPPED.has(mesh.userData?.type);
+    const solid = mesh.isMesh && (CLIPPED.has(mesh.userData?.type) || !!mesh.userData?.cut); // cut: staged trim
     if (!solid && !line) return;
     if (solid && CAPPED.has(mesh.userData.type)) {
       let cap = mesh.userData.cap as THREE.Mesh | null | undefined;
