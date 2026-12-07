@@ -1099,11 +1099,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [recLeft, setRecLeft] = useState<number | null>(null);
   const [recNote, setRecNote] = useState("");
   const recCtl = useRef<AbortController | null>(null);
-  useEffect(() => () => recCtl.current?.abort(), []);
+  const recDiscard = useRef(false); // leaving the viewer drops the clip instead of downloading it
+  useEffect(() => () => { recDiscard.current = true; recCtl.current?.abort(); }, []);
   const record = () => {
     if (recCtl.current) return recCtl.current.abort();
     const canvas = glCanvas.current;
     if (!canvas) return;
+    recDiscard.current = false;
     const ctl = (recCtl.current = new AbortController());
     const t0 = Date.now();
     const left = () => Math.max(0, Math.ceil((MAX_MS - (Date.now() - t0)) / 1000));
@@ -1111,7 +1113,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     setRecNote("Recording started. It stops after 20 seconds, or press Record again.");
     const tick = setInterval(() => setRecLeft(left()), 500);
     recordCanvas(canvas, { signal: ctl.signal })
-      .then((clip) => { downloadClip(clip, manifest?.name ?? "model"); setRecNote("Clip saved to your downloads."); })
+      .then((clip) => { if (recDiscard.current) return; downloadClip(clip, manifest?.name ?? "model"); setRecNote("Clip saved to your downloads."); })
       .catch((e: Error) => setRecNote(e.message))
       .finally(() => { clearInterval(tick); recCtl.current = null; setRecLeft(null); });
   };

@@ -297,15 +297,15 @@ async function start() {
     let rec = null;
     $('#record').onclick = async () => {
       if (rec) return rec.abort();
-      const ctl = rec = new AbortController(), btn = $('#record'), t0 = Date.now();
+      const ctl = rec = new AbortController(), btn = $('#record'), count = btn.firstElementChild, t0 = Date.now();  // the countdown is aria-hidden: only start and stop are announced
       const left = () => Math.max(0, Math.ceil((MAX_MS - (Date.now() - t0)) / 1000));
       btn.setAttribute('aria-pressed', true);
-      btn.textContent = `Record 20 s · ${left()} s`;
+      count.textContent = ` · ${left()} s`;
       $('#rec-note').textContent = 'Recording started. It stops after 20 seconds, or press Record again.';
       let raf = 0;  // the demo draws on demand, and a canvas that does not change sends no frames
       const pump = () => { draw(); raf = requestAnimationFrame(pump); };
       pump();
-      const tick = setInterval(() => { btn.textContent = `Record 20 s · ${left()} s`; }, 500);
+      const tick = setInterval(() => { count.textContent = ` · ${left()} s`; }, 500);
       try {
         downloadClip(await recordCanvas(canvas, { signal: ctl.signal }), 'villa-gf');
         $('#rec-note').textContent = 'Clip saved to your downloads.';
@@ -316,7 +316,7 @@ async function start() {
       cancelAnimationFrame(raf);
       rec = null;
       btn.setAttribute('aria-pressed', false);
-      btn.textContent = 'Record 20 s';
+      count.textContent = '';
     };
     $('#reset-view').onclick = () => {
       if (viewer.view.walk) $('#walk').click();

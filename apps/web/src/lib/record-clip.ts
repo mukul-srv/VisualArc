@@ -24,17 +24,17 @@ export function recordCanvas(canvas: HTMLCanvasElement, { ms = MAX_MS, fps = 30,
     // a canvas that has not changed sends no frame: ask for one at both ends so a still view still records
     const frame = () => (stream.getVideoTracks?.()[0] as CanvasCaptureMediaStreamTrack | undefined)?.requestFrame?.();
     // stop once the first chunk exists (an instant stop would give an empty file); give up waiting after 3 s
-    let stopping = false;
+    let stopping = false, fallback: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
       if (rec.state === "inactive" || stopping) return;
       stopping = true;
       frame();
       if (parts.length) return rec.stop();
       rec.requestData();
-      setTimeout(() => rec.state !== "inactive" && rec.stop(), 3000);
+      fallback = setTimeout(() => rec.state !== "inactive" && rec.stop(), 3000);
     };
     const timer = setTimeout(stop, Math.min(Math.max(ms, 0), MAX_MS));
-    const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", stop); stream.getTracks().forEach((t) => t.stop()); };
+    const done = () => { clearTimeout(timer); clearTimeout(fallback); signal?.removeEventListener("abort", stop); stream.getTracks().forEach((t) => t.stop()); };
     rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); if (stopping && parts.length && rec.state !== "inactive") rec.stop(); };
     rec.onerror = () => { done(); reject(new Error("Recording failed.")); };
     rec.onstop = () => {
