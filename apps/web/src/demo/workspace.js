@@ -319,7 +319,7 @@ async function start() {
     // ms 0 = jump; the evening bake loads before dusk leaves 0
     const goDusk = async (to, ms = 0, from = dusk) => {
       const id = ++run;
-      if (to > 0 && !(await viewer.loadEvening())) return false;
+      if (to > 0 && !(await viewer.loadEvening())) { slider.value = dusk; return false; }
       if (id !== run) return true;
       if (!ms) show(to);
       else tween(ms, (k) => { if (id === run) show(from + (to - from) * k); });
