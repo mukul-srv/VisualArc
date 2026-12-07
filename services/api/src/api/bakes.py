@@ -217,6 +217,8 @@ def run_bake(job_id: str, request: dict, progress) -> dict:
 def _run(cmd: list[str], timeout: int, progress, job_id: str) -> None:
     env = {k: v for k, v in os.environ.items() if k.upper() in _ENV or k.upper().startswith(_ENV_PREFIXES)}
     try:
+        # `errors=` needs Python 3.6; this project requires 3.12
+        # nosemgrep: python.lang.compatibility.python36.python36-compatibility-Popen1
         proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, errors="replace")
     except OSError as e:
