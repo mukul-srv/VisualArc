@@ -151,7 +151,7 @@ test("a closed door blocks the walker, E opens it and the walker passes", async 
   expect(await side()).toBeGreaterThan(0);
   await expect(page.getByRole("status")).toHaveText("E: open door");
   await page.keyboard.down("w");
-  await page.waitForTimeout(1500);
+  await page.evaluate(() => new Promise<void>((r) => { let n = 0; const f = () => (++n > 90 ? r() : requestAnimationFrame(f)); f(); }));  // 90 frames of pushing the door
   await page.keyboard.up("w");
   expect(await side()).toBeGreaterThan(0);  // closed: still on the swing side
   expect(await isOpen()).toBe(false);
