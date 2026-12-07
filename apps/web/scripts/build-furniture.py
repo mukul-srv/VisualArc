@@ -6,7 +6,7 @@ Run with Blender's Python module (bpy), e.g. from the repo root:
 Poly Haven only (all assets are CC0, https://polyhaven.com/license). Sources are fetched through the public API
 into .maverloom/furniture-src/<id>/ (cached; gitignored). Each model is joined, decimated to a triangle cap,
 moved to the origin at floor centre-bottom with its front toward glTF +z (Blender -y), written as Draco GLB
-with JPEG textures (no normal maps; 512 px, shrinking to 384/256/128 px until a file is <=250 KB; sofa_03 re-tinted 85% toward oat), and listed in public/furniture/index.json. Metres, y up.
+with JPEG textures (no normal maps; 512 px, shrinking to 384/256/128 px until a file is under 200 KB; sofa_03 re-tinted 85% toward oat), and listed in public/furniture/index.json. Metres, y up.
 """
 import json, math, pathlib, sys, urllib.parse, urllib.request
 import bpy
@@ -19,7 +19,7 @@ LOCAL = ROOT / '.maverloom' / 'looktest' / 'hero' / 'src' / 'assets'
 API = 'https://api.polyhaven.com'
 HOSTS = {'api.polyhaven.com', 'dl.polyhaven.org'}  # Poly Haven API and CDN only, over https
 UA = {'User-Agent': 'furniture-build/1'}
-FILE_CAP, TOTAL_CAP = 250_000, 3_000_000
+FILE_CAP, TOTAL_CAP = 200_000, 3_000_000
 
 # (kinds, id, triangle cap, rotation about the vertical axis in degrees to face +z). The first kind names the file.
 CATALOGUE = [
@@ -159,7 +159,7 @@ def ledger(index):
         'All models are from Poly Haven (https://polyhaven.com), licence CC0 1.0 (https://polyhaven.com/license: every asset on the site is CC0; '
         'the API record carries no per-asset licence field, so the site licence page is the evidence, checked 2026-12-06). '
         'Built by `apps/web/scripts/build-furniture.py` (build time only, Blender bpy). Furniture is staging inferred by rule, never source geometry.\n\n'
-        'Changes for every file: glTF 1k source, parts joined, decimated to the triangle count shown, normal maps dropped, textures shrunk to <=512 px JPEG (384/256/128 px when a file would exceed 250 KB), sofa_03 base colour re-tinted 85% toward oat (#cdbfa6), '
+        'Changes for every file: glTF 1k source, parts joined, decimated to the triangle count shown, normal maps dropped, textures shrunk to <=512 px JPEG (384/256/128 px when a file would not be under 200 KB), sofa_03 base colour re-tinted 85% toward oat (#cdbfa6), '
         'moved to floor centre-bottom with the front toward +z, Draco compressed. `steel_frame_shelves_01` additionally scaled by 0.1 (source ships at 10x).\n\n'
         '| id | URL | licence | used as | file | tris |\n|---|---|---|---|---|---|\n' + rows)
 
@@ -182,9 +182,9 @@ def main():
         for size, q in ((512, 60), (384, 55), (256, 50), (128, 45)):
             slim_materials(size)
             export(o, OUT / name, q)
-            if (OUT / name).stat().st_size <= FILE_CAP: break
+            if (OUT / name).stat().st_size < FILE_CAP: break
         sz = (OUT / name).stat().st_size
-        assert sz <= FILE_CAP, (name, sz)
+        assert sz < FILE_CAP, (name, sz)
         total += sz
         for k in kinds:
             index.append({'kind': k, 'file': name, 'w': round(w, 3), 'd': round(d, 3), 'h': round(h, 3), 'tris': min(n, cap), 'source': asset})
