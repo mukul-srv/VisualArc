@@ -34,6 +34,7 @@ export default function LandingAuth() {
       e.preventDefault();
       setMode("login");
       setOpen(true);
+      dialog.current?.showModal(); // reopened while still fading out: it is mounted, so the effect will not run
     };
     link.addEventListener("click", click);
     me((url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(3000) }))

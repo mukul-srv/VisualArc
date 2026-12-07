@@ -334,8 +334,8 @@ test("a wall's aperture box starts at the finished floor, not at the wall's base
   if (op.kind === "door") expect(aim(0.1)?.opening ?? null).toBeNull(); // in the wall's base, under the aperture
 });
 
-test("roof toggle: with default presets the roof underside is the ceiling, so the roof shows from inside and outside", async () => {
-  const { applyCeilingVisibility, setRoofVisible } = await import("./roof");
+test("roof and ceiling toggles: with default presets the ceiling is drawn over the roof underside, each switched on its own", async () => {
+  const { setCeilingVisible, setRoofVisible } = await import("./roof");
   const scene = await generated("fixture_roofs.dxf", { building_type: "residential" });
   const camera = new THREE.PerspectiveCamera();
   camera.layers.enable(1); // walk mode also draws the ceiling layer
@@ -344,22 +344,25 @@ test("roof toggle: with default presets the roof underside is the ceiling, so th
     scene.traverse((o) => (o as THREE.Mesh).isMesh && o.visible && camera.layers.test(o.layers) && types.add(o.userData.type));
     return types;
   };
-  applyCeilingVisibility(scene, true);
+  setCeilingVisible(scene, true);
   expect(drawn().has("roof")).toBe(true); // visible to the walking camera
-  expect(drawn().has("ceiling")).toBe(false); // not drawn over it: no z-fight, roof underside overhead
+  expect(drawn().has("ceiling")).toBe(true);
+  let offset = 0;
+  scene.traverse((o) => o.userData?.type === "ceiling" && (o as THREE.Mesh).isMesh && (offset = ((o as THREE.Mesh).material as THREE.Material).polygonOffsetFactor));
+  expect(offset).toBeLessThan(0); // wins the shared plane: no z-fight
   setRoofVisible(scene, false);
-  applyCeilingVisibility(scene, false);
   expect(drawn().has("roof")).toBe(false);
-  expect(drawn().has("ceiling")).toBe(false); // roof off: open to the sky
+  expect(drawn().has("ceiling")).toBe(true); // the roof toggle leaves the ceiling alone
   setRoofVisible(scene, true);
-  applyCeilingVisibility(scene, true);
+  setCeilingVisible(scene, false);
   expect(drawn().has("roof")).toBe(true);
+  expect(drawn().has("ceiling")).toBe(false);
 });
 
 test("a ceiling lower than the roof is drawn under it", async () => {
-  const { applyCeilingVisibility } = await import("./roof");
+  const { setCeilingVisible } = await import("./roof");
   const scene = await generated("fixture_roofs.dxf", { building_type: "residential", ceiling_height: 2400 });
-  applyCeilingVisibility(scene, true);
+  setCeilingVisible(scene, true);
   let ceiling = false;
   scene.traverse((o) => o.userData?.type === "ceiling" && o.visible && (ceiling = true));
   expect(ceiling).toBe(true);
@@ -488,9 +491,9 @@ test("a tall ceiling alone no longer leaves the walls and roof short: everything
   // and every mesh the walking camera should draw is visible on its layers (nothing is hidden by a rule)
   const camera = new THREE.PerspectiveCamera();
   camera.layers.enable(1);
-  const { applyCeilingVisibility } = await import("./roof");
-  applyCeilingVisibility(scene, true);
+  const { setCeilingVisible } = await import("./roof");
+  setCeilingVisible(scene, true);
   const hidden: string[] = [];
   scene.traverse((o) => (o as THREE.Mesh).isMesh && !(o.visible && camera.layers.test(o.layers)) && hidden.push(o.userData.type));
-  expect(hidden.sort()).toEqual(["ceiling"]); // only the ceiling, which shares the roof's underside plane
+  expect(hidden).toEqual([]);
 }, 120_000);

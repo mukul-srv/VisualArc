@@ -13,7 +13,7 @@ const meshesOf = (root: THREE.Object3D, types: string[]) => {
 };
 
 function decor<T extends THREE.Object3D>(o: T): T {
-  o.userData.decor = true;
+  o.userData.decor = o.userData.relief = true;
   o.raycast = () => {};
   return o;
 }
@@ -126,6 +126,6 @@ export function addRelief(roots: THREE.Object3D[]): void {
 
 export function setReliefVisible(root: THREE.Object3D, on: boolean): void {
   root.traverse((o) => {
-    if (o.userData.decor) o.visible = on;
+    if (o.userData.relief) o.visible = on; // only its own: furniture, finishes and cut lids are decor too
   });
 }

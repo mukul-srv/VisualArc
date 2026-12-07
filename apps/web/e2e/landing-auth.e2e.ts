@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
 
-test.use({ storageState: { cookies: [], origins: [] } });
+// still hero: the animated one holds the main thread for seconds per action on CI's software GPU
+test.use({ storageState: { cookies: [], origins: [] }, contextOptions: { reducedMotion: "reduce" } });
 
 test("sign up from the landing pop-up, then the landing offers the dashboard", async ({ page }) => {
   await page.goto("/");

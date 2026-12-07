@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { buildFloorFinishes, defaultMaterials, stagedLook, userChoseFloor } from "@/lib/finishes";
+import { buildFloorFinishes, defaultMaterials, paintStaged, STYLES, userChoseFloor, type StyleId } from "@/lib/finishes";
+import { buildTrim } from "@/lib/trim";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
@@ -27,7 +28,7 @@ import { orbitLimits, planFrustum } from "@/lib/camera";
 import { openingFrame, pickElement } from "@/lib/pick";
 import { animate as animateDoors, blocking, buildDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
 import { collectSupports, dampTo, fall, groundLevel, stepOnto, stepUpLimit } from "@/lib/ground";
-import { applyCeilingVisibility, hasRoof, setRoofVisible } from "@/lib/roof";
+import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "@/lib/roof";
 import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
@@ -102,10 +103,17 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [pickedRoom, setPickedRoom] = useState<{ panel: Panel; name: string; floor: string | null } | null>(null);
   const [roofPresent, setRoofPresent] = useState(false);
   const [roofOn, setRoofOn] = useState(true);
+  const [ceilingPresent, setCeilingPresent] = useState(false);
+  const [ceilingOn, setCeilingOn] = useState(true);
+  const setCeiling = useRef<(on: boolean) => void>(() => {});
   const [staged, setStaged] = useState(0); // pieces of staged furniture (inferred by rule, never from the drawing)
   const [stagedSkipped, setStagedSkipped] = useState(0); // rooms left empty: their name is not one the rules know
   const [stagedOn, setStagedOn] = useState(true);
+  const [trimSkipped, setTrimSkipped] = useState(0); // openings left without trim: their wall has no known thickness
   const setStagedVisible = useRef<(on: boolean) => void>(() => {});
+  const [style, setStyle] = useState<StyleId>("warm"); // staged look only: session state, never saved
+  const styleRef = useRef<StyleId>("warm");
+  const restyle = useRef<() => void>(() => {});
   const [cutOn, setCutOn] = useState(false); // walls cut low so rooms read from above (on once staged furniture arrives; walking shows full height)
   const setCut = useRef<(on: boolean) => void>(() => {});
   const setRoof = useRef<(on: boolean) => void>(() => {});
@@ -231,6 +239,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   // the scene reads the current view and building through refs; changing either re-places the floors
   useEffect(() => {
     materialsRef.current = materials;
+    lightState.current.quality = quality; // applyMats reads it, and the effect that stores the rest runs after this one
     applyMats.current(QUALITY[quality].textures ? materials : {}); // accuracy: no textures, plain palette
   }, [materials, quality]);
 
@@ -315,8 +324,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const cache = textureCache();
     let stagedShown = true; // the Furniture toggle: it also switches the staged finishes
     const staging = new Set<THREE.Object3D>(); // staged furniture groups, freed with the model
-    const looks = new Map<string, THREE.Texture>(); // procedural textures of the staged finishes
     const finishes = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged room-floor decals
+    const trims = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged skirting and casings
+    const dressers = new Map<THREE.Object3D, () => number>(); // per floor: (re)build its style-dependent staging
+    let ceilingShown = true; // the Ceiling toggle (drawn only while walking)
     const highlight = (mesh: THREE.Mesh) => {
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
       mat.emissive.set(accent);
@@ -328,12 +339,18 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const keep = selected?.mesh; // the highlight sits on a clone of the old material: redo it
       if (keep) clearSelection();
       // staged finishes (walls plaster, room floors by name) only where the user chose nothing; never saved
-      const useDefaults = stagedShown && staging.size > 0 && QUALITY[lightState.current.quality].textures;
+      const stagedLooks = stagedShown && QUALITY[lightState.current.quality].textures; // Accuracy shows nothing staged
+      staging.forEach((g) => (g.visible = stagedLooks));
+      const useDefaults = stagedLooks && staging.size > 0;
       roots.forEach((r, id) => {
         const fid = id ?? "unsaved"; // a standalone model has no floor id: it still shows the defaults, it cannot hold choices
-        applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map) : map, cache);
+        applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map, styleRef.current) : map, cache);
+        paintStaged(r, fid, map, useDefaults ? styleRef.current : null);
+        setCeilingVisible(r, ceilingShown); // a swapped ceiling material needs the depth offset again
         const fin = finishes.get(r);
         if (fin) fin.visible = useDefaults && !userChoseFloor(r, fid, map);
+        const trim = trims.get(r);
+        if (trim) trim.visible = useDefaults;
       });
       if (keep) highlight(keep);
       applyView.current(viewRef.current, false); // new materials need the ghost state
@@ -740,7 +757,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         day = daylight(p.elevation);
       }
       lastSky = day.sky;
-      const wood = LIBRARY.find((d) => d.id === "wood-floor");
+      const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
       roots.forEach((r) => {
         applyWarmPalette(r, q.textures, wood && cache.get(wood).map);
         setReliefVisible(r, q.textures);
@@ -803,7 +820,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         try {
           const st = await beginStill({
             scene, camera, settings, size: sz, accuracy: lightState.current.quality === "accuracy", skyStrength: lastSky,
-            hide: [grid, ground, rig.hemi, fill, ...scene.getObjectsByProperty("type", "LineSegments"), ...[...roots.values()].flatMap((r) => r.children.filter((c) => c.userData.decor)), ...scene.getObjectsByProperty("isMesh", true).filter((m) => m.userData.cap)], // lids sit inside the full-height walls: out of the trace
+            // the tracer ignores layers: what this camera does not draw (ceilings in orbit) is hidden too, and so are
+            // the cut lids, which sit inside the full-height walls
+            hide: [grid, ground, rig.hemi, fill, ...scene.getObjectsByProperty("type", "LineSegments"), ...[...roots.values()].flatMap((r) => r.children.filter((c) => c.userData.decor)), ...scene.getObjectsByProperty("isMesh", true).filter((m) => m.userData.cap || !m.layers.test(camera.layers))],
             isCancelled: cancelled,
             isPaused: () => !activeRef.current,
             onStatus: (status) => setRenderState((r) => (r.phase === "building" || r.phase === "running" ? { ...r, phase: "running", status } : r)),
@@ -825,7 +844,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         }
       },
     };
-    const applyAll = () => roots.forEach((r, id) => applyMaterials(r, id, materialsRef.current, cache));
+    const applyAll = () => roots.forEach((r, id) => {
+      applyMaterials(r, id, materialsRef.current, cache);
+      setCeilingVisible(r, ceilingShown);
+    });
     const loader = new GLTFLoader();
     const parts = loads.map(() => 0);
     Promise.all(
@@ -852,27 +874,32 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           layerCeilings(root);
           rig.prepare(root);
           doors.push(...buildDoors(root));
-          applyCeilingVisibility(root, true); // ceilings share the roof's underside plane: the roof shows instead
         });
         addRelief([...roots.values()]); // after the doors are rigged, while the floors sit at the origin
         setRoofPresent([...roots.values()].some(hasRoof)); // only the top floor has one
         setRoofOn(true);
-        setRoof.current = (on) =>
-          roots.forEach((r) => {
-            setRoofVisible(r, on);
-            applyCeilingVisibility(r, on); // roof off: open to the sky, so no ceilings either
-          });
+        setRoof.current = (on) => roots.forEach((r) => setRoofVisible(r, on));
+        setCeilingPresent([...roots.values()].some(hasCeiling));
+        setCeilingOn(true);
+        setCeiling.current = (on) => {
+          ceilingShown = on;
+          roots.forEach((r) => setCeilingVisible(r, on));
+        };
         // staged furniture: rule-based from each floor's canonical rooms and openings; the GLB is untouched
         const tops = new Map([...roots].map(([id, root]) => [id, floorTop(root)]));
         roots.forEach((r, id) => cutting.tops.set(r, tops.get(id) ?? 0));
         const refresh = () => applyMats.current(QUALITY[lightState.current.quality].textures ? materialsRef.current : {});
         setStagedVisible.current = (on) => {
           stagedShown = on;
-          staging.forEach((g) => (g.visible = on));
+          refresh();
+        };
+        restyle.current = () => {
+          dressers.forEach((dress) => dress());
           refresh();
         };
         let total = 0;
         let skippedRooms = 0;
+        let untrimmed = 0;
         loads.forEach((l) => {
           const root = roots.get(l.id);
           if (!root || !l.url.includes("/artifacts/glb")) return;
@@ -889,9 +916,22 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               if (!f.count) return;
               root.add(f.group);
               staging.add(f.group);
-              const fin = buildFloorFinishes(fl, tops.get(l.id) ?? 0, (def) => stagedLook(def, cache, looks));
-              root.add(fin.group);
-              finishes.set(root, fin.group);
+              const dress = () => {
+                const old = finishes.get(root);
+                if (old) disposeFurniture(old); // the textures stay in the shared cache
+                const fin = buildFloorFinishes(fl, tops.get(l.id) ?? 0, cache.get, styleRef.current);
+                root.add(fin.group);
+                finishes.set(root, fin.group);
+                const was = trims.get(root);
+                if (was) disposeFurniture(was);
+                const trim = buildTrim(fl, tops.get(l.id) ?? 0, STYLES[styleRef.current].trim);
+                root.add(trim.group);
+                trims.set(root, trim.group);
+                return trim.skipped;
+              };
+              dressers.set(root, dress);
+              untrimmed += dress();
+              setTrimSkipped(untrimmed);
               total += f.count;
               setStaged(total);
               if (!cutting.auto) {
@@ -955,8 +995,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       staging.clear();
       finishes.forEach(disposeFurniture);
       finishes.clear();
-      looks.forEach((t) => t.dispose());
-      looks.clear();
+      trims.forEach(disposeFurniture);
+      trims.clear();
+      dressers.clear();
+      setTrimSkipped(0);
+      restyle.current = () => {};
       setStaged(0);
       setStagedSkipped(0);
       setStagedOn(true);
@@ -1242,7 +1285,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             onRecord={record}
             staged={staged}
             skipped={stagedSkipped}
+            untrimmed={trimSkipped}
             stagedOn={stagedOn}
+            style={QUALITY[quality].textures ? style : null}
+            onStyle={(v) => {
+              setStyle(v);
+              styleRef.current = v;
+              restyle.current();
+            }}
             cutOn={cutOn}
             onCut={() => {
               setCutOn(!cutOn);
@@ -1251,6 +1301,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             onStaged={() => {
               setStagedOn(!stagedOn);
               setStagedVisible.current(!stagedOn);
+            }}
+            ceilingPresent={ceilingPresent}
+            ceilingOn={ceilingOn}
+            onCeiling={() => {
+              setCeilingOn(!ceilingOn);
+              setCeiling.current(!ceilingOn);
             }}
             onRoof={() => {
               setRoofOn(!roofOn);
