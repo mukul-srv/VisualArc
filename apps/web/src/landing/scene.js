@@ -19,6 +19,7 @@ const readPens = () => {
 
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const at = (xmm, ymm, y = 0) => V3(xmm / 1000, y, -ymm / 1000);
+const STAIR_ROOM = 'room-004';  // service stair to the roof deck (demo)
 const lerp = THREE.MathUtils.lerp;
 const PALE = new THREE.Color(0xf4f1ea);
 const smooth = (a, b, v) => THREE.MathUtils.smoothstep(v, a, b);
@@ -460,6 +461,59 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
     return { o, h, u, v, w, leaf, open: false, t: 0, set(t) { this.t = t; pivot.rotation.y = a0 + swing * t; } };
   }) : [];
 
+  // Service stair to a roof deck (demo walk only, not in the bakes). U-turn in STAIR_ROOM: flight 1 on the door side, landing at the far end,
+  // flight 2 back to the foot end, where it meets the deck at RISE. Local frame (s along the room's long axis from the foot end, t across from the door wall).
+  const stair = !withDoors ? null : (() => {
+    const RISE = 2800, N = 8, TREAD = 250, TW = 750, LAND = 750, M = 200, EDGE = 150;  // mm
+    const poly = PLAN.rooms.find((r) => r.id === STAIR_ROOM).polygon;
+    const lo = [0, 1].map((k) => Math.min(...poly.map((p) => p[k])) + M), hi = [0, 1].map((k) => Math.max(...poly.map((p) => p[k])) - M);
+    const a = hi[0] - lo[0] >= hi[1] - lo[1] ? 0 : 1, b = 1 - a;  // a = long axis
+    // the opening on a long wall of the room says which side the stair starts from and which end is the foot
+    const door = PLAN.openings.map((o) => o.start.map((c, k) => (c + o.end[k]) / 2)).find((m) => m[a] > lo[a] && m[a] < hi[a] && [lo[b], hi[b]].some((e) => Math.abs(m[b] - e) <= 150 + M));
+    if (!door) throw new Error(`no door on a long wall of ${STAIR_ROOM}`);
+    const sr = door[a] > (lo[a] + hi[a]) / 2 ? -1 : 1, sl = door[b] > (lo[b] + hi[b]) / 2 ? -1 : 1;
+    const SL0 = N * TREAD + LAND, O = []; O[a] = (sr < 0 ? hi[a] : lo[a]) + sr * (hi[a] - lo[a] - SL0); O[b] = sl < 0 ? hi[b] : lo[b];  // spare length goes to the deck exit at the foot end
+    const r = []; r[a] = sr; r[b] = 0; const l = []; l[a] = 0; l[b] = sl;
+    const FL = N * TREAD, SL = FL + LAND, half = RISE / 2, riser = half / N;
+    if (SL > hi[a] - lo[a] || 2 * TW > hi[b] - lo[b]) throw new Error(`${STAIR_ROOM} is too small for the stair`);
+    const loc = ([x, y]) => [(x - O[0]) * r[0] + (y - O[1]) * r[1], (x - O[0]) * l[0] + (y - O[1]) * l[1]];
+    const rect = ([s0, s1, t0, t1]) => [[s0, t0], [s1, t0], [s1, t1], [s0, t1]].map(([s, t]) => [O[0] + s * r[0] + t * l[0], O[1] + s * r[1] + t * l[1]]);
+    // eye base height (mm) on the stair at local (s, t)
+    const height = (s, t) => (s >= FL ? half : t < TW ? half * s / FL : half + half * (FL - s) / FL);
+    const col = (day, eve) => ({ m: new THREE.MeshBasicMaterial({ color: day, side: THREE.DoubleSide }), day: new THREE.Color(day), eve: new THREE.Color(eve) });
+    const tones = { deck: col(0xd9d4ca, 0x3c3d4c), rail: col(0xc4beb2, 0x32333f), step: col(0xcdc6b8, 0x363744) };
+    const group = new THREE.Group();
+    const box = (s0, s1, t0, t1, top, tone, y0 = 0) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry((s1 - s0) / 1000, (top - y0) / 1000, (t1 - t0) / 1000), tones[tone].m);
+      const c = at(O[0] + (s0 + s1) / 2 * r[0] + (t0 + t1) / 2 * l[0], O[1] + (s0 + s1) / 2 * r[1] + (t0 + t1) / 2 * l[1], (y0 + top) / 2000);
+      m.position.copy(c);
+      m.rotation.y = Math.atan2(r[1], r[0]);
+      group.add(m);
+    };
+    for (let i = 0; i < N; i++) {
+      box(i * TREAD, (i + 1) * TREAD, 0, TW, (i + 1) * riser, 'step');  // flight 1 climbs away from the foot end
+      box(FL - (i + 1) * TREAD, FL - i * TREAD, TW, 2 * TW, half + (i + 1) * riser, 'step');  // flight 2 climbs back toward it
+    }
+    box(FL, SL, 0, 2 * TW, half, 'step');  // landing
+    box(0, FL, TW - 20, TW + 20, RISE, 'rail');  // wall between the flights
+    const ring = PLAN.boundaries.flat(), D = [0, 1].map((k) => [Math.min(...ring.map((p) => p[k])) - 100, Math.max(...ring.map((p) => p[k])) + 100]);
+    const shape = new THREE.Shape([[D[0][0], D[1][0]], [D[0][1], D[1][0]], [D[0][1], D[1][1]], [D[0][0], D[1][1]]].map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000)));
+    shape.holes.push(new THREE.Path(rect([0, SL, 0, 2 * TW]).map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000))));
+    const slab = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), tones.deck.m);  // opening over the whole stair footprint
+    slab.position.y = RISE / 1000;
+    group.add(slab);
+    for (const [x0, x1, y0, y1] of [[D[0][0], D[0][1], D[1][0], D[1][0] + 100], [D[0][0], D[0][1], D[1][1] - 100, D[1][1]], [D[0][0], D[0][0] + 100, D[1][0], D[1][1]], [D[0][1] - 100, D[0][1], D[1][0], D[1][1]]]) {  // parapet, 1 m
+      const m = new THREE.Mesh(new THREE.BoxGeometry((x1 - x0) / 1000, 1, (y1 - y0) / 1000), tones.rail.m);
+      m.position.copy(at((x0 + x1) / 2, (y0 + y1) / 2, RISE / 1000 + 0.5));
+      group.add(m);
+    }
+    group.visible = false;  // shown while the walker is on the stair or deck: the ground storey keeps its open sky
+    scene.add(group);
+    const bounds = [D[0][0] + EDGE, D[1][0] + EDGE, D[0][1] - EDGE, D[1][1] - EDGE];
+    const plan = (s, t) => [O[0] + s * r[0] + t * l[0], O[1] + s * r[1] + t * l[1]];
+    return { TW, FL, SL, RISE, loc, plan, height, group, tones, bounds };
+  })();
+
   // az/el are offsets from the approved view (radians), zoom scales the framing, dolly blends to the LIVING close view
   const view = { az: 0, el: 0, zoom: 1, dolly: 0, top: 0, mix: 0, pan: V3(0, 0, 0), walk: null, free: false, elMin: PHI0 - 1.35, elMax: PHI0 - 0.2 };  // free: full orbit, pan, deeper zoom (demo)  // mix: rest rect -> build rect (phone)
   let w = 1, h = 1;
@@ -472,10 +526,11 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
   }
 
   function frame() {
+    if (stair) stair.group.visible = !!view.walk?.up;
     camera.near = view.walk ? 0.05 : 1;
     camera.far = view.walk ? 100 : 300;
     if (view.walk) {  // first person: eye at 1.6 m, no framing
-      camera.position.set(view.walk.x, 1.6, view.walk.z);
+      camera.position.set(view.walk.x, 1.6 + view.walk.y / 1000, view.walk.z);
       camera.rotation.set(view.walk.pitch, view.walk.yaw, 0, 'YXZ');
       camera.aspect = w / h;
       camera.fov = 70;
@@ -627,6 +682,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
     parts.floor.mat.uniforms.uStaged.value = parts.walls.mat.uniforms.uStaged.value = staged;  // contact shadows arrive with the furniture
     if (SET) parts.ground.mat.uniforms.uStaged.value = walls;  // its shadows rise with the walls
     else fade(parts.ground, floor);
+    if (stair) for (const t of Object.values(stair.tones)) t.m.color.copy(t.day).lerp(t.eve, dusk);
     shared.uDusk.value = dusk; shared.uIntro.value = intro; shared.uTime.value = time;
   }
 
@@ -698,7 +754,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
   render();
   apply({});
   const screen = (xmm, ymm, y = floorTop) => toScreen(at(xmm, ymm, y));
-  return { renderer, camera, pieceData, view, finish, strokes: plan.groups, apply, render, resize, loadEvening, pickRoom, pickDoor, doors, project, screen, highlight };
+  return { renderer, camera, pieceData, view, finish, strokes: plan.groups, apply, render, resize, loadEvening, pickRoom, pickDoor, doors, stair, project, screen, highlight };
 }
 
 // Drag to turn, arrows for keyboard, wheel zoom only where the page does not scroll.
@@ -765,9 +821,38 @@ function walk(canvas, viewer, redraw, onHint = () => {}) {
   const free = (q) => PLAN.rooms.some(({ polygon: p }) => inside(p, q) && p.every((a, i) => seg(a, p[(i + 1) % p.length], q)[0] >= R))
     || PLAN.openings.some((o) => { const [d, on] = seg(o.start, o.end, q); return on && d <= GAP && (!o.hinge || !viewer.doors.some((x) => x.o === o) || viewer.doors.find((x) => x.o === o).open); });
   let at = [0, 0], last = 0, raf = 0;  // plan mm
+  // Levels: ground, stair (on the U-stair, eye follows it), deck (roof, free inside the parapet). Stair entry is from the door side or the deck's top end only.
+  const st = viewer.stair;
+  let level = 'ground', eye = 0;  // eye = base height above the ground storey, mm
+  const loc = (q) => st.loc(q), inFp = (q) => { const [s, t] = loc(q); return s >= 0 && s <= st.SL && t >= 0 && t <= 2 * st.TW; };
+  const onDeck = (q) => q[0] >= st.bounds[0] && q[1] >= st.bounds[1] && q[0] <= st.bounds[2] && q[1] <= st.bounds[3];
+  const tryMove = (q) => {  // the level the walker is on after moving to q, or undefined when blocked
+    if (!st) return free(q) ? 'ground' : undefined;
+    const [s, t] = loc(q), [s0, t0] = loc(at), fp = inFp(q), lane2 = fp && t >= st.TW;
+    if (level === 'ground') return fp ? (!lane2 && (t0 < 0 || s0 < 0) ? 'stair' : undefined) : free(q) ? 'ground' : undefined;
+    if (level === 'stair') {
+      if (fp) return s < st.FL && s0 < st.FL && (t < st.TW) !== (t0 < st.TW) ? undefined : 'stair';  // the flights meet only at the landing
+      if (s < 0 && t >= st.TW && t <= 2 * st.TW) return onDeck(q) ? 'deck' : undefined;
+      return (t < 0 || (s < 0 && t < st.TW)) && free(q) ? 'ground' : undefined;
+    }
+    if (fp) return lane2 && s0 < 0 && s < 400 ? 'stair' : undefined;
+    return onDeck(q) ? 'deck' : undefined;
+  };
+  const target = () => {
+    if (level === 'ground') return 0;
+    if (level === 'deck') return st.RISE;
+    const [s, t] = loc(at);
+    return st.height(Math.min(Math.max(s, 0), st.SL), t);
+  };
+  const stairHint = () => {
+    if (!st) return '';
+    const [s, t] = loc(at);
+    if (level === 'ground') return Math.hypot(Math.max(0 - s, s - st.SL, 0), Math.max(-t, t - 2 * st.TW, 0)) <= 1200 ? 'Stairs up' : '';
+    return level === 'deck' && s < 0 && s > -1200 && t >= st.TW && t <= 2 * st.TW ? 'Stairs down' : '';
+  };
   const joy = [0, 0];  // on-screen stick: right, forward (-1..1)
   const NEAR = 1200, CLEAR = 500;
-  const nearest = () => viewer.doors.map((d) => [seg(d.o.start, d.o.end, at)[0], d]).filter(([m]) => m <= NEAR).sort((a, b) => a[0] - b[0])[0]?.[1];
+  const nearest = () => level !== 'ground' ? undefined : viewer.doors.map((d) => [seg(d.o.start, d.o.end, at)[0], d]).filter(([m]) => m <= NEAR).sort((a, b) => a[0] - b[0])[0]?.[1];
   // closing sweeps the quarter disc on the swing side: refuse while the player stands in it (or within CLEAR of the leaf)
   const inSwing = (d) => {
     const px = at[0] - d.h[0], py = at[1] - d.h[1], a = px * d.u[0] + py * d.u[1], b = px * d.v[0] + py * d.v[1];
@@ -781,7 +866,7 @@ function walk(canvas, viewer, redraw, onHint = () => {}) {
     tween(500, (k) => d.set(from + (to - from) * k));
     redraw();
   };
-  const place = () => { v.walk.x = at[0] / 1000; v.walk.z = -at[1] / 1000; };
+  const place = () => { Object.assign(v.walk, { x: at[0] / 1000, z: -at[1] / 1000, y: eye, up: level !== 'ground' }); };
   const step = (t) => {
     const dt = Math.min(0.1, (t - last) / 1000);
     last = t;
@@ -792,11 +877,14 @@ function walk(canvas, viewer, redraw, onHint = () => {}) {
       const sy = Math.sin(w.yaw), cy = Math.cos(w.yaw), len = Math.max(1, Math.hypot(f, s));
       // plan y runs opposite to three z: forward is (-sin, -cos) in three, (-sin, +cos) in plan
       const dx = (-sy * f + cy * s) / len * SPEED * dt * 1000, dy = (cy * f + sy * s) / len * SPEED * dt * 1000;
-      const to = [[at[0] + dx, at[1] + dy], [at[0] + dx, at[1]], [at[0], at[1] + dy]].find(free);
-      if (to) at = to;
+      for (const c of [[at[0] + dx, at[1] + dy], [at[0] + dx, at[1]], [at[0], at[1] + dy]]) {
+        const lv = tryMove(c);
+        if (lv) { at = c; level = lv; break; }
+      }
     }
+    eye += (target() - eye) * Math.min(1, dt * 10);
     place();
-    const near = nearest(), hint = near ? (near.open ? 'E: close door' : 'E: open door') : '';
+    const near = nearest(), hint = near && !near.open ? 'E: open door' : stairHint() || (near ? 'E: close door' : '');
     if (hint !== shown) onHint(shown = hint);
     redraw();
     raf = requestAnimationFrame(step);
@@ -841,12 +929,18 @@ function walk(canvas, viewer, redraw, onHint = () => {}) {
         }
       }
       joy[0] = joy[1] = 0;
-      v.walk = { x: 0, z: 0, yaw: 0, pitch: 0 };
+      level = st && inFp(at) ? 'stair' : 'ground';  // the box centre can lie on the stair: stand on it
+      v.walk = { x: 0, z: 0, y: 0, up: false, yaw: 0, pitch: 0 };
+      eye = target();
       place();
       last = performance.now();
       raf = requestAnimationFrame(step);
     },
-    goto(q) { if (!free(q)) return false; at = q; place(); return true; },  // plan mm; for tests
+    goto(q, to = 'ground') {  // plan mm, level 'ground' | 'stair' | 'deck'; for tests and clips
+      if (!(to === 'ground' ? free(q) && !(st && inFp(q)) : to === 'deck' ? st && onDeck(q) && !inFp(q) : st && inFp(q))) return false;
+      at = q; level = to; eye = target(); place();
+      return true;
+    },
     move(right, ahead) { joy[0] = right; joy[1] = ahead; },
     stop() { onHint(shown = ''); v.walk = null; keys.clear(); joy[0] = joy[1] = 0; cancelAnimationFrame(raf); redraw(); },
   };
