@@ -100,7 +100,85 @@ const SIZES: Record<Kind, [number, number, number]> = {
 };
 const SOFT: Kind[] = ["rug", "shower"]; // lie flat: others may stand on them
 
-type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number })[]; out: Piece[]; n: number };
+type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number })[]; walk: Walk | null; out: Piece[]; n: number };
+
+// ---- walkway: a flood fill from the doors over the cells a person's centre can occupy (600 mm clear)
+const CELL = 100, CLEAR = 300;
+const PASSABLE: Kind[] = ["rug", "shower", "chair", "wall-cabinet"]; // lie flat, hang high or are pushed aside
+const FRONTED: Kind[] = ["wardrobe", "fridge", "counter", "toilet", "vanity", "bookcase"]; // useless if unreachable
+type Walk = { x0: number; y0: number; nx: number; ny: number; free: Uint8Array; doors: number[]; link: Int32Array; fronts: number[][] };
+
+function eachCell(w: Pick<Walk, "x0" | "y0" | "nx" | "ny">, around: Pt[], fn: (i: number, p: Pt) => void) {
+  const xs = around.map((p) => p[0]), ys = around.map((p) => p[1]);
+  const lo = (v: number, o: number) => Math.max(0, Math.ceil((v - o) / CELL)), hi = (v: number, o: number, n: number) => Math.min(n - 1, Math.floor((v - o) / CELL));
+  for (let j = lo(Math.min(...ys), w.y0); j <= hi(Math.max(...ys), w.y0, w.ny); j++)
+    for (let i = lo(Math.min(...xs), w.x0); i <= hi(Math.max(...xs), w.x0, w.nx); i++) fn(j * w.nx + i, [w.x0 + i * CELL, w.y0 + j * CELL]);
+}
+/** Component number of every free cell reachable from a door (0: none). The outermost cells are never free. */
+function flood(free: Uint8Array, nx: number, doors: number[]): Int32Array {
+  const label = new Int32Array(free.length);
+  doors.forEach((door, k) => {
+    if (!free[door] || label[door]) return;
+    const todo = [door];
+    label[door] = k + 1;
+    while (todo.length) {
+      const i = todo.pop()!;
+      for (const j of [i - 1, i + 1, i - nx, i + nx]) if (free[j] && !label[j]) { label[j] = k + 1; todo.push(j); }
+    }
+  });
+  return label;
+}
+const nearRing = (p: Pt, ring: Pt[]) => ring.some((a, i) => distToSeg(p, a, ring[(i + 1) % ring.length]) < CLEAR - 1);
+/** The empty room's walkway, or null when no door opens onto one (then nothing is checked). */
+function startWalk(poly: Pt[], rings: Pt[][], doors: OpeningIn[]): Walk | null {
+  const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  const grid = { x0, y0, nx: Math.floor((Math.max(...xs) - x0) / CELL) + 1, ny: Math.floor((Math.max(...ys) - y0) / CELL) + 1 };
+  // just inside each door of this room: off the parallel wall it sits in
+  const entries = doors.flatMap((o) => {
+    const { start: s, end: e } = o.span;
+    const mid: Pt = [(s[0] + e[0]) / 2, (s[1] + e[1]) / 2];
+    let pick: Pt | null = null, near = 400;
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length];
+      const len = dist(a, b), ex = (b[0] - a[0]) / len, ey = (b[1] - a[1]) / len;
+      const off = distToSeg(mid, a, b);
+      if (off > near || Math.abs(ex * (e[1] - s[1]) - ey * (e[0] - s[0])) > 0.1 * dist(s, e)) return;
+      const t = (mid[0] - a[0]) * ex + (mid[1] - a[1]) * ey;
+      pick = [a[0] + ex * t - ey * (CLEAR + 50), a[1] + ey * t + ex * (CLEAR + 50)];
+      near = off;
+    });
+    return pick ? [pick as Pt] : [];
+  });
+  if (!entries.length) return null;
+  const free = new Uint8Array(grid.nx * grid.ny);
+  eachCell(grid, poly, (i, p) => {
+    if (inside(p, poly) && !rings.some((r) => inside(p, r)) && ![poly, ...rings].some((r) => nearRing(p, r))) free[i] = 1;
+  });
+  const cells = entries.flatMap((at) => {
+    let cell = -1, near = CLEAR;
+    eachCell(grid, corners({ x: at[0], y: at[1], rot: 0, w: 2 * CLEAR, d: 2 * CLEAR }), (i, p) => {
+      if (free[i] && dist(p, at) <= near) { cell = i; near = dist(p, at); }
+    });
+    return cell < 0 ? [] : [cell];
+  });
+  return cells.length ? { ...grid, free, doors: cells, link: flood(free, grid.nx, cells), fronts: [] } : null;
+}
+/** The walkway with this piece standing in it, or null when it cuts a door off or leaves a front out of reach. */
+function walkWith(w: Walk, b: Box, kind: Kind): Walk | null {
+  const free = w.free.slice(), front: number[] = [];
+  const c = Math.cos(b.rot), s = Math.sin(b.rot);
+  eachCell(w, corners(b, CLEAR + 2 * CELL), (i, [x, y]) => {
+    const ahead = (x - b.x) * c + (y - b.y) * s, side = Math.abs((y - b.y) * c - (x - b.x) * s);
+    if (Math.hypot(Math.max(side - b.w / 2, 0), Math.max(Math.abs(ahead) - b.d / 2, 0)) < CLEAR - 5) free[i] = 0; // 5: wall pieces stand 5 mm off
+    else if (side <= b.w / 2 && ahead > 0 && ahead <= b.d / 2 + CLEAR + 2 * CELL) front.push(i);
+  });
+  const fronts = FRONTED.includes(kind) ? [...w.fronts, front] : w.fronts;
+  const link = flood(free, w.nx, w.doors);
+  const was = w.doors.map((d) => w.link[d]), now = w.doors.map((d) => link[d]);
+  if (was.some((a, i) => a && was.some((o, j) => o === a && (!now[i] || now[i] !== now[j])))) return null;
+  return fronts.every((f) => f.some((i) => link[i])) ? { ...w, free, link, fronts } : null;
+}
 
 function fits(ctx: Ctx, b: Box, kind: Kind, h: number, grow: number): boolean {
   const c = corners(b);
@@ -113,7 +191,13 @@ function fits(ctx: Ctx, b: Box, kind: Kind, h: number, grow: number): boolean {
   if (kind === "rug" || kind === "wall-cabinet") return true; // upper cabinets hang above the counter they share a footprint with
   return !ctx.placed.some((o) => !SOFT.includes(o.kind) && overlap(corners(b, grow), corners(o, 0)));
 }
-function put(ctx: Ctx, kind: Kind, b: Box, grow: number, size?: [number, number, number], defaulted = false): Piece {
+/** Place the piece, unless it would break the walkway. */
+function put(ctx: Ctx, kind: Kind, b: Box, grow: number, size?: [number, number, number], defaulted = false): Piece | null {
+  if (ctx.walk && !PASSABLE.includes(kind)) {
+    const next = walkWith(ctx.walk, b, kind);
+    if (!next) return null;
+    ctx.walk = next;
+  }
   const [w, d, h] = size ?? SIZES[kind];
   const p: Piece = { id: `${ctx.room.id}-${kind}-${ctx.n++}`, room: ctx.room.id, kind, x: Math.round(b.x), y: Math.round(b.y), rot: b.rot, w, d, h, source: defaulted ? "defaulted" : "inferred" };
   ctx.placed.push({ ...b, kind, grow });
@@ -143,25 +227,32 @@ function wallCands(ctx: Ctx, w: number, d: number, kind: Kind, h: number, grow: 
   return out;
 }
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const best = <T extends { score: number }>(c: T[]) => c.reduce<T | null>((m, x) => (!m || x.score > m.score + 1e-9 ? x : m), null);
 
 function nearOpening(ctx: Ctx, x: number, y: number): number {
   return Math.min(...ctx.zones.map((z) => dist([x, y], [(z.box[0][0] + z.box[2][0]) / 2, (z.box[0][1] + z.box[2][1]) / 2])), 1e6);
 }
 
+/** The best-scoring candidate that keeps the walkway (tested lazily, best first; ties keep their order). */
+function putBest(ctx: Ctx, kind: Kind, cands: (Box & { score: number })[], grow: number, size?: [number, number, number]): Piece | null {
+  for (const c of cands.sort((a, b) => (Math.abs(a.score - b.score) <= 1e-9 ? 0 : b.score - a.score))) {
+    const p = put(ctx, kind, c, grow, size);
+    if (p) return p;
+  }
+  return null;
+}
+
 /** Place against a wall: scores pick the wall; ties go to the centre of the longest, door-free wall. */
 function onWall(ctx: Ctx, kind: Kind, size?: [number, number, number], grow = 150, extra?: (c: Cand) => number): Piece | null {
   const [w, d, h] = size ?? SIZES[kind];
-  let cs: Cand[] = [];
-  for (const g of [grow, grow / 2, 0]) { // a tight room gets less walkway rather than no piece
-    cs = wallCands(ctx, w, d, kind, h, g);
-    if (cs.length) { grow = g; break; }
+  for (const g of [grow, grow / 2, 0]) { // a tight room gets less elbow room rather than no piece
+    const cs = wallCands(ctx, w, d, kind, h, g);
+    cs.forEach((c) => {
+      c.score = c.len / 1000 + Math.min(nearOpening(ctx, c.x, c.y), 3000) / 1500 - Math.abs(c.t - c.len / 2) / 4000 + (extra ? extra(c) : 0);
+    });
+    const p = putBest(ctx, kind, cs, g, size);
+    if (p) return p;
   }
-  cs.forEach((c) => {
-    c.score = c.len / 1000 + Math.min(nearOpening(ctx, c.x, c.y), 3000) / 1500 - Math.abs(c.t - c.len / 2) / 4000 + (extra ? extra(c) : 0);
-  });
-  const c = best(cs);
-  return c ? put(ctx, kind, c, grow, size) : null;
+  return null;
 }
 const front = (rot: number): Pt => [Math.cos(rot), Math.sin(rot)];
 /** At a point in the frame of an anchor piece: `ahead` along its front, `side` along its width axis. */
@@ -178,7 +269,7 @@ function tryRel(ctx: Ctx, kind: Kind, a: Piece, ahead: number, side: number, rot
 function corner(ctx: Ctx, kind: Kind, grow = 60): Piece | null {
   const [w, d, h] = SIZES[kind];
   const poly = ctx.poly;
-  let pick: (Box & { score: number }) | null = null;
+  const cands: (Box & { score: number })[] = [];
   poly.forEach((p, i) => {
     const q = poly[(i + 1) % poly.length];
     const len = dist(p, q);
@@ -187,11 +278,10 @@ function corner(ctx: Ctx, kind: Kind, grow = 60): Piece | null {
     for (const t of [w / 2 + 20, len - w / 2 - 20]) {
       const bx = { x: p[0] + ex * t + nx * (d / 2 + 20), y: p[1] + ey * t + ny * (d / 2 + 20), rot: Math.atan2(ny, nx), w, d };
       if (!fits(ctx, bx, kind, h, grow)) continue;
-      const score = nearOpening(ctx, bx.x, bx.y);
-      if (!pick || score > pick.score) pick = { ...bx, score };
+      cands.push({ ...bx, score: nearOpening(ctx, bx.x, bx.y) });
     }
   });
-  return pick ? put(ctx, kind, pick, grow) : null;
+  return putBest(ctx, kind, cands, grow);
 }
 /** Centred in the room's widest rectangle, aligned to its longest wall. */
 function centre(ctx: Ctx, kind: Kind, size?: [number, number, number], grow = 100): Piece | null {
@@ -216,8 +306,7 @@ function centre(ctx: Ctx, kind: Kind, size?: [number, number, number], grow = 10
   const cands: (Box & { score: number })[] = [];
   for (let x = Math.min(...xs); x <= Math.max(...xs); x += 300)
     for (let y = Math.min(...ys); y <= Math.max(...ys); y += 300) cands.push({ x, y, rot, w, d, score: -dist([x, y], [cx, cy]) });
-  const c = best(cands.filter((b) => fits(ctx, b, kind, h, grow)));
-  return c ? put(ctx, kind, c, grow, size) : null;
+  return putBest(ctx, kind, cands.filter((b) => fits(ctx, b, kind, h, grow)), grow, size);
 }
 
 /** Footprints nothing may overlap. All are convex (the engine's rectangles), which `overlap` needs. */
@@ -341,7 +430,8 @@ export function furnish(floor: FloorIn): Result {
       const door = o.kind === "door";
       return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 1800 : 300 }), tall: !door }];
     });
-    const ctx: Ctx = { room, poly, blocks, zones, placed: [], out: pieces, n: 0 };
+    const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind === "door"));
+    const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0 };
     const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining };
     types.forEach((t) => run[t](ctx));
   }
@@ -354,4 +444,4 @@ function distToSeg(p: Pt, a: Pt, b: Pt): number {
 }
 
 /** The viewer's note on rooms left empty (the name is one the rules do not know, or there is none). */
-export const skippedNote = (n: number) => `${n} ${n === 1 ? "room has a name the rules do not know, or none, and stays" : "rooms have a name the rules do not know, or none, and stay"} empty.`;
+export const skippedNote = (n: number) => `${n} ${n === 1 ? "room has a name the rules do not know, or none, and stays" : "rooms have a name the rules do not know, or none, and stay"} empty. A room is furnished once its name says what it is, such as Bedroom or Kitchen.`;
