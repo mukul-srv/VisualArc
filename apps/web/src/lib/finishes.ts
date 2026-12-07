@@ -87,7 +87,8 @@ export function buildFloorFinishes(floor: FloorIn, y0: number, textures: (def: M
     const geo = new THREE.ShapeGeometry(shape);
     geo.rotateX(-Math.PI / 2); // plan (x, y) to three (x, -y); UVs stay in metres like the engine's
     let mat = mats.get(def.id);
-    if (!mat) mats.set(def.id, (mat = new THREE.MeshStandardMaterial({ roughness: 1, ...textures(def), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    // a constant depth offset only: a slope factor drew this floor over the rugs when seen at an angle
+    if (!mat) mats.set(def.id, (mat = new THREE.MeshStandardMaterial({ roughness: 1, ...textures(def), polygonOffset: true, polygonOffsetUnits: -4 })));
     const m = new THREE.Mesh(geo, mat);
     m.position.y = y0 + 0.002;
     m.receiveShadow = true;
