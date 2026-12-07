@@ -2,35 +2,44 @@ import * as THREE from "three";
 import { furnish, type FloorIn, type Piece } from "./furnish";
 import { chooseModel, cloneModel, loadIndex, Models, propsFor, type Entry } from "./furniture-models";
 
-// Parametric furniture from boxes and cylinders: each piece is built to its own width, so it fits the wall exactly.
+// Parametric furniture from simple solids: each piece is built to its own width, so it fits the wall exactly.
 // Local frame: x = width, z = front (the side a person faces), y = up. Metres.
 const PAL = {
   oak: "#b9895c", walnut: "#6e4c36", oat: "#cdbfa6", clay: "#a65c42", graphite: "#383b40", white: "#f0eee8",
-  steel: "#b8bbc0", stone: "#d9d3c7", leaf: "#5f7d54", black: "#1d1f22", glass: "#aac4cc", rug: "#d9cfbf", lamp: "#f3e3c3",
+  shadow: "#8b8378", steel: "#b8bbc0", stone: "#d9d3c7", leaf: "#5f7d54", black: "#1d1f22", glass: "#aac4cc", rug: "#d9cfbf", lamp: "#f3e3c3",
 };
 // caches live for one buildFurniture call: the group owns its geometries and materials (see disposeFurniture)
 let mats = new Map<string, THREE.MeshStandardMaterial>();
-function mat(color: string, rough = 0.85, metal = 0): THREE.MeshStandardMaterial {
-  const k = `${color}/${rough}/${metal}`;
+let geos = new Map<string, THREE.BufferGeometry>();
+function mat(color: string, rough = 0.85, metal = 0, opacity = 1): THREE.MeshStandardMaterial {
+  const k = `${color}/${rough}/${metal}/${opacity}`;
   let m = mats.get(k);
-  if (!m) mats.set(k, (m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal })));
+  if (!m) mats.set(k, (m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, transparent: opacity < 1, opacity })));
   return m;
 }
-type G = THREE.Group;
-function box(g: G, w: number, h: number, d: number, x: number, y: number, z: number, color: string, rough = 0.85, bevel = true): void {
-  const geo = bevel && Math.min(w, h, d) > 0.03 ? roundBox(w, h, d, Math.min(0.025, Math.min(w, h, d) / 4)) : new THREE.BoxGeometry(w, h, d);
-  const m = new THREE.Mesh(geo, mat(color, rough));
-  m.position.set(x, y + h / 2, z);
-  m.castShadow = m.receiveShadow = true;
-  g.add(m);
+function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  let geo = geos.get(key);
+  if (!geo) geos.set(key, (geo = make()));
+  return geo;
 }
-let rbCache = new Map<string, THREE.BufferGeometry>();
+const key = (...n: number[]) => n.map((v) => v.toFixed(3)).join("/");
+type G = THREE.Group;
+function add(g: G, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
+  const o = new THREE.Mesh(geo, m);
+  o.position.set(x, y, z);
+  o.castShadow = o.receiveShadow = !m.transparent;
+  g.add(o);
+  return o;
+}
+/** `y` is the underside. */
+function box(g: G, w: number, h: number, d: number, x: number, y: number, z: number, color: string, rough = 0.85, bevel = true): void {
+  const r = bevel && Math.min(w, h, d) > 0.03 ? Math.min(0.025, Math.min(w, h, d) / 4) : 0;
+  add(g, r ? roundBox(w, h, d, r) : cached(`box/${key(w, h, d)}`, () => new THREE.BoxGeometry(w, h, d)), mat(color, rough), x, y + h / 2, z);
+}
 function roundBox(w: number, h: number, d: number, r: number): THREE.BufferGeometry {
-  const k = [w, h, d, r].map((n) => n.toFixed(3)).join("/");
-  let geo = rbCache.get(k);
-  if (!geo) {
+  return cached(`round/${key(w, h, d, r)}`, () => {
     // a box with its edges pulled in: cheap soft edge without an extra dependency
-    geo = new THREE.BoxGeometry(w, h, d, 3, 3, 3);
+    const geo = new THREE.BoxGeometry(w, h, d, 3, 3, 3);
     const p = geo.attributes.position;
     const v = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
@@ -41,22 +50,51 @@ function roundBox(w: number, h: number, d: number, r: number): THREE.BufferGeome
       p.setXYZ(i, v.x, v.y, v.z);
     }
     geo.computeVertexNormals();
-    rbCache.set(k, geo);
-  }
-  return geo;
+    return geo;
+  });
 }
-function cyl(g: G, r1: number, r2: number, h: number, x: number, y: number, z: number, color: string, rough = 0.8): void {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r1, h, 20), mat(color, rough));
-  m.position.set(x, y + h / 2, z);
-  m.castShadow = m.receiveShadow = true;
-  g.add(m);
+/** A cushion shape: a sphere pushed toward its bounding box. Smaller `flat` = squarer plan, `puff` = rounder top. */
+function soft(g: G, w: number, h: number, d: number, x: number, y: number, z: number, color: string, flat = 0.4, puff = 0.9): void {
+  const geo = cached(`soft/${key(flat, puff)}`, () => {
+    const s = new THREE.SphereGeometry(1, 24, 12);
+    const p = s.attributes.position;
+    const pow = (v: number, e: number) => Math.sign(v) * Math.abs(v) ** e;
+    for (let i = 0; i < p.count; i++) p.setXYZ(i, pow(p.getX(i), flat), pow(p.getY(i), puff), pow(p.getZ(i), flat));
+    s.computeVertexNormals();
+    return s;
+  });
+  add(g, geo, mat(color, 0.95), x, y + h / 2, z).scale.set(w / 2, h / 2, d / 2);
+}
+function cyl(g: G, r1: number, r2: number, h: number, x: number, y: number, z: number, color: string, rough = 0.8, metal = 0): THREE.Mesh {
+  return add(g, cached(`cyl/${key(r1, r2, h)}`, () => new THREE.CylinderGeometry(r2, r1, h, 20)), mat(color, rough, metal), x, y + h / 2, z);
 }
 function ball(g: G, r: number, x: number, y: number, z: number, color: string): void {
-  const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 2), mat(color, 0.9));
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  g.add(m);
+  add(g, cached(`ball/${key(r)}`, () => new THREE.IcosahedronGeometry(r, 2)), mat(color, 0.9), x, y, z);
 }
+/** A hollow oval vessel turned from a profile of [radius, height] in unit size: `w` x `d` plan, `h` tall, underside at `y`. */
+function oval(g: G, name: string, profile: [number, number][], w: number, h: number, d: number, y: number, z: number, color: string): void {
+  const geo = cached(`lathe/${name}`, () => new THREE.LatheGeometry(profile.map(([r, t]) => new THREE.Vector2(r, t)), 28));
+  add(g, geo, mat(color, 0.2), 0, y, z).scale.set(w / 2, h, d / 2);
+}
+const BOWL: [number, number][] = [[0.55, 0], [0.5, 0.25], [0.65, 0.55], [0.95, 0.85], [1, 1], [0.82, 1], [0.68, 0.82], [0.001, 0.68]];
+const BASIN: [number, number][] = [[0.001, 0], [0.7, 0], [0.9, 0.35], [1, 1], [0.9, 1], [0.78, 0.4], [0.001, 0.22]];
+const chrome = (g: G, w: number, h: number, d: number, x: number, y: number, z: number) => add(g, cached(`box/${key(w, h, d)}`, () => new THREE.BoxGeometry(w, h, d)), mat(PAL.steel, 0.25, 0.8), x, y + h / 2, z);
+/** A mixer tap standing at (x, y, z), its spout reaching `reach` toward the front. */
+function tap(g: G, x: number, y: number, z: number, reach: number): void {
+  cyl(g, 0.016, 0.014, 0.2, x, y, z, PAL.steel, 0.25, 0.8);
+  chrome(g, 0.022, 0.022, reach, x, y + 0.18, z + reach / 2);
+  chrome(g, 0.018, 0.035, 0.018, x, y + 0.145, z + reach - 0.009);
+}
+/** One cabinet door or drawer front with a bar handle. `z` is its face; the handle stands 22 mm proud of it. */
+function front(g: G, w: number, h: number, x: number, y: number, z: number, color: string, handle: "top" | "left" | "right"): void {
+  box(g, w - 0.006, h - 0.006, 0.018, x, y + 0.003, z - 0.009, color, 0.55, false);
+  if (handle === "top") chrome(g, Math.min(0.16, w * 0.5), 0.012, 0.022, x, y + h - 0.06, z + 0.011);
+  else {
+    const len = Math.min(0.32, h * 0.4);
+    chrome(g, 0.012, len, 0.022, x + (handle === "left" ? -1 : 1) * (w / 2 - 0.045), y + Math.max(0.04, Math.min(h - len - 0.04, 1.05 - y - len / 2)), z + 0.011);
+  }
+}
+const modules = (w: number) => Math.max(2, Math.round(w / 0.6));
 
 type Build = (g: G, w: number, d: number, h: number) => void;
 const legs = (g: G, w: number, d: number, h: number, color: string, t = 0.04) => {
@@ -89,56 +127,98 @@ const BUILD: Record<Piece["kind"], Build> = {
     box(g, w * 0.55, 0.65, 0.04, 0, h, -d * 0.1, PAL.black, 0.3); // screen
   },
   rug(g, w, d) {
-    box(g, w, 0.012, d, 0, 0.002, 0, PAL.rug, 1, false);
+    box(g, w, 0.008, d, 0, 0.002, 0, PAL.oat, 1, false); // border
+    box(g, w - 0.2, 0.003, d - 0.2, 0, 0.01, 0, PAL.rug, 1, false);
+    for (const s of [-1, 1]) {
+      box(g, w - 0.36, 0.001, 0.02, 0, 0.013, s * (d / 2 - 0.19), PAL.clay, 1, false);
+      box(g, 0.02, 0.001, d - 0.4, s * (w / 2 - 0.19), 0.013, 0, PAL.clay, 1, false);
+    }
   },
   plant(g, w, d, h) {
-    cyl(g, 0.15, 0.2, 0.32, 0, 0, 0, PAL.clay);
+    const k = Math.min(w, d) / 0.52; // the crown is 0.52 wide at full size
+    cyl(g, 0.15 * k, 0.2 * k, 0.32, 0, 0, 0, PAL.clay);
     cyl(g, 0.02, 0.02, h * 0.4, 0, 0.3, 0, PAL.leaf);
-    for (const [x, y, z, r] of [[0, h * 0.62, 0, 0.26], [0.1, h * 0.78, 0.06, 0.2], [-0.12, h * 0.52, -0.05, 0.18], [0.02, h * 0.9, -0.04, 0.14]]) ball(g, r, x, y, z, PAL.leaf);
-    void w; void d;
+    for (const [x, y, z, r] of [[0, h * 0.62, 0, 0.26], [0.06, h * 0.78, 0.04, 0.2], [-0.08, h * 0.52, -0.05, 0.18], [0.02, h * 0.9, -0.04, 0.14]]) ball(g, r * k, x * k, y, z * k, PAL.leaf);
   },
   "floor-lamp"(g, w, d, h) {
-    cyl(g, 0.12, 0.12, 0.02, 0, 0, 0, PAL.black);
-    cyl(g, 0.01, 0.01, h - 0.3, 0, 0.02, 0, PAL.black);
-    cyl(g, 0.17, 0.12, 0.3, 0, h - 0.3, 0, PAL.lamp, 0.9);
-    void w; void d;
+    const r = Math.min(w, d) / 2;
+    cyl(g, r * 0.8, r * 0.8, 0.02, 0, 0, 0, PAL.black, 0.4);
+    cyl(g, 0.01, 0.01, h - 0.3, 0, 0.02, 0, PAL.black, 0.4);
+    cyl(g, r, r * 0.7, 0.28, 0, h - 0.28, 0, PAL.lamp, 0.9);
   },
-  bed(g, w, d, h) {
-    box(g, w, 0.22, d, 0, 0.1, 0, PAL.walnut, 0.6); // frame
-    box(g, w - 0.06, 0.22, d - 0.12, 0, 0.3, 0.03, PAL.white, 0.95); // mattress
-    box(g, w + 0.06, 0.95, 0.08, 0, 0.1, -d / 2 + 0.04, PAL.oat, 0.9); // headboard
-    for (const s of [-1, 1]) box(g, w / 2 - 0.2, 0.12, 0.38, s * (w / 4), 0.52, -d / 2 + 0.34, PAL.white, 0.95);
-    box(g, w - 0.06, 0.04, d * 0.55, 0, 0.5, d * 0.18, PAL.clay, 0.95, false); // runner
+  bed(g, w, d) {
+    box(g, w, 0.2, d - 0.08, 0, 0.1, 0.04, PAL.walnut, 0.6); // frame
     legs(g, w - 0.1, d - 0.1, 0.1, PAL.black, 0.05);
-    void h;
+    box(g, w - 0.06, 0.2, d - 0.14, 0, 0.28, 0.04, PAL.white, 0.95); // mattress
+    box(g, w, 1.0, 0.05, 0, 0.1, -d / 2 + 0.025, PAL.walnut, 0.6); // headboard board and its padded channels
+    const n = Math.max(3, Math.round(w / 0.35));
+    for (let i = 0; i < n; i++) soft(g, w / n, 0.66, 0.08, -w / 2 + ((i + 0.5) * w) / n, 0.44, -d / 2 + 0.07, PAL.oat, 0.35, 0.2);
+    const pw = Math.min(0.68, w / 2 - 0.08);
+    for (const s of [-1, 1]) soft(g, pw, 0.17, 0.4, s * (w / 4), 0.46, -d / 2 + 0.36, PAL.white, 0.55, 1);
+    const dz0 = -d / 2 + 0.6, dz1 = d / 2 - 0.01; // duvet from below the pillows to the foot
+    soft(g, w, 0.17, dz1 - dz0, 0, 0.37, (dz0 + dz1) / 2, PAL.stone, 0.12, 0.3);
+    soft(g, w, 0.11, 0.24, 0, 0.47, dz0 + 0.12, PAL.white, 0.15, 0.7); // turned-back edge
+    soft(g, w, 0.19, d * 0.24, 0, 0.368, d / 2 - d * 0.19, PAL.clay, 0.12, 0.3); // throw: the duvet shape, a touch taller
   },
   bedside(g, w, d, h) {
-    box(g, w, h - 0.1, d, 0, 0.1, 0, PAL.oak, 0.6);
-    box(g, w - 0.06, 0.02, 0.01, 0, h * 0.6, d / 2 + 0.002, PAL.black, 0.5, false);
+    box(g, w, h - 0.1, d - 0.03, 0, 0.1, -0.015, PAL.oak, 0.6);
+    front(g, w - 0.02, (h - 0.12) / 2, 0, 0.11 + (h - 0.12) / 2, d / 2 - 0.022, PAL.oak, "top");
     legs(g, w - 0.05, d - 0.05, 0.1, PAL.black, 0.03);
   },
   wardrobe(g, w, d, h) {
-    box(g, w, h - 0.08, d, 0, 0.08, 0, PAL.stone, 0.7);
-    const n = Math.max(2, Math.round(w / 0.6));
-    for (let i = 1; i < n; i++) box(g, 0.006, h - 0.2, 0.008, -w / 2 + (i * w) / n, 0.14, d / 2 + 0.002, PAL.graphite, 0.5, false);
-    for (let i = 0; i < n; i += 2) box(g, 0.012, 0.3, 0.02, -w / 2 + ((i + 1) * w) / n - 0.06, 1.0, d / 2 + 0.01, PAL.black, 0.4, false);
-    box(g, w - 0.04, 0.08, d - 0.04, 0, 0, 0, PAL.black, 0.8, false);
+    const face = d / 2 - 0.022, n = modules(w), m = (w - 0.04) / n;
+    box(g, w, h - 0.08, d - 0.04, 0, 0.08, -0.02, PAL.shadow, 0.7); // carcass: darker, so the door gaps read
+    for (let i = 0; i < n; i++) front(g, m, h - 0.12, -w / 2 + 0.02 + (i + 0.5) * m, 0.1, face, PAL.stone, i % 2 || (i === n - 1) ? "left" : "right");
+    box(g, w - 0.04, 0.08, d - 0.08, 0, 0, -0.04, PAL.black, 0.8, false); // plinth
   },
   counter(g, w, d, h) {
-    box(g, w - 0.01, h - 0.04 - 0.1, d - 0.03, 0, 0.1, -0.015, PAL.stone, 0.6);
-    box(g, w, 0.04, d, 0, h - 0.04, 0, PAL.graphite, 0.35); // worktop
-    box(g, w - 0.01, 0.1, d - 0.08, 0, 0, -0.04, PAL.black, 0.8, false); // plinth
-    const n = Math.max(2, Math.round(w / 0.6));
-    for (let i = 1; i < n; i++) box(g, 0.005, h - 0.2, 0.006, -w / 2 + (i * w) / n, 0.12, d / 2 - 0.012, PAL.graphite, 0.5, false);
+    const face = d / 2 - 0.022, n = modules(w), m = w / n, top = h - 0.04;
+    box(g, w - 0.01, top - 0.1, d - 0.042, 0, 0.1, -0.021, PAL.shadow, 0.6);
+    box(g, w - 0.01, 0.1, d - 0.1, 0, 0, -0.05, PAL.black, 0.8, false); // plinth
+    for (let i = 0; i < n; i++) {
+      const x = -w / 2 + (i + 0.5) * m;
+      front(g, m, 0.17, x, top - 0.17, face, PAL.stone, "top"); // drawer
+      if (i === n - 1 && n > 2) for (const y of [0.1, 0.1 + (top - 0.27) / 2]) front(g, m, (top - 0.27) / 2, x, y, face, PAL.stone, "top");
+      else front(g, m, top - 0.27, x, 0.1, face, PAL.stone, i % 2 ? "left" : "right");
+    }
+    // worktop: four strips around the sink cut-out in the first module
+    const sx = -w / 2 + m / 2, sw = Math.min(0.46, m - 0.1), sd = d - 0.24, sz = 0.02;
+    const strip = (x0: number, x1: number, z0: number, z1: number) => box(g, x1 - x0, 0.04, z1 - z0, (x0 + x1) / 2, top, (z0 + z1) / 2, PAL.graphite, 0.35, false);
+    strip(-w / 2, sx - sw / 2, -d / 2, d / 2);
+    strip(sx + sw / 2, w / 2, -d / 2, d / 2);
+    strip(sx - sw / 2, sx + sw / 2, -d / 2, sz - sd / 2);
+    strip(sx - sw / 2, sx + sw / 2, sz + sd / 2, d / 2);
+    chrome(g, sw, 0.004, sd, sx, top, sz); // sink floor
+    for (const s of [-1, 1]) {
+      chrome(g, sw + 0.03, 0.006, 0.015, sx, h - 0.002, sz + s * (sd / 2));
+      chrome(g, 0.015, 0.006, sd, sx + s * (sw / 2), h - 0.002, sz);
+    }
+    cyl(g, 0.025, 0.025, 0.004, sx, top + 0.004, sz, PAL.graphite, 0.4);
+    tap(g, sx, h, sz - sd / 2 - 0.05, 0.18);
+    const hx = w / 2 - m / 2; // hob in the last module
+    box(g, Math.min(0.56, m - 0.04), 0.008, d - 0.12, hx, h, 0, PAL.black, 0.15, false);
+    const ring = cached("ring", () => new THREE.TorusGeometry(0.07, 0.004, 4, 28).rotateX(-Math.PI / 2));
+    for (const x of [-0.13, 0.13]) for (const z of [-0.11, 0.11]) add(g, ring, mat(PAL.steel, 0.4), hx + x * Math.min(1, m / 0.6), h + 0.009, z);
   },
   "wall-cabinet"(g, w, d, h) {
-    box(g, w, h, d, 0, 1.4, 0, PAL.stone, 0.6);
-    const n = Math.max(2, Math.round(w / 0.6));
-    for (let i = 1; i < n; i++) box(g, 0.005, h - 0.1, 0.006, -w / 2 + (i * w) / n, 1.45, d / 2 + 0.002, PAL.graphite, 0.5, false);
+    const n = modules(w), m = w / n;
+    box(g, w, h, d - 0.04, 0, 1.4, -0.02, PAL.shadow, 0.6);
+    for (let i = 0; i < n; i++) {
+      const x = -w / 2 + (i + 0.5) * m;
+      box(g, m - 0.006, h - 0.006, 0.018, x, 1.403, d / 2 - 0.031, PAL.stone, 0.55, false);
+      chrome(g, 0.012, 0.14, 0.022, x + (i % 2 ? -1 : 1) * (m / 2 - 0.045), 1.45, d / 2 - 0.011);
+    }
   },
   fridge(g, w, d, h) {
-    box(g, w - 0.02, h, d - 0.04, 0, 0, 0, PAL.steel, 0.35);
-    box(g, 0.02, 0.5, 0.03, w / 2 - 0.1, h * 0.55, d / 2 - 0.01, PAL.graphite, 0.4, false);
+    const face = d / 2 - 0.022, split = h * 0.38;
+    box(g, w - 0.02, h - 0.03, d - 0.07, 0, 0.03, -0.02, PAL.steel, 0.35);
+    box(g, w - 0.03, 0.02, 0.002, 0, split - 0.004, face - 0.049, PAL.black, 0.8, false); // shadow gap between the doors
+    box(g, w - 0.06, 0.03, d - 0.1, 0, 0, -0.03, PAL.black, 0.8, false);
+    for (const [y0, y1] of [[0.04, split], [split + 0.012, h]]) {
+      box(g, w - 0.02, y1 - y0, 0.05, 0, y0, face - 0.025, PAL.steel, 0.3);
+      const len = Math.min(0.5, (y1 - y0) * 0.6);
+      chrome(g, 0.022, len, 0.022, w / 2 - 0.08, y0 > split ? y0 + 0.08 : y1 - len - 0.08, face + 0.011);
+    }
   },
   "dining-table"(g, w, d, h) {
     box(g, w, 0.04, d, 0, h - 0.04, 0, PAL.oak, 0.5);
@@ -150,37 +230,71 @@ const BUILD: Record<Piece["kind"], Build> = {
     legs(g, w - 0.04, d - 0.04, 0.44, PAL.black, 0.03);
   },
   sideboard(g, w, d, h) {
-    box(g, w, h - 0.12, d, 0, 0.12, 0, PAL.oak, 0.6);
+    box(g, w, h - 0.12, d - 0.04, 0, 0.12, -0.02, PAL.walnut, 0.6);
     legs(g, w - 0.1, d - 0.05, 0.12, PAL.black, 0.03);
-    for (let i = 1; i < 3; i++) box(g, 0.005, h - 0.25, 0.006, -w / 2 + (i * w) / 3, 0.18, d / 2 + 0.002, PAL.graphite, 0.5, false);
+    for (let i = 0; i < 3; i++) front(g, (w - 0.03) / 3, h - 0.15, ((i - 1) * (w - 0.03)) / 3, 0.135, d / 2 - 0.022, PAL.oak, "top");
   },
-  toilet(g, w, d, h) {
-    box(g, w * 0.9, 0.2, 0.18, 0, 0.55, -d / 2 + 0.09, PAL.white, 0.25); // cistern
-    box(g, w * 0.7, 0.4, d * 0.65, 0, 0, -d / 2 + 0.2 + d * 0.325 - 0.1, PAL.white, 0.25);
-    void h;
+  toilet(g, w, d) {
+    const cd = Math.min(0.18, d * 0.28), bd = d - cd + 0.02, bz = d / 2 - bd / 2, bw = w * 0.92;
+    box(g, w * 0.95, 0.38, cd, 0, 0.4, -d / 2 + cd / 2, PAL.white, 0.2); // cistern
+    box(g, w, 0.03, cd + 0.01, 0, 0.78, -d / 2 + (cd + 0.01) / 2, PAL.white, 0.2);
+    cyl(g, 0.025, 0.025, 0.008, 0, 0.81, -d / 2 + cd / 2, PAL.steel, 0.25, 0.8); // flush button
+    box(g, w * 0.5, 0.4, cd, 0, 0, -d / 2 + cd / 2, PAL.white, 0.2);
+    oval(g, "bowl", BOWL, bw, 0.4, bd, 0, bz, PAL.white);
+    const seat = cached("seat", () => new THREE.TorusGeometry(1, 0.17, 6, 32).rotateX(-Math.PI / 2));
+    add(g, seat, mat(PAL.white, 0.35), 0, 0.418, bz).scale.set(bw / 2 / 1.17, 0.11, bd / 2 / 1.17);
   },
   vanity(g, w, d, h) {
-    box(g, w, h - 0.12, d, 0, 0, 0, PAL.white, 0.5);
-    box(g, w * 0.7, 0.02, d * 0.75, 0, h - 0.12, 0.02, PAL.stone, 0.3, false);
-    box(g, w * 0.8, 0.8, 0.02, 0, 1.1, -d / 2 + 0.01, PAL.glass, 0.1, false); // mirror
+    const top = h - 0.12, face = d / 2 - 0.022;
+    box(g, w, top - 0.28, d - 0.06, 0, 0.25, -0.03, PAL.walnut, 0.6); // wall hung
+    for (const s of [-1, 1]) front(g, (w - 0.01) / 2, top - 0.29, (s * (w - 0.01)) / 4, 0.255, face, PAL.oak, "top");
+    box(g, w, 0.03, d, 0, top - 0.03, 0, PAL.stone, 0.3);
+    const bw = Math.min(0.5, w * 0.72), bd = d * 0.68;
+    oval(g, "basin", BASIN, bw, 0.12, bd, top, d / 2 - bd / 2 - 0.03, PAL.white);
+    tap(g, 0, top, -d / 2 + 0.06, Math.max(0.08, d * 0.3));
+    box(g, w * 0.86, 0.82, 0.02, 0, 1.09, -d / 2 + 0.01, PAL.black, 0.5, false); // mirror frame
+    add(g, cached(`box/${key(w * 0.86 - 0.04, 0.78, 0.006)}`, () => new THREE.BoxGeometry(w * 0.86 - 0.04, 0.78, 0.006)), mat(PAL.glass, 0.05, 0.6), 0, 1.5, -d / 2 + 0.023);
   },
   shower(g, w, d) {
-    box(g, w, 0.04, d, 0, 0, 0, PAL.stone, 0.5, false);
-    const m = new THREE.MeshStandardMaterial({ color: PAL.glass, transparent: true, opacity: 0.28, roughness: 0.1 });
-    for (const [pw, pd, x, z] of [[w, 0.01, 0, d / 2], [0.01, d, w / 2, 0]] as const) {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(pw, 2, pd), m);
-      p.position.set(x, 1, z);
-      g.add(p);
+    box(g, w, 0.07, d, 0, 0, 0, PAL.white, 0.25); // tray
+    box(g, w - 0.1, 0.004, d - 0.1, 0, 0.07, 0, PAL.stone, 0.5, false);
+    cyl(g, 0.04, 0.04, 0.004, 0, 0.074, 0, PAL.steel, 0.3, 0.8); // drain
+    // glass on the front and both sides: which side meets a wall depends on the corner it was given
+    const H = 1.9, y = 0.07, glass = mat(PAL.glass, 0.05, 0, 0.18);
+    const pane = (pw: number, pd: number, x: number, z: number) => add(g, cached(`box/${key(pw, H, pd)}`, () => new THREE.BoxGeometry(pw, H, pd)), glass, x, y + H / 2, z);
+    const fz = d / 2 - 0.025, fx = w / 2 - 0.015;
+    pane(w - 0.05, 0.008, 0, fz);
+    for (const s of [-1, 1]) {
+      pane(0.008, d - 0.05, s * fx, 0);
+      for (const z of [fz, -d / 2 + 0.015]) chrome(g, 0.025, H, 0.025, s * fx, y, z);
+      chrome(g, 0.025, 0.025, d - 0.04, s * fx, y + H, -0.005);
     }
+    chrome(g, w - 0.03, 0.025, 0.025, 0, y + H, fz);
+    chrome(g, 0.018, H, 0.018, 0, y, fz); // door edge
+    chrome(g, 0.015, 0.25, 0.022, 0.07, 0.95, fz + 0.012); // door handle
+    const rz = -d / 2 + 0.035;
+    cyl(g, 0.012, 0.012, 1.15, 0, 0.95, rz, PAL.steel, 0.25, 0.8); // riser, arm, head, mixer
+    chrome(g, 0.022, 0.022, 0.26, 0, 2.078, rz + 0.13);
+    cyl(g, 0.11, 0.11, 0.018, 0, 2.056, rz + 0.26, PAL.steel, 0.25, 0.8);
+    chrome(g, 0.18, 0.06, 0.05, 0, 1.0, rz + 0.01);
   },
   desk(g, w, d, h) {
     box(g, w, 0.035, d, 0, h - 0.035, 0, PAL.oak, 0.5);
-    for (const s of [-1, 1]) box(g, 0.04, h - 0.035, d - 0.06, s * (w / 2 - 0.05), 0, 0, PAL.walnut, 0.6);
+    box(g, 0.04, h - 0.035, d - 0.06, -(w / 2 - 0.05), 0, 0, PAL.walnut, 0.6);
+    const uw = Math.min(0.42, w * 0.34), ux = w / 2 - uw / 2 - 0.03, uh = h - 0.085;
+    box(g, uw, uh, d - 0.08, ux, 0.05, -0.02, PAL.walnut, 0.6); // drawer unit
+    for (let i = 0; i < 3; i++) front(g, uw, uh / 3, ux, 0.05 + (i * uh) / 3, d / 2 - 0.04, PAL.oak, "top");
+    const sw = Math.min(0.58, w * 0.5), mz = -d / 4;
+    box(g, 0.2, 0.012, 0.16, 0, h, mz, PAL.graphite, 0.4, false); // monitor foot, neck, screen
+    box(g, 0.03, 0.13, 0.02, 0, h, mz - 0.03, PAL.graphite, 0.4, false);
+    box(g, sw, sw * 0.58, 0.022, 0, h + 0.1, mz - 0.01, PAL.black, 0.2);
+    box(g, Math.min(0.4, w * 0.35), 0.015, 0.13, 0, h, d / 2 - 0.2, PAL.graphite, 0.6, false); // keyboard
   },
   bookcase(g, w, d, h) {
-    box(g, w, h, d, 0, 0, 0, PAL.walnut, 0.7);
-    for (let i = 0; i < 5; i++) box(g, w - 0.08, 0.03, d - 0.02, 0, 0.3 + i * 0.36, 0.02, PAL.oak, 0.6, false);
-    for (let i = 0; i < 4; i++) box(g, (w - 0.1) * 0.8, 0.26, d * 0.6, 0, 0.34 + i * 0.36 + 0.01, 0.03, [PAL.clay, PAL.oat, PAL.leaf, PAL.graphite][i], 0.9, false);
+    box(g, w, h, 0.02, 0, 0, -d / 2 + 0.01, PAL.walnut, 0.7);
+    for (const s of [-1, 1]) box(g, 0.03, h, d, s * (w / 2 - 0.015), 0, 0, PAL.walnut, 0.7);
+    for (let i = 0; i < 6; i++) box(g, w - 0.04, 0.03, d - 0.02, 0, Math.min(h - 0.03, 0.05 + (i * (h - 0.05)) / 5), 0, PAL.oak, 0.6, false);
+    for (let i = 0; i < 4; i++) box(g, (w - 0.1) * 0.6, (h / 5) * 0.65, d * 0.6, (i % 2 ? 0.15 : -0.15) * (w - 0.1), 0.08 + (i * (h - 0.05)) / 5, 0, [PAL.clay, PAL.oat, PAL.leaf, PAL.graphite][i], 0.9, false);
   },
   console(g, w, d, h) {
     box(g, w, 0.04, d, 0, h - 0.04, 0, PAL.oak, 0.5);
@@ -217,7 +331,7 @@ function clearParts(g: G, keep: Caches): void {
 }
 
 /** Swap parametric pieces for scanned models where one fits, and set small props on tables. Any miss leaves the parametric piece. */
-export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[] | null, models: Models, keep: Caches = { mats, geos: rbCache }): Promise<void> {
+export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[] | null, models: Models, keep: Caches = { mats, geos }): Promise<void> {
   if (!index || models.dead) return;
   await Promise.all(
     pairs.map(async ([p, g]) => {
@@ -248,11 +362,11 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
 export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"] } {
   const { pieces, skipped } = furnish(floor);
   mats = new Map();
-  rbCache = new Map();
+  geos = new Map();
   const group = new THREE.Group();
   group.name = "staged-furniture";
   group.userData = { decor: true, furniture: true };
-  const caches: Caches = { mats, geos: rbCache };
+  const caches: Caches = { mats, geos };
   group.userData.caches = caches;
   const pairs: [Piece, G][] = pieces.map((p) => [p, buildPiece(p, y0)]);
   pairs.forEach(([, g]) => group.add(g));
@@ -269,12 +383,16 @@ export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => vo
 /** Free what a furniture group owns (geometries, materials, loaded models); call when its model goes away. */
 export function disposeFurniture(group: THREE.Object3D): void {
   (group.userData.models as Models | undefined)?.dispose();
+  // the caches too: a swapped-out piece may have left entries no mesh holds. A set, so each is freed once.
+  const caches = group.userData.caches as Caches | undefined;
+  const owned = new Set<{ dispose: () => void }>([...(caches?.geos.values() ?? []), ...(caches?.mats.values() ?? [])]);
   group.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    if (!m.userData.sharedGeometry) m.geometry.dispose(); // scanned geometry belongs to the group's Models
-    [m.material].flat().forEach((x) => x.dispose());
+    if (!m.userData.sharedGeometry) owned.add(m.geometry); // scanned geometry belongs to the group's Models
+    [m.material].flat().forEach((x) => owned.add(x));
   });
+  owned.forEach((x) => x.dispose());
   group.removeFromParent();
 }
 
