@@ -1,4 +1,4 @@
-// Roof visibility and the walk-mode depth fix, free of the DOM so they are unit-testable.
+// Roof and ceiling visibility, free of the DOM so they are unit-testable.
 import * as THREE from "three";
 
 const meshesOf = (model: THREE.Object3D, type: string) => {
@@ -16,20 +16,14 @@ export function setRoofVisible(model: THREE.Object3D, visible: boolean): void {
   for (const r of roofs(model)) r.visible = visible;
 }
 
-/** Which ceilings are drawn (in walk mode, the only mode that draws them) for the roof toggle. With the
- *  default presets wall height = ceiling height, so the ceiling and the roof's underside are the same
- *  plane (within 1 mm): drawn together they would z-fight and the ceiling would hide the roof.
- *  - roof ON and the ceiling shares the roof's underside plane (the default presets): the ceiling is
- *    hidden, the roof's own underside is what you see overhead: no second surface in that plane, so
- *    no z-fighting, and the roof is visible from inside;
- *  - roof ON and the ceiling is lower than the roof: the ceiling is drawn (a real lid under the roof);
- *  - roof OFF: ceilings are hidden, so the room is open to the sky like in the orbit view. */
-export function applyCeilingVisibility(model: THREE.Object3D, roofOn: boolean): void {
-  model.updateWorldMatrix(true, true);
-  const under = roofs(model).map((r) => new THREE.Box3().setFromObject(r).min.y);
+export const hasCeiling = (model: THREE.Object3D) => meshesOf(model, "ceiling").length > 0;
+
+/** The GLB's own ceilings, shown or hidden (only a walking camera draws them, see CEILING_LAYER). With the
+ *  default presets wall height = ceiling height, so a ceiling and the roof's underside are one plane: the
+ *  depth offset lets the ceiling win there instead of z-fighting. */
+export function setCeilingVisible(model: THREE.Object3D, on: boolean): void {
   for (const c of meshesOf(model, "ceiling")) {
-    const y = new THREE.Box3().setFromObject(c).min.y;
-    const sharesPlane = under.some((u) => Math.abs(u - y) < 0.001);
-    c.visible = roofOn && !sharesPlane;
+    c.visible = on;
+    for (const m of [c.material].flat()) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   }
 }

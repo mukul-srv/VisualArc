@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import * as THREE from "three";
-import { applyCeilingVisibility, hasRoof, setRoofVisible } from "./roof";
+import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "./roof";
 
 const slab = (type: string, y: number) => {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), new THREE.MeshBasicMaterial());
@@ -16,20 +16,19 @@ const model = (ceilingY: number) => {
   return g;
 };
 
-test("ceilings follow the roof toggle: hidden when they share the roof plane or the roof is off, shown when lower", () => {
-  const vis = (g: THREE.Object3D) => {
-    let v = false;
-    g.traverse((o) => o.userData.type === "ceiling" && (v = o.visible));
-    return v;
-  };
-  const same = model(2.7);
-  applyCeilingVisibility(same, true);
-  expect(vis(same)).toBe(false); // same plane as the roof underside: the roof is the ceiling
-  const lower = model(2.4);
-  applyCeilingVisibility(lower, true);
-  expect(vis(lower)).toBe(true); // a real lid under the roof
-  applyCeilingVisibility(lower, false);
-  expect(vis(lower)).toBe(false); // roof off: open to the sky
+test("the ceiling toggle is independent of the roof and lets the ceiling win the shared plane", () => {
+  const g = model(2.7);
+  const ceiling = g.children[0] as THREE.Mesh;
+  expect(hasCeiling(g)).toBe(true);
+  setRoofVisible(g, false);
+  setCeilingVisible(g, true);
+  expect(ceiling.visible).toBe(true);
+  expect((ceiling.material as THREE.Material).polygonOffsetFactor).toBeLessThan(0);
+  expect((g.children[1] as THREE.Mesh).visible).toBe(false);
+  setCeilingVisible(g, false);
+  setRoofVisible(g, true);
+  expect(ceiling.visible).toBe(false);
+  expect((g.children[1] as THREE.Mesh).visible).toBe(true);
 });
 
 test("the roof toggle hides and shows only roof meshes", () => {

@@ -10,6 +10,9 @@ type Props = {
   measuring: boolean;
   roofPresent: boolean;
   roofOn: boolean;
+  ceilingPresent?: boolean;
+  ceilingOn?: boolean;
+  onCeiling?: () => void;
   staged?: number; // staged furniture pieces (0 = none to show)
   stagedOn?: boolean;
   skipped?: number; // rooms the furniture rules left empty (name not recognised)
@@ -45,6 +48,9 @@ export function ViewerToolbar(p: Props) {
         )}
         {p.roofPresent && (
           <button onClick={p.onRoof} aria-pressed={p.roofOn} {...about(HELP.roof)}>Roof</button>
+        )}
+        {p.ceilingPresent && (
+          <button onClick={p.onCeiling} aria-pressed={p.ceilingOn} disabled={!p.walking} {...about(HELP.ceiling)}>Ceiling</button>
         )}
         {!!p.staged && (
           <button onClick={p.onStaged} aria-pressed={p.stagedOn} {...about(HELP.furniture)}>Furniture (staged)</button>

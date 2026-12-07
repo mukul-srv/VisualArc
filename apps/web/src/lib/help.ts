@@ -15,6 +15,7 @@ export const HELP = {
   walk: "Walk through the building with W A S D or the arrow keys; drag to look; E opens a nearby door.",
   record: "Record up to 20 seconds of the view (orbit or walk) as a video file. It stays on your device; press again to stop early.",
   roof: "Show or hide the roof to see inside.",
+  ceiling: "Show or hide the ceilings while walking. The view from above never draws them.",
   cutaway: "Cut the walls low so the rooms read from above. A view only: the model and its measurements are unchanged. Walking shows full height.",
   furniture: "Staged furniture and default finishes (floor finishes by room, plain walls), set by rule from the room names. Not in your drawing, not saved; your own material choices win.",
   style: "Colour scheme of the staged finishes. For this visit only; your own material choices stay as they are.",

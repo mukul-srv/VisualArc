@@ -27,7 +27,7 @@ import { orbitLimits, planFrustum } from "@/lib/camera";
 import { openingFrame, pickElement } from "@/lib/pick";
 import { animate as animateDoors, blocking, buildDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
 import { collectSupports, dampTo, fall, groundLevel, stepOnto, stepUpLimit } from "@/lib/ground";
-import { applyCeilingVisibility, hasRoof, setRoofVisible } from "@/lib/roof";
+import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "@/lib/roof";
 import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
@@ -102,6 +102,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [pickedRoom, setPickedRoom] = useState<{ panel: Panel; name: string; floor: string | null } | null>(null);
   const [roofPresent, setRoofPresent] = useState(false);
   const [roofOn, setRoofOn] = useState(true);
+  const [ceilingPresent, setCeilingPresent] = useState(false);
+  const [ceilingOn, setCeilingOn] = useState(true);
+  const setCeiling = useRef<(on: boolean) => void>(() => {});
   const [staged, setStaged] = useState(0); // pieces of staged furniture (inferred by rule, never from the drawing)
   const [stagedSkipped, setStagedSkipped] = useState(0); // rooms left empty: their name is not one the rules know
   const [stagedOn, setStagedOn] = useState(true);
@@ -321,6 +324,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const staging = new Set<THREE.Object3D>(); // staged furniture groups, freed with the model
     const finishes = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged room-floor decals
     const dressers = new Map<THREE.Object3D, () => void>(); // per floor: (re)build its style-dependent staging
+    let ceilingShown = true; // the Ceiling toggle (drawn only while walking)
     const highlight = (mesh: THREE.Mesh) => {
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
       mat.emissive.set(accent);
@@ -339,6 +343,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const fid = id ?? "unsaved"; // a standalone model has no floor id: it still shows the defaults, it cannot hold choices
         applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map, styleRef.current) : map, cache);
         paintStaged(r, fid, map, useDefaults ? styleRef.current : null);
+        setCeilingVisible(r, ceilingShown); // a swapped ceiling material needs the depth offset again
         const fin = finishes.get(r);
         if (fin) fin.visible = useDefaults && !userChoseFloor(r, fid, map);
       });
@@ -810,7 +815,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         try {
           const st = await beginStill({
             scene, camera, settings, size: sz, accuracy: lightState.current.quality === "accuracy", skyStrength: lastSky,
-            hide: [grid, ground, rig.hemi, fill, ...scene.getObjectsByProperty("type", "LineSegments"), ...[...roots.values()].flatMap((r) => r.children.filter((c) => c.userData.decor)), ...scene.getObjectsByProperty("isMesh", true).filter((m) => m.userData.cap)], // lids sit inside the full-height walls: out of the trace
+            // the tracer ignores layers: what this camera does not draw (ceilings in orbit) is hidden too, and so are
+            // the cut lids, which sit inside the full-height walls
+            hide: [grid, ground, rig.hemi, fill, ...scene.getObjectsByProperty("type", "LineSegments"), ...[...roots.values()].flatMap((r) => r.children.filter((c) => c.userData.decor)), ...scene.getObjectsByProperty("isMesh", true).filter((m) => m.userData.cap || !m.layers.test(camera.layers))],
             isCancelled: cancelled,
             isPaused: () => !activeRef.current,
             onStatus: (status) => setRenderState((r) => (r.phase === "building" || r.phase === "running" ? { ...r, phase: "running", status } : r)),
@@ -832,7 +839,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         }
       },
     };
-    const applyAll = () => roots.forEach((r, id) => applyMaterials(r, id, materialsRef.current, cache));
+    const applyAll = () => roots.forEach((r, id) => {
+      applyMaterials(r, id, materialsRef.current, cache);
+      setCeilingVisible(r, ceilingShown);
+    });
     const loader = new GLTFLoader();
     const parts = loads.map(() => 0);
     Promise.all(
@@ -859,16 +869,17 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           layerCeilings(root);
           rig.prepare(root);
           doors.push(...buildDoors(root));
-          applyCeilingVisibility(root, true); // ceilings share the roof's underside plane: the roof shows instead
         });
         addRelief([...roots.values()]); // after the doors are rigged, while the floors sit at the origin
         setRoofPresent([...roots.values()].some(hasRoof)); // only the top floor has one
         setRoofOn(true);
-        setRoof.current = (on) =>
-          roots.forEach((r) => {
-            setRoofVisible(r, on);
-            applyCeilingVisibility(r, on); // roof off: open to the sky, so no ceilings either
-          });
+        setRoof.current = (on) => roots.forEach((r) => setRoofVisible(r, on));
+        setCeilingPresent([...roots.values()].some(hasCeiling));
+        setCeilingOn(true);
+        setCeiling.current = (on) => {
+          ceilingShown = on;
+          roots.forEach((r) => setCeilingVisible(r, on));
+        };
         // staged furniture: rule-based from each floor's canonical rooms and openings; the GLB is untouched
         const tops = new Map([...roots].map(([id, root]) => [id, floorTop(root)]));
         roots.forEach((r, id) => cutting.tops.set(r, tops.get(id) ?? 0));
@@ -1273,6 +1284,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             onStaged={() => {
               setStagedOn(!stagedOn);
               setStagedVisible.current(!stagedOn);
+            }}
+            ceilingPresent={ceilingPresent}
+            ceilingOn={ceilingOn}
+            onCeiling={() => {
+              setCeilingOn(!ceilingOn);
+              setCeiling.current(!ceilingOn);
             }}
             onRoof={() => {
               setRoofOn(!roofOn);
