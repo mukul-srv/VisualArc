@@ -59,10 +59,13 @@ try {
 } catch (e) {
   console.error(e);
   root.classList.remove('live', 'still');
-  root.classList.add('booted');
   $('.status').textContent = 'The 3D view could not start in this browser, so here is a still picture instead.';
 }
-if (viewer) start();
+try {
+  if (viewer) start();
+} finally {
+  root.classList.add('booted');  // the loader lifts even if the sequence fails
+}
 
 function start() {
   $('.bar').hidden = true;
@@ -234,11 +237,12 @@ function start() {
       + dim(viewer.screen(x0 - gap, y0), viewer.screen(x0 - gap, y1), y1 - y0);
   }
 
-  let penned = false;
+  let penned = false, drawn = '';
   function setOut(o) {
     fadeTo($('.setout'), o);
     if (o <= 0) return;
-    $('.setout svg').innerHTML = extents(2600);  // clear of the standing walls on the far side
+    const next = extents(2600);  // clear of the standing walls on the far side
+    if (next !== drawn) $('.setout svg').innerHTML = drawn = next;  // new nodes would restart the pen
     // after the first stroke, redraws on orbit and resize must not replay it
     if (!penned) { penned = true; setTimeout(() => $('.setout').classList.add('drawn'), 2500); }
   }
@@ -394,7 +398,6 @@ function start() {
   };
   ps = progress();
   loop();
-  root.classList.add('booted');
   (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); redraw(); window.__demo.ready = true;
     window.requestIdleCallback?.(() => fetch('/landing/sample/sample.glb').catch(() => {}));  // warm the table scene
   }, { timeout: 2000 });
