@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import * as THREE from "three";
@@ -15,6 +15,18 @@ test("library index: every set has its three maps and suits some element", () =>
   }
   expect(libraryFor("roof").map((m) => m.id)).toContain("roof-tile");
   expect(libraryFor("wall").every((m) => m.suits.includes("wall"))).toBe(true);
+});
+
+test("shipped textures and furniture stay under 200 KB, and every set has a licence row", () => {
+  for (const dir of ["materials", "furniture"]) {
+    const root = resolve(__dirname, "../../public", dir);
+    for (const f of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      const s = statSync(resolve(root, f));
+      if (s.isFile()) expect(s.size, `${dir}/${f}`).toBeLessThan(200_000);
+    }
+  }
+  const ledger = readFileSync(resolve(__dirname, "../../../../fixtures/LICENCES.md"), "utf8");
+  for (const m of LIBRARY) expect(ledger).toContain(`| ${m.id}/ |`);
 });
 
 test("parseMaterials drops unknown ids and non-strings", () => {

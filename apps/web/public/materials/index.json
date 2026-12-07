@@ -98,5 +98,53 @@
       "column",
       "stair"
     ]
+  },
+  {
+    "id": "wood-floor-oak",
+    "label": "Oak floor",
+    "tile_m": 2,
+    "suits": [
+      "slab",
+      "floor_boundary"
+    ]
+  },
+  {
+    "id": "tile-white",
+    "label": "White tiles",
+    "tile_m": 2,
+    "suits": [
+      "slab",
+      "floor_boundary",
+      "wall"
+    ]
+  },
+  {
+    "id": "travertine",
+    "label": "Travertine",
+    "tile_m": 2,
+    "suits": [
+      "slab",
+      "floor_boundary",
+      "wall"
+    ]
+  },
+  {
+    "id": "marble",
+    "label": "Marble",
+    "tile_m": 2,
+    "suits": [
+      "slab",
+      "floor_boundary",
+      "wall"
+    ]
+  },
+  {
+    "id": "carpet",
+    "label": "Carpet",
+    "tile_m": 1,
+    "suits": [
+      "slab",
+      "floor_boundary"
+    ]
   }
 ]

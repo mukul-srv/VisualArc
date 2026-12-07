@@ -315,7 +315,8 @@ def unpair(pid: str, req: PairRef, user: CurrentUser):
 # setting in the manifest (snapshotted per version). Must match apps/web/public/materials/index.json
 # (test_materials checks). Element ids that no longer exist are kept and simply never match.
 MATERIAL_IDS = frozenset({"brick", "concrete", "plaster", "paint", "wood-floor", "tile", "timber",
-                          "roof-tile", "metal", "stone"})
+                          "roof-tile", "metal", "stone", "wood-floor-oak", "tile-white",
+                          "travertine", "marble", "carpet"})
 
 
 class MaterialsRequest(BaseModel):

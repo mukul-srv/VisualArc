@@ -24,7 +24,7 @@
 
 ## Viewer material textures (committed)
 
-ambientCG 1K-JPG sets, licence CC0 1.0 Universal (checked at https://docs.ambientcg.com/license/ on 2026-11-25: all ambientCG assets are CC0). Only Color, NormalGL and Roughness are kept, re-saved as quality-80 JPG to cut repo size (`color.jpg`, `normal.jpg`, `roughness.jpg`).
+ambientCG 1K-JPG sets, licence CC0 1.0 Universal (checked at https://docs.ambientcg.com/license/ on 2026-11-25: all ambientCG assets are CC0). Only Color, NormalGL and Roughness are kept, re-saved as JPG under 200 KB each (quality 80, lower for a few detailed maps) to cut repo size (`color.jpg`, `normal.jpg`, `roughness.jpg`).
 
 | Folder (`apps/web/public/materials/`) | Source | Licence | Date |
 |---|---|---|---|
@@ -38,6 +38,11 @@ ambientCG 1K-JPG sets, licence CC0 1.0 Universal (checked at https://docs.ambien
 | roof-tile/ | ambientCG RoofingTiles014A, https://ambientcg.com/view?id=RoofingTiles014A | CC0 1.0 | 2026-11-25 |
 | metal/ | ambientCG Metal032, https://ambientcg.com/view?id=Metal032 | CC0 1.0 | 2026-11-25 |
 | stone/ | ambientCG Rock030, https://ambientcg.com/view?id=Rock030 | CC0 1.0 | 2026-11-25 |
+| wood-floor-oak/ | ambientCG WoodFloor051, https://ambientcg.com/view?id=WoodFloor051 | CC0 1.0 | 2026-12-07 |
+| tile-white/ | ambientCG Tiles107, https://ambientcg.com/view?id=Tiles107 | CC0 1.0 | 2026-12-07 |
+| travertine/ | ambientCG Travertine009, https://ambientcg.com/view?id=Travertine009 | CC0 1.0 | 2026-12-07 |
+| marble/ | ambientCG Marble012, https://ambientcg.com/view?id=Marble012 | CC0 1.0 | 2026-12-07 |
+| carpet/ | ambientCG Carpet016, https://ambientcg.com/view?id=Carpet016 | CC0 1.0 | 2026-12-07 |
 
 ## Viewer runtime dependencies added for the path tracer (npm)
 
