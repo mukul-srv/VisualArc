@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { buildFloorFinishes, defaultMaterials, stagedLook, userChoseFloor } from "@/lib/finishes";
+import { buildFloorFinishes, defaultMaterials, userChoseFloor } from "@/lib/finishes";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
@@ -315,7 +315,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const cache = textureCache();
     let stagedShown = true; // the Furniture toggle: it also switches the staged finishes
     const staging = new Set<THREE.Object3D>(); // staged furniture groups, freed with the model
-    const looks = new Map<string, THREE.Texture>(); // procedural textures of the staged finishes
     const finishes = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged room-floor decals
     const highlight = (mesh: THREE.Mesh) => {
       const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
@@ -740,7 +739,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         day = daylight(p.elevation);
       }
       lastSky = day.sky;
-      const wood = LIBRARY.find((d) => d.id === "wood-floor");
+      const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
       roots.forEach((r) => {
         applyWarmPalette(r, q.textures, wood && cache.get(wood).map);
         setReliefVisible(r, q.textures);
@@ -889,7 +888,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               if (!f.count) return;
               root.add(f.group);
               staging.add(f.group);
-              const fin = buildFloorFinishes(fl, tops.get(l.id) ?? 0, (def) => stagedLook(def, cache, looks));
+              const fin = buildFloorFinishes(fl, tops.get(l.id) ?? 0, cache.get);
               root.add(fin.group);
               finishes.set(root, fin.group);
               total += f.count;
@@ -955,8 +954,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       staging.clear();
       finishes.forEach(disposeFurniture);
       finishes.clear();
-      looks.forEach((t) => t.dispose());
-      looks.clear();
       setStaged(0);
       setStagedSkipped(0);
       setStagedOn(true);

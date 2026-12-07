@@ -9,10 +9,12 @@ const mesh = (type: string, id: string) => {
 };
 
 test("floors follow the room's own label; unknown names get none", () => {
-  expect(floorFinish("Master Bedroom")).toBe("wood-floor");
-  expect(floorFinish("Living / Dining")).toBe("wood-floor");
-  expect(floorFinish("Kitchen")).toBe("tile");
-  expect(floorFinish("WC")).toBe("tile");
+  expect(floorFinish("Master Bedroom")).toBe("carpet");
+  expect(floorFinish("Living / Dining")).toBe("wood-floor-oak");
+  expect(floorFinish("Study")).toBe("wood-floor-oak");
+  expect(floorFinish("Entry")).toBe("marble");
+  expect(floorFinish("Kitchen")).toBe("travertine");
+  expect(floorFinish("WC")).toBe("tile-white");
   expect(floorFinish("Room 3")).toBeNull();
 });
 

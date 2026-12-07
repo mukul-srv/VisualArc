@@ -24,7 +24,7 @@ export function applyWarmPalette(root: THREE.Object3D, on: boolean, floorMap?: T
       mat.color.set(on ? warm : engine);
       if (mat.name !== "floor_boundary" || !floorMap) continue;
       const map = on ? floorMap : null;
-      if (map) mat.color.setRGB(2.4, 2.2, 1.9); // lifts the dark scan to a light oak (linear space, above 1 is fine)
+      if (map) mat.color.set("#ffffff"); // the scan has its own colour
       if (mat.map !== map) {
         mat.map = map;
         mat.needsUpdate = true;

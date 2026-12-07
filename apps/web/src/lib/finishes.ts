@@ -4,10 +4,9 @@
 import * as THREE from "three";
 import { roomTypes, type FloorIn, type RoomType } from "./furnish";
 import { LIBRARY, materialKey, type MaterialDef, type MaterialMap } from "./material-library";
-import type { TextureCache } from "./materials";
 
 export const WALL_DEFAULT = "plaster";
-const FLOOR: Record<RoomType, string> = { living: "wood-floor", dining: "wood-floor", bedroom: "wood-floor", hall: "wood-floor", study: "wood-floor", kitchen: "tile", bath: "tile" };
+const FLOOR: Record<RoomType, string> = { living: "wood-floor-oak", dining: "wood-floor-oak", study: "wood-floor-oak", bedroom: "carpet", hall: "marble", kitchen: "travertine", bath: "tile-white" };
 
 /** Library id for a room's own label (null: the name says nothing, the floor is left as it is). */
 export const floorFinish = (name: string): string | null => {
@@ -60,39 +59,4 @@ export function buildFloorFinishes(floor: FloorIn, y0: number, textures: (def: M
     group.add(m);
   }
   return { group, count: group.children.length };
-}
-
-/** Joints of a warm stone tile, drawn small: the library's tile set is a loud black and beige checker. */
-function travertine(): THREE.Texture {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
-  g.fillStyle = "#d9cdb7";
-  g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { // each tile a touch different, as cut stone is
-    g.fillStyle = `rgba(${150 + ((i * 7 + j * 13) % 5) * 6}, ${130 + ((i * 3 + j * 5) % 4) * 6}, 100, 0.08)`;
-    g.fillRect(i * 64, j * 64, 64, 64);
-  }
-  g.strokeStyle = "#b8a98f";
-  g.lineWidth = 3;
-  for (let k = 0; k <= 256; k += 64) {
-    g.beginPath(); g.moveTo(k, 0); g.lineTo(k, 256); g.moveTo(0, k); g.lineTo(256, k); g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.repeat.set(1 / 1.2, 1 / 1.2); // four 30 cm tiles per 1.2 m
-  return t;
-}
-
-/** The staged look of a floor finish: pale travertine for tile, the library oak brightened toward a warm
- *  oak for wood (its own set is a dark burnt pine). Textures made here go in `store`, freed by the caller. */
-export function stagedLook(def: MaterialDef, cache: TextureCache, store: Map<string, THREE.Texture>): Partial<THREE.MeshStandardMaterialParameters> {
-  if (def.id === "tile") {
-    let t = store.get("tile");
-    if (!t) store.set("tile", (t = travertine()));
-    return { map: t, roughness: 0.45 };
-  }
-  const { map, normalMap, roughnessMap } = cache.get(def);
-  return { map, normalMap, roughnessMap, color: new THREE.Color().setRGB(2.6, 2.1, 1.6, THREE.LinearSRGBColorSpace) };
 }
