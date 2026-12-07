@@ -5,7 +5,9 @@
 export type Pt = [number, number];
 export type RoomIn = { id: string; name: string; name_source?: string; polygon: Pt[]; holes?: Pt[][] };
 export type OpeningIn = { kind: string; span: { start: Pt; end: Pt }; width: { value: number } };
-export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[] };
+export type StairIn = { polygon: Pt[] };
+export type ColumnIn = { polygon?: Pt[] | null; centre?: Pt | null; radius?: { value: number } | null };
+export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[] };
 
 export type Kind =
   | "sofa" | "armchair" | "coffee-table" | "tv-unit" | "rug" | "plant" | "floor-lamp"
@@ -76,8 +78,8 @@ const corners = (b: Box, grow = 0): Pt[] => {
 };
 function overlap(a: Pt[], b: Pt[]): boolean {
   for (const poly of [a, b]) {
-    for (let i = 0; i < 4; i++) {
-      const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % 4];
+    for (let i = 0; i < poly.length; i++) {
+      const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length];
       const nx = y1 - y2, ny = x2 - x1;
       const proj = (q: Pt[]) => q.map(([x, y]) => x * nx + y * ny);
       const pa = proj(a), pb = proj(b);
@@ -98,13 +100,14 @@ const SIZES: Record<Kind, [number, number, number]> = {
 };
 const SOFT: Kind[] = ["rug", "shower"]; // lie flat: others may stand on them
 
-type Ctx = { room: RoomIn; poly: Pt[]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number })[]; out: Piece[]; n: number };
+type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number })[]; out: Piece[]; n: number };
 
 function fits(ctx: Ctx, b: Box, kind: Kind, h: number, grow: number): boolean {
   const c = corners(b);
   if (!c.every((p) => inside(p, ctx.poly))) return false;
   if (edgesCross(c, ctx.poly)) return false; // an L-shaped room's re-entrant corner cuts between the corners
   if (ctx.room.holes?.some((hole) => c.some((p) => inside(p, hole)) || edgesCross(c, hole) || hole.some((p) => inside(p, c)))) return false;
+  if (ctx.blocks.some((k) => overlap(c, k))) return false; // stairs, ramps, columns: nothing, not even a rug
   const big = corners(b, grow);
   if (ctx.zones.some((z) => (z.tall ? h > 900 : true) && overlap(big, z.box))) return false;
   if (kind === "rug" || kind === "wall-cabinet") return true; // upper cabinets hang above the counter they share a footprint with
@@ -217,6 +220,20 @@ function centre(ctx: Ctx, kind: Kind, size?: [number, number, number], grow = 10
   return c ? put(ctx, kind, c, grow, size) : null;
 }
 
+/** Footprints nothing may overlap. All are convex (the engine's rectangles), which `overlap` needs. */
+function keepOuts(floor: FloorIn): Pt[][] {
+  const columns = (floor.columns ?? []).flatMap((c) => {
+    if (c.polygon) return [c.polygon];
+    // shortcut: a round column keeps out its bounding square, use a finer outline if that loses a piece
+    return c.centre && c.radius ? [corners({ x: c.centre[0], y: c.centre[1], rot: 0, w: 2 * c.radius.value, d: 2 * c.radius.value })] : [];
+  });
+  return [...(floor.stairs ?? []), ...(floor.ramps ?? [])].map((s) => s.polygon).concat(columns);
+}
+
+/** Stairs of the floor below in this floor's plan coordinates: each floor is shown at its own offset (mm). */
+export const arriving = (stairs: StairIn[], from: { x: number; y: number }, to: { x: number; y: number }): StairIn[] =>
+  stairs.map((s) => ({ polygon: s.polygon.map(([x, y]): Pt => [x + from.x - to.x, y + from.y - to.y]) }));
+
 // ---- templates
 function living(ctx: Ctx) {
   const sofa = onWall(ctx, "sofa", undefined, 250);
@@ -307,6 +324,7 @@ function hall(ctx: Ctx) {
 export function furnish(floor: FloorIn): Result {
   const pieces: Piece[] = [];
   const skipped: Result["skipped"] = [];
+  const blocks = keepOuts(floor);
   for (const room of floor.rooms) {
     const types = roomTypes(room.name);
     if (!types.length) {
@@ -323,7 +341,7 @@ export function furnish(floor: FloorIn): Result {
       const door = o.kind === "door";
       return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 1800 : 300 }), tall: !door }];
     });
-    const ctx: Ctx = { room, poly, zones, placed: [], out: pieces, n: 0 };
+    const ctx: Ctx = { room, poly, blocks, zones, placed: [], out: pieces, n: 0 };
     const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining };
     types.forEach((t) => run[t](ctx));
   }

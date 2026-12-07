@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { furnish, inside, roomType, roomTypes, skippedNote, type FloorIn, type Piece, type Pt, type RoomIn } from "./furnish";
+import { arriving, furnish, inside, roomType, roomTypes, skippedNote, type FloorIn, type Piece, type Pt, type RoomIn } from "./furnish";
 import { buildFurniture, disposeFurniture } from "./furniture";
 import { collectColliders } from "./walk";
 import { collectSupports } from "./ground";
@@ -188,4 +188,37 @@ test.each(Object.entries(shapes))("%s room: key pieces placed, everything inside
     expect(pieces.map((p) => p.kind), name).toContain(key);
     for (const p of pieces) expect(within(p, poly), p.id).toBe(true);
   }
+});
+
+// true when any sampled point of the footprint falls inside the ring
+const covers = (p: Piece, ring: Pt[]) => {
+  const c = Math.cos(p.rot), s = Math.sin(p.rot);
+  for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) {
+    const u = (i / 20 - 0.5) * (p.w - 2), v = (j / 20 - 0.5) * (p.d - 2);
+    if (inside([p.x - s * u + c * v, p.y + c * u + s * v], ring)) return true;
+  }
+  return false;
+};
+
+test("stairs, ramps and columns are kept clear, rugs included", () => {
+  const rooms = [room("Living", rect(0, 0, 8000, 6000)), room("Bedroom", rect(9000, 0, 5000, 5000))];
+  const free = furnish({ rooms, openings: [] }).pieces;
+  // drop each obstacle where a piece stands without it
+  const at = (kind: string) => free.find((p) => p.kind === kind)!;
+  const square = (p: Piece, r: number): Pt[] => rect(p.x - r, p.y - r, 2 * r, 2 * r);
+  const sofa = at("sofa"), rug = at("rug"), bed = at("bed");
+  const floor: FloorIn = {
+    rooms, openings: [],
+    stairs: [{ polygon: square(sofa, 500) }],
+    ramps: [{ polygon: square(bed, 300) }],
+    columns: [{ centre: [rug.x, rug.y], radius: { value: 200 } }, { polygon: square(at("wardrobe"), 150) }],
+  };
+  const rings = [square(sofa, 500), square(bed, 300), square(rug, 200), square(at("wardrobe"), 150)];
+  const { pieces } = furnish(floor);
+  expect(pieces.map((p) => p.kind)).toEqual(expect.arrayContaining(["sofa", "bed", "wardrobe"]));
+  for (const p of pieces) for (const ring of rings) expect(covers(p, ring), p.id).toBe(false);
+});
+
+test("stairs from the floor below shift by the difference of the two offsets", () => {
+  expect(arriving([{ polygon: [[0, 0], [1000, 0]] }], { x: 500, y: 200 }, { x: -100, y: 300 })).toEqual([{ polygon: [[600, -100], [1600, -100]] }]);
 });

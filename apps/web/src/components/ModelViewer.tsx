@@ -9,6 +9,7 @@ import { buildTrim } from "@/lib/trim";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
+import { arriving } from "@/lib/furnish";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, floorState, GAP, manifestBuilding, placements, walkableFloors, type View } from "@/lib/building-view";
@@ -954,18 +955,33 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           unstaged.delete(id);
           if (!unstaged.size) bk.changed();
         };
+        // every GLB is one generation with one canonical floor; a canonical with several is not matched, so nothing is staged
+        const canonical = new Map(
+          loads.filter((l) => l.url.includes("/artifacts/glb")).map((l) => [
+            l.id,
+            fetch(canonicalUrl(l.url), { credentials: "include" })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((c) => {
+                const floors = c?.buildings?.[0]?.floors;
+                return floors?.length === 1 ? floors[0] : null;
+              }),
+          ]),
+        );
         loads.forEach((l) => {
           const root = roots.get(l.id);
-          if (!root || !l.url.includes("/artifacts/glb")) return;
-          fetch(canonicalUrl(l.url), { credentials: "include" })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((c) => {
-              // every GLB is one generation with one canonical floor; a canonical with several is not matched, so nothing is staged
-              const floors = c?.buildings?.[0]?.floors;
-              const fl = floors?.length === 1 ? floors[0] : null;
+          const own = canonical.get(l.id);
+          if (!root || !own) return;
+          // stairs of the floor below come up into this one. History views have offsets only, so the stairs come
+          // from that floor's canonical, not from the building data.
+          const levels = buildingRef.current?.floors ?? [];
+          const here = levels.find((x) => x.id === l.id);
+          const below = here && levels.filter((x) => x.elevation < here.elevation).at(-1);
+          Promise.all([own, below && canonical.get(below.id)])
+            .then(([fl, low]) => {
               if (disposed) return;
-              if (!fl?.rooms) return settled(l.id);
-              const f = buildFurniture(fl, tops.get(l.id) ?? 0, () => !disposed && refresh());
+              if (!fl?.rooms || (below && !low)) return settled(l.id); // stairwell unknown: nothing staged rather than furniture over it
+              const stairs = below ? [...(fl.stairs ?? []), ...arriving(low.stairs ?? [], below.offset, here.offset)] : fl.stairs;
+              const f = buildFurniture({ ...fl, stairs }, tops.get(l.id) ?? 0, () => !disposed && refresh());
               skippedRooms += f.skipped.length;
               setStagedSkipped(skippedRooms);
               if (!f.count) return settled(l.id);
@@ -1106,7 +1122,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   // tab regains focus, reload the manifest and building, and reload the models if a floor changed.
   useEffect(() => {
     if (!manifest || viewing !== null) return;
-    const key = (m: Manifest) => sortFloors(m.floors).map((f) => `${f.id}:${f.generation_id}`).join();
+    // offsets count too: they move the stairwells that furniture keeps clear on the floor above
+    const key = (m: Manifest) => sortFloors(m.floors).map((f) => `${f.id}:${f.generation_id}:${f.offset?.x ?? 0}:${f.offset?.y ?? 0}`).join();
     const onFocus = () =>
       Promise.all([getProject(manifest.id, fetch, undefined, share.current), getBuilding(manifest.id, fetch, share.current)]).then(([r, br]) => {
         const m = r.ok ? parseManifest(r.manifest) : null;
