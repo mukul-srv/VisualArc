@@ -1,3 +1,4 @@
+import type { BakeState, Light } from "../lib/bake";
 import { STYLES, type StyleId } from "../lib/finishes";
 import { skippedNote } from "../lib/furnish";
 import { HELP } from "../lib/help";
@@ -20,6 +21,9 @@ type Props = {
   untrimmed?: number; // openings the staged trim left out (wall thickness unknown)
   style?: StyleId | null; // the staged look's palette; null: this quality preset shows none
   onStyle?: (s: StyleId) => void;
+  bake?: BakeState; // server-baked light (absent or not enabled: nothing is shown)
+  onBake?: () => void; // absent: this user may only look
+  onLight?: (l: Light) => void;
   cutOn?: boolean;
   onCut?: () => void;
   onWalk: () => void;
@@ -64,6 +68,19 @@ export function ViewerToolbar(p: Props) {
             </select>
           </label>
         )}
+        {p.bake?.available && (
+          <label {...about(HELP.light)}>
+            Light{" "}
+            <select value={p.bake.light} onChange={(e) => p.onLight?.(e.target.value as Light)}>
+              <option value="day">Baked day</option>
+              <option value="eve">Baked evening</option>
+              <option value="live">Live</option>
+            </select>
+          </label>
+        )}
+        {p.bake?.enabled && !p.bake.available && p.onBake && !!p.staged && p.stagedOn && p.style && (
+          <button onClick={p.onBake} disabled={!!p.bake.busy} {...about(HELP.bake)}>Bake lighting</button>
+        )}
         {p.onCut && (
           <button onClick={p.onCut} aria-pressed={p.cutOn} disabled={p.walking} {...about(HELP.cutaway)}>Cutaway</button>
         )}
@@ -78,6 +95,7 @@ export function ViewerToolbar(p: Props) {
         </details>
       </div>
       <HelpLine text={help} />
+      {p.bake && (p.bake.busy || p.bake.note) && <p role="status" className="glass viewer-note">{p.bake.busy ?? p.bake.note}</p>}
       <small role="status">{p.recordNote}</small>
       <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
       {!!p.staged && (

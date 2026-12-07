@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { addFloorJob, generateJob, saveEditsJob } from "./jobs";
+import { addFloorJob, bakeJob, generateJob, saveEditsJob } from "./jobs";
 import { getJobs, resetJobs } from "./job-store";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -64,4 +64,11 @@ test("a throwing progress callback rethrows and does not leave the job running",
   const f = seq(json({ job_id: "j" }, 202), json({ status: "running", stage: "parsing", progress: 10, error: null, result: null }));
   await expect(generateJob({ upload_id: "u" }, () => { throw new Error("cb broke"); }, f, 0)).rejects.toThrow("cb broke");
   expect(getJobs()[0]).toMatchObject({ state: "failed", error: "cb broke" });
+});
+
+test("a bake the server refuses or fails comes back with its message", async () => {
+  for (const [status, detail] of [[413, "file exceeds the 32 MB limit"], [429, "The server is busy"], [503, "not set up"]] as const)
+    expect(await bakeJob("g", "k", new ArrayBuffer(4), undefined, seq(json({ detail }, status)), 0)).toMatchObject({ ok: false, message: detail });
+  const failed = seq(json({ job_id: "j" }, 202), json({ status: "failed", stage: "baking-day", progress: 15, error: "Baking failed.", result: null }));
+  expect(await bakeJob("g", "k", new ArrayBuffer(4), undefined, failed, 0)).toMatchObject({ ok: false, message: "Baking failed." });
 });

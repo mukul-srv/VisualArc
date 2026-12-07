@@ -21,6 +21,9 @@ export const STAGE_LABEL: Record<string, string> = {
   "building-model": "Building the model",
   exporting: "Exporting the 3D model",
   done: "Done",
+  unwrapping: "Unwrapping the scene",
+  "baking-day": "Baking day light",
+  "baking-evening": "Baking evening light",
 };
 
 const POLL_RETRIES = 4;
@@ -108,3 +111,9 @@ export const draftJob = (uploadId: string, body: DraftBody, onProgress?: (p: Job
  *  job with its issues (kind "blocked"); nothing is saved then. */
 export const saveEditsJob = (projectId: string, floorId: string, edits: unknown[], onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
   run<{ version: number; issues: Issue[] }>("Save plan edits", startReq("PUT")(`/projects/${projectId}/floors/${floorId}/edits`, { edits }, f), onProgress, f, intervalMs);
+
+const BAKE_TIMEOUT_MS = 45 * 60 * 1000; // a CPU bake can take minutes, and waits behind other bakes
+
+/** Upload a furnished scene (binary glTF) and wait for its light bake. */
+export const bakeJob = (generationId: string, key: string, glb: ArrayBuffer, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 2000) =>
+  run<{ key: string }>("Bake lighting", () => f(url(`/generations/${generationId}/bake?key=${key}`), { method: "POST", credentials: "include", headers: { "Content-Type": "application/octet-stream" }, body: glb }), onProgress, f, intervalMs, BAKE_TIMEOUT_MS);
