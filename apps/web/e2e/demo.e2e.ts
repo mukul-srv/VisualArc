@@ -169,7 +169,7 @@ test("a closed door blocks the walker, E opens it and the walker passes", async 
     }, door!);
   const isOpen = () => page.evaluate((i) => (window as unknown as { __demo: { doors: { open: boolean }[] } }).__demo.doors[i].open, door!.i);
   expect(await side()).toBeGreaterThan(0);
-  await expect(page.getByRole("status")).toHaveText("E: open door");
+  await expect(page.getByText("E: open door")).toBeVisible();
   await page.keyboard.down("w");
   await page.evaluate(() => new Promise<void>((r) => { let n = 0; const f = () => (++n > 90 ? r() : requestAnimationFrame(f)); f(); }));  // 90 frames of pushing the door
   await page.keyboard.up("w");
@@ -243,6 +243,22 @@ test("the service stair climbs to the roof deck, the parapet holds and the walke
   await expect.poll(async () => (await at()).up, { timeout: 15_000 }).toBe(false);  // down flight 1 to the floor
   await page.keyboard.up("w");
   await expect.poll(async () => (await at()).eye, { timeout: 5000 }).toBeLessThan(1.7);
+});
+
+test("Record 20 s toggles, stops on a second press and downloads a clip", async ({ page }) => {
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  const record = page.getByRole("button", { name: /^Record 20 s/ });
+  await record.click();
+  await expect(record).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("status").filter({ hasText: "Recording started" })).toBeAttached();
+  const download = page.waitForEvent("download", { timeout: 30_000 });
+  await record.click();  // stop early
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/-walkthrough\.(webm|mp4)$/);
+  const path = await file.path();
+  expect((await import("node:fs")).statSync(path).size).toBeGreaterThan(0);
+  await expect(record).toHaveAttribute("aria-pressed", "false");
 });
 
 test("Original reverts one room under an all-rooms finish, and walk starts in every room", async ({ page }) => {

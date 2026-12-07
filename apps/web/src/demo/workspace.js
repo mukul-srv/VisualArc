@@ -1,5 +1,6 @@
 // Workspace shell: room selection, inspector, issues. All values come from data/plan.js.
 import { makeScene } from '../landing/scene.js';
+import { downloadClip, MAX_MS, recordCanvas } from '../lib/record-clip';
 import { lightToggle, setLight } from '../landing/toggle.js';
 import { PLAN } from '../landing/data/hero/plan.js';
 import { CAMERA } from '../landing/data/hero/camera.js';
@@ -292,6 +293,31 @@ async function start() {
       const id = viewer.pickRoom(e.offsetX, e.offsetY);
       if (id) select(id);
     });
+    // Record clip: the canvas as video, up to 20 s, saved on this device; walk keys keep working
+    let rec = null;
+    $('#record').onclick = async () => {
+      if (rec) return rec.abort();
+      const ctl = rec = new AbortController(), btn = $('#record'), t0 = Date.now();
+      const left = () => Math.max(0, Math.ceil((MAX_MS - (Date.now() - t0)) / 1000));
+      btn.setAttribute('aria-pressed', true);
+      btn.textContent = `Record 20 s · ${left()} s`;
+      $('#rec-note').textContent = 'Recording started. It stops after 20 seconds, or press Record again.';
+      let raf = 0;  // the demo draws on demand, and a canvas that does not change sends no frames
+      const pump = () => { draw(); raf = requestAnimationFrame(pump); };
+      pump();
+      const tick = setInterval(() => { btn.textContent = `Record 20 s · ${left()} s`; }, 500);
+      try {
+        downloadClip(await recordCanvas(canvas, { signal: ctl.signal }), 'villa-gf');
+        $('#rec-note').textContent = 'Clip saved to your downloads.';
+      } catch (e) {
+        $('#rec-note').textContent = e.message;
+      }
+      clearInterval(tick);
+      cancelAnimationFrame(raf);
+      rec = null;
+      btn.setAttribute('aria-pressed', false);
+      btn.textContent = 'Record 20 s';
+    };
     $('#reset-view').onclick = () => {
       if (viewer.view.walk) $('#walk').click();
       const v = viewer.view, tau = 2 * Math.PI;

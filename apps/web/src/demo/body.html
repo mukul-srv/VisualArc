@@ -60,10 +60,12 @@
           <div><button type="button" aria-disabled="true" data-off>Measure</button><button type="button" aria-disabled="true" data-off>Export OBJ</button><button type="button" aria-disabled="true" data-off>Export IFC</button></div>
         </details>
         <button type="button" id="walk" aria-pressed="false">Walk</button>
+        <button type="button" id="record" aria-pressed="false">Record 20 s</button>
         <button type="button" id="reset-view">Reset view</button>
       </div>
       <div class="stick" role="group" aria-label="Move: drag to walk" hidden><i></i></div>
       <p class="hint" role="status" hidden></p>
+      <p class="sr-only" id="rec-note" role="status"></p>
       <p class="pin" aria-hidden="true"></p>
     </div>
   </main>
