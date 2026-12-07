@@ -122,6 +122,26 @@ test("walk mode moves at eye height, stays inside the walls and Escape returns t
   expect(await pos()).toBeNull();
 });
 
+test("the time-of-day slider, Play and the evening switch move one dusk value", async ({ page }) => {
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  const slider = page.getByRole("slider", { name: "Time of day" });
+  const light = page.getByRole("switch", { name: "Evening light" });
+  await expect(slider).toHaveValue("0");
+  await slider.focus();
+  await page.keyboard.press("End");
+  await expect(slider).toHaveValue("1");
+  await expect(light).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator("body")).toHaveAttribute("data-light", "eve");
+  await light.click();
+  await expect(slider).toHaveValue("0", { timeout: 5000 });
+  await expect(light).toHaveAttribute("aria-checked", "false");
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(slider).toHaveValue("1", { timeout: 15_000 });
+  await page.evaluate(() => (window as unknown as { __demo: { setDusk(v: number): void } }).__demo.setDusk(0.25));
+  await expect(slider).toHaveValue("0.25");
+});
+
 test("a closed door blocks the walker, E opens it and the walker passes", async ({ page }) => {
   await page.goto("/demo");
   await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });

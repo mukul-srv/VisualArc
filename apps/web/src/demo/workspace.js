@@ -307,13 +307,30 @@ async function start() {
       const from = viewer.view.top;
       tween(900, (k) => { viewer.view.top = from + (Number(on) - from) * k; draw(); });
     };
-    lightToggle($('.light'), async (eve) => {
-      if (eve && !(await viewer.loadEvening())) return false;
-      const from = dusk;
-      tween(600, (k) => { dusk = from + (Number(eve) - from) * k; setLight(dusk); draw(); });
-    });
+    const slider = $('.time input'), sw = { el: null };
+    let run = 0;  // a newer change cancels a running sweep
+    const show = (v) => {
+      dusk = v;
+      slider.value = v;
+      sw.el.setAttribute('aria-checked', v > 0.5);
+      setLight(v);
+      draw();
+    };
+    // ms 0 = jump; the evening bake loads before dusk leaves 0
+    const goDusk = async (to, ms = 0, from = dusk) => {
+      const id = ++run;
+      if (to > 0 && !(await viewer.loadEvening())) return false;
+      if (id !== run) return true;
+      if (!ms) show(to);
+      else tween(ms, (k) => { if (id === run) show(from + (to - from) * k); });
+      return true;
+    };
+    lightToggle($('.light'), (eve) => goDusk(Number(eve), 600));
+    sw.el = $('.light .toggle');
+    slider.oninput = () => goDusk(Number(slider.value));
+    $('#play').onclick = () => goDusk(1, 6000, 0);
     setLight(0);
-    window.__demo = { ready: false, viewer, draw, walker, doors: viewer.doors };
+    window.__demo = { ready: false, viewer, draw, walker, doors: viewer.doors, setDusk: (v) => goDusk(v) };
     draw();
     (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); window.__demo.ready = true; }, { timeout: 2000 });
   }
