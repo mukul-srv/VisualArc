@@ -1,8 +1,8 @@
 """One access check for every owned row (project, upload, generation).
 
 Roles: owner > editor > viewer. A share link is a read-only (viewer) principal for one project.
-Uploads and generations belong to their creator; a generation is also readable by anyone with
-viewer access to a project whose versions use it. Non-accessible, NULL-owner and soft-deleted rows
+Uploads and generations belong to their creator; a generation used by a project's versions follows
+the project's roles instead for anything short of `owner`. Non-accessible, NULL-owner and soft-deleted rows
 all give the same 404 so ids cannot be probed. Callers pass `need` (default owner = strictest).
 """
 
@@ -58,12 +58,12 @@ def can_access(db: Session, row, who: "str | Who", need: str = "owner") -> bool:
     if isinstance(row, ProjectRow):
         r = project_role(db, row, who)
         return r is not None and RANK[r] >= RANK[need]
-    if isinstance(row, GenerationRow) and need == "viewer":
+    if isinstance(row, GenerationRow) and need != "owner":
         ps = db.scalars(select(ProjectRow).join(
             ProjectVersionRow, ProjectVersionRow.project_id == ProjectRow.id).where(
             ProjectVersionRow.snapshot["generation_ids"].contains([row.id])).distinct()).all()
         if ps:  # project roles decide, so a removed editor loses the floors they generated
-            return any(project_role(db, p, who) for p in ps)
+            return any(RANK.get(project_role(db, p, who), 0) >= RANK[need] for p in ps)
     return row.owner_id is not None and row.owner_id == who.user_id
 
 

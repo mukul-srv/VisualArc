@@ -2,23 +2,33 @@
 
 POST starts a job (access checked up front, the work runs on the single worker); the client polls
 GET /jobs/{id} for status/stage/progress and the final result or error. Kinds: generation, floor, parameters (regenerate every floor), draft (review, stores nothing), edits (one floor's user edits). Stages: queued, parsing,
-building-model, exporting, done. A blocking-issue outcome is a failed job whose `result` holds the
+building-model, exporting, done (a `bake` job: queued, unwrapping, baking-day, baking-evening,
+exporting, done; bakes run on their own worker so they never delay a generation). A blocking-issue outcome is a failed job whose `result` holds the
 issues. shortcut: a single runner in one API process; on startup `recover_jobs` fails whatever the
 previous process left queued or running. Move to a real queue before running several API workers.
 """
 
 import json
 import logging
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import update
+from sqlalchemy import select, update
 
+from api import bakes
 from api.access import owned, project_role
 from api.auth import CurrentUser, current_user
-from api.db import JobRow, ProjectRow, UploadRow, session
+from api.db import (
+    GenerationRow,
+    JobRow,
+    ProjectRow,
+    ProjectVersionRow,
+    UploadRow,
+    session,
+)
 from api.draft import DraftRequest, run_draft
 from api.engine.edits import EditsRequest
 from api.generations import GenerationRequest, result, run_generation
@@ -32,20 +42,27 @@ from api.projects import (
     parameter_overrides,
     regenerate,
 )
-from api.storage import new_id
+from api.storage import blob_path, new_id
+from api.uploads import _save
 
 router = APIRouter(prefix="/api/v1/jobs", dependencies=[Depends(current_user)])
 log = logging.getLogger(__name__)
 
 STAGES = {"queued": 0, "parsing": 10, "building-model": 50, "exporting": 75, "done": 100}
+BAKE_STAGES = {"unwrapping": 5, "baking-day": 15, "baking-evening": 55, "exporting": 95}
 RESTART_ERROR = "The API restarted while this job was running; start it again."
 
 # created at import: the single-runner invariant must not depend on a lazy-init race
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="job")
+_bake_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bake")
 
 
 def submit(job_id: str) -> None:
     _pool.submit(execute, job_id)
+
+
+def submit_bake(job_id: str) -> None:
+    _bake_pool.submit(execute, job_id)
 
 
 def _set(job_id: str, **fields) -> None:
@@ -70,10 +87,11 @@ def execute(job_id: str) -> None:
     """Run one job to a terminal state; never raises. Engine input errors (HTTPException, written
     for the user) are stored as is; anything else is stored generically and logged in full."""
     stage = "queued"
+    kind = None
 
     def progress(new: str) -> None:
         nonlocal stage
-        _set(job_id, stage=new, progress=STAGES[new])
+        _set(job_id, stage=new, progress=(BAKE_STAGES if new in BAKE_STAGES and kind == "bake" else STAGES)[new])
         stage = new
 
     try:
@@ -83,7 +101,9 @@ def execute(job_id: str) -> None:
                 return
             kind, owner, pid, request = job.kind, job.owner_id, job.project_id, job.request
         _set(job_id, status="running")
-        if kind == "floor":
+        if kind == "bake":
+            out = bakes.run_bake(job_id, request, progress)
+        elif kind == "floor":
             out = add_floor(pid, FloorRequest(**request), None, owner, progress=progress)
         elif kind == "draft":  # stores nothing; blocking issues are part of the result
             out = run_draft(DraftRequest(**request), owner, progress=progress)
@@ -109,6 +129,7 @@ def execute(job_id: str) -> None:
 
 def recover_jobs() -> int:
     """Fail jobs a previous process left queued or running. Returns how many."""
+    shutil.rmtree(blob_path("bake-work"), ignore_errors=True)  # uploads of bakes that can no longer run
     with session() as db, db.begin():
         r = db.execute(update(JobRow).where(JobRow.status.in_(("queued", "running"))).values(
             status="failed", error=RESTART_ERROR, updated_at=datetime.now(UTC)))
@@ -172,6 +193,44 @@ def start_edits(pid: str, floor_id: str, req: EditsRequest, user: CurrentUser):
         _floor(owned(db, ProjectRow, pid, user.id, "unknown project", need="editor"), floor_id)
         jid = _create(db, user, "edits", pid, {"floor_id": floor_id, "edits": req.model_dump(mode="json")["edits"]}).id
     submit(jid)
+    return JSONResponse(status_code=202, content={"job_id": jid})
+
+
+@router.post("/generations/{generation_id}/bake", status_code=202)
+async def start_bake(generation_id: str, key: str, request: Request, user: CurrentUser):
+    """Bake the furnished scene in the body (binary glTF) for the scene `key` (editor+)."""
+    if bakes.blender() is None:
+        raise HTTPException(503, "Lighting bake is not set up on this server.")
+    if not bakes.KEY.fullmatch(key):
+        raise HTTPException(422, "invalid scene key")
+    wanted = {"generation_id": generation_id, "key": key}
+    with session() as db:
+        owned(db, GenerationRow, generation_id, user.id, "unknown generation", need="editor")
+        pid = db.scalar(select(ProjectRow.id).join(
+            ProjectVersionRow, ProjectVersionRow.project_id == ProjectRow.id).where(
+            ProjectVersionRow.snapshot["generation_ids"].contains([generation_id]),
+            ProjectRow.deleted_at.is_(None)).limit(1))
+        pending = db.scalars(select(JobRow).where(
+            JobRow.kind == "bake", JobRow.status.in_(("queued", "running")))).all()
+    same = next((j for j in pending if j.request == wanted), None)
+    if same:  # a second press or a second editor: the one bake serves both
+        return JSONResponse(status_code=202, content={"job_id": same.id})
+    if len(pending) >= bakes.MAX_PENDING:
+        raise HTTPException(429, "The server is busy baking other models. Try again in a few minutes.")
+    jid = new_id()
+    work = bakes.work_dir(jid)
+    work.mkdir(parents=True)
+    request.state.path = work / "input.glb"
+    try:
+        await _save(request, bakes.max_upload_bytes())
+        bakes.check_glb(request.state.path)
+        with session() as db, db.begin():
+            db.add(JobRow(id=jid, owner_id=user.id, project_id=pid, kind="bake", status="queued",
+                          stage="queued", progress=0, request=wanted))
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    submit_bake(jid)
     return JSONResponse(status_code=202, content={"job_id": jid})
 
 

@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from api.access import owned
 from api.auth import CurrentUser, current_user
+from api.bakes import delete_bakes
 from api.db import GenerationRow, ProjectRow, ProjectVersionRow, UploadRow, session
 from api.engine.adapters.dxf.reader import USER_UNITS, InputError, read_dxf
 from api.engine.adapters.ifc.reader import is_ifc, read_ifc
@@ -266,6 +267,7 @@ def delete_generation(generation_id: str, user: CurrentUser) -> Response:
         g = owned(db, GenerationRow, generation_id, user.id, "unknown generation")
         _standalone(db, g)
         g.deleted_at = datetime.now(UTC)
+    delete_bakes([generation_id])  # a rebuildable cache, unlike the artifacts
     return Response(status_code=204)
 
 
