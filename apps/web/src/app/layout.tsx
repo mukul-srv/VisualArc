@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Gloock, IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
+import PlanLoader from "@/components/PlanLoader";
 import Effects from "@/components/Effects";
 import Sprite from "@/components/Sprite";
 import "@/styles/tokens.css";
@@ -25,6 +26,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body>
         <Sprite />
         {children}
+        <div className="boot"><PlanLoader /></div>
         <Effects />
       </body>
     </html>

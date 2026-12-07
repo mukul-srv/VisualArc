@@ -361,5 +361,5 @@ async function start() {
     (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); window.__demo.ready = true; }, { timeout: 2000 });
   }
 }
-start();
+start().finally(() => document.documentElement.classList.add('booted'));
 export {};
