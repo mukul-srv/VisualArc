@@ -122,6 +122,46 @@ test("walk mode moves at eye height, stays inside the walls and Escape returns t
   expect(await pos()).toBeNull();
 });
 
+test("a closed door blocks the walker, E opens it and the walker passes", async ({ page }) => {
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Walk" }).click();
+  // first door with a room on both sides: stand 0.6 m back on the swing side, face the door
+  const door = await page.evaluate(() => {
+    type D = { o: { start: number[]; end: number[]; toward: string }; open: boolean };
+    const d = (window as unknown as { __demo: { walker: { goto(q: number[]): boolean }; doors: D[]; viewer: { view: { walk: { yaw: number } } } } }).__demo;
+    for (const [i, { o }] of d.doors.entries()) {
+      const mid = [(o.start[0] + o.end[0]) / 2, (o.start[1] + o.end[1]) / 2];
+      const n = o.toward.endsWith("x") ? [o.toward[0] === "-" ? -1 : 1, 0] : [0, o.toward[0] === "-" ? -1 : 1];
+      const far = [mid[0] - n[0] * 600, mid[1] - n[1] * 600];
+      if (!d.walker.goto(far)) continue;
+      if (!d.walker.goto([mid[0] + n[0] * 600, mid[1] + n[1] * 600])) continue;
+      d.viewer.view.walk.yaw = Math.atan2(n[0], -n[1]);  // forward is (-sin, cos) in plan: walk along -n
+      return { i, mid, n };
+    }
+    return null;
+  });
+  expect(door).not.toBeNull();
+  const side = () =>
+    page.evaluate(({ mid, n }) => {
+      const w = (window as unknown as { __demo: { viewer: { view: { walk: { x: number; z: number } } } } }).__demo.viewer.view.walk;
+      return (w.x * 1000 - mid[0]) * n[0] + (-w.z * 1000 - mid[1]) * n[1];  // mm along the swing side
+    }, door!);
+  const isOpen = () => page.evaluate((i) => (window as unknown as { __demo: { doors: { open: boolean }[] } }).__demo.doors[i].open, door!.i);
+  expect(await side()).toBeGreaterThan(0);
+  await expect(page.getByRole("status")).toHaveText("E: open door");
+  await page.keyboard.down("w");
+  await page.evaluate(() => new Promise<void>((r) => { let n = 0; const f = () => (++n > 90 ? r() : requestAnimationFrame(f)); f(); }));  // 90 frames of pushing the door
+  await page.keyboard.up("w");
+  expect(await side()).toBeGreaterThan(0);  // closed: still on the swing side
+  expect(await isOpen()).toBe(false);
+  await page.keyboard.press("e");
+  expect(await isOpen()).toBe(true);
+  await page.keyboard.down("w");
+  await expect.poll(side, { timeout: 10_000 }).toBeLessThan(0);
+  await page.keyboard.up("w");
+});
+
 test("Original reverts one room under an all-rooms finish, and walk starts in every room", async ({ page }) => {
   await page.goto("/demo");
   await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });

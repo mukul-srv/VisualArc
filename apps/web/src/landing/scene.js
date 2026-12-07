@@ -356,7 +356,7 @@ void main(){ float d = length(gl_PointCoord - .5) * 2.;
   return { points, update };
 }
 
-async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}) {
+async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors: withDoors = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(20, 1, 1, 300);
@@ -442,6 +442,23 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
     scene.add(mesh);
     return { id: r.id, mesh, edge };
   });
+
+  // Openable door leaves (demo walk only, not in the bakes): hinged at the hinge end, closed until toggled. Plan mm; t = swing 0..1.
+  const doors = withDoors ? PLAN.openings.filter((o) => o.hinge && o.toward).map((o) => {
+    const [h, far] = o.hinge === 'start' ? [o.start, o.end] : [o.end, o.start];
+    const w = Math.hypot(far[0] - h[0], far[1] - h[1]), u = [(far[0] - h[0]) / w, (far[1] - h[1]) / w];
+    const v = o.toward.endsWith('x') ? [o.toward[0] === '-' ? -1 : 1, 0] : [0, o.toward[0] === '-' ? -1 : 1];
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w / 1000, 2.1, 0.04).translate(w / 2000, 1.05, 0), new THREE.MeshBasicMaterial({ color: 0xc9b08c }));
+    const pivot = new THREE.Group();
+    pivot.add(leaf);
+    pivot.position.copy(at(h[0], h[1]));
+    const a0 = Math.atan2(u[1], u[0]), d = Math.atan2(v[1], v[0]) - a0;
+    const swing = Math.atan2(Math.sin(d), Math.cos(d));  // shortest way round: +-90 deg
+    pivot.rotation.y = a0;
+    scene.add(pivot);
+    leaf.userData.door = o;
+    return { o, h, u, v, w, leaf, open: false, t: 0, set(t) { this.t = t; pivot.rotation.y = a0 + swing * t; } };
+  }) : [];
 
   // az/el are offsets from the approved view (radians), zoom scales the framing, dolly blends to the LIVING close view
   const view = { az: 0, el: 0, zoom: 1, dolly: 0, top: 0, mix: 0, pan: V3(0, 0, 0), walk: null, free: false, elMin: PHI0 - 1.35, elMax: PHI0 - 0.2 };  // free: full orbit, pan, deeper zoom (demo)  // mix: rest rect -> build rect (phone)
@@ -663,6 +680,11 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
     const q = at((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, y).project(camera);
     return { x: (q.x + 1) / 2 * w, y: (1 - q.y) / 2 * h };
   };
+  const pickDoor = (px, py) => {
+    raycaster.setFromCamera(new THREE.Vector2(px / w * 2 - 1, 1 - py / h * 2), camera);
+    const hit = raycaster.intersectObjects(doors.map((d) => d.leaf), false)[0];
+    return doors.find((d) => d.leaf === hit?.object);
+  };
   const highlight = (id, alpha, outline = false) => overlays.forEach((o) => {
     const on = o.id === id;
     o.mesh.material.opacity = on ? alpha : 0;
@@ -676,7 +698,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress } = {}
   render();
   apply({});
   const screen = (xmm, ymm, y = floorTop) => toScreen(at(xmm, ymm, y));
-  return { renderer, camera, pieceData, view, finish, strokes: plan.groups, apply, render, resize, loadEvening, pickRoom, project, screen, highlight };
+  return { renderer, camera, pieceData, view, finish, strokes: plan.groups, apply, render, resize, loadEvening, pickRoom, pickDoor, doors, project, screen, highlight };
 }
 
 // Drag to turn, arrows for keyboard, wheel zoom only where the page does not scroll.
@@ -732,7 +754,7 @@ function orbit(canvas, viewer, redraw, { wheel = false, free = false } = {}) {
 
 // First person at eye height 1.6 m. Collision uses the plan only: stand inside a room (0.2 m off its walls) or in a door's gap.
 // Arrows left/right turn, W/S/up/down move, A/D strafe, drag looks; the page's on-screen stick feeds move().
-function walk(canvas, viewer, redraw) {
+function walk(canvas, viewer, redraw, onHint = () => {}) {
   const v = viewer.view, keys = new Set(), R = 200, SPEED = 1.5, GAP = 300;
   const seg = (a, b, [px, py]) => {  // distance from p to segment ab, and whether p projects inside it
     const dx = b[0] - a[0], dy = b[1] - a[1], t = ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy);
@@ -741,9 +763,24 @@ function walk(canvas, viewer, redraw) {
   };
   const inside = (p, [x, y]) => p.reduce((n, a, i) => { const b = p[(i + 1) % p.length]; return n ^ ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); }, 0);
   const free = (q) => PLAN.rooms.some(({ polygon: p }) => inside(p, q) && p.every((a, i) => seg(a, p[(i + 1) % p.length], q)[0] >= R))
-    || PLAN.openings.some((o) => { const [d, on] = seg(o.start, o.end, q); return on && d <= GAP; });
+    || PLAN.openings.some((o) => { const [d, on] = seg(o.start, o.end, q); return on && d <= GAP && (!o.hinge || !viewer.doors.some((x) => x.o === o) || viewer.doors.find((x) => x.o === o).open); });
   let at = [0, 0], last = 0, raf = 0;  // plan mm
   const joy = [0, 0];  // on-screen stick: right, forward (-1..1)
+  const NEAR = 1200, CLEAR = 500;
+  const nearest = () => viewer.doors.map((d) => [seg(d.o.start, d.o.end, at)[0], d]).filter(([m]) => m <= NEAR).sort((a, b) => a[0] - b[0])[0]?.[1];
+  // closing sweeps the quarter disc on the swing side: refuse while the player stands in it (or within CLEAR of the leaf)
+  const inSwing = (d) => {
+    const px = at[0] - d.h[0], py = at[1] - d.h[1], a = px * d.u[0] + py * d.u[1], b = px * d.v[0] + py * d.v[1];
+    return a > -CLEAR && b > -CLEAR && Math.hypot(Math.max(a, 0), Math.max(b, 0)) <= d.w + CLEAR;
+  };
+  let shown = '';
+  const toggle = (d) => {
+    if (d.open && inSwing(d)) return;
+    d.open = !d.open;
+    const from = d.t, to = Number(d.open);
+    tween(500, (k) => d.set(from + (to - from) * k));
+    redraw();
+  };
   const place = () => { v.walk.x = at[0] / 1000; v.walk.z = -at[1] / 1000; };
   const step = (t) => {
     const dt = Math.min(0.1, (t - last) / 1000);
@@ -759,12 +796,15 @@ function walk(canvas, viewer, redraw) {
       if (to) at = to;
     }
     place();
+    const near = nearest(), hint = near ? (near.open ? 'E: close door' : 'E: open door') : '';
+    if (hint !== shown) onHint(shown = hint);
     redraw();
     raf = requestAnimationFrame(step);
   };
   const key = (down) => (e) => {
     if (!v.walk || e.target.closest?.('input, select, textarea')) return;
     const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (name === 'e') { if (down && !e.repeat && nearest()) toggle(nearest()); return; }
     if (!['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(name)) return;
     e.preventDefault();
     down ? keys.add(name) : keys.delete(name);
@@ -775,6 +815,11 @@ function walk(canvas, viewer, redraw) {
   let look;
   const drop = (e) => { if (look?.pointerId === e.pointerId) look = null; };
   canvas.addEventListener('pointerdown', (e) => { look = e; });
+  canvas.addEventListener('pointerup', (e) => {  // a tap (not a look drag) on a leaf within reach toggles it
+    if (!v.walk || look?.pointerId !== e.pointerId || Math.hypot(e.clientX - look.clientX, e.clientY - look.clientY) > 4) return;
+    const d = viewer.pickDoor(e.offsetX, e.offsetY);
+    if (d && d === nearest()) toggle(d);
+  });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, drop);
   canvas.addEventListener('pointermove', (e) => {
     if (!v.walk || look?.pointerId !== e.pointerId || !e.buttons) return;
@@ -801,8 +846,9 @@ function walk(canvas, viewer, redraw) {
       last = performance.now();
       raf = requestAnimationFrame(step);
     },
+    goto(q) { if (!free(q)) return false; at = q; place(); return true; },  // plan mm; for tests
     move(right, ahead) { joy[0] = right; joy[1] = ahead; },
-    stop() { v.walk = null; keys.clear(); joy[0] = joy[1] = 0; cancelAnimationFrame(raf); redraw(); },
+    stop() { onHint(shown = ''); v.walk = null; keys.clear(); joy[0] = joy[1] = 0; cancelAnimationFrame(raf); redraw(); },
   };
 }
 
