@@ -18,6 +18,7 @@ dependencies = [
     "itsdangerous>=2.2.0",
     "mapbox-earcut>=2.1.0",
     "pdfplumber>=0.11.11",
+    "pillow>=13.0.0",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pypdfium2>=5.15.2",

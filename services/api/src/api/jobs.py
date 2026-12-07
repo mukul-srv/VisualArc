@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, update
 
@@ -25,7 +26,6 @@ from api.db import (
     GenerationRow,
     JobRow,
     ProjectRow,
-    ProjectVersionRow,
     UploadRow,
     session,
 )
@@ -55,6 +55,7 @@ RESTART_ERROR = "The API restarted while this job was running; start it again."
 # created at import: the single-runner invariant must not depend on a lazy-init race
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="job")
 _bake_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bake")
+_uploading: set[str] = set()  # bake uploads still streaming: they count towards the queue limit
 
 
 def submit(job_id: str) -> None:
@@ -206,30 +207,30 @@ async def start_bake(generation_id: str, key: str, request: Request, user: Curre
     wanted = {"generation_id": generation_id, "key": key}
     with session() as db:
         owned(db, GenerationRow, generation_id, user.id, "unknown generation", need="editor")
-        pid = db.scalar(select(ProjectRow.id).join(
-            ProjectVersionRow, ProjectVersionRow.project_id == ProjectRow.id).where(
-            ProjectVersionRow.snapshot["generation_ids"].contains([generation_id]),
-            ProjectRow.deleted_at.is_(None)).limit(1))
+        pid = next((p for p, deleted in bakes.projects_of(db, generation_id) if deleted is None), None)
         pending = db.scalars(select(JobRow).where(
             JobRow.kind == "bake", JobRow.status.in_(("queued", "running")))).all()
     same = next((j for j in pending if j.request == wanted), None)
     if same:  # a second press or a second editor: the one bake serves both
         return JSONResponse(status_code=202, content={"job_id": same.id})
-    if len(pending) >= bakes.MAX_PENDING:
+    if len(pending) + len(_uploading) >= bakes.MAX_PENDING:  # no await between this and the add below
         raise HTTPException(429, "The server is busy baking other models. Try again in a few minutes.")
     jid = new_id()
     work = bakes.work_dir(jid)
     work.mkdir(parents=True)
     request.state.path = work / "input.glb"
+    _uploading.add(jid)
     try:
         await _save(request, bakes.max_upload_bytes())
-        bakes.check_glb(request.state.path)
+        await run_in_threadpool(bakes.check_glb, request.state.path)
         with session() as db, db.begin():
             db.add(JobRow(id=jid, owner_id=user.id, project_id=pid, kind="bake", status="queued",
                           stage="queued", progress=0, request=wanted))
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise
+    finally:
+        _uploading.discard(jid)
     submit_bake(jid)
     return JSONResponse(status_code=202, content={"job_id": jid})
 

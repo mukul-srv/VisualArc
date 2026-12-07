@@ -1,9 +1,11 @@
 """Light bake: upload checks, the external command (stubbed: CI has no bpy), access, cleanup."""
 
+import asyncio
 import io
 import json
 import struct
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -84,7 +86,7 @@ def test_bake_runs_and_is_served(server):
     c = TestClient(app)
     gid = _generation(c)
     url = f"/api/v1/generations/{gid}/bakes/{KEY}"
-    assert c.get(url).json() == {"enabled": True, "bake": None}
+    assert c.get(url).json() == {"enabled": True, "can_bake": True, "bake": None}
     r = _start(c, gid)
     assert r.status_code == 202, r.text
     jid = r.json()["job_id"]
@@ -118,7 +120,7 @@ def test_feature_off(monkeypatch):
     c = TestClient(app)
     gid = _generation(c)
     monkeypatch.delenv("BAKE_BLENDER")
-    assert c.get(f"/api/v1/generations/{gid}/bakes/{KEY}").json() == {"enabled": False, "bake": None}
+    assert c.get(f"/api/v1/generations/{gid}/bakes/{KEY}").json() == {"enabled": False, "can_bake": True, "bake": None}
     assert _start(c, gid).status_code == 503
 
 
@@ -137,6 +139,14 @@ def _png(w, h) -> bytes:
     glb(lambda d: d.update(extensionsRequired=["KHR_draco_mesh_compression"])),
     glb(lambda d: d.update(nodes=[{"mesh": 7}])),
     glb(image=_png(20000, 8000)),
+    glb(lambda d: d["meshes"][0]["primitives"][0].update(mode=5)),  # a strip: more triangles than counted
+    glb(lambda d: d.update(extensionsUsed=["KHR_lights_punctual"])),
+    glb(lambda d: d["bufferViews"][0].update(byteOffset=-4)),
+    glb(lambda d: d["bufferViews"][0].update(byteStride=-12)),
+    glb(lambda d: d["accessors"][0].update(bufferView=-1)),
+    glb(lambda d: d.update(nodes=[{"mesh": -1}])),
+    glb(lambda d: d["meshes"][0]["primitives"][0]["attributes"].update(POSITION=-1)),
+    glb().replace(b"BIN\0", b"JUNK"),
 ])
 def test_untrusted_upload_is_rejected(server, body):
     c = TestClient(app)
@@ -156,6 +166,7 @@ def test_textured_upload_and_limits(monkeypatch):
     for k in "bcd":
         assert _start(c, gid, key=k * 64).status_code == 202
     assert _start(c, gid, key="e" * 64).status_code == 429
+    assert not jobs._uploading
     jobs.recover_jobs()
     assert not blob_path("bake-work").exists()
 
@@ -172,16 +183,75 @@ def test_viewers_and_share_links_load_but_cannot_bake():
     email = other.get("/api/v1/auth/me").json()["email"]
     owner.put(f"/api/v1/projects/{pid}/access", json={"email": email, "role": "viewer"})
     assert other.get(url).json()["bake"] and _start(other, gid).status_code == 404
+    assert other.get(url).json()["can_bake"] is False
     token = owner.post(f"/api/v1/projects/{pid}/link").json()["token"]
-    assert link.get(url, params={"share": token}).json()["bake"]
+    shown = link.get(url, params={"share": token}).json()
+    assert shown["bake"] and shown["can_bake"] is False
     assert link.post(f"/api/v1/jobs/generations/{gid}/bake", params={"key": KEY, "share": token}, content=glb()).status_code == 401
 
     owner.put(f"/api/v1/projects/{pid}/access", json={"email": email, "role": "editor"})
+    assert other.get(url).json()["can_bake"] is True
     assert _start(other, gid, key="f" * 64).status_code == 202
     folder = blob_path(f"bakes/{gid}")
     assert folder.is_dir()
     assert owner.delete(f"/api/v1/projects/{pid}").status_code == 204
     assert not folder.exists()
+
+
+def test_uploads_in_flight_fill_the_queue(monkeypatch):
+    c = TestClient(app)
+    gid = _generation(c)
+    monkeypatch.setattr(jobs, "_uploading", {str(i) for i in range(bakes.MAX_PENDING)})
+    assert _start(c, gid).status_code == 429
+
+
+def test_the_upload_is_checked_off_the_event_loop(monkeypatch):
+    seen = []
+
+    def spy(path):
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        seen.append(path)
+
+    monkeypatch.setattr(bakes, "check_glb", spy)
+    c = TestClient(app)
+    assert _start(c, _generation(c)).status_code == 202 and seen
+
+
+def test_blender_does_not_inherit_the_api_secrets(monkeypatch):
+    for name in ("DATABASE_URL_X", "SMTP_PASSWORD", "AWS_ACCESS_KEY_ID", "GITHUB_CLIENT_SECRET", "CUDA_VISIBLE_DEVICES"):
+        monkeypatch.setenv(name, "x")
+    seen = []
+    bakes._run([sys.executable, "-c", "import os\nfor k in os.environ: print('STAGE', k.upper())"], 30, seen.append, "j")
+    assert {"PATH", "CUDA_VISIBLE_DEVICES"} <= set(seen)
+    assert not {"DATABASE_URL_X", "DATABASE_URL", "SMTP_PASSWORD", "AWS_ACCESS_KEY_ID", "GITHUB_CLIENT_SECRET"} & set(seen)
+
+
+@pytest.mark.parametrize("project", [False, True])
+def test_nothing_is_published_for_a_model_deleted_while_baking(server, monkeypatch, project):
+    c = TestClient(app)
+    gid = _generation(c)
+    url = f"/api/v1/generations/{gid}"
+    if project:
+        made = c.post("/api/v1/projects/from-generation", json={"generation_id": gid, "name": "p"}).json()
+        url = f"/api/v1/projects/{made['project_id']}"
+    jid = _start(c, gid).json()["job_id"]
+    real = bakes._run
+
+    def run_then_delete(*args):
+        real(*args)
+        assert c.delete(url).status_code == 204
+
+    monkeypatch.setattr(bakes, "_run", run_then_delete)
+    jobs.execute(jid)
+    s = c.get(f"/api/v1/jobs/{jid}").json()
+    assert s["status"] == "failed" and "deleted" in s["error"], s
+    assert not (server / "bakes" / gid).exists()
+
+
+def test_pillow_is_a_declared_dependency():
+    deps = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text("utf-8"))["project"]["dependencies"]
+    assert any(d.startswith("pillow") for d in deps)
 
 
 def test_only_the_newest_bakes_are_kept(server):

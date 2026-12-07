@@ -24,9 +24,10 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from PIL import Image
+from sqlalchemy import select
 
-from api.access import owned
-from api.db import GenerationRow, session
+from api.access import can_access, owned
+from api.db import GenerationRow, ProjectRow, ProjectVersionRow, session
 from api.sharing import Principal
 from api.storage import blob_path, valid_id
 
@@ -40,7 +41,16 @@ FILES = {"glb": ("model.glb", "model/gltf-binary"), "day": ("day.webp", "image/w
 KEEP_PER_GENERATION = 6  # three styles, twice over
 MAX_PENDING = 4  # queued + running bakes; each holds an upload on disk
 MAX_NODES, MAX_TRIANGLES, MAX_TEXTURE_PIXELS = 5000, 1_500_000, 64 * 1024 * 1024
-_SECRET_ENV = re.compile("DATABASE|SECRET|PASSWORD|TOKEN|SMTP|POSTGRES")
+# what Blender gets from the API's environment: enough to start on Windows and Linux and to find a GPU.
+# Everything else (database, mail, OAuth, cloud keys) stays here.
+_ENV = {"PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "TMPDIR",
+        "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+        "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH"}
+_ENV_PREFIXES = ("CUDA_", "NVIDIA_", "BLENDER_", "CYCLES_")
+_EXTENSIONS = {"KHR_texture_transform"}  # all that the viewer's GLTFExporter writes for this scene
+# integer fields that are sizes or indexes: negative ones would wrap around in Python or in the importer
+_UNSIGNED = {"buffer", "bufferView", "byteLength", "byteOffset", "byteStride", "camera", "children", "count",
+             "index", "indices", "material", "mesh", "nodes", "sampler", "scene", "skin", "source", "texCoord"}
 # bytes per accessor element
 _COMPONENT = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 _ARITY = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
@@ -73,6 +83,14 @@ def _has_uri(node) -> bool:
     return isinstance(node, list) and any(_has_uri(v) for v in node)
 
 
+def _has_bad_index(node, key: str = "") -> bool:
+    if isinstance(node, dict):
+        return any(_has_bad_index(v, key if key == "attributes" else k) for k, v in node.items() if k != "extras")
+    if isinstance(node, list):
+        return any(_has_bad_index(v, key) for v in node)
+    return (key in _UNSIGNED or key == "attributes") and (type(node) is not int or node < 0)
+
+
 def check_glb(path: Path) -> None:
     """422 unless the file is a self-contained binary glTF of a bounded size once decoded."""
     data = path.read_bytes()
@@ -83,18 +101,26 @@ def check_glb(path: Path) -> None:
         _reject("bad glTF header")
     try:
         doc = json.loads(data[20:20 + json_len])
-        _check_doc(doc, data[20 + json_len + 8:])
+        # exactly one BIN chunk, filling the rest of the file
+        bin_len, bin_kind = struct.unpack_from("<II", data, 20 + json_len) if 28 + json_len <= len(data) else (0, 0)
+        if bin_kind != 0x004E4942 or 28 + json_len + bin_len != len(data):
+            _reject("bad binary chunk")
+        _check_doc(doc, data[28 + json_len:])
     # wrong types, indexes out of range, unreadable or bomb images (HTTPException passes through)
     except (ArithmeticError, AttributeError, LookupError, OSError, RecursionError, TypeError, ValueError,
-            Image.DecompressionBombError):
+            struct.error, Image.DecompressionBombError):
         _reject("malformed glTF content")
 
 
 def _check_doc(doc: dict, binary: bytes) -> None:
     if _has_uri(doc):
         _reject("external or data URIs are not allowed")
-    if set(doc.get("extensionsRequired", [])) - {"KHR_texture_transform"}:
+    if set(doc.get("extensionsRequired", [])) - _EXTENSIONS or set(doc.get("extensionsUsed", [])) - _EXTENSIONS:
         _reject("unsupported glTF extension")
+    if _has_bad_index(doc):
+        _reject("negative or non-integer size or index")
+    if any(p.get("mode", 4) != 4 for m in doc.get("meshes", []) for p in m["primitives"]):
+        _reject("only triangle lists are allowed")
     nodes, accessors, views = doc.get("nodes", []), doc.get("accessors", []), doc.get("bufferViews", [])
     if len(nodes) > MAX_NODES or len(accessors) > 8 * MAX_NODES:
         _reject("too many objects")
@@ -146,6 +172,20 @@ def bake_dir(generation_id: str, key: str) -> Path:
     return blob_path(f"bakes/{generation_id}/{key}")
 
 
+def projects_of(db, generation_id: str) -> list:
+    """(project id, deleted_at) of every project whose versions use the generation."""
+    return db.execute(select(ProjectRow.id, ProjectRow.deleted_at).join(
+        ProjectVersionRow, ProjectVersionRow.project_id == ProjectRow.id).where(
+        ProjectVersionRow.snapshot["generation_ids"].contains([generation_id])).distinct()).all()
+
+
+def _still_wanted(generation_id: str) -> bool:
+    with session() as db:
+        g = db.get(GenerationRow, generation_id)
+        used = projects_of(db, generation_id)
+    return g is not None and g.deleted_at is None and (not used or any(deleted is None for _, deleted in used))
+
+
 def run_bake(job_id: str, request: dict, progress) -> dict:
     """The bake job: run Blender with a timeout, then publish its files under the scene key."""
     generation_id, key = request["generation_id"], request["key"]
@@ -164,6 +204,10 @@ def run_bake(job_id: str, request: dict, progress) -> dict:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(target, ignore_errors=True)
         out.rename(target)
+        # asked after publishing: a delete commits before it removes files, so neither order leaves a bake behind
+        if not _still_wanted(generation_id):
+            delete_bakes([generation_id])
+            raise HTTPException(404, "The model was deleted while baking.")
         _prune(target.parent)
         return {"generation_id": generation_id, "key": key, **record}
     finally:
@@ -171,7 +215,7 @@ def run_bake(job_id: str, request: dict, progress) -> dict:
 
 
 def _run(cmd: list[str], timeout: int, progress, job_id: str) -> None:
-    env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k.upper())}
+    env = {k: v for k, v in os.environ.items() if k.upper() in _ENV or k.upper().startswith(_ENV_PREFIXES)}
     try:
         proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -221,9 +265,11 @@ def _stored(generation_id: str, key: str, who) -> Path | None:
 
 @public_router.get("/{generation_id}/bakes/{key}")
 def get_bake(generation_id: str, key: str, who: Principal) -> dict:
-    """Whether baking is on, and the bake for this exact scene when there is one."""
+    """Whether baking is on and this caller may start one, and the bake for this exact scene if any."""
     folder = _stored(generation_id, key, who)
-    return {"enabled": blender() is not None,
+    with session() as db:
+        may = can_access(db, db.get(GenerationRow, generation_id), who, "editor")
+    return {"enabled": blender() is not None, "can_bake": may,
             "bake": json.loads((folder / "bake.json").read_text()) if folder else None}
 
 
