@@ -74,7 +74,9 @@ def convert_in_place(path: Path) -> None:
         src_dir.mkdir()
         out_dir.mkdir()
         shutil.copyfile(path, src_dir / "drawing.dwg")  # fixed names: no client string reaches the command line
-        env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}  # headless Linux
+        env = dict(os.environ)
+        if sys.platform != "win32":
+            env["QT_QPA_PLATFORM"] = "offscreen"  # headless Linux; the Windows build has no such plugin and exits
         try:
             r = subprocess.run(
                 [str(exe), str(src_dir), str(out_dir), OUTPUT_VERSION, "DXF", "0", "1", "drawing.dwg"],
