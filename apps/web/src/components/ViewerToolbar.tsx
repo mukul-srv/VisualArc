@@ -16,6 +16,9 @@ type Props = {
   cutOn?: boolean;
   onCut?: () => void;
   onWalk: () => void;
+  recording?: number | null; // seconds left while a clip records, null when idle
+  recordNote?: string;
+  onRecord?: () => void;
   onRoof: () => void;
   onTop: () => void;
   onMeasure: () => void;
@@ -32,6 +35,11 @@ export function ViewerToolbar(p: Props) {
     <div>
       <div role="toolbar" aria-label="Viewer tools" className="glass viewer-tools">
         <button onClick={p.onWalk} aria-pressed={p.walking} disabled={!!p.walkBlocked} {...about(HELP.walk)}>Walk</button>
+        {p.onRecord && (
+          <button onClick={p.onRecord} aria-pressed={p.recording != null} {...about(HELP.record)}>
+            Record 20 s{p.recording != null && <span aria-hidden> · {p.recording} s</span>}
+          </button>
+        )}
         {p.roofPresent && (
           <button onClick={p.onRoof} aria-pressed={p.roofOn} {...about(HELP.roof)}>Roof</button>
         )}
@@ -52,6 +60,7 @@ export function ViewerToolbar(p: Props) {
         </details>
       </div>
       <HelpLine text={help} />
+      <small role="status">{p.recordNote}</small>
       <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
       {!!p.staged && (
         <small role="note">

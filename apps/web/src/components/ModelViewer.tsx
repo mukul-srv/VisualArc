@@ -50,6 +50,7 @@ import { CEILING_LAYER, collectColliders, layerCeilings, makeDoubleSided, modelB
 import { measure, snapPoint, type Measurement, type SnapKind } from "@/lib/measure";
 import { describeElement, describeOpening, describeRoom, m2, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
 import { themeColor } from "@/lib/theme-color";
+import { downloadClip, MAX_MS, recordCanvas } from "@/lib/record-clip";
 import "@/styles/viewer.css";
 
 // Viewer only renders. GLB is already metres, Y-up (ADR-001); no unit/axis fixes here.
@@ -66,6 +67,7 @@ export type ModelViewerParams = {
 // `embedded`: shown inside a shell tab (fills its positioned parent, leaves the URL alone) instead of the standalone full-screen page.
 export function ModelViewer({ params, active = true, focused = true, embedded = false }: { params: ModelViewerParams; active?: boolean; focused?: boolean; embedded?: boolean }) {
   const inShell = useInShell(); // in the shell the side panels render into its inspector, not over the scene
+  const glCanvas = useRef<HTMLCanvasElement | null>(null);
   const embeddedRef = useRef(embedded);
   const paramsRef = useRef(params);
   const activeRef = useRef(active);
@@ -276,6 +278,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const accent = themeColor("accent", "#a3442a");
     renderer.setSize(el.clientWidth, el.clientHeight);
     el.appendChild(renderer.domElement);
+    glCanvas.current = renderer.domElement;
     const controls = new OrbitControls(persp as THREE.Camera, renderer.domElement);
 
     // the lights are data (lib/lighting.ts); walk mode adds a fill so the roof underside and ceilings show
@@ -1092,6 +1095,28 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   // exports are the current state, so not offered while looking at an older version
   const failed = status.startsWith("error");
   const exportTarget = viewing !== null ? null : manifest ? { project: manifest.id } : generationId ? { generation: generationId } : null;
+  // Record clip: the canvas as video for up to 20 s, saved on this device; walking keeps working meanwhile
+  const [recLeft, setRecLeft] = useState<number | null>(null);
+  const [recNote, setRecNote] = useState("");
+  const recCtl = useRef<AbortController | null>(null);
+  const recDiscard = useRef(false); // leaving the viewer drops the clip instead of downloading it
+  useEffect(() => () => { recDiscard.current = true; recCtl.current?.abort(); }, []);
+  const record = () => {
+    if (recCtl.current) return recCtl.current.abort();
+    const canvas = glCanvas.current;
+    if (!canvas) return;
+    recDiscard.current = false;
+    const ctl = (recCtl.current = new AbortController());
+    const t0 = Date.now();
+    const left = () => Math.max(0, Math.ceil((MAX_MS - (Date.now() - t0)) / 1000));
+    setRecLeft(left());
+    setRecNote("Recording started. It stops after 20 seconds, or press Record again.");
+    const tick = setInterval(() => setRecLeft(left()), 500);
+    recordCanvas(canvas, { signal: ctl.signal })
+      .then((clip) => { if (recDiscard.current) return; downloadClip(clip, manifest?.name ?? "model"); setRecNote("Clip saved to your downloads."); })
+      .catch((e: Error) => setRecNote(e.message))
+      .finally(() => { clearInterval(tick); recCtl.current = null; setRecLeft(null); });
+  };
   useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : null);
   useTabCrumbs(
     manifest
@@ -1212,6 +1237,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             roofPresent={roofPresent}
             roofOn={roofOn}
             onWalk={() => toggleWalk.current()}
+            recording={recLeft}
+            recordNote={recNote}
+            onRecord={record}
             staged={staged}
             skipped={stagedSkipped}
             stagedOn={stagedOn}

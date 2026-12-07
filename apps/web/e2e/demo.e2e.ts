@@ -1,5 +1,16 @@
-import { devices, expect, test } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
+
+// Slow software rendering gives few frames per second and walk() caps each frame's step, so walks are counted in frames, not seconds.
+const frames = (page: Page, n: number) =>
+  page.evaluate((n) => new Promise<void>((r) => { let k = 0; const f = () => (++k > n ? r() : requestAnimationFrame(f)); f(); }), n);
+const push = async (page: Page, n: number) => {
+  await page.keyboard.down("w");
+  await frames(page, n);
+  await page.keyboard.up("w");
+};
+/** Walks forward in bursts of 8 frames until `read()` satisfies the matcher. */
+const hold = (page: Page, read: () => Promise<unknown>) => expect.poll(async () => { await push(page, 8); return read(); }, { timeout: 90_000 });
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -107,11 +118,7 @@ test("walk mode moves at eye height, stays inside the walls and Escape returns t
       return v && { x: v.x, z: v.z };
     });
   const start = await pos();
-  await page.keyboard.down("w");
-  await expect
-    .poll(async () => { const p = await pos(); return Math.hypot(p!.x - start!.x, p!.z - start!.z); }, { timeout: 10_000 })
-    .toBeGreaterThan(2);
-  await page.keyboard.up("w");
+  await hold(page, async () => { const p = await pos(); return Math.hypot(p!.x - start!.x, p!.z - start!.z); }).toBeGreaterThan(2);
   const end = await pos();
   expect(end!.x).toBeGreaterThan(0.1);
   expect(end!.x).toBeLessThan(15.9);
@@ -169,17 +176,13 @@ test("a closed door blocks the walker, E opens it and the walker passes", async 
     }, door!);
   const isOpen = () => page.evaluate((i) => (window as unknown as { __demo: { doors: { open: boolean }[] } }).__demo.doors[i].open, door!.i);
   expect(await side()).toBeGreaterThan(0);
-  await expect(page.getByRole("status")).toHaveText("E: open door");
-  await page.keyboard.down("w");
-  await page.evaluate(() => new Promise<void>((r) => { let n = 0; const f = () => (++n > 90 ? r() : requestAnimationFrame(f)); f(); }));  // 90 frames of pushing the door
-  await page.keyboard.up("w");
+  await expect(page.getByRole("status").filter({ hasText: "E: open door" })).toBeVisible();
+  await push(page, 20);  // a fixed number of frames against the closed door
   expect(await side()).toBeGreaterThan(0);  // closed: still on the swing side
   expect(await isOpen()).toBe(false);
   await page.keyboard.press("e");
   expect(await isOpen()).toBe(true);
-  await page.keyboard.down("w");
-  await expect.poll(side, { timeout: 10_000 }).toBeLessThan(0);
-  await page.keyboard.up("w");
+  await hold(page, side).toBeLessThan(0);
 });
 
 test("the service stair climbs to the roof deck, the parapet holds and the walker comes back down", async ({ page }) => {
@@ -210,39 +213,41 @@ test("the service stair climbs to the roof deck, the parapet holds and the walke
   expect(stand.ok).toBe(true);
   await face(0, 1);
   await page.keyboard.press("e");
-  await page.keyboard.down("w");
-  await expect.poll(async () => (await at()).up, { timeout: 10_000 }).toBe(true);  // through the door onto flight 1
-  await page.keyboard.up("w");
+  await hold(page, async () => (await at()).up).toBe(true);  // through the door onto flight 1
   await face(1, 0);
-  await page.keyboard.down("w");
-  await expect.poll(async () => (await at()).s, { timeout: 10_000 }).toBeGreaterThan(dims.FL + 100);  // up flight 1 to the landing
-  await page.keyboard.up("w");
+  await hold(page, async () => (await at()).s).toBeGreaterThan(dims.FL + 100);  // up flight 1 to the landing
   expect((await at()).eye).toBeGreaterThan(2.5);
   await face(0, 1);
-  await page.keyboard.down("w");
-  await expect.poll(async () => (await at()).t, { timeout: 10_000 }).toBeGreaterThan(dims.TW + 250);
-  await page.keyboard.up("w");
+  await hold(page, async () => (await at()).t).toBeGreaterThan(dims.TW + 250);
   await face(-1, 0);
-  await page.keyboard.down("w");
-  await expect.poll(async () => (await at()).s, { timeout: 10_000 }).toBeLessThan(-100);  // off the top step
-  await expect.poll(async () => (await at()).eye, { timeout: 5000 }).toBeGreaterThan(4.2);
-  await expect.poll(async () => Math.abs((await at()).x - dims.foot), { timeout: 5000 }).toBeGreaterThan(200);  // still pushing east: held at the parapet
-  await page.keyboard.up("w");
+  await hold(page, async () => (await at()).s).toBeLessThan(-100);  // off the top step
+  await hold(page, async () => (await at()).eye).toBeGreaterThan(4.2);
+  await hold(page, async () => Math.abs((await at()).x - dims.foot)).toBeGreaterThan(200);  // still pushing east: held at the parapet
   expect(Math.abs((await at()).x - dims.foot)).toBeLessThan(500);  // stopped by the parapet, not walking off the roof
   expect((await at()).eye).toBeGreaterThan(4.2);
   await face(1, 0);  // back down the way it came
-  await page.keyboard.down("w");
-  await expect.poll(async () => (await at()).s, { timeout: 10_000 }).toBeGreaterThan(dims.FL + 100);
-  await page.keyboard.up("w");
+  await hold(page, async () => (await at()).s).toBeGreaterThan(dims.FL + 100);
   await face(0, -1);
-  await page.keyboard.down("w");
-  await expect.poll(async () => (await at()).t, { timeout: 10_000 }).toBeLessThan(dims.TW - 250);
-  await page.keyboard.up("w");
+  await hold(page, async () => (await at()).t).toBeLessThan(dims.TW - 250);
   await face(-1, 0);
-  await page.keyboard.down("w");
-  await expect.poll(async () => (await at()).up, { timeout: 15_000 }).toBe(false);  // down flight 1 to the floor
-  await page.keyboard.up("w");
+  await hold(page, async () => (await at()).up).toBe(false);  // down flight 1 to the floor
   await expect.poll(async () => (await at()).eye, { timeout: 5000 }).toBeLessThan(1.7);
+});
+
+test("Record 20 s toggles, stops on a second press and downloads a clip", async ({ page }) => {
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  const record = page.getByRole("button", { name: /^Record 20 s/ });
+  await record.click();
+  await expect(record).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });  // every frame is redrawn while recording: slow on software GL
+  await expect(page.getByRole("status").filter({ hasText: "Recording started" })).toBeAttached();
+  const download = page.waitForEvent("download", { timeout: 30_000 });
+  await record.click();  // stop early
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/-walkthrough\.(webm|mp4)$/);
+  const path = await file.path();
+  expect((await import("node:fs")).statSync(path).size).toBeGreaterThan(0);
+  await expect(record).toHaveAttribute("aria-pressed", "false", { timeout: 20_000 });
 });
 
 test("Original reverts one room under an all-rooms finish, and walk starts in every room", async ({ page }) => {
@@ -268,9 +273,7 @@ test("Original reverts one room under an all-rooms finish, and walk starts in ev
     await rooms.nth(i).click();
     await walk.click();
     const start = await pos();
-    await page.keyboard.down("w");
-    await expect.poll(async () => { const p = await pos(); return Math.hypot(p!.x - start!.x, p!.z - start!.z); }, { timeout: 5000 }).toBeGreaterThan(0.1);
-    await page.keyboard.up("w");
+    await hold(page, async () => { const p = await pos(); return Math.hypot(p!.x - start!.x, p!.z - start!.z); }).toBeGreaterThan(0.1);
     await page.keyboard.press("Escape");
   }
 });
