@@ -220,6 +220,7 @@ async function start() {
   const canvas = $('canvas');
   try {
     viewer = await createViewer(canvas, {
+      doors: true,
       rect: (w, h) => (narrow.matches ? { x: 6, y: 80, w: w - 12, h: h - 190 } : { x: 20, y: 80, w: w - 40, h: h - 150 }),
     });
   } catch (e) {
@@ -249,7 +250,7 @@ async function start() {
     new ResizeObserver(() => { viewer.resize(); redraw(); }).observe(canvas);
     orbit(canvas, viewer, redraw, { wheel: true, free: true });
     buildFinishes(viewer.finish);
-    const walker = walk(canvas, viewer, redraw);
+    const walker = walk(canvas, viewer, redraw, (text) => { $('.hint').textContent = text; $('.hint').hidden = !text; });
     const exitWalk = () => {
       if (!viewer.view.walk) return;
       walker.stop();
@@ -312,7 +313,7 @@ async function start() {
       tween(600, (k) => { dusk = from + (Number(eve) - from) * k; setLight(dusk); draw(); });
     });
     setLight(0);
-    window.__demo = { ready: false, viewer, draw };
+    window.__demo = { ready: false, viewer, draw, walker, doors: viewer.doors };
     draw();
     (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); window.__demo.ready = true; }, { timeout: 2000 });
   }

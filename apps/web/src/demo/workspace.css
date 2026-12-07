@@ -131,3 +131,5 @@ details:not(.more, .profile) > summary { min-height: 32px; padding: 6px 12px; }
 #finishes label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 #finishes .reset { margin-top: 12px; }
 @media (pointer: coarse) { .sw, #finishes .seg button, #finishes .reset { min-width: 44px; min-height: 44px; } }
+.hint { position: absolute; left: 50%; bottom: 24px; translate: -50% 0; margin: 0; padding: 4px 12px; border-radius: 12px; background: var(--raised); box-shadow: var(--shadow); font: 600 12px var(--ui); pointer-events: none; }
+.hint[hidden] { display: none; }
