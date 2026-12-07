@@ -59,6 +59,7 @@ try {
 } catch (e) {
   console.error(e);
   root.classList.remove('live', 'still');
+  root.classList.add('booted');
   $('.status').textContent = 'The 3D view could not start in this browser, so here is a still picture instead.';
 }
 if (viewer) start();
@@ -206,7 +207,16 @@ function start() {
       Object.assign(el.style, { left: `${at.x}px`, top: `${at.y}px` });
       return el;
     });
-    const line = (a, b) => `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`;
+    const svg0 = $('.notes svg');
+    svg0.innerHTML = extents();
+    $('.notes').replaceChildren(svg0, ...names);
+  }
+
+  // the floor-boundary extent, dimensioned at the current camera
+  function extents(far = 700) {
+    const range = (points, i) => [Math.min(...points.map((v) => v[i])), Math.max(...points.map((v) => v[i]))];
+    const [x0, x1] = range(PLAN.boundaries.flat(), 0), [y0, y1] = range(PLAN.boundaries.flat(), 1);
+    const line = (a, b) => `<line pathLength="1" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`;
     const gap = 700;
     const dim = (a, b, mm) => {
       const angle = Math.atan2(b.y - a.y, b.x - a.x);
@@ -220,10 +230,17 @@ function start() {
       const mid = `${(a.x + b.x) / 2} ${(a.y + b.y) / 2}`;
       return `${line(a, b)}${tick(a)}${tick(b)}<text transform="translate(${mid}) rotate(${turn})" y="-6">${(mm / 1000).toFixed(2)} m floor boundary</text>`;
     };
-    const svg = $('.notes svg');
-    svg.innerHTML = dim(viewer.screen(x0, y0 - gap), viewer.screen(x1, y0 - gap), x1 - x0)
+    return dim(viewer.screen(x0, y0 - far), viewer.screen(x1, y0 - far), x1 - x0)
       + dim(viewer.screen(x0 - gap, y0), viewer.screen(x0 - gap, y1), y1 - y0);
-    $('.notes').replaceChildren(svg, ...names);
+  }
+
+  let penned = false;
+  function setOut(o) {
+    fadeTo($('.setout'), o);
+    if (o <= 0) return;
+    $('.setout svg').innerHTML = extents(2600);  // clear of the standing walls on the far side
+    // after the first stroke, redraws on orbit and resize must not replay it
+    if (!penned) { penned = true; setTimeout(() => $('.setout').classList.add('drawn'), 2500); }
   }
 
   function draw(p) {
@@ -256,6 +273,8 @@ function start() {
     const gone = win(p, 0, 0.045);
     fadeTo(hero, 1 - gone);
     hero.style.translate = `0 ${-24 * gone}px`;
+    $('.sheet dl').style.opacity = 1 - gone;
+    setOut(1 - win(p, 0, 0.02));
 
     // captions crossfade: the next starts 0.010 before its beat; the last stays (phone: it makes room for the end card)
     captions.forEach((li, i) => {
@@ -324,6 +343,7 @@ function start() {
     viewer.apply({ dusk: evening });
     viewer.render();
     shade(evening);
+    setOut(1);
   }
 
   let visible = true;
@@ -374,6 +394,7 @@ function start() {
   };
   ps = progress();
   loop();
+  root.classList.add('booted');
   (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); redraw(); window.__demo.ready = true;
     window.requestIdleCallback?.(() => fetch('/landing/sample/sample.glb').catch(() => {}));  // warm the table scene
   }, { timeout: 2000 });

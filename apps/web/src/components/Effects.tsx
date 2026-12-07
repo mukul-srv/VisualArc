@@ -29,12 +29,26 @@ export default function Effects() {
     const queue = () => { frame ||= requestAnimationFrame(place); };
     const seen = new MutationObserver(queue);
     seen.observe(document.body, { subtree: true, childList: true, attributeFilter: ["aria-selected", "hidden"] });
+    // a full-page navigation keeps the old page on screen: show the loader if the next one is slow
+    let slow = 0;
+    const leave = (e: MouseEvent) => {
+      const a = (e.target as Element).closest?.<HTMLAnchorElement>("a[href]");
+      if (!a || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if (a.target || a.hasAttribute("download") || a.origin !== location.origin || a.pathname === location.pathname) return;
+      slow = window.setTimeout(() => document.documentElement.classList.add("leaving"), 400);
+    };
+    const back = () => { clearTimeout(slow); document.documentElement.classList.remove("leaving"); };
+    window.addEventListener("click", leave);
+    window.addEventListener("pageshow", back);
     document.addEventListener("click", hit, true);
     document.addEventListener("animationend", done, true);
     window.addEventListener("resize", queue);
     queue();
     return () => {
       seen.disconnect();
+      back();
+      window.removeEventListener("click", leave);
+      window.removeEventListener("pageshow", back);
       cancelAnimationFrame(frame);
       document.removeEventListener("click", hit, true);
       document.removeEventListener("animationend", done, true);

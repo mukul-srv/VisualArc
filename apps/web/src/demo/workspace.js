@@ -360,6 +360,7 @@ async function start() {
     draw();
     (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); window.__demo.ready = true; }, { timeout: 2000 });
   }
+  document.documentElement.classList.add('booted');
 }
 start();
 export {};

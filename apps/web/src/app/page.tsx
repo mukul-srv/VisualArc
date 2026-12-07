@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import PlanLoader from "@/components/PlanLoader";
 import LandingAuth from "@/components/landing/LandingAuth";
 import LandingLive from "@/components/landing/LandingLive";
 import { landingHtml } from "@/lib/landing-html";
@@ -19,6 +20,7 @@ export default function LandingPage() {
   const html = readFileSync(path.join(process.cwd(), "src/landing/body.html"), "utf8");
   return (
     <>
+      <div className="boot first"><PlanLoader label="Setting out" /></div>
       <div data-landing style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: landingHtml(html, DEMO_ONLY) }} />
       <LandingLive />
       {!DEMO_ONLY && <LandingAuth />}

@@ -1,1 +1,10 @@
 /* page-wide rules live in src/styles */
+
+/* full-page loader: .first covers a page until its script adds html.booted; the other shows on a slow navigation */
+.boot { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; background: var(--page); visibility: hidden; opacity: 0; transition: opacity 300ms, visibility 300ms; }
+html.leaving .boot:not(.first) { visibility: visible; opacity: 1; animation: boot-off 300ms 15s forwards; }  /* a stopped navigation must not trap the page */
+@media (scripting: enabled) {
+  /* the animation is the way out if the script never arrives */
+  html:not(.booted) .boot.first { visibility: visible; opacity: 1; animation: boot-off 300ms 15s forwards; }
+}
+@keyframes boot-off { to { opacity: 0; visibility: hidden; } }

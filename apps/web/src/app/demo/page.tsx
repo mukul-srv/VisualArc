@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import PlanLoader from "@/components/PlanLoader";
 import DemoLive from "@/components/demo/DemoLive";
 import "@/landing/base.css";
 import "@/demo/workspace.css";
@@ -14,6 +15,7 @@ export default function DemoPage() {
   const html = readFileSync(path.join(process.cwd(), "src/demo/body.html"), "utf8");
   return (
     <>
+      <div className="boot first"><PlanLoader label="Setting out" /></div>
       <div data-landing style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: html }} />
       <DemoLive />
     </>

@@ -106,6 +106,27 @@ html.live.still .captions li { position: static; translate: none; width: auto; v
 html.live.still :is(.rail, .cue, .pins, .notes, .skip) { display: none; }
 @media (max-width: 900px) { html.live.still .captions { padding: 32px 16px; } html.live.still .stage { min-height: 780px; height: 100svh; } }
 
+/* the drawing sheet: a frame and title block, then the model is dimensioned by pen */
+.sheet, .setout { display: none; }
+html.live .sheet, html.live .setout { display: block; position: absolute; inset: 0; pointer-events: none; }
+.sheet::before { content: ''; position: absolute; inset: 12px; border: 1px solid var(--rail); opacity: .55; }
+.sheet dl { position: absolute; left: 12px; bottom: 12px; display: flex; margin: 0; border: solid var(--rail); border-width: 1px 1px 0 0; }
+.sheet dl div { padding: 10px 18px; border-left: 1px solid var(--hair); }
+.sheet dl div:first-child { border-left: 0; }
+.sheet dt { font: 400 9px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); }
+.sheet dd { margin: 4px 0 0; font: 400 17px var(--serif); color: var(--ink); }
+.setout svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; font: 400 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.setout line { stroke: var(--accent); stroke-width: 1; }
+.setout text { fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: var(--page); stroke-width: 6px; stroke-linejoin: round; }
+@media (prefers-reduced-motion: no-preference) {
+  html.booted .sheet::before, html.booted .sheet dl { animation: sheet-in 900ms .4s var(--ease-out) backwards; }
+  html.booted .setout:not(.drawn) line { stroke-dasharray: 1; animation: pen 900ms 1.3s var(--ease-out) backwards; }
+  html.booted .setout:not(.drawn) text { animation: in 400ms 2s var(--ease-out) backwards; }
+}
+@keyframes sheet-in { from { clip-path: inset(0 100% 0 0); } }
+@keyframes pen { from { stroke-dashoffset: 1; } }
+@media (max-width: 900px) { .sheet dl, html.live .setout { display: none; } .sheet::before { inset: 6px; } }
+
 /* ===== sections ===== */
 /* Below the hero. Defaults are the complete static page; html.fx (set by sections.js) adds motion. */
 .sec { padding: 144px 24px; position: relative; overflow: clip; }
