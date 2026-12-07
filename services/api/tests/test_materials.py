@@ -17,6 +17,7 @@ INDEX = Path(__file__).resolve().parents[3] / "apps/web/public/materials/index.j
 @pytest.fixture(autouse=True)
 def _data(tmp_path, monkeypatch):
     monkeypatch.setenv("API_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(jobs, "submit", lambda job_id: None)  # else the worker thread races jobs.execute
 
 
 def test_library_index_matches_server_ids():
