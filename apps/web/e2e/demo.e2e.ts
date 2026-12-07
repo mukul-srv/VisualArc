@@ -182,6 +182,69 @@ test("a closed door blocks the walker, E opens it and the walker passes", async 
   await page.keyboard.up("w");
 });
 
+test("the service stair climbs to the roof deck, the parapet holds and the walker comes back down", async ({ page }) => {
+  await page.goto("/demo");
+  await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Walk" }).click();
+  type Stair = { SL: number; FL: number; TW: number; RISE: number; loc(q: number[]): number[]; plan(s: number, t: number): number[] };
+  type Demo = { walker: { goto(q: number[], to?: string): boolean }; doors: { o: { start: number[]; end: number[]; toward: string }; open: boolean }[]; viewer: { stair: Stair; view: { walk: { x: number; y: number; z: number; up: boolean; yaw: number } } } };
+  // where the walker is on the stair: s along the run, t across, eye height in metres, whether the deck/stair group shows
+  const at = () => page.evaluate(() => {
+    const d = (window as unknown as { __demo: Demo }).__demo, w = d.viewer.view.walk, [s, t] = d.viewer.stair.loc([w.x * 1000, -w.z * 1000]);
+    return { s, t, x: w.x * 1000, eye: 1.6 + w.y / 1000, up: w.up };
+  });
+  const dims = await page.evaluate(() => { const st = (window as unknown as { __demo: Demo }).__demo.viewer.stair; return { SL: st.SL, FL: st.FL, TW: st.TW, RISE: st.RISE, foot: st.plan(0, 0)[0] }; });
+  // plan direction -> yaw (forward is (-sin, cos) in plan); dir given as local (ds, dt)
+  const face = (ds: number, dt: number) => page.evaluate(([a, b]) => {
+    const d = (window as unknown as { __demo: Demo }).__demo, o = d.viewer.stair.plan(0, 0), p = d.viewer.stair.plan(a, b), x = p[0] - o[0], y = p[1] - o[1];
+    d.viewer.view.walk.yaw = Math.atan2(-x, y);
+  }, [ds, dt]);
+  // the door nearest the stair: stand 0.6 m back on its swing side, open it with E, walk in
+  const stand = await page.evaluate(() => {
+    const d = (window as unknown as { __demo: Demo }).__demo, st = d.viewer.stair, c = st.plan(st.SL / 2, 0);
+    const mids = d.doors.map(({ o }) => o.start.map((v, k) => (v + o.end[k]) / 2));
+    const i = mids.map((m) => Math.hypot(m[0] - c[0], m[1] - c[1])).reduce((b, v, k, a) => (v < a[b] ? k : b), 0);
+    const n = d.doors[i].o.toward.endsWith("x") ? [d.doors[i].o.toward[0] === "-" ? -1 : 1, 0] : [0, d.doors[i].o.toward[0] === "-" ? -1 : 1];
+    return { i, ok: d.walker.goto([mids[i][0] + n[0] * 600, mids[i][1] + n[1] * 600]) };
+  });
+  expect(stand.ok).toBe(true);
+  await face(0, 1);
+  await page.keyboard.press("e");
+  await page.keyboard.down("w");
+  await expect.poll(async () => (await at()).up, { timeout: 10_000 }).toBe(true);  // through the door onto flight 1
+  await page.keyboard.up("w");
+  await face(1, 0);
+  await page.keyboard.down("w");
+  await expect.poll(async () => (await at()).s, { timeout: 10_000 }).toBeGreaterThan(dims.FL + 100);  // up flight 1 to the landing
+  await page.keyboard.up("w");
+  expect((await at()).eye).toBeGreaterThan(2.5);
+  await face(0, 1);
+  await page.keyboard.down("w");
+  await expect.poll(async () => (await at()).t, { timeout: 10_000 }).toBeGreaterThan(dims.TW + 250);
+  await page.keyboard.up("w");
+  await face(-1, 0);
+  await page.keyboard.down("w");
+  await expect.poll(async () => (await at()).s, { timeout: 10_000 }).toBeLessThan(-100);  // off the top step
+  await expect.poll(async () => (await at()).eye, { timeout: 5000 }).toBeGreaterThan(4.2);
+  await expect.poll(async () => Math.abs((await at()).x - dims.foot), { timeout: 5000 }).toBeGreaterThan(200);  // still pushing east: held at the parapet
+  await page.keyboard.up("w");
+  expect(Math.abs((await at()).x - dims.foot)).toBeLessThan(500);  // stopped by the parapet, not walking off the roof
+  expect((await at()).eye).toBeGreaterThan(4.2);
+  await face(1, 0);  // back down the way it came
+  await page.keyboard.down("w");
+  await expect.poll(async () => (await at()).s, { timeout: 10_000 }).toBeGreaterThan(dims.FL + 100);
+  await page.keyboard.up("w");
+  await face(0, -1);
+  await page.keyboard.down("w");
+  await expect.poll(async () => (await at()).t, { timeout: 10_000 }).toBeLessThan(dims.TW - 250);
+  await page.keyboard.up("w");
+  await face(-1, 0);
+  await page.keyboard.down("w");
+  await expect.poll(async () => (await at()).up, { timeout: 15_000 }).toBe(false);  // down flight 1 to the floor
+  await page.keyboard.up("w");
+  await expect.poll(async () => (await at()).eye, { timeout: 5000 }).toBeLessThan(1.7);
+});
+
 test("Original reverts one room under an all-rooms finish, and walk starts in every room", async ({ page }) => {
   await page.goto("/demo");
   await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
