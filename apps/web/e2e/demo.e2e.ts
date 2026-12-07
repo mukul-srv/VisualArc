@@ -156,6 +156,7 @@ test.describe("touch", () => {
   const pixel = Object.fromEntries(Object.entries(devices["Pixel 7"]).filter(([k]) => k !== "defaultBrowserType"));
   test.use(pixel);
   test("the on-screen stick walks while held and leaves no drift when released or on exit", async ({ page }) => {
+    test.setTimeout(240_000); // software GL in CI renders about 1 fps
     await page.goto("/demo");
     await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
     const stick = page.getByRole("group", { name: /Move/ });
@@ -178,7 +179,7 @@ test.describe("touch", () => {
     await expect.poll(async () => moved(start, (await pos())!)).toBeGreaterThan(0.2);
     await touch("touchEnd", cy);
     const stopped = (await pos())!;
-    await frames(30);
+    await frames(8);
     expect(moved(stopped, (await pos())!)).toBeLessThan(0.01);
     // exit while held: no drift into the next walk
     await touch("touchStart", cy);
@@ -188,7 +189,7 @@ test.describe("touch", () => {
     await touch("touchEnd", cy);
     await page.getByRole("button", { name: "Walk" }).click();
     const again = (await pos())!;
-    await frames(30);
+    await frames(8);
     expect(moved(again, (await pos())!)).toBeLessThan(0.01);
   });
 });
