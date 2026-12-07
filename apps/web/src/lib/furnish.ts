@@ -57,6 +57,18 @@ const cross = (a: Pt, b: Pt, c: Pt, d: Pt) => {
 /** True when a box edge properly crosses an edge of the ring (touching along a wall is allowed). */
 const edgesCross = (c: Pt[], ring: Pt[]) =>
   c.some((p, i) => ring.some((q, j) => cross(p, c[(i + 1) % c.length], q, ring[(j + 1) % ring.length])));
+/** Drop duplicate and straight-through vertices: a wall split at junctions is still one wall. */
+function simplify(poly: Pt[]): Pt[] {
+  const out = [...poly];
+  for (let i = 0; i < out.length && out.length > 3; ) {
+    const a = out[(i + out.length - 1) % out.length], b = out[(i + 1) % out.length];
+    if (dist(a, out[i]) < 1 || distToSeg(out[i], a, b) < 1) {
+      out.splice(i, 1);
+      i = 0;
+    } else i++;
+  }
+  return out;
+}
 type Box = { x: number; y: number; rot: number; w: number; d: number };
 const corners = (b: Box, grow = 0): Pt[] => {
   const c = Math.cos(b.rot), s = Math.sin(b.rot), hw = b.w / 2 + grow, hd = b.d / 2 + grow;
@@ -301,7 +313,8 @@ export function furnish(floor: FloorIn): Result {
       skipped.push({ room: room.id, name: room.name.split("\n")[0], why: room.name_source === "defaulted" ? "no label in the drawing" : "unrecognised room name" });
       continue;
     }
-    const poly = area(room.polygon) >= 0 ? room.polygon : [...room.polygon].reverse();
+    const outline = simplify(room.polygon);
+    const poly = area(outline) >= 0 ? outline : outline.reverse();
     const zones = floor.openings.flatMap((o) => {
       const [sx, sy] = o.span.start, [ex, ey] = o.span.end;
       const mid: Pt = [(sx + ex) / 2, (sy + ey) / 2];

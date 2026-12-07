@@ -150,3 +150,42 @@ test("skipped rooms are counted once each and the note says so", () => {
   expect(skippedNote(skipped.length)).toBe("2 rooms have a name the rules do not know, or none, and stay empty.");
   expect(skippedNote(1)).toBe("1 room has a name the rules do not know, or none, and stays empty.");
 });
+
+// every sampled point of a footprint (inset 1 mm) is inside the room, so no piece hangs over a notch or a wall
+const within = (p: Piece, poly: Pt[]) => {
+  const c = Math.cos(p.rot), s = Math.sin(p.rot);
+  for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+    const u = (i / 8 - 0.5) * (p.w - 2), v = (j / 8 - 0.5) * (p.d - 2);
+    if (!inside([p.x - s * u + c * v, p.y + c * u + s * v], poly)) return false;
+  }
+  return true;
+};
+
+test("a wall split by junction and duplicate vertices furnishes like a plain one", () => {
+  const split: Pt[] = [];
+  const plain = rect(0, 0, 5000, 4000);
+  plain.forEach((a, i) => {
+    const b = plain[(i + 1) % 4];
+    for (let k = 0; k < 8; k++) split.push([a[0] + ((b[0] - a[0]) * k) / 8, a[1] + ((b[1] - a[1]) * k) / 8]);
+    split.push(split[split.length - 1]);
+  });
+  for (const name of ["Living", "Bedroom", "Kitchen", "Bath"]) {
+    expect(furnish({ rooms: [room(name, split)], openings: [] })).toEqual(furnish({ rooms: [room(name, plain)], openings: [] }));
+  }
+});
+
+const shapes: Record<string, Pt[]> = {
+  L: [[0, 0], [7000, 0], [7000, 3500], [3500, 3500], [3500, 7000], [0, 7000]],
+  T: [[0, 0], [9000, 0], [9000, 3500], [6500, 3500], [6500, 7000], [2500, 7000], [2500, 3500], [0, 3500]],
+  U: [[0, 0], [9000, 0], [9000, 7000], [6000, 7000], [6000, 3500], [3000, 3500], [3000, 7000], [0, 7000]],
+  diagonal: [[0, 0], [5000, 0], [7500, 2500], [5000, 5000], [0, 5000]],
+  tilted: [[0, 0], [4330, 2500], [2330, 5964], [-2000, 3464]], // 5 x 4 m turned 30 degrees
+  clockwise: [[0, 0], [0, 7000], [3500, 7000], [3500, 3500], [7000, 3500], [7000, 0]],
+};
+test.each(Object.entries(shapes))("%s room: key pieces placed, everything inside", (_, poly) => {
+  for (const [name, key] of [["Living", "sofa"], ["Bedroom", "bed"], ["Kitchen", "counter"], ["Dining", "dining-table"], ["Bath", "toilet"]]) {
+    const { pieces } = furnish({ rooms: [room(name, poly)], openings: [] });
+    expect(pieces.map((p) => p.kind), name).toContain(key);
+    for (const p of pieces) expect(within(p, poly), p.id).toBe(true);
+  }
+});
