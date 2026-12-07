@@ -17,7 +17,7 @@ export const STYLES: Record<StyleId, Style> = {
   light: {
     label: "Light",
     floor: { living: "travertine", dining: "travertine", study: "travertine", bedroom: "carpet", hall: "marble", kitchen: "tile-white", bath: "marble" },
-    wall: { material: "paint", tint: "#ffffff" }, trim: "#ffffff", ceiling: "#fbfbf9",
+    wall: { material: "plaster", tint: "#ffffff" }, trim: "#ffffff", ceiling: "#fbfbf9",
   },
   dark: {
     label: "Dark",
