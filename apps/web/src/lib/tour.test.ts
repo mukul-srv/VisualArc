@@ -84,6 +84,17 @@ describe("planTour", () => {
     expect(span(door("d", [6100, 300], [6100, 700]))).toBe(1);
   });
 
+  it("reaches a door whose nearest free cell is far down a narrow neck", () => {
+    // 330 mm wide and between two rows of grid cells: the first usable cell is over 500 mm from the door
+    const neck: Pt[] = [[0, 0], [3000, 0], [3000, 1020], [3500, 1020], [3500, 1350], [3000, 1350], [3000, 3000], [0, 3000]];
+    const f: TourFloor = {
+      rooms: [{ id: "a", name: "A", polygon: neck }, { id: "b", name: "B", polygon: rect(3700, 0, 5700, 3000) }],
+      openings: [door("d", [3600, 935], [3600, 1435])],
+      walls,
+    };
+    expect(check(f).unreachable).toEqual([]);
+  });
+
   it("goes back through a door to reach the next one", () => {
     const f: TourFloor = {
       rooms: [

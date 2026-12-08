@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createProject } from "./helpers";
 
+const SHOTS = process.env.TOUR_SHOTS; // a folder: also save screenshots there
+
 // The room tour and saved viewpoints: owner on a desktop, then the same project through a read-only link.
 const loaded = (page: Page) => expect(page.getByRole("heading", { level: 1, name: /m tall$/ })).toBeVisible({ timeout: 90_000 });
 
@@ -22,6 +24,20 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
   await expect(status).toHaveText("Touring");
   await page.keyboard.press("w");
   await expect(status).toHaveText("Tour paused");
+  await tour.getByRole("button", { name: "Resume tour" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur"))); // focus lost
+  await expect(status).toHaveText("Tour paused");
+  await tour.getByRole("button", { name: "Resume tour" }).click();
+  if (SHOTS) {
+    // let the tour move on for a while (frames, not time): a still for a person to look at, nothing is asserted on it
+    await page.evaluate(() => new Promise<void>((done) => {
+      let left = 50; // the loop caps a frame at 50 ms: about 3 m of tour
+      const next = () => (--left ? requestAnimationFrame(next) : done());
+      next();
+    }));
+    await tour.getByRole("button", { name: "Pause tour" }).click();
+    await page.screenshot({ path: `${SHOTS}/tour-desktop.png` });
+  }
   await tour.getByRole("button", { name: "Stop tour" }).click();
   await expect(tour.getByRole("button", { name: "Start tour" })).toBeVisible();
   await expect(walk).toHaveAttribute("aria-pressed", "true");
@@ -62,6 +78,7 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
   for (const low of [shared.getByRole("group", { name: "Walk stick" }), shared.getByRole("button", { name: "Exit walk" })])
     for (const panel of [rooms, shared.getByRole("group", { name: "Saved views" })])
       expect((await box(panel)).y + (await box(panel)).height).toBeLessThanOrEqual((await box(low)).y);
+  if (SHOTS) await shared.screenshot({ path: `${SHOTS}/tour-phone-400.png` });
   await ctx.close();
 
   await page.goto(`/viewer?project=${id}`);

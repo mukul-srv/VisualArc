@@ -60,16 +60,21 @@ function gridOf(r: Area): Grid {
 }
 const centreOf = (g: Grid, i: number): Pt => [g.x0 + ((i % g.nx) + 0.5) * g.cell, g.y0 + (Math.floor(i / g.nx) + 0.5) * g.cell];
 
+/** The nearest of the `ok` cells reachable from `p` in a straight clear line, however far; -1 when none is. */
+function nearest(g: Grid, p: Pt, ok: (i: number) => boolean): number {
+  const cells: [number, number][] = [];
+  for (let i = 0; i < g.clear.length; i++) {
+    const c = centreOf(g, i);
+    if (ok(i)) cells.push([Math.hypot(c[0] - p[0], c[1] - p[1]), i]);
+  }
+  return cells.sort((a, b) => a[0] - b[0]).find(([, i]) => sight(g, p, centreOf(g, i), TIGHT))?.[1] ?? -1;
+}
+
 /** Shortest paths over the free cells from the one nearest `from`; cells closer to a wall than the body cost more. */
 function flood(g: Grid, from: Pt) {
   const cost = new Float64Array(g.clear.length).fill(Infinity);
   const prev = new Int32Array(g.clear.length).fill(-1);
-  let start = -1, near = 4 * g.cell;
-  g.clear.forEach((c, i) => {
-    const p = centreOf(g, i);
-    const d = Math.hypot(p[0] - from[0], p[1] - from[1]);
-    if (c >= TIGHT && d < near && sight(g, from, p, TIGHT)) [start, near] = [i, d];
-  });
+  const start = nearest(g, from, (i) => g.clear[i] >= TIGHT);
   const heap: [number, number][] = [];
   const push = (c: number, i: number) => {
     let at = heap.push([c, i]) - 1;
@@ -119,13 +124,7 @@ function sight(r: Area, a: Pt, b: Pt, need: number): boolean {
 /** The path from `from` to `to` inside the room (both ends included), or null when there is no way. */
 function route(g: Grid, from: Pt, to: Pt): Pt[] | null {
   const { cost, prev } = flood(g, from);
-  let end = -1, near = 4 * g.cell;
-  cost.forEach((c, i) => {
-    if (c === Infinity) return;
-    const p = centreOf(g, i);
-    const d = Math.hypot(p[0] - to[0], p[1] - to[1]);
-    if (d < near && sight(g, p, to, TIGHT)) [end, near] = [i, d];
-  });
+  const end = nearest(g, to, (i) => cost[i] < Infinity);
   if (end < 0) return null;
   const cells: number[] = [];
   for (let i = end; i >= 0; i = prev[i]) cells.push(i);

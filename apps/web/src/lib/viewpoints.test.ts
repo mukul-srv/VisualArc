@@ -26,9 +26,10 @@ it("saves in order, ignores a refresh meanwhile, and reports failures", async ()
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
   const order: string[] = [];
-  const first = views.run(async () => (await held, order.push("first"), { ok: true, viewpoints: [v("a")] }));
-  const second = views.run(async () => (order.push("second"), { ok: true, viewpoints: [v("a"), v("b")] }));
-  views.reset([v("stale")]);
+  views.reset("p", []);
+  const first = views.run("p", async () => (await held, order.push("first"), { ok: true, viewpoints: [v("a")] }));
+  const second = views.run("p", async () => (order.push("second"), { ok: true, viewpoints: [v("a"), v("b")] }));
+  views.reset("p", [v("stale")]);
   expect(shown).toEqual([]);
   release();
   expect(await Promise.all([first, second])).toEqual([true, true]);
@@ -36,10 +37,42 @@ it("saves in order, ignores a refresh meanwhile, and reports failures", async ()
   expect(shown.map((x) => x.id)).toEqual(["a", "b"]);
 
   const fail = (kind: "not_found" | "error") => async () => ({ ok: false as const, kind, message: kind, issues: [] });
-  await views.run(fail("error"), "a");
+  await views.run("p", fail("error"), "a");
   expect(shown).toHaveLength(2);
-  await views.run(fail("not_found"), "a");
+  await views.run("p", fail("not_found"), "a");
   expect(shown.map((x) => x.id)).toEqual(["b"]);
-  await views.run(() => Promise.reject(new SyntaxError()));
+  await views.run("p", () => Promise.reject(new SyntaxError()));
   expect(errors).toEqual(["error", "not_found", "The server sent an unreadable answer."]);
+});
+
+it("drops another project's reply and lets the new project's list in at once", async () => {
+  let shown: Viewpoint[] = [];
+  const errors: string[] = [];
+  const views = createViews((x) => (shown = x), (m) => errors.push(m));
+  views.reset("old", [v("a")]);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  const late = views.run("old", async () => (await held, { ok: true, viewpoints: [v("a"), v("b")] }));
+  const lost = views.run("old", async () => ({ ok: false, kind: "error", message: "x", issues: [] }));
+  views.reset("new", [v("n")]);
+  expect(shown).toEqual([v("n")]);
+  release();
+  await Promise.all([late, lost]);
+  expect(shown).toEqual([v("n")]);
+  expect(errors).toEqual([]);
+  views.reset("new", [v("m")]); // nothing left pending
+  expect(shown).toEqual([v("m")]);
+});
+
+it("is not stuck after a callback throws", async () => {
+  let shown: Viewpoint[] = [];
+  const views = createViews((x) => (shown = x), () => {
+    throw new Error("boom");
+  });
+  views.reset("p", []);
+  await expect(views.run("p", async () => ({ ok: false, kind: "error", message: "x", issues: [] }))).rejects.toThrow("boom");
+  views.reset("p", [v("a")]);
+  expect(shown).toEqual([v("a")]);
+  await views.run("p", async () => ({ ok: true, viewpoints: [] }));
+  expect(shown).toEqual([]);
 });

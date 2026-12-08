@@ -242,7 +242,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setManifest(m);
         setMaterials(m.materials ?? {});
         choices.reset(m.furnish_as ?? {});
-        views.reset(m.viewpoints ?? []);
+        views.reset(m.id, m.viewpoints ?? []);
         setSite(m.lighting ?? NO_LIGHTING);
         setSavedSite(m.lighting ?? NO_LIGHTING);
         setDroppedLights(m.lightingDropped ?? 0);
@@ -620,7 +620,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (!data || !root) return notify("The room data for this floor is not loaded, so there is no tour.");
         exitWalk(); // re-entering puts this floor's walls in play
         enterWalk();
-        if (!walker.pos) return;
+        if (!walker.pos)
+          return notify(
+            camera === ortho ? "The tour needs walking: leave Top-down view first."
+              : viewRef.current.mode === "exploded" ? "The tour needs the floors stacked: choose Whole building or Isolate floor."
+                : "The tour cannot start: walking is not possible on this model.",
+          );
         touring = worldTour(data, root, doors);
         if (!touring.stops.length) return notify("No room on this floor is wide enough to stand in.");
         const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -654,7 +659,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       return { floor_id: id, pos: at.eye.sub(root.position).toArray(), yaw: at.yaw, pitch: at.pitch };
     };
     releaseKeys.current = () => {
-      walker.release();
+      walker.suspend(); // an unfocused split pane still renders, so a tour would play on unwatched
       look = null;
     };
     walkStick.current = (x, y) => walker.move(x, y);
@@ -1203,7 +1208,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         }
         setMaterials((old) => (JSON.stringify(old) === JSON.stringify(m.materials ?? {}) ? old : (m.materials ?? {})));
         choices.reset(m.furnish_as ?? {});
-        views.reset(m.viewpoints ?? []);
+        views.reset(m.id, m.viewpoints ?? []);
         if (key(m) === key(manifest)) return;
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
         setManifest(m);
@@ -1517,9 +1522,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                 onGo={(v) => goView.current(v)}
                 onSave={(name) => {
                   const at = pose.current();
-                  return at ? views.run(() => addViewpoint(manifest.id, { ...at, name })) : Promise.resolve(false);
+                  return at ? views.run(manifest.id, () => addViewpoint(manifest.id, { ...at, name })) : Promise.resolve(false);
                 }}
-                onDelete={(v) => void views.run(() => deleteViewpoint(manifest.id, v.id), v.id)}
+                onDelete={(v) => void views.run(manifest.id, () => deleteViewpoint(manifest.id, v.id), v.id)}
               />
             )}
             {current && <FurnishAs key={current.id} floorName={current.name} rooms={emptyRooms[current.id] ?? []} onChoose={canEdit ? chooseRoom : undefined} />}

@@ -77,7 +77,7 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
   let goal: THREE.Vector3 | null = null; // tap-to-walk: the floor spot being walked to
   const caster = new THREE.Raycaster();
   const stick = { x: 0, y: 0 }; // the on-screen stick: x right, y forward, -1..1
-  // the tour keeps its own spot (`at`), so a paused walker can stroll off and resume without crossing a wall
+  // the tour keeps its own spot (`at`): resuming jumps back to it, wherever a paused walker went
   let tour: { path: Waypoint[]; next: number; at: THREE.Vector3; yaw: number; paused: boolean } | null = null;
 
   const endTour = (state: "done" | null) => {
@@ -181,6 +181,11 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
       report?.("playing");
     },
     pause,
+    /** The pane or window lost focus, so no key release will arrive: let go of input and pause a tour. */
+    suspend() {
+      this.release();
+      pause();
+    },
     resume() {
       if (!tour?.paused) return;
       this.release();

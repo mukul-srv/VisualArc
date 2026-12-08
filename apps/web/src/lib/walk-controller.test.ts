@@ -234,6 +234,17 @@ test("a tour walks its path, opens the door on the way and says when it is done"
   expect(states).toEqual(["playing", "done"]);
 });
 
+test("losing focus pauses a tour, which then stays put while frames keep running", () => {
+  const { walker, states, run } = tourRoom();
+  walker.follow([{ x: 0, z: 1 }, { x: 0, z: -1 }], 0);
+  run(0.5);
+  walker.suspend();
+  const at = walker.pos!.clone();
+  run(1);
+  expect(walker.pos!.z).toBe(at.z);
+  expect(states).toEqual(["playing", "paused"]);
+});
+
 test("manual input pauses a tour; resume goes back to the tour's own spot", () => {
   for (const input of ["key", "stick", "look", "touch"]) {
     const { walker, states, run } = tourRoom();
