@@ -583,6 +583,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (e.key === "Escape" && down) return measureOn ? setMeasure(false) : exitWalk();
       const pos = walker.pos;
       if (down && pos && e.key.toLowerCase() === "e" && !e.repeat) {
+        walker.stop();
         const here = walker.doorsHere();
         const d = nearestDoor(here, pos);
         if (!d) return notify("No door within reach.");
@@ -594,7 +595,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const onKeyDown = (e: KeyboardEvent) => onKey(e, true);
     const onKeyUp = (e: KeyboardEvent) => onKey(e, false);
     const onLookDown = (e: PointerEvent) => {
-      if (!walker.pos || !focusedRef.current || look || e.button !== 0) return;
+      if (!walker.pos || !focusedRef.current || e.button !== 0) return;
+      walker.stop();
+      if (look) return;
       look = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, dragged: false };
     };
     const onLookMove = (e: PointerEvent) => {
@@ -607,9 +610,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     // a tap (no drag, no long press) while walking acts on what is under it at once
     const walkTap = (x: number, y: number) => {
-      const pick = pickElement(pickable(), rayAt(x, y));
+      const ray = rayAt(x, y);
+      const pick = pickElement(pickable(), ray);
       const opening: OpeningData | undefined = pick?.opening ?? (pick?.mesh.userData.type === "opening_part" ? pick.mesh.userData.opening : undefined);
-      if (pick && opening) toggleOpening(opening, doors.filter((d) => d.root === rootOf(pick.mesh)));
+      if (!pick || !opening) return void walker.goTo(ray);
+      const pool = doors.filter((d) => d.root === rootOf(pick.mesh));
+      // an open doorway is a way through: the floor seen through its empty aperture wins over the door
+      if (pick.opening && doorFor(pool, opening.id)?.open && walker.goTo(ray)) return;
+      toggleOpening(opening, pool);
     };
     const onLookUp = (e: PointerEvent) => {
       if (look?.id !== e.pointerId) return;
@@ -1429,8 +1437,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         <span role="heading" aria-level={1}>
           {walking ? (
             <>
-              <span className="fine-only">WASD/arrows move, drag to look, click a door or press E to open it</span>
-              <span className="coarse-only">Stick moves, drag to look, tap a door to open it</span>
+              <span className="fine-only">WASD/arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
+              <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
             </>
           ) : status}
         </span>

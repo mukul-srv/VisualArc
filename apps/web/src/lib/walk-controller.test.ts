@@ -31,7 +31,9 @@ function start() {
   const run = (seconds: number) => {
     for (let i = 0; i < Math.round(seconds / 0.05); i++) walker.step(0.05);
   };
-  return { walker, camera, wall, run };
+  // a tap on the point (x, y, z), seen from the walker's eye
+  const tap = (x: number, y: number, z: number) => walker.goTo(new THREE.Ray(camera.position.clone(), new THREE.Vector3(x, y, z).sub(camera.position).normalize()));
+  return { walker, camera, wall, run, tap };
 }
 
 test("enter stands at eye height in the room, exit returns the saved view and restores materials", () => {
@@ -85,6 +87,54 @@ test("a half-pushed stick walks at half speed, a full diagonal no faster than ke
   from.copy(walker.pos!);
   run(0.5);
   expect(walker.pos).toEqual(from);
+});
+
+test("a tapped floor spot is walked to and stopped at", () => {
+  const { walker, run, tap } = start();
+  expect(tap(1.5, 0, 1)).toBe(true);
+  run(3);
+  expect(walker.pos!.x).toBeCloseTo(1.5, 1);
+  expect(walker.pos!.z).toBeCloseTo(1, 1);
+});
+
+test("a tap on a wall or above eye height starts no walk", () => {
+  const { walker, run, tap } = start();
+  const from = walker.pos!.clone();
+  expect(tap(0, 1, -2)).toBe(false);
+  expect(tap(0, 4, 0)).toBe(false);
+  run(1);
+  expect(walker.pos).toEqual(from);
+});
+
+test("a tapped walk ends at the first wall in the way, without sliding along it", () => {
+  const { walker, wall, run, tap } = start();
+  wall.visible = false;
+  wall.position.y = -10; // out of the tap's ray, to aim past it
+  wall.updateMatrixWorld(true);
+  expect(tap(2, 0, -2.8)).toBe(true);
+  wall.position.y = 1.5;
+  wall.updateMatrixWorld(true);
+  run(3);
+  const end = walker.pos!.clone();
+  expect(end.z).toBeGreaterThan(-1.9);
+  expect(end.x).toBeLessThan(1.5); // stopped, not slid on to the target's x
+  run(1);
+  expect(walker.pos).toEqual(end);
+});
+
+test.each([
+  ["a movement key", (w: ReturnType<typeof start>["walker"]) => w.keyDown("s")],
+  ["the stick", (w: ReturnType<typeof start>["walker"]) => w.move(0, 0)],
+  ["stop()", (w: ReturnType<typeof start>["walker"]) => w.stop()],
+])("%s ends a tapped walk", (_, input) => {
+  const { walker, run, tap } = start();
+  tap(2, 0, 0);
+  run(0.2);
+  input(walker);
+  walker.keyUp("s");
+  const at = walker.pos!.clone();
+  run(1);
+  expect(walker.pos).toEqual(at);
 });
 
 test("enter reports a model with no floor to stand on", () => {

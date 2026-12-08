@@ -35,6 +35,8 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
   let walk: State | null = null;
   let lastBlocked: string | null = null;
   const keys = new Set<string>();
+  let goal: THREE.Vector3 | null = null; // tap-to-walk: the floor spot being walked to
+  const caster = new THREE.Raycaster();
   const stick = { x: 0, y: 0 }; // the on-screen stick: x right, y forward, -1..1
 
   const aim = () => {
@@ -97,6 +99,7 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     },
     /** `key` is `KeyboardEvent.key` in lower case. */
     keyDown(key: string) {
+      goal = null;
       if (walk) keys.add(key);
     },
     keyUp(key: string) {
@@ -104,6 +107,7 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     },
     /** The on-screen stick; (0, 0) at rest. A part-way push walks slower. */
     move(x: number, y: number) {
+      goal = null;
       stick.x = walk ? x : 0;
       stick.y = walk ? y : 0;
     },
@@ -111,6 +115,21 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     release() {
       keys.clear();
       stick.x = stick.y = 0;
+      goal = null;
+    },
+    /** Any other manual input ends a tap-to-walk. */
+    stop() {
+      goal = null;
+    },
+    /** Walk straight towards the floor spot under `ray` (no path finding: the first obstruction ends it).
+     *  False when the first thing the ray meets is not a floor below eye height. */
+    goTo(ray: THREE.Ray): boolean {
+      if (!walk) return false;
+      caster.ray.copy(ray);
+      const hit = caster.intersectObjects([...walk.supports, ...walk.colliders, ...doors.map((d) => d.leaf)], false)[0];
+      if (!hit || hit.point.y >= walk.eyeY || !walk.supports.includes(hit.object as THREE.Mesh)) return false;
+      goal = hit.point.clone();
+      return true;
     },
     /** Turn by a pointer drag of (dx, dy) px. */
     look(dx: number, dy: number) {
@@ -136,9 +155,9 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
       const here = stepOnto(walk.pos.x, walk.pos.z, walk.floorY, 0, walk.supports, walk.baseY, walk.stepUp);
       if (here.ok) walk.groundY = here.ground;
       ({ feet: walk.floorY, vy: walk.vy } = fall(walk.floorY, walk.groundY, walk.vy, dt));
-      const goal = walk.floorY + WALK.eye;
-      if (Math.abs(walk.eyeY - goal) > 1e-4) {
-        walk.eyeY = dampTo(walk.eyeY, goal, dt);
+      const eye = walk.floorY + WALK.eye;
+      if (Math.abs(walk.eyeY - eye) > 1e-4) {
+        walk.eyeY = dampTo(walk.eyeY, eye, dt);
         aim();
       }
       const b = building();
@@ -151,10 +170,20 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
       }
       const f = stick.y + (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
       const r = stick.x + (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
-      if (!f && !r) return;
-      const fx = -Math.sin(walk.yaw);
-      const fz = -Math.cos(walk.yaw);
-      const d = new THREE.Vector2(fx * f - fz * r, fz * f + fx * r).clampLength(0, 1).multiplyScalar(WALK.speed * dt);
+      const d = new THREE.Vector2();
+      if (f || r) {
+        goal = null;
+        const fx = -Math.sin(walk.yaw);
+        const fz = -Math.cos(walk.yaw);
+        d.set(fx * f - fz * r, fz * f + fx * r).clampLength(0, 1).multiplyScalar(WALK.speed * dt);
+      } else if (goal) {
+        d.set(goal.x - walk.pos.x, goal.z - walk.pos.z);
+        if (d.length() < 0.05) {
+          goal = null;
+          return;
+        }
+        d.clampLength(0, WALK.speed * dt);
+      } else return;
       const from = walk.pos.clone();
       // walls and every door that is closed; an open door is passable at once
       moveWithCollision(walk.pos, d, walk.floorY, [...walk.colliders, ...blocking(doors)]);
@@ -164,6 +193,8 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
         walk.groundY = step.ground;
         if (step.ground > walk.floorY) walk.floorY = step.ground; // a step up is taken at once (the eye eases it)
       }
+      // blocked, or sliding along a wall: a tapped walk ends there instead of drifting off its line
+      if (goal && from.distanceTo(walk.pos) < d.length() - 1e-6) goal = null;
       aim();
     },
   };
