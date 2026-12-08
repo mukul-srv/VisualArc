@@ -14,7 +14,7 @@ import { createChoices, putFurnishAs, withChoices, type FurnishMap } from "@/lib
 import { FurnishAs, type EmptyRoom } from "@/components/FurnishAs";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
-import { floorState, GAP, manifestBuilding, placements, type View } from "@/lib/building-view";
+import { floorAtHeight, floorState, GAP, manifestBuilding, placements, type View } from "@/lib/building-view";
 import { setGhost } from "@/lib/ghost";
 import { BuildingControls, BuildingStats } from "@/components/BuildingControls";
 import { onProjectsChanged } from "@/lib/shell-events";
@@ -39,6 +39,9 @@ import { WalkStick } from "@/components/WalkStick";
 import { TourControls, type TourUi } from "@/components/TourControls";
 import { worldTour, type WorldTour } from "@/lib/tour-view";
 import type { TourFloor } from "@/lib/tour";
+import { SavedViews } from "@/components/SavedViews";
+import { addViewpoint, createViews, deleteViewpoint, type Viewpoint } from "@/lib/viewpoints";
+import { WALK } from "@/lib/walk";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import Wordmark from "@/components/Wordmark";
@@ -143,6 +146,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const setRoof = useRef<(on: boolean) => void>(() => {});
   const [hint, setHint] = useState<string | null>(null); // a short message, e.g. why a door does not open
   const [chosen, setChosen] = useState<FurnishMap>({});
+  const [saved, setViewpoints] = useState<Viewpoint[]>([]);
+  const [views] = useState(() => createViews(setViewpoints, (message) => setHint(`Saved views: ${message}`)));
+  const goView = useRef<(v: Viewpoint) => void>(() => {});
+  const showFloor = useRef<(id: string) => void>(() => {});
+  const pose = useRef<() => Omit<Viewpoint, "id" | "name"> | null>(() => null);
   const [choices] = useState(() => createChoices(setChosen, (message) => setHint(`Could not save the room type: ${message}`)));
   useEffect(() => {
     choicesRef.current = chosen;
@@ -234,6 +242,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setManifest(m);
         setMaterials(m.materials ?? {});
         choices.reset(m.furnish_as ?? {});
+        views.reset(m.viewpoints ?? []);
         setSite(m.lighting ?? NO_LIGHTING);
         setSavedSite(m.lighting ?? NO_LIGHTING);
         setDroppedLights(m.lightingDropped ?? 0);
@@ -251,7 +260,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (name === null) return queueMicrotask(() => setStatus("error: invalid model name (allowed: letters, digits, _ and -)"));
       queueMicrotask(() => setTarget({ stem: name, loads: [{ id: null, url: `/models/${name}.glb` }] }));
     }
-  }, [setSite, setSavedSite, choices]);
+  }, [setSite, setSavedSite, choices, views]);
 
   // Rooms live in the canonical JSON, not the GLB: list them for the loaded model (API models only).
   const roomsUrl = (target?.loads.find((l) => l.id === floorId) ?? target?.loads[0])?.url;
@@ -626,6 +635,23 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setTour(null);
       },
       jump,
+    };
+    goView.current = (v) => {
+      const root = roots.get(v.floor_id);
+      if (!root) return notify("That view's floor is not in this model.");
+      exitWalk(); // re-entering puts that floor's walls in play
+      if (viewRef.current.activeId !== v.floor_id) showFloor.current(v.floor_id);
+      enterWalk();
+      const eye = new THREE.Vector3(...v.pos).add(root.position);
+      walker.place(eye.setY(eye.y - WALK.eye), v.yaw, v.pitch);
+    };
+    pose.current = () => {
+      const at = walker.pose;
+      const b = buildingRef.current;
+      const id = (at && b ? floorAtHeight(b, viewRef.current, at.feetY) : null) ?? viewRef.current.activeId;
+      const root = roots.get(id);
+      if (!at || !id || !root) return null;
+      return { floor_id: id, pos: at.eye.sub(root.position).toArray(), yaw: at.yaw, pitch: at.pitch };
     };
     releaseKeys.current = () => {
       walker.release();
@@ -1177,6 +1203,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         }
         setMaterials((old) => (JSON.stringify(old) === JSON.stringify(m.materials ?? {}) ? old : (m.materials ?? {})));
         choices.reset(m.furnish_as ?? {});
+        views.reset(m.viewpoints ?? []);
         if (key(m) === key(manifest)) return;
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
         setManifest(m);
@@ -1192,7 +1219,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [manifest, viewing, setSite, setSavedSite, choices]);
+  }, [manifest, viewing, setSite, setSavedSite, choices, views]);
 
   const floors = manifest ? sortFloors(manifest.floors) : [];
   const current = floors.find((f) => f.id === floorId);
@@ -1205,6 +1232,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     applyView.current({ ...viewRef.current, activeId: f.id }, true);
     if (viewRef.current.mode === "isolate" && !embeddedRef.current) window.history.replaceState(null, "", viewerUrl(manifest.id, f.id, viewing ?? undefined, share.current));
   };
+  useEffect(() => {
+    showFloor.current = (id) => {
+      const f = floors.find((x) => x.id === id);
+      if (!f) return;
+      selectFloor(f);
+      viewRef.current = { ...viewRef.current, activeId: id }; // walking starts before the next render
+    };
+  });
   const changeView = (v: View, reframe: boolean) => {
     tourApi.current.stop();
     setView(v);
@@ -1471,6 +1506,20 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                 onResume={() => tourApi.current.resume()}
                 onStop={() => tourApi.current.stop()}
                 onJump={(n) => tourApi.current.jump(n)}
+              />
+            )}
+            {manifest && (
+              <SavedViews
+                views={saved}
+                floorName={(id) => (floors.length > 1 ? (floors.find((f) => f.id === id)?.name ?? null) : null)}
+                walking={walking}
+                canEdit={canEdit}
+                onGo={(v) => goView.current(v)}
+                onSave={(name) => {
+                  const at = pose.current();
+                  return at ? views.run(() => addViewpoint(manifest.id, { ...at, name })) : Promise.resolve(false);
+                }}
+                onDelete={(v) => void views.run(() => deleteViewpoint(manifest.id, v.id), v.id)}
               />
             )}
             {current && <FurnishAs key={current.id} floorName={current.name} rooms={emptyRooms[current.id] ?? []} onChoose={canEdit ? chooseRoom : undefined} />}
