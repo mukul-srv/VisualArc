@@ -383,3 +383,44 @@ def put_lighting(pid: str, req: LightingRequest, user: CurrentUser):
         row.data = {**row.data, "lighting": lighting}
         v = _version(db, row, user.id, f"Lighting set ({len(req.lights)} lights)")
     return {"lighting": lighting, "version": v.number}
+
+
+# "Furnish as": the user's choice of what to stage in a room, `"<floor id>/<room id>" -> {type, source,
+# at}`, saved in the manifest (snapshotted per version). The drawing's room name and the canonical model
+# are never touched. Room ids are positional, so `at` (a point inside the chosen room) lets the viewer
+# drop a choice whose id now names another room instead of applying it there.
+class FurnishAsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["living", "bedroom", "kitchen", "dining", "bath", "study", "hall", "store"] | None = Field(
+        description="null = leave the room empty")
+    generation_id: str = Field(max_length=32, description="the floor's model the user was looking at")
+
+
+@router.put("/projects/{pid}/floors/{floor_id}/rooms/{room_id}/furnish-as")
+def put_furnish_as(pid: str, floor_id: str, room_id: str, req: FurnishAsRequest, user: CurrentUser):
+    """Set or clear one room's choice (one room per request, so quick changes cannot undo each other)."""
+    with session() as db, db.begin():
+        row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")
+        f = _floor(row, floor_id)
+        if req.generation_id != f["generation_id"]:
+            raise HTTPException(409, "this floor changed since you opened it; reload and choose again")
+        chosen = dict(row.data.get("furnish_as", {}))
+        key = f"{floor_id}/{room_id}"
+        old = chosen.pop(key, None)
+        if req.type is not None:
+            g = db.get(GenerationRow, f["generation_id"])
+            try:
+                canon = Project.model_validate(json.loads(
+                    blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8")))
+                room = next((r for r in canon.buildings[0].floors[0].rooms if r.id == room_id), None)
+            except (AttributeError, OSError, ValueError, IndexError):
+                room = None
+            if room is None:
+                raise HTTPException(404, "unknown room")
+            at = Polygon(room.polygon, room.holes).representative_point()
+            chosen[key] = {"type": req.type, "source": "user_provided", "at": [at.x, at.y]}
+        if chosen.get(key) != old:
+            row.data = {**row.data, "furnish_as": chosen}
+            _version(db, row, user.id, f"Floor {f['name']}: {room_id} " + (
+                f"furnished as {req.type}" if req.type else "left empty"))
+    return {"furnish_as": chosen}

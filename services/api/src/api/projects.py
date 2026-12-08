@@ -88,7 +88,8 @@ def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) ->
                   "params": row.data.get("params", {}), "parameters": row.data.get("parameters", {}),
                   "pairings": row.data.get("pairings", []),
                   "materials": row.data.get("materials", {}),
-                  "lighting": row.data.get("lighting", NO_LIGHTING)},
+                  "lighting": row.data.get("lighting", NO_LIGHTING),
+                  "furnish_as": row.data.get("furnish_as", {})},
     )
     db.add(v)
     db.flush()
@@ -239,6 +240,7 @@ def _manifest(row: ProjectRow, v: ProjectVersionRow, role: str) -> dict:
         "pairings": v.snapshot.get("pairings", []),
         "materials": v.snapshot.get("materials", {}),
         "lighting": v.snapshot.get("lighting", NO_LIGHTING),
+        "furnish_as": v.snapshot.get("furnish_as", {}),
         "version": v.number,
         "updated_at": v.created_at.isoformat(),
     }
@@ -401,8 +403,9 @@ def remove_floor(pid: str, floor_id: str, user: CurrentUser):
         materials = {k: m for k, m in row.data.get("materials", {}).items() if not k.startswith(f"{floor_id}/")}
         lighting = row.data.get("lighting", NO_LIGHTING)
         lighting = {**lighting, "lights": [x for x in lighting["lights"] if x["floor_id"] != floor_id]}
+        furnish_as = {k: c for k, c in row.data.get("furnish_as", {}).items() if not k.startswith(f"{floor_id}/")}
         row.data = {**row.data, "params": params, "floors": left, "pairings": pairings,
-                    "materials": materials, "lighting": lighting}
+                    "materials": materials, "lighting": lighting, "furnish_as": furnish_as}
         _version(db, row, user.id, f"Removed floor {gone['name']}")
     if issues:  # nothing is lost silently: the removal went through, the roof did not move
         return JSONResponse({"issues": issues})
@@ -439,7 +442,8 @@ def get_version(pid: str, number: int, user: CurrentUser):
 
 
 # absent in old snapshots; `_manifest` reads them as these, so they are not differences
-_SNAPSHOT_DEFAULTS = {"params": {}, "parameters": {}, "pairings": [], "materials": {}, "lighting": NO_LIGHTING}
+_SNAPSHOT_DEFAULTS = {"params": {}, "parameters": {}, "pairings": [], "materials": {}, "lighting": NO_LIGHTING,
+                      "furnish_as": {}}
 
 
 def _by_id(items) -> dict | None:
@@ -502,7 +506,8 @@ def restore_version(pid: str, number: int, user: CurrentUser):
                     "parameters": old.snapshot.get("parameters", {}),
                     "pairings": old.snapshot.get("pairings", []),
                     "materials": old.snapshot.get("materials", {}),
-                    "lighting": old.snapshot.get("lighting", NO_LIGHTING)}
+                    "lighting": old.snapshot.get("lighting", NO_LIGHTING),
+                    "furnish_as": old.snapshot.get("furnish_as", {})}
         return _info(_version(db, row, user.id, f"Restored version {number}"))
 
 
