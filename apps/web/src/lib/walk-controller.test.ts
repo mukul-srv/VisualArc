@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import * as THREE from "three";
-import { createWalker } from "./walk-controller";
+import { createFpsMeter, createWalker } from "./walk-controller";
 import { WALK } from "./walk";
 import type { View } from "./building-view";
 
@@ -135,6 +135,13 @@ test.each([
   const at = walker.pos!.clone();
   run(1);
   expect(walker.pos).toEqual(at);
+});
+
+test("the fps meter reports each window and starts over after a pause", () => {
+  const meter = createFpsMeter(500);
+  const feed = (from: number, ms: number, n: number) => Array.from({ length: n }, (_, i) => meter(from + i * ms)).filter((v) => v !== null);
+  expect(feed(0, 20, 51)).toEqual([50, 50]);
+  expect(feed(10_000, 40, 14)).toEqual([25]);
 });
 
 test("enter reports a model with no floor to stand on", () => {

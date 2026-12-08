@@ -30,7 +30,7 @@ import { RoomList } from "@/components/RoomList";
 import { ViewerToolbar } from "@/components/ViewerToolbar";
 import { orbitLimits, planFrustum } from "@/lib/camera";
 import { openingFrame, pickElement } from "@/lib/pick";
-import { createWalker } from "@/lib/walk-controller";
+import { createFpsMeter, createWalker } from "@/lib/walk-controller";
 import { animate as animateDoors, buildDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
 import { groundLevel } from "@/lib/ground";
 import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "@/lib/roof";
@@ -93,6 +93,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   useEffect(() => {
     if (!active) releaseKeys.current();
   }, [active]);
+  const fpsEl = useRef<HTMLOutputElement>(null);
+  const [showFps, setShowFps] = useState(false); // ?fps
+  useEffect(() => queueMicrotask(() => setShowFps(new URLSearchParams(window.location.search).has("fps"))), []);
   const walkStick = useRef<(x: number, y: number) => void>(() => {});
   const moveStick = useCallback((x: number, y: number) => walkStick.current(x, y), []);
 
@@ -1023,8 +1026,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       pinAt.set(at.x / 1000, (at.elevationMm + 1000) / 1000, -at.y / 1000).add(root.position).project(camera);
       el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
     };
+    const fps = createFpsMeter();
     const loop = () => {
       const t = performance.now();
+      const rate = fps(t);
+      if (rate !== null && fpsEl.current) fpsEl.current.textContent = `${rate} fps`;
       const dt = Math.min(0.05, (t - lastFrame) / 1000);
       lastFrame = t;
       animateDoors(doors, dt);
@@ -1346,6 +1352,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       {walking && (
         <>
           {focused && <WalkStick onMove={moveStick} />}
+          {showFps && <output ref={fpsEl} className="walk-fps" data-testid="fps" aria-live="off">-- fps</output>}
           <button type="button" className="glass walk-exit" onClick={() => toggleWalk.current()}>Exit walk</button>
         </>
       )}

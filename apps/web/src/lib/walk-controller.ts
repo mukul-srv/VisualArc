@@ -31,6 +31,25 @@ type Host = {
   notify: (message: string) => void;
 };
 
+/** Frames per second over half-second windows: call once per frame with the time in ms; null until a window closes. */
+export function createFpsMeter(windowMs = 500) {
+  let from: number | null = null;
+  let frames = 0;
+  return (now: number): number | null => {
+    if (from === null || now - from > 2 * windowMs) {
+      from = now; // the first frame, or the first after a pause
+      frames = 0;
+      return null;
+    }
+    frames++;
+    if (now - from < windowMs) return null;
+    const fps = Math.round((frames * 1000) / (now - from));
+    from = now;
+    frames = 0;
+    return fps;
+  };
+}
+
 export function createWalker({ camera, doors, building, view, notify }: Host) {
   let walk: State | null = null;
   let lastBlocked: string | null = null;
