@@ -20,6 +20,9 @@ import numpy as np
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
+sys.path.append(str(pathlib.Path(__file__).parent))  # `blender -P` does not add the script's folder
+from bake_lamps import grid_spots
+
 WORK = pathlib.Path(sys.argv[sys.argv.index("--") + 1])
 RES, SAMPLES = (int(v) for v in sys.argv[sys.argv.index("--") + 2:][:2])
 DEVICE = sys.argv[sys.argv.index("--") + 4]
@@ -138,13 +141,15 @@ def lights(ob):
     z = min(hi.z, elevation + 2.7) - 0.15
     for p in polys:
         x, y, area = inside_point(p)
-        lamp = bpy.data.lights.new("room", "AREA")
-        lamp.shape, lamp.size, lamp.color = "DISK", 0.4, (1, 0.62, 0.34)
-        lamp.energy = min(6 * area, 160)
-        o = bpy.data.objects.new("room", lamp)
-        o.location = (x, y, z)
-        sc.collection.objects.link(o)
-        eve.append(o)
+        spots = grid_spots(p) or [(x, y)]
+        for spot in spots:
+            lamp = bpy.data.lights.new("room", "AREA")
+            lamp.shape, lamp.size, lamp.color = "DISK", 0.4, (1, 0.62, 0.34)
+            lamp.energy = min(6 * area / len(spots), 160)
+            o = bpy.data.objects.new("room", lamp)
+            o.location = (*spot, z)
+            sc.collection.objects.link(o)
+            eve.append(o)
     worlds = {}
     for name, color, strength in (("day", (0.55, 0.7, 1), 0.8), ("eve", (0.09, 0.12, 0.26), 0.5)):
         w = bpy.data.worlds.new(name)
