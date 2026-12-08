@@ -35,7 +35,8 @@ def test_add_delete_validate_version_and_remove_floor():
     assert c.get(f"{P}/{pid}").json()["viewpoints"] == [saved]
     assert len(c.get(f"{P}/{pid}/versions").json()) == n + 1
 
-    for bad in ({"name": "   "}, {"name": "x" * 61}, {"floor_id": "floor-99"}, {"pos": [1, 2]}, {"yaw": "a"},
+    for bad in ({"name": "   "}, {"name": "x" * 61}, {"name": "a\nb"}, {"name": "a\tb"}, {"name": "a\x00b"},
+                {"name": "a\x7fb"}, {"floor_id": "floor-99"}, {"pos": [1, 2]}, {"yaw": "a"},
                 {"pitch": 1e9}, {"extra": 1}):
         assert c.post(url, json={**_body(g["id"]), **bad}).status_code == 422, bad
     nan = json.dumps(_body(g["id"])).replace("7.5", "NaN")

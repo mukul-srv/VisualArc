@@ -434,7 +434,7 @@ Coordinate = Annotated[float, Field(ge=-1e5, le=1e5, allow_inf_nan=False)]
 
 class ViewpointRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=60, pattern=r"^[^\x00]*$")
+    name: str = Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f\x7f-\x9f]*$")  # no control characters
     floor_id: str = Field(min_length=1, max_length=200)
     pos: tuple[Coordinate, Coordinate, Coordinate]
     yaw: Coordinate  # radians
