@@ -19,6 +19,8 @@ export const QUALITY: Record<QualityId, Quality> = {
 };
 export const QUALITY_IDS = Object.keys(QUALITY) as QualityId[];
 export const DEFAULT_QUALITY: QualityId = "medium";
+/** Phones and tablets start lower; the user can still pick another preset. */
+export const startQuality = (coarsePointer: boolean): QualityId => (coarsePointer ? "low" : DEFAULT_QUALITY);
 
 /** Half-extent (m) and centre of a square shadow frustum that covers a building's bounds from any sun angle. */
 export function shadowFrustum(min: [number, number, number], max: [number, number, number]) {

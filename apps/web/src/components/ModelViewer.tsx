@@ -50,7 +50,7 @@ import Wordmark from "@/components/Wordmark";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
 import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
-import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
+import { DEFAULT_QUALITY, QUALITY, startQuality, type QualityId } from "@/lib/quality";
 import { applyWarmPalette } from "@/lib/warm-palette";
 import { addRelief, setReliefVisible } from "@/lib/relief";
 import { getPlanOverlay } from "@/lib/overlay";
@@ -180,6 +180,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const materialsRef = useRef<MaterialMap>({});
   const applyMats = useRef<(m: MaterialMap) => void>(() => {});
   const [quality, setQuality] = useState<QualityId>(DEFAULT_QUALITY);
+  useEffect(() => queueMicrotask(() => setQuality(startQuality(window.matchMedia("(pointer: coarse)").matches))), []);
   const [site, setSiteState] = useState<SiteLighting>(NO_LIGHTING); // edited copy; `savedSite` is what the project holds
   const [savedSite, setSavedState] = useState<SiteLighting>(NO_LIGHTING);
   const [nowMs, setNowMs] = useState(() => Date.now()); // the sun follows the clock (refreshed every minute)
