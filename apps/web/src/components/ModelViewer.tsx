@@ -36,6 +36,9 @@ import { groundLevel } from "@/lib/ground";
 import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "@/lib/roof";
 import { createTapGate, isDoubleTap, type Tap } from "@/lib/tap";
 import { WalkStick } from "@/components/WalkStick";
+import { TourControls, type TourUi } from "@/components/TourControls";
+import { worldTour, type WorldTour } from "@/lib/tour-view";
+import type { TourFloor } from "@/lib/tour";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import Wordmark from "@/components/Wordmark";
@@ -103,6 +106,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const setTop = useRef<(top: boolean) => void>(() => {});
   const toggleWalk = useRef<() => void>(() => {});
   const [walking, setWalking] = useState(false);
+  const [tour, setTour] = useState<TourUi | null>(null);
+  const tourApi = useRef({ start() {}, pause() {}, resume() {}, stop() {}, jump(stop: number) { void stop; } });
   const [top, setTopState] = useState(false);
   const [status, setStatus] = useState("loading…");
   const [noGl, setNoGl] = useState(false);
@@ -537,7 +542,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     canvas.addEventListener("pointerup", onUp);
 
     // --- walk mode (T23): WASD/arrows move, drag looks around, Esc or the button exits
-    const walker = createWalker({ camera: persp, doors, building: () => buildingRef.current, view: () => viewRef.current, notify });
+    const walker = createWalker({
+      camera: persp, doors, building: () => buildingRef.current, view: () => viewRef.current, notify,
+      tour: (status) => setTour((t) => (t && status ? { ...t, status } : null)),
+    });
     // one pointer owns looking; a second finger on the canvas is ignored (the stick has its own)
     const fov = persp.fov;
     const lens = () => {
@@ -562,6 +570,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls.enabled = true;
       controls.update();
       setWalking(false);
+      setTour(null);
     };
     const enterWalk = () => {
       if (!model) return;
@@ -585,6 +594,39 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setWalking(true);
     };
     toggleWalk.current = () => (walker.pos ? exitWalk() : enterWalk());
+    // shortcut: the tour covers the active floor only, plan stair legs when a whole-building tour is wanted
+    const floorData = new Map<string | null, TourFloor>(); // each floor's canonical, once loaded
+    let touring: WorldTour | null = null;
+    const jump = (stop: number) => {
+      if (!touring) return;
+      const { feet, yaw } = touring.stand(stop);
+      walker.place(feet, yaw);
+      setTour((t) => t && { ...t, at: stop });
+    };
+    tourApi.current = {
+      start() {
+        const id = viewRef.current.activeId;
+        const data = floorData.get(id);
+        const root = roots.get(id);
+        if (!data || !root) return notify("The room data for this floor is not loaded, so there is no tour.");
+        exitWalk(); // re-entering puts this floor's walls in play
+        enterWalk();
+        if (!walker.pos) return;
+        touring = worldTour(data, root, doors);
+        if (!touring.stops.length) return notify("No room on this floor is wide enough to stand in.");
+        const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        setTour({ status: still ? "jumping" : "playing", stops: touring.stops.map((s) => s.name), unreachable: touring.unreachable.map((r) => r.name), at: 0 });
+        if (still) jump(0);
+        else walker.follow(touring.path, touring.y);
+      },
+      pause: () => walker.pause(),
+      resume: () => walker.resume(),
+      stop() {
+        walker.stopTour();
+        setTour(null);
+      },
+      jump,
+    };
     releaseKeys.current = () => {
       walker.release();
       look = null;
@@ -592,6 +634,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     walkStick.current = (x, y) => walker.move(x, y);
     const onKey = (e: KeyboardEvent, down: boolean) => {
       if (down && !focusedRef.current) return;
+      if (down && e.target instanceof Element && e.target.closest("input, select, textarea")) return; // typing is not walking
       if (e.key === "Escape" && down) return measureOn ? setMeasure(false) : exitWalk();
       const pos = walker.pos;
       if (down && pos && e.key.toLowerCase() === "e" && !e.repeat) {
@@ -942,6 +985,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               if (disposed) return;
               if (!fl?.rooms || (below && !low)) return settled(l.id); // stairwell unknown: nothing staged rather than furniture over it
               const stairs = below ? [...(fl.stairs ?? []), ...arriving(low.stairs ?? [], below.offset, here.offset)] : fl.stairs;
+              floorData.set(l.id, { ...fl, stairs });
               const y0 = tops.get(l.id) ?? 0;
               let drawn: string | null = null; // the choices this floor was last built with
               let round = 0;
@@ -1155,12 +1199,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   // the floor switcher picks the active floor (the one isolated, spawned in, and described); no reload
   const selectFloor = (f: Floor) => {
     if (!manifest || f.id === floorId) return;
+    tourApi.current.stop();
     setPanel(null);
     setView((v) => ({ ...v, activeId: f.id }));
     applyView.current({ ...viewRef.current, activeId: f.id }, true);
     if (viewRef.current.mode === "isolate" && !embeddedRef.current) window.history.replaceState(null, "", viewerUrl(manifest.id, f.id, viewing ?? undefined, share.current));
   };
   const changeView = (v: View, reframe: boolean) => {
+    tourApi.current.stop();
     setView(v);
     applyView.current(v, reframe);
     if (manifest && v.activeId && v.mode === "isolate" && !embeddedRef.current) window.history.replaceState(null, "", viewerUrl(manifest.id, v.activeId, viewing ?? undefined, share.current));
@@ -1416,6 +1462,17 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             onMeasure={() => toggleMeasure.current()}
             exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
           >
+            {target?.loads.some((l) => l.url.includes("/artifacts/glb")) && (
+              <TourControls
+                tour={tour}
+                floorName={floors.length > 1 ? (current?.name ?? null) : null}
+                onStart={() => tourApi.current.start()}
+                onPause={() => tourApi.current.pause()}
+                onResume={() => tourApi.current.resume()}
+                onStop={() => tourApi.current.stop()}
+                onJump={(n) => tourApi.current.jump(n)}
+              />
+            )}
             {current && <FurnishAs key={current.id} floorName={current.name} rooms={emptyRooms[current.id] ?? []} onChoose={canEdit ? chooseRoom : undefined} />}
           </ViewerToolbar>
         </div>

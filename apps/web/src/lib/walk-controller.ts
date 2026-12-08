@@ -31,7 +31,17 @@ type Host = {
   building: () => Building | null;
   view: () => View;
   notify: (message: string) => void;
+  tour?: (state: TourState) => void;
 };
+
+export type TourState = "playing" | "paused" | "done" | null;
+/** A tour waypoint in world metres; `door` is swung open on the way past it. */
+export type Waypoint = { x: number; z: number; door?: Door };
+const TOUR = { speed: 1.2, turn: 2.2 }; // m/s, rad/s
+const MOVE_KEYS = ["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"];
+
+/** The yaw that looks from `from` towards `to`. */
+export const yawTo = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(from.x - to.x, from.z - to.z);
 
 /** Vertical field of view (degrees) while walking. A portrait screen widens it so about 55 degrees show
  *  across (at most 90 up and down: very tall screens get a little less); landscape keeps `base`. */
@@ -60,13 +70,26 @@ export function createFpsMeter(windowMs = 500) {
   };
 }
 
-export function createWalker({ camera, doors, building, view, notify }: Host) {
+export function createWalker({ camera, doors, building, view, notify, tour: report }: Host) {
   let walk: State | null = null;
   let lastBlocked: string | null = null;
   const keys = new Set<string>();
   let goal: THREE.Vector3 | null = null; // tap-to-walk: the floor spot being walked to
   const caster = new THREE.Raycaster();
   const stick = { x: 0, y: 0 }; // the on-screen stick: x right, y forward, -1..1
+  // the tour keeps its own spot (`at`), so a paused walker can stroll off and resume without crossing a wall
+  let tour: { path: Waypoint[]; next: number; at: THREE.Vector3; yaw: number; paused: boolean } | null = null;
+
+  const endTour = (state: "done" | null) => {
+    if (!tour) return;
+    tour = null;
+    report?.(state);
+  };
+  const pause = () => {
+    if (!tour || tour.paused) return;
+    tour.paused = true;
+    report?.("paused");
+  };
 
   const aim = () => {
     if (!walk) return;
@@ -78,10 +101,50 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     );
   };
 
+  /** Stand with the feet at `feet`, looking along `yaw`/`pitch`. */
+  const place = (feet: THREE.Vector3, yaw: number, pitch = 0) => {
+    if (!walk) return;
+    goal = null;
+    walk.pos.set(feet.x, walk.pos.y, feet.z);
+    walk.floorY = walk.groundY = walk.baseY = feet.y;
+    walk.vy = 0;
+    walk.eyeY = feet.y + WALK.eye;
+    walk.yaw = yaw;
+    walk.pitch = pitch;
+    aim();
+  };
+
+  const play = (dt: number) => {
+    const t = tour!;
+    const w = walk!;
+    let left = TOUR.speed * dt;
+    while (t.next < t.path.length) {
+      const to = t.path[t.next];
+      const from = t.path[t.next - 1];
+      if (from?.door) from.door.open = true;
+      if (to.door) to.door.open = true; // ahead of arriving, so it has swung by the time we are there
+      const dist = Math.hypot(to.x - t.at.x, to.z - t.at.z);
+      if (dist > 1e-6) {
+        const turn = Math.atan2(Math.sin(yawTo(t.at, to) - t.yaw), Math.cos(yawTo(t.at, to) - t.yaw));
+        t.yaw += Math.sign(turn) * Math.min(Math.abs(turn), TOUR.turn * dt);
+        if (Math.abs(turn) > 1) break; // turn on the spot first, never walk backwards
+        const k = Math.min(1, left / dist);
+        t.at.x += (to.x - t.at.x) * k;
+        t.at.z += (to.z - t.at.z) * k;
+        left -= dist * k;
+        if (k < 1) break;
+      }
+      t.next++;
+    }
+    place(t.at, t.yaw, dampTo(w.pitch, 0, dt));
+    if (t.next >= t.path.length) endTour("done");
+  };
+
   /** Walk straight towards the floor spot under `ray` (no path finding: the first obstruction ends it).
    *  False when the first thing the ray meets is not a floor below eye height. */
   const goTo = (ray: THREE.Ray): boolean => {
     if (!walk) return false;
+    pause();
     caster.ray.copy(ray);
     const hit = caster.intersectObjects([...walk.supports, ...walk.colliders, ...doors.map((d) => d.leaf)], false)[0];
     if (!hit || hit.point.y >= walk.eyeY || !walk.supports.includes(hit.object as THREE.Mesh)) return false;
@@ -95,6 +158,7 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
      *  of its floor), anything else is walked to. */
     tap(ray: THREE.Ray, models: THREE.Object3D[], onOpening: (o: OpeningData, pool: Door[]) => void) {
       if (!walk) return;
+      pause();
       const pick = pickElement(models, ray);
       const opening: OpeningData | undefined = pick?.opening ?? (pick?.mesh.userData.type === "opening_part" ? pick.mesh.userData.opening : undefined);
       if (!pick || !opening) return void goTo(ray);
@@ -104,6 +168,32 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
       // an open doorway is a way through: the floor seen through its empty aperture wins over the door
       if (pick.opening && doorFor(pool, opening.id)?.open && goTo(ray)) return;
       onOpening(opening, pool);
+    },
+    place,
+    /** Play the path from its start, with the feet at height `y`. */
+    follow(path: Waypoint[], y: number) {
+      if (!walk || !path.length) return;
+      this.release();
+      const at = new THREE.Vector3(path[0].x, y, path[0].z);
+      const yaw = path[1] ? yawTo(at, path[1]) : walk.yaw;
+      tour = { path, next: 1, at, yaw, paused: false };
+      place(at, yaw);
+      report?.("playing");
+    },
+    pause,
+    resume() {
+      if (!tour?.paused) return;
+      this.release();
+      tour.paused = false;
+      place(tour.at, tour.yaw);
+      report?.("playing");
+    },
+    stopTour() {
+      endTour(null);
+    },
+    /** Where the eye is and how it looks; null when not walking. */
+    get pose() {
+      return walk && { eye: new THREE.Vector3(walk.pos.x, walk.eyeY, walk.pos.z), feetY: walk.floorY, yaw: walk.yaw, pitch: walk.pitch };
     },
     /** The walker's feet position (x, z); null when not walking. */
     get pos() {
@@ -149,12 +239,14 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
       const { saved } = walk;
       walk.restore();
       walk = null;
+      endTour(null);
       this.release();
       return saved;
     },
     /** `key` is `KeyboardEvent.key` in lower case. */
     keyDown(key: string) {
       goal = null;
+      if (MOVE_KEYS.includes(key)) pause(); // not Enter or Space: those press the tour's own buttons
       if (walk) keys.add(key);
     },
     keyUp(key: string) {
@@ -163,6 +255,7 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     /** The on-screen stick; (0, 0) at rest. A part-way push walks slower. */
     move(x: number, y: number) {
       goal = null;
+      if (x || y) pause();
       stick.x = walk ? x : 0;
       stick.y = walk ? y : 0;
     },
@@ -172,13 +265,15 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
       stick.x = stick.y = 0;
       goal = null;
     },
-    /** Any other manual input ends a tap-to-walk. */
+    /** Any other manual input ends a tap-to-walk and pauses a tour. */
     stop() {
       goal = null;
+      pause();
     },
     /** Turn by a pointer drag of (dx, dy) px. */
     look(dx: number, dy: number) {
       if (!walk) return;
+      pause();
       walk.yaw -= dx * 0.005;
       walk.pitch = Math.max(-1.2, Math.min(1.2, walk.pitch - dy * 0.005));
       aim();
@@ -192,6 +287,7 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     },
     step(dt: number) {
       if (!walk) return;
+      if (tour && !tour.paused) return play(dt);
       // the eye eases to the exact ground height every frame (also when standing still or falling)
       // gravity: the feet fall to the ground under them (off a stair's side, a ramp's edge...) and land;
       // the eye eases below, so the landing is soft and nothing teleports

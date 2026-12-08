@@ -83,4 +83,8 @@
   .viewer-root[data-walking] :is(.viewer-panel, .viewer-bar small, .furnish-as, .viewer-hud > :not([role="heading"], [role="status"])) { display: none !important; }
   .viewer-root[data-walking] .viewer-hud > [role="heading"] { font: 400 13px/18px var(--ui); }
 }
+/* tour and saved views, under the tools: scrolls rather than reaching the stick and Exit */
+.viewer-tour { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: min(300px, 100%); max-height: 30vh; overflow-y: auto; padding: 4px 8px; font: 12px/16px var(--ui); text-shadow: none; }
+.viewer-tour p { flex-basis: 100%; margin: 0; text-align: left; }
+.viewer-bar .viewer-tour p { display: block; }
 .walk-fps { position: absolute; z-index: 3; right: calc(8px + env(safe-area-inset-right)); bottom: calc(80px + env(safe-area-inset-bottom)); padding: 2px 6px; background: var(--raised); color: var(--ink); font: 12px/16px var(--mono); pointer-events: none; }
