@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { expect, test } from "vitest";
 import { arriving, furnish, inside, roomType, roomTypes, skippedNote, type FloorIn, type Piece, type Pt, type RoomIn } from "./furnish";
 import { buildFurniture, disposeFurniture } from "./furniture";
+import { bakeItems } from "./bake";
 import { collectColliders } from "./walk";
 import { collectSupports } from "./ground";
 import { pickElement } from "./pick";
@@ -24,7 +25,8 @@ const rectCorners = (p: Piece): Pt[] => {
   const c = Math.cos(p.rot), s = Math.sin(p.rot);
   return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as Pt[]).map(([a, b]) => [p.x - s * a * (p.w / 2) + c * b * (p.d / 2), p.y + c * a * (p.w / 2) + s * b * (p.d / 2)]);
 };
-const flat = (p: Piece) => p.kind === "rug" || p.kind === "shower";
+const flat = (p: Piece) => p.kind === "rug" || p.kind === "shower" || p.kind === "runner";
+const hung = (p: Piece) => p.kind === "wall-cabinet" || p.kind === "art" || p.kind === "pendant"; // over what shares their footprint
 
 test("room types come from the room's own label", () => {
   expect(roomType("Master Bedroom")).toBe("bedroom");
@@ -75,7 +77,7 @@ test("pieces stay inside their room, off each other and out of door swings", () 
     const poly = byRoom.get(p.room)!.polygon;
     for (const c of rectCorners(p)) expect(inside(c, poly) || poly.some((q) => Math.hypot(q[0] - c[0], q[1] - c[1]) < 1), `${p.id} corner`).toBe(true);
   }
-  const solid = pieces.filter((p) => !flat(p) && p.kind !== "wall-cabinet");
+  const solid = pieces.filter((p) => !flat(p) && !hung(p));
   for (const p of solid) for (const q of solid) {
     if (p === q || p.room !== q.room) continue;
     // sample q's interior: nothing of it may lie inside p
@@ -227,7 +229,7 @@ test("stairs from the floor below shift by the difference of the two offsets", (
 /** Independent check of the 600 mm rule on a 50 mm grid: can a person get from `from` to every one of `to`? */
 function walkable(poly: Pt[], pieces: Piece[], from: Pt, to: ((q: Pt) => boolean)[]): boolean[] {
   const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
-  const solid = pieces.filter((p) => !["rug", "shower", "chair", "wall-cabinet"].includes(p.kind));
+  const solid = pieces.filter((p) => !["rug", "shower", "chair", "wall-cabinet", "runner", "stool", "art", "pendant"].includes(p.kind));
   const free = (q: Pt) => {
     if (!inside(q, poly)) return false;
     for (let a = 0; a < 16; a++) if (!inside([q[0] + 290 * Math.cos((a * Math.PI) / 8), q[1] + 290 * Math.sin((a * Math.PI) / 8)], poly)) return false;
@@ -300,4 +302,88 @@ test("a 20-room floor is furnished quickly", () => {
   const t = performance.now();
   furnish({ rooms, openings });
   expect(performance.now() - t).toBeLessThan(1000);
+});
+
+// ---- decor
+const of = (name: string, w: number, h: number, openings: FloorIn["openings"] = []) =>
+  furnish({ rooms: [room(name, rect(0, 0, w, h))], openings }).pieces;
+const kind = (pieces: Piece[], k: Piece["kind"]) => pieces.filter((p) => p.kind === k);
+const touches = (a: Piece, b: Piece) => rectCorners(a).some((c) => hits(b, c, -1)) || rectCorners(b).some((c) => hits(a, c, -1)) || hits(a, [b.x, b.y], -1);
+
+test("curtains flank a window without covering it, only in rooms that take them", () => {
+  const window = win([2000, -100], [3200, -100]);
+  const panels = kind(of("Bedroom", 5000, 4000, [window]), "curtain");
+  expect(panels).toHaveLength(2);
+  for (const p of panels) expect(p.x + p.w / 2 <= 2000 || p.x - p.w / 2 >= 3200, p.id).toBe(true);
+  for (const name of ["Bath", "Kitchen", "Hall", "Room 3"]) expect(kind(of(name, 5000, 4000, [window]), "curtain"), name).toEqual([]);
+});
+
+test("art hangs on a wall, off windows, curtains and other art", () => {
+  const openings = [win([1000, -100], [3000, -100]), door([-100, 1500], [-100, 2400])];
+  const pieces = of("Living / Dining", 8000, 5000, openings);
+  const art = kind(pieces, "art");
+  expect(art.length).toBeGreaterThan(0);
+  for (const a of art) {
+    const toWall = Math.min(a.x, 8000 - a.x, a.y, 5000 - a.y);
+    expect(toWall, a.id).toBeLessThan(25);
+    expect(a.y < 100 && a.x + a.w / 2 > 1000 && a.x - a.w / 2 < 3000, `${a.id} over the window`).toBe(false);
+    for (const o of [...art, ...kind(pieces, "curtain")]) if (o !== a) expect(touches(a, o), `${a.id} vs ${o.id}`).toBe(false);
+  }
+  for (const name of ["Study", "Bedroom", "Kitchen", "Hall"]) {
+    const room = of(name, 4000, 4000);
+    for (const a of kind(room, "art")) for (const o of room) if (o.h > 1200 && o.kind !== "art" && o.kind !== "pendant") expect(touches(a, o), `${a.id} in ${o.id}`).toBe(false);
+  }
+});
+
+test("pendants hang over a table or bed and reach the ceiling", () => {
+  const f: FloorIn = { rooms: [room("Dining", rect(0, 0, 4000, 4000))], openings: [], ceiling_height: { value: 3000 } };
+  const pieces = furnish(f).pieces;
+  const [lamp] = kind(pieces, "pendant"), [table] = kind(pieces, "dining-table");
+  expect([lamp.x, lamp.y, lamp.h]).toEqual([table.x, table.y, 3000]);
+});
+
+test("a big kitchen gets an island with stools and a runner; flat things never overlap", () => {
+  const pieces = of("Kitchen", 5000, 4500);
+  expect(kind(pieces, "island")).toHaveLength(1);
+  expect(kind(pieces, "stool").length).toBeGreaterThan(0);
+  expect(kind(pieces, "dining-table")).toEqual([]);
+  expect(kind(pieces, "runner")).toHaveLength(1);
+  expect(kind(of("Kitchen", 3000, 3000), "island")).toEqual([]);
+  for (const name of ["Living / Dining", "Study", "Bath"]) {
+    const lying = of(name, 6000, 5000).filter(flat);
+    for (const a of lying) for (const b of lying) if (a !== b) expect(touches(a, b), `${a.id} vs ${b.id}`).toBe(false);
+  }
+});
+
+test("a corridor gets a runner past its doors", () => {
+  const openings = [door([1000, -100], [1900, -100]), door([5000, 1900], [5900, 1900])];
+  const [runner] = kind(of("Corridor", 8000, 1800, openings), "runner");
+  expect(runner.w).toBeGreaterThanOrEqual(4500);
+});
+
+test("large rooms get a second seating group, side tables and a bench at the bed", () => {
+  const big = of("Living", 8000, 6000), small = of("Living", 4000, 4000);
+  expect(kind(big, "coffee-table")).toHaveLength(2);
+  expect(kind(small, "coffee-table")).toHaveLength(1);
+  expect(kind(big, "side-table").length).toBeGreaterThan(0);
+  expect(kind(of("Bedroom", 4000, 4500), "bench")).toHaveLength(1);
+});
+
+test("wall-hung decor is cut with the walls on its own materials; pendants show only to a walking camera", () => {
+  const { group } = buildFurniture({ rooms: [room("Living / Dining", rect(0, 0, 8000, 5000))], openings: [win([2000, -100], [3200, -100])] }, 0);
+  const cut = new Set<THREE.Material>(), whole = new Set<THREE.Material>();
+  const camera = new THREE.PerspectiveCamera();
+  let pendants = 0;
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    (m.userData.cut ? cut : whole).add(m.material as THREE.Material);
+    if (m.userData.overhead) pendants++;
+    expect(m.layers.test(camera.layers)).toBe(!m.userData.overhead);
+  });
+  expect(cut.size).toBeGreaterThan(0);
+  expect([...cut].filter((m) => whole.has(m))).toEqual([]);
+  expect(pendants).toBeGreaterThan(0);
+  expect(bakeItems(new THREE.Group().add(group), new Set()).some((i) => i.mesh.userData.overhead)).toBe(false);
+  disposeFurniture(group);
 });
