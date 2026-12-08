@@ -549,6 +549,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const exitWalk = () => {
       const saved = walker.exit();
       if (!saved) return;
+      look = null; // a finger still down (or a lost release) must not own the next walk's look
       lens();
       persp.layers.disable(CEILING_LAYER);
       setWalkFill(scene, fill, false);
