@@ -180,6 +180,15 @@
   "source": "side_table_01"
  },
  {
+  "kind": "side-table",
+  "file": "bedside-3.glb",
+  "w": 0.55,
+  "d": 0.45,
+  "h": 0.551,
+  "tris": 2756,
+  "source": "side_table_01"
+ },
+ {
   "kind": "prop-vase",
   "file": "prop-vase-1.glb",
   "w": 0.168,

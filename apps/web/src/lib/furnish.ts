@@ -14,7 +14,8 @@ export type Kind =
   | "bed" | "bedside" | "wardrobe"
   | "counter" | "wall-cabinet" | "fridge" | "dining-table" | "chair" | "sideboard"
   | "toilet" | "vanity" | "shower"
-  | "desk" | "bookcase" | "console";
+  | "desk" | "bookcase" | "console"
+  | "art" | "curtain" | "pendant" | "runner" | "stool" | "island" | "bench" | "side-table";
 export type RoomType = "living" | "bedroom" | "kitchen" | "dining" | "bath" | "study" | "hall";
 export type Piece = {
   id: string; room: string; kind: Kind; x: number; y: number; rot: number; w: number; d: number; h: number;
@@ -97,6 +98,8 @@ const SIZES: Record<Kind, [number, number, number]> = {
   "dining-table": [1600, 900, 750], chair: [450, 450, 850], sideboard: [1400, 450, 850],
   toilet: [400, 700, 800], vanity: [700, 450, 850], shower: [900, 900, 10],
   desk: [1400, 700, 750], bookcase: [900, 350, 2000], console: [1000, 350, 850],
+  art: [1000, 30, 700], curtain: [300, 100, 2300], pendant: [450, 450, 2700], runner: [3000, 800, 10], // pendant h: the ceiling it hangs from
+  stool: [360, 360, 650], island: [1600, 700, 900], bench: [1200, 400, 450], "side-table": [450, 450, 550],
 };
 const SOFT: Kind[] = ["rug", "shower"]; // lie flat: others may stand on them
 

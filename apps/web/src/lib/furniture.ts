@@ -1,18 +1,21 @@
 import * as THREE from "three";
 import { furnish, type FloorIn, type Piece } from "./furnish";
 import { chooseModel, cloneModel, loadIndex, Models, propsFor, type Entry } from "./furniture-models";
+import { CEILING_LAYER } from "./walk";
 
 // Parametric furniture from simple solids: each piece is built to its own width, so it fits the wall exactly.
 // Local frame: x = width, z = front (the side a person faces), y = up. Metres.
 const PAL = {
   oak: "#b9895c", walnut: "#6e4c36", oat: "#cdbfa6", clay: "#a65c42", graphite: "#383b40", white: "#f0eee8",
-  shadow: "#8b8378", steel: "#b8bbc0", stone: "#d9d3c7", leaf: "#5f7d54", black: "#1d1f22", glass: "#aac4cc", rug: "#d9cfbf", lamp: "#f3e3c3",
+  shadow: "#8b8378", steel: "#b8bbc0", wine: "#9c4a43", navy: "#46566e", stone: "#d9d3c7", leaf: "#5f7d54", black: "#1d1f22", glass: "#aac4cc", rug: "#d9cfbf", lamp: "#f3e3c3",
 };
 // caches live for one buildFurniture call: the group owns its geometries and materials (see disposeFurniture)
 let mats = new Map<string, THREE.MeshStandardMaterial>();
 let geos = new Map<string, THREE.BufferGeometry>();
+// the cutaway clips a material, not a mesh: what it cuts must not share materials with what it leaves whole
+let cutOwn = false;
 function mat(color: string, rough = 0.85, metal = 0, opacity = 1): THREE.MeshStandardMaterial {
-  const k = `${color}/${rough}/${metal}/${opacity}`;
+  const k = `${color}/${rough}/${metal}/${opacity}${cutOwn ? "/cut" : ""}`;
   let m = mats.get(k);
   if (!m) mats.set(k, (m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, transparent: opacity < 1, opacity })));
   return m;
@@ -158,7 +161,8 @@ const BUILD: Record<Piece["kind"], Build> = {
     const dz0 = -d / 2 + 0.6, dz1 = d / 2 - 0.01; // duvet from below the pillows to the foot
     soft(g, w, 0.17, dz1 - dz0, 0, 0.37, (dz0 + dz1) / 2, PAL.stone, 0.12, 0.3);
     soft(g, w, 0.11, 0.24, 0, 0.47, dz0 + 0.12, PAL.white, 0.15, 0.7); // turned-back edge
-    soft(g, w, 0.19, d * 0.24, 0, 0.368, d / 2 - d * 0.19, PAL.clay, 0.12, 0.3); // throw: the duvet shape, a touch taller
+    soft(g, w, 0.19, d * 0.24, 0, 0.368, d / 2 - d * 0.19, PAL.navy, 0.12, 0.3); // throw: the duvet shape, a touch taller
+    for (const s of [-1, 1]) soft(g, pw * 0.6, 0.14, 0.24, s * (w / 4), 0.52, -d / 2 + 0.56, s < 0 ? PAL.clay : PAL.navy, 0.5, 1); // accent cushions
   },
   bedside(g, w, d, h) {
     box(g, w, h - 0.1, d - 0.03, 0, 0.1, -0.015, PAL.oak, 0.6);
@@ -300,18 +304,98 @@ const BUILD: Record<Piece["kind"], Build> = {
     box(g, w, 0.04, d, 0, h - 0.04, 0, PAL.oak, 0.5);
     legs(g, w - 0.06, d - 0.04, h - 0.04, PAL.black, 0.03);
   },
+  art(g, w, d, h) {
+    const y = 1.25; // hung at gallery height
+    box(g, w, h, d * 0.6, 0, y, -d * 0.2, PAL.walnut, 0.6, false); // frame
+    box(g, w - 0.06, h - 0.06, 0.004, 0, y + 0.03, d * 0.1 + 0.002, PAL.stone, 0.9, false);
+    box(g, w * 0.45, h * 0.5, 0.004, -w * 0.12, y + h * 0.18, d * 0.1 + 0.004, PAL.clay, 0.9, false);
+    box(g, w * 0.25, h * 0.35, 0.004, w * 0.2, y + h * 0.42, d * 0.1 + 0.006, PAL.navy, 0.9, false);
+  },
+  curtain(g, w, d, h) {
+    const n = 4;
+    for (let i = 0; i < n; i++) box(g, w / n, h - 0.02, d * 0.6, -w / 2 + ((i + 0.5) * w) / n, 0.02, (i % 2 ? 0.2 : -0.2) * d, PAL.oat, 1); // folds
+    box(g, w, 0.025, 0.025, 0, h, 0, PAL.black, 0.4, false); // rail
+  },
+  pendant(g, w, d, h) {
+    const r = Math.min(w, d) / 2, y = Math.min(h - 0.45, 2.0); // the shade's underside; h is the ceiling
+    cyl(g, 0.006, 0.006, h - y - 0.2, 0, y + 0.2, 0, PAL.black, 0.4);
+    cyl(g, r, r * 0.45, 0.2, 0, y, 0, PAL.lamp, 0.9);
+  },
+  runner(g, w, d) {
+    box(g, w, 0.008, d, 0, 0.002, 0, PAL.wine, 1, false);
+    for (const s of [-1, 1]) box(g, w - 0.2, 0.002, 0.03, 0, 0.01, s * (d / 2 - 0.1), PAL.oat, 1, false);
+  },
+  stool(g, w, d, h) {
+    const r = Math.min(w, d) / 2;
+    cyl(g, r, r, 0.07, 0, h - 0.07, 0, PAL.clay, 0.8);
+    legs(g, w * 0.7, d * 0.7, h - 0.07, PAL.black, 0.025);
+  },
+  island(g, w, d, h) {
+    const body = d - 0.22; // the worktop overhangs the stool side
+    box(g, w - 0.06, h - 0.04, body, 0, 0, -(d - body) / 2, PAL.shadow, 0.6);
+    box(g, w, 0.04, d, 0, h - 0.04, 0, PAL.stone, 0.3, false);
+  },
+  bench(g, w, d, h) {
+    box(g, w, 0.12, d, 0, h - 0.12, 0, PAL.graphite, 0.95);
+    legs(g, w - 0.08, d - 0.08, h - 0.12, PAL.walnut, 0.04);
+  },
+  "side-table"(g, w, d, h) {
+    box(g, w, 0.04, d, 0, h - 0.04, 0, PAL.oak, 0.5);
+    legs(g, w - 0.08, d - 0.08, h - 0.04, PAL.walnut, 0.035);
+  },
 };
+
+/** What stands on a piece's top (`top`: that surface, the model's own once one is swapped in). */
+function tabletop(g: G, p: Piece, top: number): void {
+  const w = p.w / 1000, d = p.d / 1000;
+  const bowl = (x: number, z: number) => {
+    cyl(g, 0.08, 0.13, 0.06, x, top, z, PAL.walnut, 0.5);
+    for (const [dx, dz] of [[-0.04, 0], [0.04, 0.02], [0, -0.045]]) ball(g, 0.04, x + dx, top + 0.07, z + dz, PAL.clay);
+  };
+  if (p.kind === "dining-table") {
+    box(g, w * 0.72, 0.004, 0.28, 0, top, 0, PAL.oat, 1, false); // cloth runner
+    bowl(0, 0);
+    const n = Math.max(1, Math.min(3, Math.floor(w / 0.56)));
+    for (let i = 0; i < n; i++)
+      for (const s of [-1, 1]) {
+        const x = (i - (n - 1) / 2) * 0.56, z = s * (d / 2 - 0.17);
+        cyl(g, 0.11, 0.13, 0.012, x, top, z, PAL.white, 0.3);
+        cyl(g, 0.028, 0.034, 0.1, x + 0.17, top, z - s * 0.08, PAL.glass, 0.1);
+      }
+  } else if (p.kind === "counter" && modules(w) > 2) {
+    const free = w - 2 * (w / modules(w)); // between the sink module and the hob module
+    box(g, Math.min(0.36, free * 0.5), 0.025, 0.24, -free * 0.2, top, 0.02, PAL.oak, 0.6, false); // cutting board
+    for (let i = 0; i < 3; i++) cyl(g, 0.055, 0.05, 0.14 + 0.03 * i, free * 0.05 + i * 0.13, top, -d / 2 + 0.12, i % 2 ? PAL.clay : PAL.white, 0.35);
+  } else if (p.kind === "island") {
+    bowl(w * 0.22, -0.08);
+    box(g, 0.36, 0.025, 0.24, -w * 0.22, top, -0.08, PAL.oak, 0.6, false);
+  } else if (p.kind === "bedside" || p.kind === "side-table") {
+    const r = Math.min(w, d) * 0.28;
+    cyl(g, r * 0.5, r * 0.4, 0.03, 0, top, 0, PAL.black, 0.4);
+    cyl(g, 0.012, 0.012, 0.2, 0, top + 0.03, 0, PAL.black, 0.4);
+    cyl(g, r, r * 0.7, 0.16, 0, top + 0.21, 0, PAL.lamp, 0.9);
+  }
+}
 
 /** One piece in the viewer's frame: plan mm to metres, plan (x, y) to three (x, -y). `y0` is the finished floor. */
 export function buildPiece(p: Piece, y0: number): G {
   const g = new THREE.Group();
+  cutOwn = p.kind === "art" || p.kind === "curtain"; // wall-hung: cut with the walls
   BUILD[p.kind](g, p.w / 1000, p.d / 1000, p.h / 1000);
+  tabletop(g, p, p.h / 1000);
   g.position.set(p.x / 1000, y0, -p.y / 1000);
   g.rotation.y = p.rot + Math.PI / 2; // local +z (the front) to the plan direction `rot`
   g.userData = { decor: true, furniture: true, pieceId: p.id, kind: p.kind, source: p.source, room: p.room };
   g.traverse((o) => {
     o.userData.decor = true;
+    if (cutOwn) o.userData.cut = true;
+    if (p.kind === "pendant") {
+      o.layers.set(CEILING_LAYER); // drawn only while walking, like ceilings
+      o.userData.overhead = true; // and left out of the open-topped light bake
+      o.castShadow = false;
+    }
   });
+  cutOwn = false;
   return g;
 }
 
@@ -340,11 +424,13 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
       const pick = chooseModel(index, p.kind, p.id, size);
       const tpl = pick ? await models.get(pick.entry.file) : null;
       if (models.dead) return;
+      ({ mats, geos } = keep); // synchronous use below: what is built now belongs to this group, not the last one built
       if (pick && tpl) {
         clearParts(g, keep);
         g.add(cloneModel(tpl, pick.fit));
         top = pick.entry.h * pick.fit.sy;
         if (p.kind === "tv-unit") box(g, size.w * 0.55, 0.65, 0.04, 0, top, -size.d * 0.1, PAL.black, 0.3); // screen, as on the parametric unit
+        tabletop(g, p, top);
       }
       for (const pr of p.kind === "tv-unit" ? [] : propsFor(p.kind, p.id, size.w, size.d, index)) {
         const t = await models.get(pr.entry.file);

@@ -43,7 +43,7 @@ export function bakeItems(root: THREE.Object3D, doorPivots: Set<THREE.Object3D>)
   const out: BakeItem[] = [];
   const walk = (o: THREE.Object3D, parent: THREE.Matrix4) => {
     const ud = o.userData;
-    if (!o.visible || ud.relief || ud.cap === true || ud.gizmo) return;
+    if (!o.visible || ud.relief || ud.cap === true || ud.gizmo || ud.overhead) return;
     o.updateMatrix();
     const local = doorPivots.has(o) ? new THREE.Matrix4().makeTranslation(o.position) : o.matrix;
     const matrix = parent.clone().multiply(local);

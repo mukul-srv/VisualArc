@@ -24,7 +24,7 @@ Changes for every file: glTF 1k source, parts joined, decimated to the triangle 
 | steel_frame_shelves_01 | https://polyhaven.com/a/steel_frame_shelves_01 | CC0 | bookcase | bookcase-2.glb | 4000 |
 | painted_wooden_nightstand | https://polyhaven.com/a/painted_wooden_nightstand | CC0 | bedside | bedside-1.glb | 470 |
 | ClassicNightstand_01 | https://polyhaven.com/a/ClassicNightstand_01 | CC0 | bedside | bedside-2.glb | 2002 |
-| side_table_01 | https://polyhaven.com/a/side_table_01 | CC0 | bedside | bedside-3.glb | 2756 |
+| side_table_01 | https://polyhaven.com/a/side_table_01 | CC0 | bedside, side-table | bedside-3.glb | 2756 |
 | potted_plant_04 | https://polyhaven.com/a/potted_plant_04 | CC0 | prop-vase | prop-vase-1.glb | 3000 |
 | ceramic_vase_01 | https://polyhaven.com/a/ceramic_vase_01 | CC0 | prop-vase | prop-vase-2.glb | 1500 |
 | ceramic_vase_02 | https://polyhaven.com/a/ceramic_vase_02 | CC0 | prop-vase | prop-vase-3.glb | 1500 |

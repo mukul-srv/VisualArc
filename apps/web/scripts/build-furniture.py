@@ -33,7 +33,7 @@ CATALOGUE = [
     (['dining-table'], 'dining_table', 4000, 0), (['dining-table'], 'wooden_table_02', 3000, 0),
     (['chair'], 'dining_chair_02', 5000, 0), (['chair'], 'painted_wooden_chair_01', 4000, 0),
     (['bookcase'], 'wooden_bookshelf_worn', 5000, 0), (['bookcase'], 'steel_frame_shelves_01', 4000, 0),
-    (['bedside'], 'painted_wooden_nightstand', 3000, 0), (['bedside'], 'ClassicNightstand_01', 3000, 0), (['bedside'], 'side_table_01', 3000, 0),
+    (['bedside'], 'painted_wooden_nightstand', 3000, 0), (['bedside'], 'ClassicNightstand_01', 3000, 0), (['bedside', 'side-table'], 'side_table_01', 3000, 0),
     (['prop-vase'], 'potted_plant_04', 3000, 0), (['prop-vase'], 'ceramic_vase_01', 1500, 0), (['prop-vase'], 'ceramic_vase_02', 1500, 0), (['prop-vase'], 'ceramic_vase_03', 1500, 0),
     (['prop-vase'], 'ceramic_vase_04', 1500, 0), (['prop-vase'], 'brass_vase_01', 1500, 0),
     (['prop-books'], 'book_encyclopedia_set_01', 2500, 0),
