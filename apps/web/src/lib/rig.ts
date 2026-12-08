@@ -4,7 +4,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { SKY_LIGHT, SUN_LIGHT } from "./lighting";
+import { BAKED_SUN_DIR, SKY_LIGHT, SUN_LIGHT } from "./lighting";
 import { frameUsable, probePoints } from "./ao-probe";
 import { ensureNormals, ensureUVs } from "./normals";
 import { setAspect } from "./render-gl";
@@ -27,7 +27,7 @@ export type RigInput = {
   skyStrength: number; // multiplies the default sky intensity
   lights: ArtificialLight[];
   selectedLight: string | null;
-  baked?: boolean; // light maps carry the sun and sky: the live ones, reflections and shadows are off
+  baked?: boolean; // light maps carry the sun and sky: the live ones and reflections are off
 };
 
 export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
@@ -182,7 +182,6 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
         pmrem = new THREE.PMREMGenerator(renderer);
         env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       }
-      sun.castShadow = next.shadowMap > 0 && !input.baked;
       scene.environment = next.env && !input.baked ? env : null;
       scene.environmentIntensity = 0.35;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, next.pixelRatioMax));
@@ -190,7 +189,8 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       q = input.baked ? { ...next, ssao: false } : next; // the bake has its own contact shading
       if (!q.ssao) setComposer(false);
 
-      dir = input.sunDir ? new THREE.Vector3(...input.sunDir).normalize() : new THREE.Vector3(...SUN_LIGHT.dir).normalize();
+      // baked: the sun stays on at zero strength, only to throw the ground shadow, from where the bake's sun stood
+      dir = new THREE.Vector3(...(input.baked ? BAKED_SUN_DIR : (input.sunDir ?? SUN_LIGHT.dir))).normalize();
       place();
       sun.intensity = input.baked ? 0 : SUN_LIGHT.intensity * input.sunStrength;
       hemi.intensity = input.baked ? 0 : SKY_LIGHT.intensity * input.skyStrength;
