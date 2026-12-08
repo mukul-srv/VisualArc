@@ -157,10 +157,15 @@ test("a found bake is shown when the view allows it, per the chosen light", asyn
   expect(t.baked()).toBe(true);
   expect(t.states.at(-1)).toMatchObject({ enabled: true, available: true });
   expect(t.host.found).toHaveBeenCalledTimes(1);
-  t.allow(false); // walking, measuring, roof on
+  t.allow(false); // rendering, measuring, roof on
   t.baker.sync();
   expect(t.baked()).toBe(false);
   t.allow(true);
+  t.baker.sync();
+  t.baker.off(); // entering or leaving a walk
+  expect(t.baked()).toBe(false);
+  t.baker.sync();
+  expect(t.baked()).toBe(true);
   t.baker.setLight("live");
   expect(t.baked()).toBe(false);
   t.baker.setLight("eve");

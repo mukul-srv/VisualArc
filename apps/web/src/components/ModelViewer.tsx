@@ -547,14 +547,16 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     let look: { id: number; x: number; y: number; x0: number; y0: number; t0: number; dragged: boolean } | null = null;
     let lastTap: Tap | null = null;
     const exitWalk = () => {
-      const saved = walker.exit();
-      if (!saved) return;
+      if (!walker.pos) return;
+      bk.off(); // the walk's double-sided walls come off the live materials, then the bake copies them again
+      const saved = walker.exit()!;
       look = null; // a finger still down (or a lost release) must not own the next walk's look
       lens();
       applyLighting.current(); // drops the walk fill
       persp.layers.disable(CEILING_LAYER);
       cutting.walk = false;
       cutApply();
+      bk.sync();
       camera.position.copy(saved.position);
       controls.target.copy(saved.target);
       controls.enabled = true;
@@ -569,12 +571,15 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setMeasure(false);
         clearSelection();
         setPanel(null);
+        // last, so the walk changes the live, uncut materials and a bake swapped in later copies them
+        cutting.walk = true; // walking shows the walls at full height
+        bk.off();
+        cutApply();
       });
       if (!entered) return setStatus("walk mode needs a floor boundary in the model");
       lens();
+      bk.sync();
       applyLighting.current(); // adds the walk fill, unless the light is baked
-      cutting.walk = true; // walking shows the walls at full height
-      cutApply();
       persp.layers.enable(CEILING_LAYER); // ceilings are drawn only while walking
       controls.enabled = false;
       setWalking(true);

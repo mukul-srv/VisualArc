@@ -245,6 +245,10 @@ export function createBaker(host: BakeHost) {
     shown = null;
     current?.forEach((c) => selfLight(c.root, false));
   };
+  /** Show the live materials until the next sync. */
+  const off = () => {
+    if (shown) host.around(restore);
+  };
   const sync = () => {
     if (dead) return;
     const want = current && s.light !== "live" && host.allowed() ? s.light : null;
@@ -260,7 +264,7 @@ export function createBaker(host: BakeHost) {
   const stale = () => {
     token++;
     clearTimeout(timer);
-    if (shown) host.around(restore);
+    off();
     current = null;
     if (s.available) set({ available: false });
   };
@@ -301,6 +305,7 @@ export function createBaker(host: BakeHost) {
 
   return {
     sync,
+    off,
     stale,
     /** The scene changed (or finished loading): live light until a bake for it is found. */
     changed() {
