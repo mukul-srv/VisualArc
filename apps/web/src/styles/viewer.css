@@ -66,3 +66,21 @@
 /* plan editor tool strip: the action row stands clear of the canvas */
 [aria-label="Plan editing tools"] { margin-bottom: 14px; }
 [aria-label="Plan editing tools"] p { margin: 8px 0; color: var(--ink-2); }
+
+/* walk mode: the stick (touch screens only) and the way out; neither may scroll or zoom the page */
+.viewer-root[data-walking] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.walk-stick { display: none; position: absolute; z-index: 3; left: calc(20px + env(safe-area-inset-left)); bottom: calc(20px + env(safe-area-inset-bottom)); width: 112px; height: 112px; border-radius: 50%; border: 2px solid var(--ink-2); background: color-mix(in srgb, var(--raised) 70%, transparent); touch-action: none; }
+.walk-stick i { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; background: var(--accent); }
+.walk-exit { position: absolute; z-index: 3; left: 50%; translate: -50% 0; bottom: calc(20px + env(safe-area-inset-bottom)); min-height: 44px; padding: 0 16px; touch-action: manipulation; white-space: nowrap; }
+.coarse-only { display: none; }
+@media (pointer: coarse) {
+  .walk-stick { display: block; }
+  .fine-only { display: none; }
+  .coarse-only { display: inline; }
+}
+/* walking on a phone (either way up): only the tools and the hint stay over the view (!important: the help line is styled inline) */
+@media (max-width: 900px), (max-height: 500px) {
+  .viewer-root[data-walking] :is(.viewer-panel, .viewer-bar small, .furnish-as, .viewer-hud > :not([role="heading"], [role="status"])) { display: none !important; }
+  .viewer-root[data-walking] .viewer-hud > [role="heading"] { font: 400 13px/18px var(--ui); }
+}
+.walk-fps { position: absolute; z-index: 3; right: calc(8px + env(safe-area-inset-right)); bottom: calc(80px + env(safe-area-inset-bottom)); padding: 2px 6px; background: var(--raised); color: var(--ink); font: 12px/16px var(--mono); pointer-events: none; }
