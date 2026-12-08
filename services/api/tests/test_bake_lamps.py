@@ -18,3 +18,7 @@ def test_every_side_of_a_wall_slit_gets_a_lamp():
 def test_lamps_stay_on_the_floor_of_an_l_shaped_room():
     spots = grid_spots([(0, 0), (8, 0), (8, 3), (3, 3), (3, 8), (0, 8)])
     assert spots and not any(x > 3 and y > 3 for x, y in spots)
+
+
+def test_a_huge_room_gets_a_bounded_number_of_lamps():
+    assert len(grid_spots([(0, 0), (50, 0), (50, 50), (0, 50)])) == 16

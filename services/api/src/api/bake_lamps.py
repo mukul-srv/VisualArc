@@ -3,6 +3,7 @@
 import math
 
 CELL_M = 3.5  # one lamp lights about this much floor in each direction
+MAX_CELLS = 4  # per direction: a huge room must not blow up the bake time
 
 
 def grid_spots(polygon):
@@ -14,7 +15,7 @@ def grid_spots(polygon):
     shortcut: an arm narrower than half a cell can fall between centres; split by walls if that shows.
     """
     xs, ys = [x for x, _ in polygon], [y for _, y in polygon]
-    nx, ny = (max(1, math.ceil((max(v) - min(v)) / CELL_M)) for v in (xs, ys))
+    nx, ny = (min(MAX_CELLS, max(1, math.ceil((max(v) - min(v)) / CELL_M))) for v in (xs, ys))
     if nx * ny == 1:
         return []
     edges = list(zip(polygon, polygon[1:] + polygon[:1]))
