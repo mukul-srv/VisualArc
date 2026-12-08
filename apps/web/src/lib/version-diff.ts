@@ -10,6 +10,7 @@ const SECTIONS: Record<string, string> = {
   materials: "Materials",
   lighting: "Lighting",
   furnish_as: "Furnishing choices",
+  viewpoints: "Saved views",
 };
 
 /** Floor id -> name; the later snapshot wins, a removed floor keeps its old name. */
