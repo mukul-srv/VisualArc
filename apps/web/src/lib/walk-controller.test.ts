@@ -209,3 +209,60 @@ test("enter reports a model with no floor to stand on", () => {
   expect(walker.enter(new Map([[null, new THREE.Group()]]), new THREE.Vector3(), () => (touched = true))).toBe(false);
   expect(touched).toBe(false);
 });
+
+const tourRoom = () => {
+  const states: (string | null)[] = [];
+  const { root } = room();
+  const view: View = { mode: "whole", activeId: null, gap: 0, ghost: false };
+  const walker = createWalker({ camera: new THREE.PerspectiveCamera(), doors: [], building: () => null, view: () => view, notify: () => {}, tour: (s) => states.push(s) });
+  walker.enter(new Map([[null, root]]), new THREE.Vector3(), () => {});
+  const run = (seconds: number) => {
+    for (let i = 0; i < Math.round(seconds / 0.05); i++) walker.step(0.05);
+  };
+  return { walker, states, run };
+};
+
+test("a tour walks its path, opens the door on the way and says when it is done", () => {
+  const { walker, states, run } = tourRoom();
+  const door = { open: false } as never as import("./doors").Door;
+  walker.follow([{ x: 0, z: 0 }, { x: 1, z: 0, door }, { x: 1, z: 1 }], 0);
+  run(0.1);
+  expect(door.open).toBe(true);
+  run(8);
+  expect(walker.pos!.x).toBeCloseTo(1);
+  expect(walker.pos!.z).toBeCloseTo(1);
+  expect(states).toEqual(["playing", "done"]);
+});
+
+test("losing focus pauses a tour, which then stays put while frames keep running", () => {
+  const { walker, states, run } = tourRoom();
+  walker.follow([{ x: 0, z: 1 }, { x: 0, z: -1 }], 0);
+  run(0.5);
+  walker.suspend();
+  const at = walker.pos!.clone();
+  run(1);
+  expect(walker.pos!.z).toBe(at.z);
+  expect(states).toEqual(["playing", "paused"]);
+});
+
+test("manual input pauses a tour; resume goes back to the tour's own spot", () => {
+  for (const input of ["key", "stick", "look", "touch"]) {
+    const { walker, states, run } = tourRoom();
+    walker.follow([{ x: 0, z: 1 }, { x: 0, z: -1 }], 0);
+    run(0.5);
+    const at = walker.pos!.clone();
+    walker.keyDown("enter"); // presses a button, not a movement
+    walker.move(0, 0); // the stick unmounting
+    expect(states).toEqual(["playing"]);
+    if (input === "key") walker.keyDown("s");
+    if (input === "stick") walker.move(0, -1);
+    if (input === "look") walker.look(100, 0);
+    if (input === "touch") walker.stop();
+    run(0.5);
+    expect(states).toEqual(["playing", "paused"]);
+    walker.resume();
+    expect(walker.pos!.z).toBeCloseTo(at.z);
+    walker.exit();
+    expect(states.at(-1)).toBeNull();
+  }
+});

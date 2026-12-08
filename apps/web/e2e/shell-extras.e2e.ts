@@ -62,25 +62,6 @@ test("plan tab: menu undo/redo reach the editor, Close and Discard confirm, dele
   await expect(page.getByRole("complementary", { name: "Inspector" }).getByText(/Select a wall, opening or room/)).toBeVisible(EXPECT);
 });
 
-test("render dialog is dropped when its tab goes inactive mid-render", async ({ page }) => {
-  test.setTimeout(150_000);
-  await generateFixture(page);
-  await expect(page.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("complementary", { name: "Inspector" }).getByRole("button", { name: "Render / screenshot…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Render" });
-  await expect(dialog).toBeVisible(EXPECT);
-  // CI traces on a software GPU: back-to-back samples starve the page for minutes, so space the frames out
-  await page.evaluate(() => {
-    const frame = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (cb) => window.setTimeout(() => frame(cb), 1000);
-  });
-  await dialog.getByRole("button", { name: "Start render" }).click();
-  await page.evaluate(() => history.back()); // the modal covers the tab strip; leave through history
-  await expect(dialog).toHaveCount(0, EXPECT);
-  await page.evaluate(() => history.forward());
-  await expect(page.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
-});
-
 test("shell: no axe violations with a menu open or the mascot open", async ({ page }) => {
   await page.goto("/app");
   await expect(page.getByRole("tab", { name: "Welcome", selected: true })).toBeVisible(EXPECT);

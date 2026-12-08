@@ -252,6 +252,7 @@ test("Record 20 s toggles, stops on a second press and downloads a clip", async 
 });
 
 test("Original reverts one room under an all-rooms finish, and walk starts in every room", async ({ page }) => {
+  test.setTimeout(240_000); // three walks on CI's software GPU take 85-110 s, too close to the 120 s default
   await page.goto("/demo");
   await expect(page.getByText("Model ready")).toBeVisible({ timeout: 60_000 });
   const inspector = page.getByRole("complementary", { name: "Inspector" });

@@ -11,7 +11,7 @@ offsets and regenerated floors. Nothing is guessed silently: mismatches become e
 import itertools
 import json
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,7 +23,7 @@ from api.db import GenerationRow, ProjectRow, session
 from api.engine.canonical.model import Floor, Project
 from api.projects import NO_LIGHTING, _floor, _latest, _version, public_router, router
 from api.sharing import Principal
-from api.storage import blob_path
+from api.storage import blob_path, new_id
 
 PAIR_MIN_OVERLAP = 0.5  # footprint overlap / smaller footprint for an automatic pair
 ALIGN_MIN_CONTAINMENT = 0.75  # bbox overlap / smaller bbox below which adjacent floors are "mismatched"
@@ -424,3 +424,48 @@ def put_furnish_as(pid: str, floor_id: str, room_id: str, req: FurnishAsRequest,
             _version(db, row, user.id, f"Floor {f['name']}: {room_id} " + (
                 f"furnished as {req.type}" if req.type else "left empty"))
     return {"furnish_as": chosen}
+
+
+# Saved viewpoints: where the walker stood and looked, kept in the manifest (snapshotted per version).
+# `pos` is the eye in metres in the floor model's own frame, so a later floor offset carries it along.
+MAX_VIEWPOINTS = 50
+Coordinate = Annotated[float, Field(ge=-1e5, le=1e5, allow_inf_nan=False)]
+
+
+class ViewpointRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f\x7f-\x9f]*$")  # no control characters
+    floor_id: str = Field(min_length=1, max_length=200)
+    pos: tuple[Coordinate, Coordinate, Coordinate]
+    yaw: Coordinate  # radians
+    pitch: Coordinate
+
+
+@router.post("/projects/{pid}/viewpoints", status_code=201)
+def add_viewpoint(pid: str, req: ViewpointRequest, user: CurrentUser):
+    """Save one viewpoint (one per request, so two editors cannot undo each other)."""
+    with session() as db, db.begin():
+        row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")
+        if req.floor_id not in {f["id"] for f in row.data["floors"]}:
+            raise HTTPException(422, "viewpoint on an unknown floor")
+        saved = row.data.get("viewpoints", [])
+        if len(saved) >= MAX_VIEWPOINTS:
+            raise HTTPException(422, f"a project holds at most {MAX_VIEWPOINTS} viewpoints; delete one first")
+        saved = [*saved, {"id": new_id(), **req.model_dump(mode="json")}]
+        row.data = {**row.data, "viewpoints": saved}
+        _version(db, row, user.id, f"Saved view {req.name}")
+    return {"viewpoints": saved}
+
+
+@router.delete("/projects/{pid}/viewpoints/{viewpoint_id}")
+def delete_viewpoint(pid: str, viewpoint_id: str, user: CurrentUser):
+    with session() as db, db.begin():
+        row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")
+        saved = row.data.get("viewpoints", [])
+        gone = next((x for x in saved if x["id"] == viewpoint_id), None)
+        if gone is None:
+            raise HTTPException(404, "unknown viewpoint")
+        saved = [x for x in saved if x is not gone]
+        row.data = {**row.data, "viewpoints": saved}
+        _version(db, row, user.id, f"Deleted view {gone['name']}")
+    return {"viewpoints": saved}
