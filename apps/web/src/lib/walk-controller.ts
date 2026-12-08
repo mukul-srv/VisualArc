@@ -3,8 +3,10 @@
 import * as THREE from "three";
 import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, walkableFloors, type View } from "./building-view";
 import type { Building } from "./building";
-import { blocking, type Door } from "./doors";
+import { blocking, doorFor, type Door } from "./doors";
 import { collectSupports, dampTo, fall, stepOnto, stepUpLimit } from "./ground";
+import { pickElement } from "./pick";
+import type { OpeningData } from "./selection";
 import { collectColliders, makeDoubleSided, moveWithCollision, spawnPoint, WALK } from "./walk";
 
 type State = {
@@ -68,7 +70,33 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     );
   };
 
+  /** Walk straight towards the floor spot under `ray` (no path finding: the first obstruction ends it).
+   *  False when the first thing the ray meets is not a floor below eye height. */
+  const goTo = (ray: THREE.Ray): boolean => {
+    if (!walk) return false;
+    caster.ray.copy(ray);
+    const hit = caster.intersectObjects([...walk.supports, ...walk.colliders, ...doors.map((d) => d.leaf)], false)[0];
+    if (!hit || hit.point.y >= walk.eyeY || !walk.supports.includes(hit.object as THREE.Mesh)) return false;
+    goal = hit.point.clone();
+    return true;
+  };
+
   return {
+    goTo,
+    /** A tap along `ray` over the shown floor models: a door or window goes to `onOpening` (with the doors
+     *  of its floor), anything else is walked to. */
+    tap(ray: THREE.Ray, models: THREE.Object3D[], onOpening: (o: OpeningData, pool: Door[]) => void) {
+      if (!walk) return;
+      const pick = pickElement(models, ray);
+      const opening: OpeningData | undefined = pick?.opening ?? (pick?.mesh.userData.type === "opening_part" ? pick.mesh.userData.opening : undefined);
+      if (!pick || !opening) return void goTo(ray);
+      let root: THREE.Object3D = pick.mesh;
+      while (root.parent && !root.userData.floorRoot) root = root.parent;
+      const pool = doors.filter((d) => d.root === root);
+      // an open doorway is a way through: the floor seen through its empty aperture wins over the door
+      if (pick.opening && doorFor(pool, opening.id)?.open && goTo(ray)) return;
+      onOpening(opening, pool);
+    },
     /** The walker's feet position (x, z); null when not walking. */
     get pos() {
       return walk?.pos ?? null;
@@ -139,16 +167,6 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     /** Any other manual input ends a tap-to-walk. */
     stop() {
       goal = null;
-    },
-    /** Walk straight towards the floor spot under `ray` (no path finding: the first obstruction ends it).
-     *  False when the first thing the ray meets is not a floor below eye height. */
-    goTo(ray: THREE.Ray): boolean {
-      if (!walk) return false;
-      caster.ray.copy(ray);
-      const hit = caster.intersectObjects([...walk.supports, ...walk.colliders, ...doors.map((d) => d.leaf)], false)[0];
-      if (!hit || hit.point.y >= walk.eyeY || !walk.supports.includes(hit.object as THREE.Mesh)) return false;
-      goal = hit.point.clone();
-      return true;
     },
     /** Turn by a pointer drag of (dx, dy) px. */
     look(dx: number, dy: number) {

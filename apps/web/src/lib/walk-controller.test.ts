@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import * as THREE from "three";
 import { createFpsMeter, createWalker } from "./walk-controller";
+import { animate, buildDoors, DOOR } from "./doors";
 import { WALK } from "./walk";
 import type { View } from "./building-view";
 
@@ -142,6 +143,54 @@ test("the fps meter reports each window and starts over after a pause", () => {
   const feed = (from: number, ms: number, n: number) => Array.from({ length: n }, (_, i) => meter(from + i * ms)).filter((v) => v !== null);
   expect(feed(0, 20, 51)).toEqual([50, 50]);
   expect(feed(10_000, 40, 14)).toEqual([25]);
+});
+
+// the same floor, with a wall at z = -2 that has a 1 m doorway (plan y = 2000 mm) and its leaf
+function doorway() {
+  const { root, wall } = room();
+  root.remove(wall);
+  root.userData.floorRoot = true;
+  const opening = { id: "d1", kind: "door", span: { start: [-500, 2000], end: [500, 2000] }, sill_height: { value: 0 }, height: { value: 2100 }, swing: { hinge: "start", opens_toward: "+y" } };
+  const box = (w: number, x: number, d: number, userData: object) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 2.1, d), new THREE.MeshStandardMaterial());
+    m.position.set(x, 1.05, -2);
+    Object.assign(m.userData, userData);
+    root.add(m);
+  };
+  box(2.5, -1.75, 0.2, { type: "wall", thickness: { value: 200 }, openings: [opening] });
+  box(2.5, 1.75, 0.2, { type: "wall" });
+  box(1, 0, 0.04, { type: "opening_part", part: "leaf", opening });
+  root.updateMatrixWorld(true);
+  const doors = buildDoors(root);
+  const camera = new THREE.PerspectiveCamera();
+  const walker = createWalker({ camera, doors, building: () => null, view: () => ({ mode: "whole", activeId: null, gap: 0, ghost: false }), notify: () => {} });
+  walker.enter(new Map([[null, root]]), new THREE.Vector3(), () => {});
+  const opened: string[] = [];
+  // through the doorway to the floor behind the wall
+  const tap = () => walker.tap(new THREE.Ray(camera.position.clone(), new THREE.Vector3(0, 0, -2.8).sub(camera.position).normalize()), [root], (o) => opened.push(o.id));
+  const run = () => {
+    for (let i = 0; i < 80; i++) walker.step(0.05);
+  };
+  return { walker, doors, opened, tap, run };
+}
+
+test("a tap on a closed door goes to the door, not into a walk", () => {
+  const { walker, opened, tap, run } = doorway();
+  const from = walker.pos!.clone();
+  tap();
+  run();
+  expect(opened).toEqual(["d1"]);
+  expect(walker.pos).toEqual(from);
+});
+
+test("a tap through an open doorway walks through it", () => {
+  const { walker, doors, opened, tap, run } = doorway();
+  doors[0].open = true;
+  animate(doors, DOOR.open / DOOR.speed);
+  tap();
+  run();
+  expect(opened).toEqual([]);
+  expect(walker.pos!.z).toBeCloseTo(-2.8, 1);
 });
 
 test("enter reports a model with no floor to stand on", () => {

@@ -612,16 +612,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       look.dragged ||= Math.hypot(e.clientX - look.x0, e.clientY - look.y0) > (e.pointerType === "mouse" ? 4 : 10);
     };
     // a tap (no drag, no long press) while walking acts on what is under it at once
-    const walkTap = (x: number, y: number) => {
-      const ray = rayAt(x, y);
-      const pick = pickElement(pickable(), ray);
-      const opening: OpeningData | undefined = pick?.opening ?? (pick?.mesh.userData.type === "opening_part" ? pick.mesh.userData.opening : undefined);
-      if (!pick || !opening) return void walker.goTo(ray);
-      const pool = doors.filter((d) => d.root === rootOf(pick.mesh));
-      // an open doorway is a way through: the floor seen through its empty aperture wins over the door
-      if (pick.opening && doorFor(pool, opening.id)?.open && walker.goTo(ray)) return;
-      toggleOpening(opening, pool);
-    };
     const onLookUp = (e: PointerEvent) => {
       if (look?.id !== e.pointerId) return;
       const { dragged, t0 } = look;
@@ -630,7 +620,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
       const again = isDoubleTap(lastTap, tap); // a double click on a door must not open and shut it
       lastTap = again ? null : tap;
-      if (!again) walkTap(e.clientX, e.clientY);
+      if (!again) walker.tap(rayAt(e.clientX, e.clientY), pickable(), toggleOpening);
     };
     const onBlur = () => releaseKeys.current(); // focus lost while input is held: no release arrives
     window.addEventListener("blur", onBlur);
