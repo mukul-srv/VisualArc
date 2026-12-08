@@ -2,7 +2,7 @@
 // Floors: the engine's floor mesh is one piece per floor, so per-room floors are thin decals laid on the
 // room polygons (viewer-only, not pickable); walls get the style's material through the normal material path.
 import * as THREE from "three";
-import { roomTypes, type FloorIn, type RoomType } from "./furnish";
+import { roomTypes, typesOf, type FloorIn, type RoomType } from "./furnish";
 import { LIBRARY, materialKey, type MaterialDef, type MaterialMap } from "./material-library";
 
 export type StyleId = "warm" | "light" | "dark";
@@ -11,17 +11,17 @@ export type Style = { label: string; floor: Record<RoomType, string>; wall: { ma
 export const STYLES: Record<StyleId, Style> = {
   warm: {
     label: "Warm",
-    floor: { living: "wood-floor-oak", dining: "wood-floor-oak", study: "wood-floor-oak", bedroom: "carpet", hall: "marble", kitchen: "travertine", bath: "tile-white" },
+    floor: { living: "wood-floor-oak", dining: "wood-floor-oak", study: "wood-floor-oak", bedroom: "carpet", hall: "marble", kitchen: "travertine", bath: "tile-white", store: "concrete" },
     wall: { material: "plaster", tint: "#f6ecdd", exterior: "#e0cfb8" }, trim: "#f4efe6", ceiling: "#f4f0e8",
   },
   light: {
     label: "Light",
-    floor: { living: "travertine", dining: "travertine", study: "travertine", bedroom: "carpet", hall: "marble", kitchen: "tile-white", bath: "marble" },
+    floor: { living: "travertine", dining: "travertine", study: "travertine", bedroom: "carpet", hall: "marble", kitchen: "tile-white", bath: "marble", store: "concrete" },
     wall: { material: "plaster", tint: "#ffffff" }, trim: "#ffffff", ceiling: "#fbfbf9",
   },
   dark: {
     label: "Dark",
-    floor: { living: "wood-floor", dining: "wood-floor", study: "wood-floor", bedroom: "wood-floor", hall: "marble", kitchen: "marble", bath: "travertine" },
+    floor: { living: "wood-floor", dining: "wood-floor", study: "wood-floor", bedroom: "wood-floor", hall: "marble", kitchen: "marble", bath: "travertine", store: "concrete" },
     wall: { material: "plaster", tint: "#8d857b" }, trim: "#3b332d", ceiling: "#cdc6bb",
   },
 };
@@ -82,7 +82,8 @@ export function buildFloorFinishes(floor: FloorIn, y0: number, textures: (def: M
   group.userData = { decor: true, finishes: true };
   const mats = new Map<string, THREE.MeshStandardMaterial>(); // one per finish and floor: ghosting edits its material
   for (const r of floor.rooms) {
-    const id = floorFinish(r.name, style);
+    const t = typesOf(r)[0];
+    const id = t ? STYLES[style].floor[t] : null;
     const def = LIBRARY.find((m) => m.id === id);
     if (!def || r.polygon.length < 3) continue;
     const ring = (p: [number, number][]) => p.map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000));

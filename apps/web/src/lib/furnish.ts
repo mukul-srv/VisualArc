@@ -3,7 +3,8 @@
 // never source geometry. Same input, same output (no randomness). Units: plan mm, rot = direction the front faces.
 
 export type Pt = [number, number];
-export type RoomIn = { id: string; name: string; name_source?: string; polygon: Pt[]; holes?: Pt[][] };
+// `as`: what the user chose to stage in a room whose name says nothing (lib/furnish-as.ts); never part of the drawing
+export type RoomIn = { id: string; name: string; name_source?: string; polygon: Pt[]; holes?: Pt[][]; as?: RoomType };
 export type OpeningIn = { kind: string; span: { start: Pt; end: Pt }; width: { value: number } };
 export type StairIn = { polygon: Pt[] };
 export type ColumnIn = { polygon?: Pt[] | null; centre?: Pt | null; radius?: { value: number } | null };
@@ -15,13 +16,18 @@ export type Kind =
   | "counter" | "wall-cabinet" | "fridge" | "dining-table" | "chair" | "sideboard"
   | "toilet" | "vanity" | "shower"
   | "desk" | "bookcase" | "console"
-  | "art" | "curtain" | "pendant" | "runner" | "stool" | "island" | "bench" | "side-table";
-export type RoomType = "living" | "bedroom" | "kitchen" | "dining" | "bath" | "study" | "hall";
+  | "art" | "curtain" | "pendant" | "runner" | "stool" | "island" | "bench" | "side-table"
+  | "shelving" | "boxes";
+export type RoomType = "living" | "bedroom" | "kitchen" | "dining" | "bath" | "study" | "hall" | "store";
 export type Piece = {
   id: string; room: string; kind: Kind; x: number; y: number; rot: number; w: number; d: number; h: number;
   source: "inferred" | "defaulted"; // inferred: position by rule from this room's walls; defaulted: catalogue size
 };
-export type Result = { pieces: Piece[]; skipped: { room: string; name: string; why: string }[] };
+export type Result = {
+  pieces: Piece[];
+  skipped: { room: string; name: string; why: string }[];
+  chosen: { room: string; name: string; type: RoomType; fitted: boolean }[]; // furnished by the user's choice
+};
 
 // Words in the room's own label, never a guess: an unrecognised name stays empty and is reported.
 const TYPES: [RoomType, RegExp][] = [
@@ -41,6 +47,11 @@ export function roomType(name: string): RoomType | null {
 export function roomTypes(name: string): RoomType[] {
   const t = roomType(name);
   return t === "living" && /dining/i.test(name.split("\n")[0]) ? ["living", "dining"] : t ? [t] : [];
+}
+/** The room's own label decides; the user's choice counts only where the label says nothing. */
+export function typesOf(room: RoomIn): RoomType[] {
+  const named = roomTypes(room.name);
+  return named.length || !room.as ? named : [room.as];
 }
 
 // ---- geometry
@@ -100,6 +111,7 @@ const SIZES: Record<Kind, [number, number, number]> = {
   desk: [1400, 700, 750], bookcase: [900, 350, 2000], console: [1000, 350, 850],
   art: [1000, 30, 700], curtain: [300, 100, 2300], pendant: [450, 450, 2700], runner: [3000, 800, 10], // pendant h: the ceiling it hangs from
   stool: [360, 360, 650], island: [1600, 700, 900], bench: [1200, 400, 450], "side-table": [450, 450, 550],
+  shelving: [1200, 450, 1900], boxes: [600, 450, 750],
 };
 const SOFT: Kind[] = ["rug", "shower", "runner", "art", "pendant"]; // lie flat or hang: others may stand there
 
@@ -108,7 +120,7 @@ type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall:
 // ---- walkway: a flood fill from the doors over the cells a person's centre can occupy (600 mm clear)
 const CELL = 100, CLEAR = 300;
 const PASSABLE: Kind[] = ["rug", "shower", "chair", "wall-cabinet", "runner", "stool", "art", "pendant"]; // lie flat, hang or are pushed aside
-const FRONTED: Kind[] = ["wardrobe", "fridge", "counter", "toilet", "vanity", "bookcase"]; // useless if unreachable
+const FRONTED: Kind[] = ["wardrobe", "fridge", "counter", "toilet", "vanity", "bookcase", "shelving"]; // useless if unreachable
 type Walk = { x0: number; y0: number; nx: number; ny: number; free: Uint8Array; doors: number[]; link: Int32Array; fronts: number[][] };
 
 function eachCell(w: Pick<Walk, "x0" | "y0" | "nx" | "ny">, around: Pt[], fn: (i: number, p: Pt) => void) {
@@ -425,6 +437,12 @@ function hall(ctx: Ctx) {
   corner(ctx, "plant");
 }
 
+function store(ctx: Ctx) {
+  corner(ctx, "boxes"); // first: shelving would take every corner of a small room
+  for (let i = 0; i < 4; i++) if (![1800, 1200, 900].some((w) => onWall(ctx, "shelving", [w, 450, 1900], 0))) break;
+  corner(ctx, "boxes");
+}
+
 // ---- decor: a second pass over the same room, so it only takes what the furniture above left free
 const placedAs = (ctx: Ctx, kind: Kind) => ctx.out.find((p) => p.room === ctx.room.id && p.kind === kind);
 /** Art on the wall behind a low piece that stands against it. */
@@ -513,15 +531,18 @@ const DECOR: Record<RoomType, (c: Ctx) => void> = {
     if (v) tryRel(ctx, "rug", v, v.d / 2 + 280, 0, v.rot, 0, [700, 450, 10]);
     if (area(ctx.poly) > 7e6) corner(ctx, "plant");
   },
+  store() {}, // a store room stays plain
 };
 
-/** Furnish every room whose own label names a known type. Rooms that do not stay empty and are listed in `skipped`. */
+/** Furnish every room whose own label names a known type, or that the user chose one for. The others stay empty and are listed in `skipped`. */
 export function furnish(floor: FloorIn): Result {
   const pieces: Piece[] = [];
   const skipped: Result["skipped"] = [];
+  const chosen: Result["chosen"] = [];
   const blocks = keepOuts(floor);
   for (const room of floor.rooms) {
-    const types = roomTypes(room.name);
+    const types = typesOf(room);
+    const before = pieces.length;
     if (!types.length) {
       skipped.push({ room: room.id, name: room.name.split("\n")[0], why: room.name_source === "defaulted" ? "no label in the drawing" : "unrecognised room name" });
       continue;
@@ -538,12 +559,13 @@ export function furnish(floor: FloorIn): Result {
     });
     const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind === "door"));
     const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil: floor.ceiling_height?.value ?? 2700 };
-    const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining };
+    const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining, store };
     types.forEach((t) => run[t](ctx));
     if (types.some((t) => ["living", "dining", "bedroom", "study"].includes(t))) curtains(ctx, floor.openings.filter((o) => o.kind === "window"));
     types.forEach((t) => DECOR[t](ctx));
+    if (!roomTypes(room.name).length) chosen.push({ room: room.id, name: room.name.split("\n")[0], type: types[0], fitted: pieces.length > before });
   }
-  return { pieces, skipped };
+  return { pieces, skipped, chosen };
 }
 function distToSeg(p: Pt, a: Pt, b: Pt): number {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
@@ -552,4 +574,4 @@ function distToSeg(p: Pt, a: Pt, b: Pt): number {
 }
 
 /** The viewer's note on rooms left empty (the name is one the rules do not know, or there is none). */
-export const skippedNote = (n: number) => `${n} ${n === 1 ? "room has a name the rules do not know, or none, and stays" : "rooms have a name the rules do not know, or none, and stay"} empty. A room is furnished once its name says what it is, such as Bedroom or Kitchen.`;
+export const skippedNote = (n: number) => `${n} ${n === 1 ? "room has a name the rules do not know, or none, and stays" : "rooms have a name the rules do not know, or none, and stay"} empty. A room is furnished once its name says what it is, such as Bedroom or Kitchen, or once an editor picks a type under Furnish as.`;

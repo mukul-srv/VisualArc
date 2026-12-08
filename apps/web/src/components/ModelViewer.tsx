@@ -9,7 +9,9 @@ import { buildTrim } from "@/lib/trim";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
-import { arriving } from "@/lib/furnish";
+import { arriving, type RoomIn, type RoomType } from "@/lib/furnish";
+import { createChoices, putFurnishAs, withChoices, type FurnishMap } from "@/lib/furnish-as";
+import { FurnishAs, type EmptyRoom } from "@/components/FurnishAs";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, floorState, GAP, manifestBuilding, placements, walkableFloors, type View } from "@/lib/building-view";
@@ -113,6 +115,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [stagedOn, setStagedOn] = useState(true);
   const [trimSkipped, setTrimSkipped] = useState(0); // openings left without trim: their wall has no known thickness
   const setStagedVisible = useRef<(on: boolean) => void>(() => {});
+  const [emptyRooms, setEmptyRooms] = useState<Record<string, EmptyRoom[]>>({}); // per floor: rooms whose names say nothing
+  const choicesRef = useRef<FurnishMap>({}); // "Furnish as" choices as shown (saved or on their way)
+  const restage = useRef<() => void>(() => {});
   const [style, setStyle] = useState<StyleId>("warm"); // staged look only: session state, never saved
   const styleRef = useRef<StyleId>("warm");
   const restyle = useRef<() => void>(() => {});
@@ -122,6 +127,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const baker = useRef<Baker | null>(null);
   const setRoof = useRef<(on: boolean) => void>(() => {});
   const [hint, setHint] = useState<string | null>(null); // a short message, e.g. why a door does not open
+  const [chosen, setChosen] = useState<FurnishMap>({});
+  const [choices] = useState(() => createChoices(setChosen, (message) => setHint(`Could not save the room type: ${message}`)));
+  useEffect(() => {
+    choicesRef.current = chosen;
+    restage.current(); // floors whose rooms did not change are left alone
+  }, [chosen]);
   const pinEl = useRef<HTMLParagraphElement>(null);
   const pinRoom = useRef<{ floor: string | null; x: number; y: number; elevationMm: number } | null>(null);
   const lowestMm = useRef<number | null>(null); // lowest floor of the project: the grid sits there
@@ -207,6 +218,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
         setManifest(m);
         setMaterials(m.materials ?? {});
+        choices.reset(m.furnish_as ?? {});
         setSite(m.lighting ?? NO_LIGHTING);
         setSavedSite(m.lighting ?? NO_LIGHTING);
         setDroppedLights(m.lightingDropped ?? 0);
@@ -224,7 +236,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (name === null) return queueMicrotask(() => setStatus("error: invalid model name (allowed: letters, digits, _ and -)"));
       queueMicrotask(() => setTarget({ stem: name, loads: [{ id: null, url: `/models/${name}.glb` }] }));
     }
-  }, [setSite, setSavedSite]);
+  }, [setSite, setSavedSite, choices]);
 
   // Rooms live in the canonical JSON, not the GLB: list them for the loaded model (API models only).
   const roomsUrl = (target?.loads.find((l) => l.id === floorId) ?? target?.loads[0])?.url;
@@ -946,9 +958,16 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           dressers.forEach((dress) => dress());
           refresh();
         };
-        let total = 0;
-        let skippedRooms = 0;
-        let untrimmed = 0;
+        const counts = new Map<string | null, { pieces: number; skipped: number; untrimmed: number; empty: EmptyRoom[] }>();
+        const report = () => {
+          const all = [...counts.values()];
+          setStaged(all.reduce((n, c) => n + c.pieces, 0));
+          setStagedSkipped(all.reduce((n, c) => n + c.skipped, 0));
+          setTrimSkipped(all.reduce((n, c) => n + c.untrimmed, 0));
+          setEmptyRooms(Object.fromEntries([...counts].map(([id, c]) => [id ?? "", c.empty])));
+        };
+        const stagers: (() => void)[] = [];
+        restage.current = () => stagers.forEach((stage) => stage());
         const settled = (id: string | null) => {
           if (disposed) return;
           unstaged.delete(id);
@@ -980,37 +999,65 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               if (disposed) return;
               if (!fl?.rooms || (below && !low)) return settled(l.id); // stairwell unknown: nothing staged rather than furniture over it
               const stairs = below ? [...(fl.stairs ?? []), ...arriving(low.stairs ?? [], below.offset, here.offset)] : fl.stairs;
-              const f = buildFurniture({ ...fl, stairs }, tops.get(l.id) ?? 0, () => !disposed && refresh());
-              skippedRooms += f.skipped.length;
-              setStagedSkipped(skippedRooms);
-              if (!f.count) return settled(l.id);
-              root.add(f.group);
-              staging.add(f.group);
-              const dress = () => {
-                const old = finishes.get(root);
-                if (old) disposeFurniture(old); // the textures stay in the shared cache
-                const fin = buildFloorFinishes(fl, tops.get(l.id) ?? 0, cache.get, styleRef.current);
-                root.add(fin.group);
-                finishes.set(root, fin.group);
-                const was = trims.get(root);
-                if (was) disposeFurniture(was);
-                const trim = buildTrim(fl, tops.get(l.id) ?? 0, STYLES[styleRef.current].trim);
-                root.add(trim.group);
-                trims.set(root, trim.group);
-                return trim.skipped;
+              const y0 = tops.get(l.id) ?? 0;
+              let drawn: string | null = null; // the choices this floor was last built with
+              let round = 0;
+              let group: THREE.Group | null = null;
+              const stage = () => {
+                const floor = withChoices({ ...fl, stairs }, l.id ?? "", choicesRef.current);
+                const sig = floor.rooms.map((r: RoomIn) => r.as ?? "").join();
+                if (sig === drawn) return;
+                drawn = sig;
+                const mine = ++round; // an older build's models landing late must not settle this one
+                unstaged.add(l.id);
+                bk.stale(); // the baked copies come off before their meshes are freed
+                if (group) {
+                  staging.delete(group);
+                  disposeFurniture(group);
+                  group = null;
+                }
+                const f = buildFurniture(floor, y0, () => !disposed && mine === round && refresh());
+                const dress = () => {
+                  const old = finishes.get(root);
+                  if (old) disposeFurniture(old); // the textures stay in the shared cache
+                  const fin = buildFloorFinishes(floor, y0, cache.get, styleRef.current);
+                  root.add(fin.group);
+                  finishes.set(root, fin.group);
+                  const was = trims.get(root);
+                  if (was) disposeFurniture(was);
+                  const trim = buildTrim(floor, y0, STYLES[styleRef.current].trim);
+                  root.add(trim.group);
+                  trims.set(root, trim.group);
+                  return trim.skipped;
+                };
+                let untrimmed = 0;
+                if (f.count) {
+                  group = f.group;
+                  root.add(group);
+                  staging.add(group);
+                  dressers.set(root, dress);
+                  untrimmed = dress();
+                  if (!cutting.auto) {
+                    cutting.auto = true; // once per model: staged rooms read from above, so cut by default; a later Off sticks
+                    cutting.user = true;
+                    setCutOn(true);
+                  }
+                } else {
+                  [finishes, trims].forEach((m) => {
+                    const old = m.get(root);
+                    if (old) disposeFurniture(old);
+                    m.delete(root);
+                  });
+                  dressers.delete(root);
+                }
+                const empty = [...f.skipped.map((x) => ({ room: x.room, name: x.name, type: null, fitted: false })), ...f.chosen];
+                counts.set(l.id, { pieces: f.count, skipped: f.skipped.length, untrimmed, empty: empty.sort((x, y) => x.room.localeCompare(y.room)) });
+                report();
+                refresh(); // finishes, then ghosting reaches the new meshes
+                f.ready.then(() => mine === round && settled(l.id));
               };
-              dressers.set(root, dress);
-              untrimmed += dress();
-              setTrimSkipped(untrimmed);
-              total += f.count;
-              setStaged(total);
-              if (!cutting.auto) {
-                cutting.auto = true; // once per model: staged rooms read from above, so cut by default; a later Off sticks
-                cutting.user = true;
-                setCutOn(true);
-              }
-              refresh(); // finishes, then ghosting reaches the new meshes
-              f.ready.then(() => settled(l.id));
+              stagers.push(stage);
+              stage();
             })
             .catch(() => {}); // no furniture is not an error: the model shows as before
         });
@@ -1065,6 +1112,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       baker.current = null;
       setBake(NO_BAKE);
       setStagedVisible.current = () => {};
+      restage.current = () => {};
+      setEmptyRooms({});
       staging.forEach(disposeFurniture);
       staging.clear();
       finishes.forEach(disposeFurniture);
@@ -1135,6 +1184,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           setDroppedLights(m.lightingDropped ?? 0);
         }
         setMaterials((old) => (JSON.stringify(old) === JSON.stringify(m.materials ?? {}) ? old : (m.materials ?? {})));
+        choices.reset(m.furnish_as ?? {});
         if (key(m) === key(manifest)) return;
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
         setManifest(m);
@@ -1150,7 +1200,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [manifest, viewing, setSite, setSavedSite]);
+  }, [manifest, viewing, setSite, setSavedSite, choices]);
 
   const floors = manifest ? sortFloors(manifest.floors) : [];
   const current = floors.find((f) => f.id === floorId);
@@ -1192,6 +1242,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setMaterials(old);
       setHint(`Could not save material: ${r.message}`);
     }
+  };
+
+  const chooseRoom = (roomId: string, type: RoomType | null) => {
+    if (!manifest || !current) return;
+    const { id: pid } = manifest;
+    const { id: fid, generation_id: gen } = current;
+    setHint(null);
+    void choices.set(`${fid}/${roomId}`, type, () => putFurnishAs(pid, fid, roomId, type, gen));
   };
 
   // the pin shows only for a room picked on the shown floor whose label point is known
@@ -1402,7 +1460,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             }}
             onMeasure={() => toggleMeasure.current()}
             exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
-          />
+          >
+            {current && <FurnishAs key={current.id} floorName={current.name} rooms={emptyRooms[current.id] ?? []} onChoose={canEdit ? chooseRoom : undefined} />}
+          </ViewerToolbar>
         </div>
       )}
       <div className="viewer-hud">

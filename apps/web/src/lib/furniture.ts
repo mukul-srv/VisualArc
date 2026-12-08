@@ -294,6 +294,20 @@ const BUILD: Record<Piece["kind"], Build> = {
     box(g, sw, sw * 0.58, 0.022, 0, h + 0.1, mz - 0.01, PAL.black, 0.2);
     box(g, Math.min(0.4, w * 0.35), 0.015, 0.13, 0, h, d / 2 - 0.2, PAL.graphite, 0.6, false); // keyboard
   },
+  shelving(g, w, d, h) {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(g, 0.035, h, 0.035, sx * (w / 2 - 0.0175), 0, sz * (d / 2 - 0.0175), PAL.graphite, 0.5, false);
+    const n = Math.max(2, Math.round(w / 0.45)), m = (w - 0.1) / n;
+    for (let level = 0; level < 4; level++) {
+      const y = 0.1 + (level * (h - 0.13)) / 3;
+      box(g, w - 0.02, 0.03, d - 0.01, 0, y, 0, PAL.oak, 0.6, false);
+      // a carton in most bays, none on the top shelf
+      if (level < 3) for (let i = 0; i < n; i++) if ((i + level) % 3 !== 2) box(g, m * 0.82, 0.22 + 0.06 * ((i + level) % 2), d * 0.75, -w / 2 + 0.05 + (i + 0.5) * m, y + 0.03, 0, i % 2 ? PAL.oat : PAL.oak, 0.95);
+    }
+  },
+  boxes(g, w, d, h) {
+    box(g, w * 0.96, h * 0.55, d * 0.96, 0, 0, 0, PAL.oak, 0.95);
+    box(g, w * 0.66, h * 0.45, d * 0.7, -w * 0.08, h * 0.55, 0, PAL.oat, 0.95);
+  },
   bookcase(g, w, d, h) {
     box(g, w, h, 0.02, 0, 0, -d / 2 + 0.01, PAL.walnut, 0.7);
     for (const s of [-1, 1]) box(g, 0.03, h, d, s * (w / 2 - 0.015), 0, 0, PAL.walnut, 0.7);
@@ -445,8 +459,8 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
 }
 
 /** All furniture for a floor as one group; add it to the floor's root so offsets and ghosting follow. Scanned models arrive later and replace the boxes. */
-export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"]; ready: Promise<void> } {
-  const { pieces, skipped } = furnish(floor);
+export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"]; chosen: ReturnType<typeof furnish>["chosen"]; ready: Promise<void> } {
+  const { pieces, skipped, chosen } = furnish(floor);
   mats = new Map();
   geos = new Map();
   const group = new THREE.Group();
@@ -464,7 +478,7 @@ export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => vo
       .then(() => (models.dead ? undefined : onUpgraded?.())) // new meshes need the ghost state and finishes pass
       .catch(() => {}); // silent: the boxes stay
   }
-  return { group, count: pieces.length, skipped, ready };
+  return { group, count: pieces.length, skipped, chosen, ready };
 }
 
 /** Free what a furniture group owns (geometries, materials, loaded models); call when its model goes away. */

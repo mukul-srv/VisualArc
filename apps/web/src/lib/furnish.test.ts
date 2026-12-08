@@ -149,7 +149,7 @@ test("skipped rooms are counted once each and the note says so", () => {
   const f: FloorIn = { rooms: [room("Room 3", rect(0, 0, 3000, 3000)), room("TRAY B", rect(4000, 0, 3000, 3000)), room("Kitchen", rect(8000, 0, 4000, 3500))], openings: [] };
   const { skipped } = buildFurniture(f, 0);
   expect(skipped).toHaveLength(2);
-  const how = " A room is furnished once its name says what it is, such as Bedroom or Kitchen.";
+  const how = " A room is furnished once its name says what it is, such as Bedroom or Kitchen, or once an editor picks a type under Furnish as.";
   expect(skippedNote(skipped.length)).toBe("2 rooms have a name the rules do not know, or none, and stay empty." + how);
   expect(skippedNote(1)).toBe("1 room has a name the rules do not know, or none, and stays empty." + how);
 });

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { BakeState, Light } from "../lib/bake";
 import { STYLES, type StyleId } from "../lib/finishes";
 import { skippedNote } from "../lib/furnish";
@@ -35,6 +36,7 @@ type Props = {
   onMeasure: () => void;
   /** OBJ and IFC download links (absent for local /models files, which have no API model). */
   exports?: { obj: string; ifc: string } | null;
+  children?: ReactNode; // shown under the tools, also on narrow screens (the notes are hidden there)
 };
 
 /** The viewer's essentials are always visible: walk and roof (when the model has one). The less
@@ -95,6 +97,7 @@ export function ViewerToolbar(p: Props) {
         </details>
       </div>
       <HelpLine text={help} />
+      {p.children}
       {p.bake && (p.bake.busy || p.bake.note) && <p role="status" className="glass viewer-note">{p.bake.busy ?? p.bake.note}</p>}
       <small role="status">{p.recordNote}</small>
       <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
