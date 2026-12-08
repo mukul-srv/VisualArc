@@ -7,14 +7,15 @@ export type RoomIn = { id: string; name: string; name_source?: string; polygon: 
 export type OpeningIn = { kind: string; span: { start: Pt; end: Pt }; width: { value: number } };
 export type StairIn = { polygon: Pt[] };
 export type ColumnIn = { polygon?: Pt[] | null; centre?: Pt | null; radius?: { value: number } | null };
-export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[] };
+export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[]; ceiling_height?: { value: number } | null };
 
 export type Kind =
   | "sofa" | "armchair" | "coffee-table" | "tv-unit" | "rug" | "plant" | "floor-lamp"
   | "bed" | "bedside" | "wardrobe"
   | "counter" | "wall-cabinet" | "fridge" | "dining-table" | "chair" | "sideboard"
   | "toilet" | "vanity" | "shower"
-  | "desk" | "bookcase" | "console";
+  | "desk" | "bookcase" | "console"
+  | "art" | "curtain" | "pendant" | "runner" | "stool" | "island" | "bench" | "side-table";
 export type RoomType = "living" | "bedroom" | "kitchen" | "dining" | "bath" | "study" | "hall";
 export type Piece = {
   id: string; room: string; kind: Kind; x: number; y: number; rot: number; w: number; d: number; h: number;
@@ -97,14 +98,16 @@ const SIZES: Record<Kind, [number, number, number]> = {
   "dining-table": [1600, 900, 750], chair: [450, 450, 850], sideboard: [1400, 450, 850],
   toilet: [400, 700, 800], vanity: [700, 450, 850], shower: [900, 900, 10],
   desk: [1400, 700, 750], bookcase: [900, 350, 2000], console: [1000, 350, 850],
+  art: [1000, 30, 700], curtain: [300, 100, 2300], pendant: [450, 450, 2700], runner: [3000, 800, 10], // pendant h: the ceiling it hangs from
+  stool: [360, 360, 650], island: [1600, 700, 900], bench: [1200, 400, 450], "side-table": [450, 450, 550],
 };
-const SOFT: Kind[] = ["rug", "shower"]; // lie flat: others may stand on them
+const SOFT: Kind[] = ["rug", "shower", "runner", "art", "pendant"]; // lie flat or hang: others may stand there
 
-type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number })[]; walk: Walk | null; out: Piece[]; n: number };
+type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number; h: number })[]; walk: Walk | null; out: Piece[]; n: number; ceil: number };
 
 // ---- walkway: a flood fill from the doors over the cells a person's centre can occupy (600 mm clear)
 const CELL = 100, CLEAR = 300;
-const PASSABLE: Kind[] = ["rug", "shower", "chair", "wall-cabinet"]; // lie flat, hang high or are pushed aside
+const PASSABLE: Kind[] = ["rug", "shower", "chair", "wall-cabinet", "runner", "stool", "art", "pendant"]; // lie flat, hang or are pushed aside
 const FRONTED: Kind[] = ["wardrobe", "fridge", "counter", "toilet", "vanity", "bookcase"]; // useless if unreachable
 type Walk = { x0: number; y0: number; nx: number; ny: number; free: Uint8Array; doors: number[]; link: Int32Array; fronts: number[][] };
 
@@ -129,26 +132,30 @@ function flood(free: Uint8Array, nx: number, doors: number[]): Int32Array {
   return label;
 }
 const nearRing = (p: Pt, ring: Pt[]) => ring.some((a, i) => distToSeg(p, a, ring[(i + 1) % ring.length]) < CLEAR - 1);
+/** The room edge an opening sits in (parallel, within 400 mm): its start, direction, length and the opening's middle along it. */
+function wallAt(poly: Pt[], o: OpeningIn) {
+  const { start: s, end: e } = o.span;
+  const mid: Pt = [(s[0] + e[0]) / 2, (s[1] + e[1]) / 2];
+  let pick: { a: Pt; ex: number; ey: number; len: number; t: number } | null = null, near = 400;
+  poly.forEach((a, i) => {
+    const b = poly[(i + 1) % poly.length];
+    const len = dist(a, b), ex = (b[0] - a[0]) / len, ey = (b[1] - a[1]) / len;
+    const off = distToSeg(mid, a, b);
+    if (off > near || Math.abs(ex * (e[1] - s[1]) - ey * (e[0] - s[0])) > 0.1 * dist(s, e)) return;
+    pick = { a, ex, ey, len, t: (mid[0] - a[0]) * ex + (mid[1] - a[1]) * ey };
+    near = off;
+  });
+  return pick as { a: Pt; ex: number; ey: number; len: number; t: number } | null;
+}
 /** The empty room's walkway, or null when no door opens onto one (then nothing is checked). */
 function startWalk(poly: Pt[], rings: Pt[][], doors: OpeningIn[]): Walk | null {
   const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
   const x0 = Math.min(...xs), y0 = Math.min(...ys);
   const grid = { x0, y0, nx: Math.floor((Math.max(...xs) - x0) / CELL) + 1, ny: Math.floor((Math.max(...ys) - y0) / CELL) + 1 };
-  // just inside each door of this room: off the parallel wall it sits in
+  // just inside each door of this room
   const entries = doors.flatMap((o) => {
-    const { start: s, end: e } = o.span;
-    const mid: Pt = [(s[0] + e[0]) / 2, (s[1] + e[1]) / 2];
-    let pick: Pt | null = null, near = 400;
-    poly.forEach((a, i) => {
-      const b = poly[(i + 1) % poly.length];
-      const len = dist(a, b), ex = (b[0] - a[0]) / len, ey = (b[1] - a[1]) / len;
-      const off = distToSeg(mid, a, b);
-      if (off > near || Math.abs(ex * (e[1] - s[1]) - ey * (e[0] - s[0])) > 0.1 * dist(s, e)) return;
-      const t = (mid[0] - a[0]) * ex + (mid[1] - a[1]) * ey;
-      pick = [a[0] + ex * t - ey * (CLEAR + 50), a[1] + ey * t + ex * (CLEAR + 50)];
-      near = off;
-    });
-    return pick ? [pick as Pt] : [];
+    const w = wallAt(poly, o);
+    return w ? [[w.a[0] + w.ex * w.t - w.ey * (CLEAR + 50), w.a[1] + w.ey * w.t + w.ex * (CLEAR + 50)] as Pt] : [];
   });
   if (!entries.length) return null;
   const free = new Uint8Array(grid.nx * grid.ny);
@@ -187,8 +194,14 @@ function fits(ctx: Ctx, b: Box, kind: Kind, h: number, grow: number): boolean {
   if (ctx.room.holes?.some((hole) => c.some((p) => inside(p, hole)) || edgesCross(c, hole) || hole.some((p) => inside(p, c)))) return false;
   if (ctx.blocks.some((k) => overlap(c, k))) return false; // stairs, ramps, columns: nothing, not even a rug
   const big = corners(b, grow);
-  if (ctx.zones.some((z) => (z.tall ? h > 900 : true) && overlap(big, z.box))) return false;
-  if (kind === "rug" || kind === "wall-cabinet") return true; // upper cabinets hang above the counter they share a footprint with
+  const reach = kind === "art" ? 2000 : h; // art hangs high: it must stay off windows
+  // a runner lies flat past the doors of a corridor; the opening itself is in the wall, outside the room
+  if (kind !== "runner" && ctx.zones.some((z) => (z.tall ? reach > 900 : true) && overlap(big, z.box))) return false;
+  const clearOf = (kinds: Kind[]) => !ctx.placed.some((o) => kinds.includes(o.kind) && overlap(c, corners(o)));
+  if (kind === "rug" || kind === "runner") return clearOf(["rug", "runner", "shower"]); // two flat things would z-fight
+  // art hangs over low furniture, never into a wardrobe, a fridge or an upper cabinet
+  if (kind === "art") return clearOf(["art", "curtain", "wall-cabinet"]) && !ctx.placed.some((o) => o.h > 1200 && overlap(c, corners(o)));
+  if (kind === "wall-cabinet" || kind === "pendant") return true; // they hang above what shares their footprint
   return !ctx.placed.some((o) => !SOFT.includes(o.kind) && overlap(corners(b, grow), corners(o, 0)));
 }
 /** Place the piece, unless it would break the walkway. */
@@ -200,7 +213,7 @@ function put(ctx: Ctx, kind: Kind, b: Box, grow: number, size?: [number, number,
   }
   const [w, d, h] = size ?? SIZES[kind];
   const p: Piece = { id: `${ctx.room.id}-${kind}-${ctx.n++}`, room: ctx.room.id, kind, x: Math.round(b.x), y: Math.round(b.y), rot: b.rot, w, d, h, source: defaulted ? "defaulted" : "inferred" };
-  ctx.placed.push({ ...b, kind, grow });
+  ctx.placed.push({ ...b, kind, grow, h });
   ctx.out.push(p);
   return p;
 }
@@ -331,8 +344,8 @@ function living(ctx: Ctx) {
   // the TV wall faces the sofa: its inward normal points back along the sofa's front
   onWall(ctx, "tv-unit", undefined, 150, (c) => (-(Math.cos(c.rot) * fx + Math.sin(c.rot) * fy) > 0.9 ? 6 : 0) + (dist([c.x, c.y], [sofa.x, sofa.y]) > 2200 ? 2 : -6));
   const table = tryRel(ctx, "coffee-table", sofa, 450 + SIZES["coffee-table"][1] / 2 + SIZES.sofa[1] / 2, 0, sofa.rot + Math.PI, 60);
-  if (table) tryRel(ctx, "rug", sofa, 450 + 900, 0, sofa.rot + Math.PI, 0, [2400, 1700, 10]);
-  const big = area(ctx.poly) > 20e6; // a large room gets both armchairs and more along the walls
+  const big = area(ctx.poly) > 20e6; // a large room gets both armchairs, a bigger rug and more along the walls
+  if (table) (big ? [[3200, 2400], [2400, 1700]] : [[2400, 1700]]).some(([w, d]) => tryRel(ctx, "rug", sofa, 450 + 900, 0, sofa.rot + Math.PI, 0, [w, d, 10]));
   for (const side of [1, -1]) {
     if (tryRel(ctx, "armchair", sofa, 1500, side * 1500, sofa.rot + Math.PI + side * 0.6, 100) && !big) break;
   }
@@ -385,7 +398,10 @@ function kitchen(ctx: Ctx) {
     if (![1, -1].some((s) => tryRel(ctx, "fridge", c, 50, s * (w / 2 + 400), c.rot, 20))) onWall(ctx, "fridge", undefined, 20, (k) => -dist([k.x, k.y], [c.x, c.y]) / 500);
     break;
   }
-  if (area(ctx.poly) > 13e6) {
+  if (area(ctx.poly) > 18e6) {
+    const isle = centre(ctx, "island", undefined, 700);
+    if (isle) for (const off of [-500, 0, 500]) tryRel(ctx, "stool", isle, isle.d / 2 + 230, off, isle.rot + Math.PI, 20);
+  } else if (area(ctx.poly) > 13e6) {
     const t = centre(ctx, "dining-table", [1400, 800, 750], 700);
     if (t) for (const s of [-1, 1]) {
       tryRel(ctx, "chair", t, t.d / 2 + 255, s * 350, t.rot + Math.PI, 20);
@@ -409,6 +425,96 @@ function hall(ctx: Ctx) {
   corner(ctx, "plant");
 }
 
+// ---- decor: a second pass over the same room, so it only takes what the furniture above left free
+const placedAs = (ctx: Ctx, kind: Kind) => ctx.out.find((p) => p.room === ctx.room.id && p.kind === kind);
+/** Art on the wall behind a low piece that stands against it. */
+function artOver(ctx: Ctx, a: Piece | undefined) {
+  if (!a) return;
+  [1200, 800, 500].filter((w) => w <= a.w).some((w) => tryRel(ctx, "art", a, -a.d / 2 + 15, 0, a.rot, 0, [w, 30, 700]));
+}
+function pendantOver(ctx: Ctx, a: Piece | undefined, ahead = 0) {
+  if (a) tryRel(ctx, "pendant", a, ahead, 0, a.rot, 0, [450, 450, ctx.ceil]);
+}
+/** A panel beside each side of every window of the room (never across the glass). */
+function curtains(ctx: Ctx, windows: OpeningIn[]) {
+  const h = Math.min(ctx.ceil - 150, 2300);
+  for (const o of windows) {
+    const w = wallAt(ctx.poly, o);
+    if (!w) continue;
+    for (const side of [-1, 1]) {
+      const t = w.t + side * (o.width.value / 2 + 150);
+      if (t < 150 || t > w.len - 150) continue;
+      const b = { x: w.a[0] + w.ex * t - w.ey * 55, y: w.a[1] + w.ey * t + w.ex * 55, rot: Math.atan2(w.ex, -w.ey), w: 300, d: 100 };
+      if (fits(ctx, b, "curtain", h, 0)) put(ctx, "curtain", b, 0, [300, 100, h]);
+    }
+  }
+}
+const DECOR: Record<RoomType, (c: Ctx) => void> = {
+  living(ctx) {
+    const sofa = placedAs(ctx, "sofa");
+    if (sofa) for (const s of [-1, 1]) tryRel(ctx, "side-table", sofa, -sofa.d / 2 + 225, s * (sofa.w / 2 + 265), sofa.rot, 20);
+    if (area(ctx.poly) > 28e6) { // a second seating group: a table with an armchair either side
+      const t = centre(ctx, "coffee-table", [900, 900, 400], 900);
+      if (t) {
+        for (const s of [-1, 1]) tryRel(ctx, "armchair", t, s * (t.d / 2 + 650), 0, t.rot + (s > 0 ? Math.PI : 0), 20);
+        tryRel(ctx, "rug", t, 0, 0, t.rot, 0, [2200, 2200, 10]);
+      }
+    }
+    if (area(ctx.poly) > 20e6) {
+      onWall(ctx, "bookcase");
+      onWall(ctx, "console", undefined, 300);
+      corner(ctx, "plant");
+    }
+    artOver(ctx, sofa);
+    artOver(ctx, placedAs(ctx, "sideboard"));
+    pendantOver(ctx, placedAs(ctx, "coffee-table"));
+  },
+  dining(ctx) {
+    const t = placedAs(ctx, "dining-table");
+    if (t) tryRel(ctx, "rug", t, 0, 0, t.rot, 0, [t.w + 800, t.d + 900, 10]);
+    pendantOver(ctx, t);
+    artOver(ctx, placedAs(ctx, "sideboard"));
+    onWall(ctx, "art");
+    corner(ctx, "plant");
+  },
+  bedroom(ctx) {
+    const bed = placedAs(ctx, "bed");
+    if (bed) tryRel(ctx, "bench", bed, bed.d / 2 + 250, 0, bed.rot, 20, [Math.min(1200, bed.w - 300), 400, 450]);
+    if (area(ctx.poly) > 14e6) {
+      const desk = onWall(ctx, "desk", [1200, 600, 750], 400);
+      if (desk) tryRel(ctx, "chair", desk, desk.d / 2 + 275, 0, desk.rot + Math.PI, 20);
+    }
+    artOver(ctx, bed);
+    artOver(ctx, placedAs(ctx, "sideboard"));
+    pendantOver(ctx, bed, bed ? bed.d * 0.2 : 0);
+  },
+  kitchen(ctx) {
+    const run = placedAs(ctx, "counter");
+    if (run) tryRel(ctx, "runner", run, run.d / 2 + 450, 0, run.rot, 0, [Math.min(run.w, 3000), 700, 10]);
+    pendantOver(ctx, placedAs(ctx, "island") ?? placedAs(ctx, "dining-table"));
+    corner(ctx, "plant");
+    onWall(ctx, "art", [600, 30, 700]);
+  },
+  hall(ctx) {
+    [8000, 6000, 4500, 3000, 2000].some((len) => centre(ctx, "runner", [len, 800, 10], 0));
+    artOver(ctx, placedAs(ctx, "console"));
+    onWall(ctx, "bench", undefined, 400);
+    onWall(ctx, "art");
+  },
+  study(ctx) {
+    const desk = placedAs(ctx, "desk");
+    if (desk) tryRel(ctx, "rug", desk, desk.d / 2 + 300, 0, desk.rot, 0, [1600, 1200, 10]);
+    if (area(ctx.poly) > 9e6) corner(ctx, "armchair");
+    corner(ctx, "floor-lamp");
+    onWall(ctx, "art");
+  },
+  bath(ctx) {
+    const v = placedAs(ctx, "vanity");
+    if (v) tryRel(ctx, "rug", v, v.d / 2 + 280, 0, v.rot, 0, [700, 450, 10]);
+    if (area(ctx.poly) > 7e6) corner(ctx, "plant");
+  },
+};
+
 /** Furnish every room whose own label names a known type. Rooms that do not stay empty and are listed in `skipped`. */
 export function furnish(floor: FloorIn): Result {
   const pieces: Piece[] = [];
@@ -431,9 +537,11 @@ export function furnish(floor: FloorIn): Result {
       return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 1800 : 300 }), tall: !door }];
     });
     const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind === "door"));
-    const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0 };
+    const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil: floor.ceiling_height?.value ?? 2700 };
     const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining };
     types.forEach((t) => run[t](ctx));
+    if (types.some((t) => ["living", "dining", "bedroom", "study"].includes(t))) curtains(ctx, floor.openings.filter((o) => o.kind === "window"));
+    types.forEach((t) => DECOR[t](ctx));
   }
   return { pieces, skipped };
 }
