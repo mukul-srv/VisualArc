@@ -100,7 +100,7 @@ export function ViewerToolbar(p: Props) {
       {p.children}
       {p.bake && (p.bake.busy || p.bake.note) && <p role="status" className="glass viewer-note">{p.bake.busy ?? p.bake.note}</p>}
       <small role="status">{p.recordNote}</small>
-      <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move."}</small>
+      <small role="note">{p.walkBlocked ?? "Drag to look around. Walk: use W A S D to move. On a touch screen, use the on-screen stick."}</small>
       {!!p.staged && (
         <small role="note">
           {" "}Furniture, skirting, door and window casings and default finishes (floor by room name, wall and ceiling colour by style) are staged by rule, not from your drawing; your own material choices win.

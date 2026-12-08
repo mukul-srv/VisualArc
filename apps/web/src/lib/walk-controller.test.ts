@@ -71,6 +71,22 @@ test("looking turns the walking direction", () => {
   expect(walker.pos!.x).toBeGreaterThan(x0 + 0.9);
 });
 
+test("a half-pushed stick walks at half speed, a full diagonal no faster than keys, and release stops it", () => {
+  const { walker, run } = start();
+  const from = walker.pos!.clone();
+  walker.move(0, 0.5);
+  run(0.5);
+  expect(from.z - walker.pos!.z).toBeCloseTo(WALK.speed * 0.25, 5);
+  from.copy(walker.pos!);
+  walker.move(1, -1);
+  run(0.5);
+  expect(from.distanceTo(walker.pos!)).toBeCloseTo(WALK.speed * 0.5, 5);
+  walker.release();
+  from.copy(walker.pos!);
+  run(0.5);
+  expect(walker.pos).toEqual(from);
+});
+
 test("enter reports a model with no floor to stand on", () => {
   const walker = createWalker({ camera: new THREE.PerspectiveCamera(), doors: [], building: () => null, view: () => ({ mode: "whole", activeId: null, gap: 0, ghost: false }), notify: () => {} });
   let touched = false;

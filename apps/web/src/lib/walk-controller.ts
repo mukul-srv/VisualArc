@@ -35,6 +35,7 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
   let walk: State | null = null;
   let lastBlocked: string | null = null;
   const keys = new Set<string>();
+  const stick = { x: 0, y: 0 }; // the on-screen stick: x right, y forward, -1..1
 
   const aim = () => {
     if (!walk) return;
@@ -91,7 +92,7 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
       const { saved } = walk;
       walk.restore();
       walk = null;
-      keys.clear();
+      this.release();
       return saved;
     },
     /** `key` is `KeyboardEvent.key` in lower case. */
@@ -101,9 +102,15 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
     keyUp(key: string) {
       keys.delete(key); // always, or a key released after Esc sticks
     },
+    /** The on-screen stick; (0, 0) at rest. A part-way push walks slower. */
+    move(x: number, y: number) {
+      stick.x = walk ? x : 0;
+      stick.y = walk ? y : 0;
+    },
     /** Stop moving: focus lost while input is held, so no release arrives. */
     release() {
       keys.clear();
+      stick.x = stick.y = 0;
     },
     /** Turn by a pointer drag of (dx, dy) px. */
     look(dx: number, dy: number) {
@@ -142,12 +149,12 @@ export function createWalker({ camera, doors, building, view, notify }: Host) {
         lastBlocked = stuckKey;
         if (stuck) notify(blockedHint(stuck));
       }
-      const f = (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
-      const r = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
+      const f = stick.y + (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
+      const r = stick.x + (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
       if (!f && !r) return;
       const fx = -Math.sin(walk.yaw);
       const fz = -Math.cos(walk.yaw);
-      const d = new THREE.Vector2(fx * f - fz * r, fz * f + fx * r).normalize().multiplyScalar(WALK.speed * dt);
+      const d = new THREE.Vector2(fx * f - fz * r, fz * f + fx * r).clampLength(0, 1).multiplyScalar(WALK.speed * dt);
       const from = walk.pos.clone();
       // walls and every door that is closed; an open door is passable at once
       moveWithCollision(walk.pos, d, walk.floorY, [...walk.colliders, ...blocking(doors)]);

@@ -34,7 +34,8 @@ import { createWalker } from "@/lib/walk-controller";
 import { animate as animateDoors, buildDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
 import { groundLevel } from "@/lib/ground";
 import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "@/lib/roof";
-import { createTapGate } from "@/lib/tap";
+import { createTapGate, isDoubleTap, type Tap } from "@/lib/tap";
+import { WalkStick } from "@/components/WalkStick";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import Wordmark from "@/components/Wordmark";
@@ -89,6 +90,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     focusedRef.current = focused;
     if (!focused) releaseKeys.current(); // a held key must not keep walking
   }, [focused]);
+  useEffect(() => {
+    if (!active) releaseKeys.current();
+  }, [active]);
+  const walkStick = useRef<(x: number, y: number) => void>(() => {});
+  const moveStick = useCallback((x: number, y: number) => walkStick.current(x, y), []);
 
   const mount = useRef<HTMLDivElement>(null);
   const setTop = useRef<(top: boolean) => void>(() => {});
@@ -472,6 +478,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setResult({ m: measure(pts[0].p, pts[1].p), a: pts[0].snap, b: pts[1].snap });
     };
     const onDown = (e: PointerEvent) => (down = { x: e.clientX, y: e.clientY });
+    const rayAt = (x: number, y: number) => {
+      const r = canvas.getBoundingClientRect();
+      raycaster.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), camera);
+      return raycaster.ray.clone();
+    };
     // a door or window under a double click/tap: toggle a door (orbit and walk); say why when it cannot
     const toggleOpening = (o: OpeningData, pool: Door[]) => {
       const why = whyNoToggle(o, pool);
@@ -502,13 +513,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setPanel(describeElement(ud));
     };
     const onUp = (e: PointerEvent) => {
-      if (!down || !model || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
-      const r = canvas.getBoundingClientRect();
-      raycaster.setFromCamera(
-        new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1),
-        camera,
-      );
-      const ray = raycaster.ray.clone();
+      // walking has its own taps (onLookUp)
+      if (!down || !model || walker.pos || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+      const ray = rayAt(e.clientX, e.clientY);
       if (measureOn) {
         const pick = pickElement(pickable(), ray);
         return pick && measureClick(pick.mesh, pick.point);
@@ -528,7 +535,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
 
     // --- walk mode (T23): WASD/arrows move, drag looks around, Esc or the button exits
     const walker = createWalker({ camera: persp, doors, building: () => buildingRef.current, view: () => viewRef.current, notify });
-    let look: { x: number; y: number } | null = null;
+    // one pointer owns looking; a second finger on the canvas is ignored (the stick has its own)
+    let look: { id: number; x: number; y: number; x0: number; y0: number; t0: number; dragged: boolean } | null = null;
+    let lastTap: Tap | null = null;
     const exitWalk = () => {
       const saved = walker.exit();
       if (!saved) return;
@@ -564,7 +573,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setWalking(true);
     };
     toggleWalk.current = () => (walker.pos ? exitWalk() : enterWalk());
-    releaseKeys.current = () => walker.release();
+    releaseKeys.current = () => {
+      walker.release();
+      look = null;
+    };
+    walkStick.current = (x, y) => walker.move(x, y);
     const onKey = (e: KeyboardEvent, down: boolean) => {
       if (down && !focusedRef.current) return;
       if (e.key === "Escape" && down) return measureOn ? setMeasure(false) : exitWalk();
@@ -580,20 +593,42 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     const onKeyDown = (e: KeyboardEvent) => onKey(e, true);
     const onKeyUp = (e: KeyboardEvent) => onKey(e, false);
-    const onLookDown = (e: PointerEvent) => walker.pos && (look = { x: e.clientX, y: e.clientY });
-    const onLookMove = (e: PointerEvent) => {
-      if (!walker.pos || !look) return;
-      walker.look(e.clientX - look.x, e.clientY - look.y);
-      look = { x: e.clientX, y: e.clientY };
+    const onLookDown = (e: PointerEvent) => {
+      if (!walker.pos || !focusedRef.current || look || e.button !== 0) return;
+      look = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, dragged: false };
     };
-    const onLookUp = () => (look = null);
-    const onBlur = () => walker.release(); // focus lost while a key is held: no keyup arrives
+    const onLookMove = (e: PointerEvent) => {
+      if (!walker.pos || look?.id !== e.pointerId) return;
+      walker.look(e.clientX - look.x, e.clientY - look.y);
+      look.x = e.clientX;
+      look.y = e.clientY;
+      // a fingertip wobbles more than a mouse
+      look.dragged ||= Math.hypot(e.clientX - look.x0, e.clientY - look.y0) > (e.pointerType === "mouse" ? 4 : 10);
+    };
+    // a tap (no drag, no long press) while walking acts on what is under it at once
+    const walkTap = (x: number, y: number) => {
+      const pick = pickElement(pickable(), rayAt(x, y));
+      const opening: OpeningData | undefined = pick?.opening ?? (pick?.mesh.userData.type === "opening_part" ? pick.mesh.userData.opening : undefined);
+      if (pick && opening) toggleOpening(opening, doors.filter((d) => d.root === rootOf(pick.mesh)));
+    };
+    const onLookUp = (e: PointerEvent) => {
+      if (look?.id !== e.pointerId) return;
+      const { dragged, t0 } = look;
+      look = null;
+      if (e.type !== "pointerup" || dragged || e.timeStamp - t0 > 500 || !walker.pos) return;
+      const tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+      const again = isDoubleTap(lastTap, tap); // a double click on a door must not open and shut it
+      lastTap = again ? null : tap;
+      if (!again) walkTap(e.clientX, e.clientY);
+    };
+    const onBlur = () => releaseKeys.current(); // focus lost while input is held: no release arrives
     window.addEventListener("blur", onBlur);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     canvas.addEventListener("pointerdown", onLookDown);
     canvas.addEventListener("pointermove", onLookMove);
     window.addEventListener("pointerup", onLookUp);
+    window.addEventListener("pointercancel", onLookUp);
     let lastFrame = performance.now();
 
     let center = new THREE.Vector3();
@@ -1041,6 +1076,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       canvas.removeEventListener("pointerdown", onLookDown);
       canvas.removeEventListener("pointermove", onLookMove);
       window.removeEventListener("pointerup", onLookUp);
+      window.removeEventListener("pointercancel", onLookUp);
       exitWalk();
       gate.cancel(); // a pending single click must not run on a disposed scene
       clearTimeout(hintTimer);
@@ -1282,7 +1318,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     </>
   );
   return (
-    <div className="viewer-root" style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
+    <div className="viewer-root" data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
       <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
       {!failed && !noGl && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">
@@ -1299,6 +1335,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         {pinned?.name}
         {pinned && <span>{m2(pinned.area)}</span>}
       </p>
+      {walking && (
+        <>
+          {focused && <WalkStick onMove={moveStick} />}
+          <button type="button" className="glass walk-exit" onClick={() => toggleWalk.current()}>Exit walk</button>
+        </>
+      )}
       {/* tools and title share one flow, so neither can ever cover the other */}
       <div className={inShell ? "viewer-top" : "viewer-top viewer-top-stacked"}>
       {!failed && !noGl && (
@@ -1384,7 +1426,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           </p>
         )}
         {current && <b className="viewer-title">{current.name}</b>}
-        <span role="heading" aria-level={1}>{walking ? "WASD/arrows move, drag to look, E opens a door" : status}</span>
+        <span role="heading" aria-level={1}>
+          {walking ? (
+            <>
+              <span className="fine-only">WASD/arrows move, drag to look, click a door or press E to open it</span>
+              <span className="coarse-only">Stick moves, drag to look, tap a door to open it</span>
+            </>
+          ) : status}
+        </span>
         {hint && <div role="status" style={{ color: "var(--warn)" }}>{hint}</div>}
         <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} />
         {building && building.floors.length > 1 && (
