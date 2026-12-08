@@ -803,7 +803,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         applyWarmPalette(r, q.textures, wood && cache.get(wood).map);
         setReliefVisible(r, q.textures && !bk.on());
       });
-      ground.visible = !bk.on();
       rig.update(
         { quality: q, sunDir, sunStrength: day.sun, skyStrength: day.sky, lights: st.lights, selectedLight: sel, baked: bk.on() },
         { rootOf: (id) => roots.get(id), elevationMm: (id) => manifestRef.current?.floors.find((f) => f.id === id)?.elevation.value ?? 0 },

@@ -20,6 +20,9 @@ import numpy as np
 from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
+sys.path.append(str(pathlib.Path(__file__).parent))  # `blender -P` does not add the script's folder
+from bake_lamps import grid_spots
+
 WORK = pathlib.Path(sys.argv[sys.argv.index("--") + 1])
 RES, SAMPLES = (int(v) for v in sys.argv[sys.argv.index("--") + 2:][:2])
 DEVICE = sys.argv[sys.argv.index("--") + 4]
@@ -129,24 +132,28 @@ def lights(ob):
     lo = Vector(min(p[i] for p in pts) for i in range(3))
     hi = Vector(max(p[i] for p in pts) for i in range(3))
     sun = bpy.data.lights.new("sun", "SUN")
-    sun.energy, sun.color, sun.angle = 4, (1, 0.93, 0.82), math.radians(1)
+    sun.energy, sun.color, sun.angle = 3, (1, 0.93, 0.82), math.radians(9)  # soft-edged, as in the /demo bake
     s = bpy.data.objects.new("sun", sun)
-    s.rotation_euler = (math.radians(42), 0, math.radians(35))
+    s.rotation_euler = (math.radians(42), 0, math.radians(-55))
     sc.collection.objects.link(s)
     day, eve = [s], []
     polys, elevation = room_polygons(lo, hi)
     z = min(hi.z, elevation + 2.7) - 0.15
     for p in polys:
         x, y, area = inside_point(p)
-        lamp = bpy.data.lights.new("room", "AREA")
-        lamp.shape, lamp.size, lamp.color = "DISK", 0.4, (1, 0.62, 0.34)
-        lamp.energy = min(6 * area, 160)
-        o = bpy.data.objects.new("room", lamp)
-        o.location = (x, y, z)
-        sc.collection.objects.link(o)
-        eve.append(o)
+        spots = grid_spots(p) or [(x, y)]
+        # per spot: the evening lamp, and the /demo bake's soft daytime fill (1 W/m2) that keeps floors light
+        for group, size, color, watts in ((eve, 0.4, (1, 0.62, 0.34), min(6 * area / len(spots), 160)),
+                                          (day, 1.5, (1, 0.83, 0.64), area / len(spots))):
+            for spot in spots:
+                lamp = bpy.data.lights.new("room", "AREA")
+                lamp.shape, lamp.size, lamp.color, lamp.energy = "DISK", size, color, watts
+                o = bpy.data.objects.new("room", lamp)
+                o.location = (*spot, z)
+                sc.collection.objects.link(o)
+                group.append(o)
     worlds = {}
-    for name, color, strength in (("day", (0.55, 0.7, 1), 0.8), ("eve", (0.09, 0.12, 0.26), 0.5)):
+    for name, color, strength in (("day", (0.72, 0.8, 0.95), 1.0), ("eve", (0.09, 0.12, 0.26), 0.5)):
         w = bpy.data.worlds.new(name)
         w.use_nodes = True
         bg = w.node_tree.nodes["Background"]

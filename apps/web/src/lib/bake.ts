@@ -10,7 +10,7 @@ import { API_BASE, send } from "./api";
 import { bakeJob, STAGE_LABEL } from "./jobs";
 
 /** Part of the scene key: bump when the bake script or the export below changes what a bake looks like. */
-export const BAKE_VERSION = 1;
+export const BAKE_VERSION = 2;
 const OPEN_TOP = new Set(["roof", "ceiling"]);
 
 export type Light = "day" | "eve" | "live";

@@ -6,13 +6,13 @@ import { roomTypes, type FloorIn, type RoomType } from "./furnish";
 import { LIBRARY, materialKey, type MaterialDef, type MaterialMap } from "./material-library";
 
 export type StyleId = "warm" | "light" | "dark";
-export type Style = { label: string; floor: Record<RoomType, string>; wall: { material: string; tint: string }; trim: string; ceiling: string };
+export type Style = { label: string; floor: Record<RoomType, string>; wall: { material: string; tint: string; exterior?: string }; trim: string; ceiling: string };
 
 export const STYLES: Record<StyleId, Style> = {
   warm: {
     label: "Warm",
     floor: { living: "wood-floor-oak", dining: "wood-floor-oak", study: "wood-floor-oak", bedroom: "carpet", hall: "marble", kitchen: "travertine", bath: "tile-white" },
-    wall: { material: "plaster", tint: "#f6ecdd" }, trim: "#f4efe6", ceiling: "#f4f0e8",
+    wall: { material: "plaster", tint: "#f6ecdd", exterior: "#e0cfb8" }, trim: "#f4efe6", ceiling: "#f4f0e8",
   },
   light: {
     label: "Light",
@@ -56,7 +56,11 @@ export function paintStaged(root: THREE.Object3D, floorId: string, user: Materia
   const chosen = (m: THREE.Mesh) => !!user[materialKey(floorId, m.userData.id)];
   for (const w of walls(root)) {
     if (!w.userData.appliedMaterial) continue; // the engine's own material: never recoloured here
-    (w.material as THREE.MeshStandardMaterial).color.set(style && !chosen(w) ? STYLES[style].wall.tint : "#ffffff");
+    // the staged material has no kind name, so applyWarmPalette skips it: the engine's own name says "exterior"
+    const outside = (w.userData.originalMaterial as THREE.Material | undefined)?.name === "wall_exterior";
+    const wall = style && !chosen(w) ? STYLES[style].wall : null;
+    // the tint multiplies the grey plaster scan, so the warm exterior one lands near WARM.wall_exterior
+    (w.material as THREE.MeshStandardMaterial).color.set(wall ? (outside && wall.exterior) || wall.tint : "#ffffff");
   }
   root.traverse((o) => {
     const c = o as THREE.Mesh;
