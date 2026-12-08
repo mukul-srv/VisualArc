@@ -598,9 +598,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const onKeyDown = (e: KeyboardEvent) => onKey(e, true);
     const onKeyUp = (e: KeyboardEvent) => onKey(e, false);
     const onLookDown = (e: PointerEvent) => {
-      if (!walker.pos || !focusedRef.current || e.button !== 0) return;
+      if (!walker.pos || !focusedRef.current) return;
       walker.stop();
-      if (look) return;
+      if (look && look.id !== e.pointerId) return; // the same pointer again: its release was lost
       look = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, dragged: false };
     };
     const onLookMove = (e: PointerEvent) => {
@@ -616,7 +616,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (look?.id !== e.pointerId) return;
       const { dragged, t0 } = look;
       look = null;
-      if (e.type !== "pointerup" || dragged || e.timeStamp - t0 > 500 || !walker.pos) return;
+      if (e.type !== "pointerup" || e.button !== 0 || dragged || e.timeStamp - t0 > 500 || !walker.pos) return;
       const tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
       const again = isDoubleTap(lastTap, tap); // a double click on a door must not open and shut it
       lastTap = again ? null : tap;
