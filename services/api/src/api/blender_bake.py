@@ -134,7 +134,7 @@ def lights(ob):
     sun = bpy.data.lights.new("sun", "SUN")
     sun.energy, sun.color, sun.angle = 3, (1, 0.93, 0.82), math.radians(9)  # soft-edged, as in the /demo bake
     s = bpy.data.objects.new("sun", sun)
-    s.rotation_euler = (math.radians(42), 0, math.radians(35))
+    s.rotation_euler = (math.radians(42), 0, math.radians(-55))
     sc.collection.objects.link(s)
     day, eve = [s], []
     polys, elevation = room_polygons(lo, hi)
