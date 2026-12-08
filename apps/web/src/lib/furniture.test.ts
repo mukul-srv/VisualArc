@@ -19,6 +19,7 @@ const SIZES: Record<Kind, [[number, number, number], [number, number, number]]> 
   art: [[500, 30, 700], [1200, 30, 700]], curtain: [[300, 100, 2000], [300, 100, 2300]], pendant: [[450, 450, 2400], [450, 450, 3500]],
   runner: [[1200, 700, 10], [8000, 800, 10]], stool: [[360, 360, 650], [360, 360, 650]], island: [[1600, 700, 900], [1600, 700, 900]],
   bench: [[900, 400, 450], [1200, 400, 450]], "side-table": [[450, 450, 550], [450, 450, 550]],
+  shelving: [[900, 450, 1900], [1800, 450, 1900]], boxes: [[600, 450, 750], [600, 450, 750]],
 };
 
 test("every kind builds inside its footprint, front +z, at small and large sizes", () => {

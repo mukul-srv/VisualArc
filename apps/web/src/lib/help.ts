@@ -17,7 +17,7 @@ export const HELP = {
   roof: "Show or hide the roof to see inside.",
   ceiling: "Show or hide the ceilings while walking. The view from above never draws them.",
   cutaway: "Cut the walls low so the rooms read from above. A view only: the model and its measurements are unchanged. Walking shows full height.",
-  furniture: "Staged furniture, trim and default finishes, set by rule from the room names. Not in your drawing, not saved; your own material choices win.",
+  furniture: "Staged furniture, trim and default finishes, set by rule from the room names or the types chosen under Furnish as. Not in your drawing; your own material choices win.",
   style: "Colour scheme of the staged finishes. For this visit only; your own material choices stay as they are.",
   bake: "Compute soft light and shadow for the staged rooms on the server. It takes a few minutes; any change to the furniture or finishes needs a new bake.",
   light: "Baked light shows the open-top view. Walking, measuring, the roof and the Accuracy quality use the live light.",
