@@ -1,0 +1,79 @@
+import { expect, test } from "vitest";
+import * as THREE from "three";
+import { createWalker } from "./walk-controller";
+import { WALK } from "./walk";
+import type { View } from "./building-view";
+
+// a synthetic room: a 6 x 6 m floor centred on the origin and a wall across it at z = -2
+function room() {
+  const root = new THREE.Group();
+  const mesh = (type: string, w: number, h: number, d: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial());
+    m.userData.type = type;
+    m.position.set(0, y, z);
+    root.add(m);
+    return m;
+  };
+  mesh("floor_boundary", 6, 0.01, 6, 0, 0);
+  const wall = mesh("wall", 6, 3, 0.2, 1.5, -2);
+  root.updateMatrixWorld(true);
+  return { root, wall };
+}
+
+function start() {
+  const { root, wall } = room();
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(5, 5, 5);
+  const view: View = { mode: "whole", activeId: null, gap: 0, ghost: false };
+  const walker = createWalker({ camera, doors: [], building: () => null, view: () => view, notify: () => {} });
+  const target = new THREE.Vector3(1, 0, 1);
+  expect(walker.enter(new Map([[null, root]]), target, () => {})).toBe(true);
+  const run = (seconds: number) => {
+    for (let i = 0; i < Math.round(seconds / 0.05); i++) walker.step(0.05);
+  };
+  return { walker, camera, wall, run };
+}
+
+test("enter stands at eye height in the room, exit returns the saved view and restores materials", () => {
+  const { walker, camera, wall } = start();
+  expect(camera.position.y).toBeCloseTo(WALK.eye, 1);
+  expect((wall.material as THREE.Material).side).toBe(THREE.DoubleSide);
+  const saved = walker.exit()!;
+  expect(saved.position.toArray()).toEqual([5, 5, 5]);
+  expect(saved.target.toArray()).toEqual([1, 0, 1]);
+  expect((wall.material as THREE.Material).side).toBe(THREE.FrontSide);
+  expect(walker.pos).toBeNull();
+});
+
+test("keys walk forward until the wall, and release stops", () => {
+  const { walker, run } = start();
+  const z0 = walker.pos!.z;
+  walker.keyDown("w");
+  run(0.5);
+  expect(walker.pos!.z).toBeCloseTo(z0 - WALK.speed * 0.5, 1);
+  walker.release();
+  const z1 = walker.pos!.z;
+  run(0.5);
+  expect(walker.pos!.z).toBe(z1);
+  walker.keyDown("w");
+  run(5);
+  expect(walker.pos!.z).toBeGreaterThanOrEqual(-1.9 + WALK.radius - 1e-6);
+  expect(walker.pos!.z).toBeLessThan(-1.5);
+  walker.keyUp("w");
+});
+
+test("looking turns the walking direction", () => {
+  const { walker, run } = start();
+  walker.look(Math.PI / 2 / 0.005, 0); // a drag right by a quarter turn
+  walker.keyDown("w");
+  const x0 = walker.pos!.x;
+  run(0.5);
+  expect(walker.pos!.x).toBeGreaterThan(x0 + 0.9);
+});
+
+test("enter reports a model with no floor to stand on", () => {
+  const walker = createWalker({ camera: new THREE.PerspectiveCamera(), doors: [], building: () => null, view: () => ({ mode: "whole", activeId: null, gap: 0, ghost: false }), notify: () => {} });
+  let touched = false;
+  expect(walker.enter(new Map([[null, new THREE.Group()]]), new THREE.Vector3(), () => (touched = true))).toBe(false);
+  expect(touched).toBe(false);
+});

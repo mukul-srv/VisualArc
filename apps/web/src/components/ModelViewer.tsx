@@ -14,7 +14,7 @@ import { createChoices, putFurnishAs, withChoices, type FurnishMap } from "@/lib
 import { FurnishAs, type EmptyRoom } from "@/components/FurnishAs";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
-import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, floorState, GAP, manifestBuilding, placements, walkableFloors, type View } from "@/lib/building-view";
+import { floorState, GAP, manifestBuilding, placements, type View } from "@/lib/building-view";
 import { setGhost } from "@/lib/ghost";
 import { BuildingControls, BuildingStats } from "@/components/BuildingControls";
 import { onProjectsChanged } from "@/lib/shell-events";
@@ -30,8 +30,9 @@ import { RoomList } from "@/components/RoomList";
 import { ViewerToolbar } from "@/components/ViewerToolbar";
 import { orbitLimits, planFrustum } from "@/lib/camera";
 import { openingFrame, pickElement } from "@/lib/pick";
-import { animate as animateDoors, blocking, buildDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
-import { collectSupports, dampTo, fall, groundLevel, stepOnto, stepUpLimit } from "@/lib/ground";
+import { createWalker } from "@/lib/walk-controller";
+import { animate as animateDoors, buildDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
+import { groundLevel } from "@/lib/ground";
 import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "@/lib/roof";
 import { createTapGate } from "@/lib/tap";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
@@ -51,7 +52,7 @@ import { cancelToken, CANCELLED } from "@/lib/pathtrace";
 import { clampTrace, DEFAULT_TRACE, outputSize, stillName, type ResolutionId, type TraceSettings } from "@/lib/render-settings";
 import { daylight, sunDirection, sunPosition } from "@/lib/solar";
 import { NO_LIGHTING, putLighting, type SiteLighting } from "@/lib/site-lighting";
-import { CEILING_LAYER, collectColliders, layerCeilings, makeDoubleSided, modelBox, moveWithCollision, spawnPoint, WALK } from "@/lib/walk";
+import { CEILING_LAYER, layerCeilings, modelBox, spawnPoint } from "@/lib/walk";
 import { measure, snapPoint, type Measurement, type SnapKind } from "@/lib/measure";
 import { describeElement, describeOpening, describeRoom, m2, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
 import { themeColor } from "@/lib/theme-color";
@@ -441,7 +442,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setResult(null);
     };
     const setMeasure = (on: boolean) => {
-      if (on && walk) return;
+      if (on && walker.pos) return;
       measureOn = on;
       bk.sync(); // measuring always reads the exact, unbaked geometry
       if (on) {
@@ -476,15 +477,16 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const why = whyNoToggle(o, pool);
       if (why) return notify(why);
       const d = doorFor(pool, o.id)!;
-      if (walk && distanceToOpening(d, walk.pos) > DOOR.reach) return notify("Too far from the door: walk closer.");
-      if (walk && d.open && !canClose(d, walk.pos)) return notify("Step out of the doorway first.");
+      const pos = walker.pos;
+      if (pos && distanceToOpening(d, pos) > DOOR.reach) return notify("Too far from the door: walk closer.");
+      if (pos && d.open && !canClose(d, pos)) return notify("Step out of the doorway first.");
       toggleDoor(d);
     };
     // A single click selects after a short wait (cancelled by a second click); a double click on a door
     // only toggles it: it neither selects nor opens the properties. Measuring needs no wait.
     const gate = createTapGate();
     const select = (ray: THREE.Ray) => {
-      if (!model || walk) return;
+      if (!model || walker.pos) return;
       const pick = pickElement(pickable(), ray);
       clearSelection();
       if (!pick) return setPanel(null);
@@ -525,45 +527,19 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     canvas.addEventListener("pointerup", onUp);
 
     // --- walk mode (T23): WASD/arrows move, drag looks around, Esc or the button exits
-    const keys = new Set<string>();
-    let walk: {
-      pos: THREE.Vector3;
-      floorY: number; // the walker's feet: on the ground, or falling towards it
-      groundY: number; // the ground height under the walker (what the feet fall or step to)
-      vy: number; // fall speed
-      eyeY: number; // the smoothed height of the eye above that ground (stairs and ramps glide)
-      yaw: number;
-      pitch: number;
-      colliders: THREE.Mesh[];
-      supports: THREE.Mesh[]; // surfaces that can be stood on: floors, stair steps, ramps, balconies
-      baseY: number; // the floor level the walk started at; where the walker lands off any surface
-      stepUp: number; // m: the highest step taken without a ramp (the stairs' own riser)
-      restore: () => void;
-      saved: { position: THREE.Vector3; target: THREE.Vector3 };
-    } | null = null;
+    const walker = createWalker({ camera: persp, doors, building: () => buildingRef.current, view: () => viewRef.current, notify });
     let look: { x: number; y: number } | null = null;
-    const aim = () => {
-      if (!walk) return;
-      camera.position.set(walk.pos.x, walk.eyeY, walk.pos.z);
-      camera.lookAt(
-        camera.position.x - Math.sin(walk.yaw) * Math.cos(walk.pitch),
-        camera.position.y + Math.sin(walk.pitch),
-        camera.position.z - Math.cos(walk.yaw) * Math.cos(walk.pitch),
-      );
-    };
     const exitWalk = () => {
-      if (!walk) return;
-      walk.restore();
+      const saved = walker.exit();
+      if (!saved) return;
       persp.layers.disable(CEILING_LAYER);
       setWalkFill(scene, fill, false);
       cutting.walk = false;
       cutApply();
-      keys.clear();
-      camera.position.copy(walk.saved.position);
-      controls.target.copy(walk.saved.target);
+      camera.position.copy(saved.position);
+      controls.target.copy(saved.target);
       controls.enabled = true;
       controls.update();
-      walk = null;
       setWalking(false);
       view3d.walking = false;
       bk.sync();
@@ -571,81 +547,47 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const enterWalk = () => {
       if (!model) return;
       if (camera === ortho) return setStatus("switch to Perspective to walk");
-      const v = viewRef.current;
-      const b = buildingRef.current;
-      if (v.mode === "exploded") return notify("Walking needs the floors stacked: choose Whole building or Isolate floor.");
-      // the floors the walker can reach: shown at full strength and joined by paired stairs (no pairing, no passage)
-      const ids = b && v.activeId ? walkableFloors(b, v) : null;
-      const walkRoots = ids ? [...ids].flatMap((i) => roots.get(i) ?? []) : [...roots.values()];
-      const home = roots.get(v.activeId) ?? walkRoots[0];
-      const spawn = home && spawnPoint(home);
-      if (!spawn) return setStatus("walk mode needs a floor boundary in the model");
-      view3d.walking = true;
-      bk.sync(); // before the walk touches the materials
-      setMeasure(false);
-      clearSelection();
-      setPanel(null);
-      // an unpaired stair is a solid block: neither climbed nor walked through
-      const blocked = b ? blockedStairs(b) : new Set<string>();
-      const isBlocked = (m: THREE.Mesh) => m.userData?.type === "stair" && blocked.has(`${m.userData.floor_id}/${m.userData.id}`);
-      const surfaces = walkRoots.flatMap(collectSupports);
-      const colliders = [...walkRoots.flatMap(collectColliders), ...surfaces.filter(isBlocked)];
-      walk = {
-        pos: spawn.pos,
-        floorY: spawn.floorY,
-        groundY: spawn.floorY,
-        vy: 0,
-        eyeY: spawn.floorY + WALK.eye,
-        yaw: 0,
-        pitch: 0,
-        colliders,
-        supports: surfaces.filter((m) => !isBlocked(m)),
-        baseY: spawn.floorY,
-        stepUp: Math.max(...walkRoots.map(stepUpLimit)),
-        restore: makeDoubleSided([...colliders, ...doors.map((d) => d.leaf)]),
-        saved: { position: camera.position.clone(), target: controls.target.clone() },
-      };
+      if (viewRef.current.mode === "exploded") return notify("Walking needs the floors stacked: choose Whole building or Isolate floor.");
+      const entered = walker.enter(roots, controls.target, () => {
+        view3d.walking = true;
+        bk.sync(); // before the walk touches the materials
+        setMeasure(false);
+        clearSelection();
+        setPanel(null);
+      });
+      if (!entered) return setStatus("walk mode needs a floor boundary in the model");
       cutting.walk = true; // walking shows the walls at full height
       cutApply();
       persp.layers.enable(CEILING_LAYER); // ceilings are drawn only while walking
       setWalkFill(scene, fill, true); // inside, down-facing surfaces get no sun or sky
       controls.enabled = false;
       setWalking(true);
-      aim();
     };
-    toggleWalk.current = () => (walk ? exitWalk() : enterWalk());
-    // doors on the floor the walker is on (opening ids repeat from floor to floor)
-    const doorsHere = () => {
-      const b = buildingRef.current;
-      if (!walk || !b) return doors;
-      const fid = floorAtHeight(b, viewRef.current, walk.floorY);
-      return doors.filter((d) => d.root?.userData.floorId === fid);
-    };
-    releaseKeys.current = () => keys.clear();
+    toggleWalk.current = () => (walker.pos ? exitWalk() : enterWalk());
+    releaseKeys.current = () => walker.release();
     const onKey = (e: KeyboardEvent, down: boolean) => {
       if (down && !focusedRef.current) return;
       if (e.key === "Escape" && down) return measureOn ? setMeasure(false) : exitWalk();
-      if (down && walk && e.key.toLowerCase() === "e" && !e.repeat) {
-        const here = doorsHere();
-        const d = nearestDoor(here, walk.pos);
+      const pos = walker.pos;
+      if (down && pos && e.key.toLowerCase() === "e" && !e.repeat) {
+        const here = walker.doorsHere();
+        const d = nearestDoor(here, pos);
         if (!d) return notify("No door within reach.");
         return toggleOpening(d.opening, here);
       }
-      if (down && walk) keys.add(e.key.toLowerCase());
-      if (!down) keys.delete(e.key.toLowerCase()); // always, or a key released after Esc sticks
+      if (down) walker.keyDown(e.key.toLowerCase());
+      else walker.keyUp(e.key.toLowerCase());
     };
     const onKeyDown = (e: KeyboardEvent) => onKey(e, true);
     const onKeyUp = (e: KeyboardEvent) => onKey(e, false);
-    const onLookDown = (e: PointerEvent) => walk && (look = { x: e.clientX, y: e.clientY });
+    const onLookDown = (e: PointerEvent) => walker.pos && (look = { x: e.clientX, y: e.clientY });
     const onLookMove = (e: PointerEvent) => {
-      if (!walk || !look) return;
-      walk.yaw -= (e.clientX - look.x) * 0.005;
-      walk.pitch = Math.max(-1.2, Math.min(1.2, walk.pitch - (e.clientY - look.y) * 0.005));
+      if (!walker.pos || !look) return;
+      walker.look(e.clientX - look.x, e.clientY - look.y);
       look = { x: e.clientX, y: e.clientY };
-      aim();
     };
     const onLookUp = () => (look = null);
-    const onBlur = () => keys.clear(); // focus lost while a key is held: no keyup arrives
+    const onBlur = () => walker.release(); // focus lost while a key is held: no keyup arrives
     window.addEventListener("blur", onBlur);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -653,51 +595,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     canvas.addEventListener("pointermove", onLookMove);
     window.addEventListener("pointerup", onLookUp);
     let lastFrame = performance.now();
-    let last = performance.now();
-    let lastBlocked: string | null = null;
-    const stepWalk = () => {
-      const now = performance.now();
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      if (!walk) return;
-      // the eye eases to the exact ground height every frame (also when standing still or falling)
-      // gravity: the feet fall to the ground under them (off a stair's side, a ramp's edge...) and land;
-      // the eye eases below, so the landing is soft and nothing teleports
-      // the ground is looked up again where the walker stands, every frame: a stale one (a swapped model, a
-      // floor that changed) cannot leave them floating, they fall to what is really below
-      const here = stepOnto(walk.pos.x, walk.pos.z, walk.floorY, 0, walk.supports, walk.baseY, walk.stepUp);
-      if (here.ok) walk.groundY = here.ground;
-      ({ feet: walk.floorY, vy: walk.vy } = fall(walk.floorY, walk.groundY, walk.vy, dt));
-      const goal = walk.floorY + WALK.eye;
-      if (Math.abs(walk.eyeY - goal) > 1e-4) {
-        walk.eyeY = dampTo(walk.eyeY, goal, dt);
-        aim();
-      }
-      const b = buildingRef.current;
-      const fid = b && floorAtHeight(b, viewRef.current, walk.floorY);
-      const stuck = b && fid ? blockedStairAt(b, fid, walk.pos.x, walk.pos.z) : null;
-      const stuckKey = stuck ? `${fid}/${stuck.stair}` : null;
-      if (stuckKey !== lastBlocked) {
-        lastBlocked = stuckKey;
-        if (stuck) notify(blockedHint(stuck));
-      }
-      const f = (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
-      const r = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
-      if (!f && !r) return;
-      const fx = -Math.sin(walk.yaw);
-      const fz = -Math.cos(walk.yaw);
-      const d = new THREE.Vector2(fx * f - fz * r, fz * f + fx * r).normalize().multiplyScalar(WALK.speed * dt);
-      const from = walk.pos.clone();
-      // walls and every door that is closed; an open door is passable at once
-      moveWithCollision(walk.pos, d, walk.floorY, [...walk.colliders, ...blocking(doors)]);
-      const step = stepOnto(walk.pos.x, walk.pos.z, walk.floorY, from.distanceTo(walk.pos), walk.supports, walk.baseY, walk.stepUp);
-      if (!step.ok) walk.pos.copy(from); // a stair's side or riser, a ramp's side or underside, a too steep ramp
-      else {
-        walk.groundY = step.ground;
-        if (step.ground > walk.floorY) walk.floorY = step.ground; // a step up is taken at once (the eye eases it)
-      }
-      aim();
-    };
 
     let center = new THREE.Vector3();
     let size = 10;
@@ -1085,9 +982,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     const loop = () => {
       const t = performance.now();
-      animateDoors(doors, Math.min(0.05, (t - lastFrame) / 1000));
+      const dt = Math.min(0.05, (t - lastFrame) / 1000);
       lastFrame = t;
-      stepWalk();
+      animateDoors(doors, dt);
+      walker.step(dt);
       rig.render(scene, camera, persp);
       placePin();
     };
