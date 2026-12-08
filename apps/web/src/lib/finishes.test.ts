@@ -57,3 +57,18 @@ test("tint and ceiling colour follow the style, spare the user's choice, and com
   paintStaged(g, "L0", {}, null);
   expect([hex(plain), hex(ceiling)]).toEqual(["#ffffff", "#123456"]);
 });
+
+test("staged exterior walls get the warmer tint; the user's own material keeps its colour", () => {
+  const g = new THREE.Group();
+  const [out, inner, own] = ["w1", "w2", "w3"].map((id) => mesh("wall", id));
+  for (const [w, name] of [[out, "wall_exterior"], [inner, "wall_interior"], [own, "wall_exterior"]] as const) {
+    w.userData.originalMaterial = new THREE.MeshStandardMaterial({ name });
+    w.userData.appliedMaterial = w.material;
+    g.add(w);
+  }
+  paintStaged(g, "L0", { "L0/w3": "brick" }, "warm");
+  const hex = (m: THREE.Mesh) => "#" + (m.material as THREE.MeshBasicMaterial).color.getHexString();
+  expect(hex(out)).toBe(STYLES.warm.wall.exterior);
+  expect(hex(inner)).toBe(STYLES.warm.wall.tint);
+  expect(hex(own)).toBe("#ffffff");
+});
