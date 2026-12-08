@@ -30,7 +30,7 @@ import { RoomList } from "@/components/RoomList";
 import { ViewerToolbar } from "@/components/ViewerToolbar";
 import { orbitLimits, planFrustum } from "@/lib/camera";
 import { openingFrame, pickElement } from "@/lib/pick";
-import { createFpsMeter, createWalker } from "@/lib/walk-controller";
+import { createFpsMeter, createWalker, walkFov } from "@/lib/walk-controller";
 import { animate as animateDoors, buildDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
 import { groundLevel } from "@/lib/ground";
 import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "@/lib/roof";
@@ -539,11 +539,17 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     // --- walk mode (T23): WASD/arrows move, drag looks around, Esc or the button exits
     const walker = createWalker({ camera: persp, doors, building: () => buildingRef.current, view: () => viewRef.current, notify });
     // one pointer owns looking; a second finger on the canvas is ignored (the stick has its own)
+    const fov = persp.fov;
+    const lens = () => {
+      persp.fov = walker.pos ? walkFov(persp.aspect, fov) : fov;
+      persp.updateProjectionMatrix();
+    };
     let look: { id: number; x: number; y: number; x0: number; y0: number; t0: number; dragged: boolean } | null = null;
     let lastTap: Tap | null = null;
     const exitWalk = () => {
       const saved = walker.exit();
       if (!saved) return;
+      lens();
       persp.layers.disable(CEILING_LAYER);
       setWalkFill(scene, fill, false);
       cutting.walk = false;
@@ -568,6 +574,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setPanel(null);
       });
       if (!entered) return setStatus("walk mode needs a floor boundary in the model");
+      lens();
       cutting.walk = true; // walking shows the walls at full height
       cutApply();
       persp.layers.enable(CEILING_LAYER); // ceilings are drawn only while walking
@@ -1035,7 +1042,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     setLoop.current(activeRef.current);
     const onResize = () => {
       persp.aspect = el.clientWidth / el.clientHeight;
-      persp.updateProjectionMatrix();
+      lens(); // also on rotating the phone mid-walk
       if (camera === ortho) fitPlan();
       rig.resize(el.clientWidth, el.clientHeight);
     };

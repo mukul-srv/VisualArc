@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import * as THREE from "three";
-import { createFpsMeter, createWalker } from "./walk-controller";
+import { createFpsMeter, createWalker, walkFov } from "./walk-controller";
 import { animate, buildDoors, DOOR } from "./doors";
 import { WALK } from "./walk";
 import type { View } from "./building-view";
@@ -191,6 +191,16 @@ test("a tap through an open doorway walks through it", () => {
   run();
   expect(opened).toEqual([]);
   expect(walker.pos!.z).toBeCloseTo(-2.8, 1);
+});
+
+test("the walking view widens on portrait screens only", () => {
+  const across = (aspect: number) => 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(walkFov(aspect, 50) / 2)) * aspect));
+  expect(walkFov(16 / 9, 50)).toBe(50);
+  expect(walkFov(1, 50)).toBe(50);
+  expect(across(0.75)).toBeCloseTo(55, 5);
+  expect(walkFov(0.46, 50)).toBe(90); // a tall phone hits the cap
+  expect(across(0.46)).toBeGreaterThan(49);
+  expect(walkFov(0, 50)).toBe(50); // a hidden pane has no size
 });
 
 test("enter reports a model with no floor to stand on", () => {

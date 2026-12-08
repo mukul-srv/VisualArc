@@ -33,6 +33,14 @@ type Host = {
   notify: (message: string) => void;
 };
 
+/** Vertical field of view (degrees) while walking. A portrait screen widens it so about 55 degrees show
+ *  across (at most 90 up and down: very tall screens get a little less); landscape keeps `base`. */
+export function walkFov(aspect: number, base: number): number {
+  if (!(aspect > 0 && aspect < 1)) return base;
+  const wide = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(55 / 2)) / aspect));
+  return Math.min(90, Math.max(base, wide));
+}
+
 /** Frames per second over half-second windows: call once per frame with the time in ms; null until a window closes. */
 export function createFpsMeter(windowMs = 500) {
   let from: number | null = null;
