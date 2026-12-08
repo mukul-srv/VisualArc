@@ -354,8 +354,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const trims = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged skirting and casings
     const dressers = new Map<THREE.Object3D, () => number>(); // per floor: (re)build its style-dependent staging
     let ceilingShown = true; // the Ceiling toggle (drawn only while walking)
-    // --- baked light (lib/bake.ts): shown only in the plain open-top view, live light everywhere else
-    const view3d = { walking: false, roof: true, rendering: false };
+    // --- baked light (lib/bake.ts): shown in the open-top view and while walking, live light everywhere else
+    const view3d = { roof: true, rendering: false };
     const unstaged = new Set<string | null>(loads.map((l) => l.id)); // floors whose staging is not settled yet
     const generationOf = (id: string | null) => loads.find((l) => l.id === id)?.url.match(/generations\/([0-9a-f]{32})\/artifacts\/glb/)?.[1];
     const bk = createBaker({
@@ -365,7 +365,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         return all.every((f) => f.generation) ? all : null;
       },
       doorPivots: () => new Set(doors.map((d) => d.pivot)),
-      allowed: () => !view3d.walking && !view3d.rendering && !measureOn && !(view3d.roof && [...roots.values()].some(hasRoof)) && QUALITY[lightState.current.quality].textures,
+      allowed: () => !view3d.rendering && !measureOn && !(view3d.roof && [...roots.values()].some(hasRoof)) && QUALITY[lightState.current.quality].textures,
       around: (swap) => {
         const keep = selected?.mesh;
         if (keep) clearSelection();
@@ -551,8 +551,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (!saved) return;
       look = null; // a finger still down (or a lost release) must not own the next walk's look
       lens();
+      applyLighting.current(); // drops the walk fill
       persp.layers.disable(CEILING_LAYER);
-      setWalkFill(scene, fill, false);
       cutting.walk = false;
       cutApply();
       camera.position.copy(saved.position);
@@ -560,26 +560,22 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls.enabled = true;
       controls.update();
       setWalking(false);
-      view3d.walking = false;
-      bk.sync();
     };
     const enterWalk = () => {
       if (!model) return;
       if (camera === ortho) return setStatus("switch to Perspective to walk");
       if (viewRef.current.mode === "exploded") return notify("Walking needs the floors stacked: choose Whole building or Isolate floor.");
       const entered = walker.enter(roots, controls.target, () => {
-        view3d.walking = true;
-        bk.sync(); // before the walk touches the materials
         setMeasure(false);
         clearSelection();
         setPanel(null);
       });
       if (!entered) return setStatus("walk mode needs a floor boundary in the model");
       lens();
+      applyLighting.current(); // adds the walk fill, unless the light is baked
       cutting.walk = true; // walking shows the walls at full height
       cutApply();
       persp.layers.enable(CEILING_LAYER); // ceilings are drawn only while walking
-      setWalkFill(scene, fill, true); // inside, down-facing surfaces get no sun or sky
       controls.enabled = false;
       setWalking(true);
     };
@@ -715,7 +711,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (!plane) cutting.planes.set(r, (plane = cutPlane(0)));
         plane.constant = cutHeight(r.position.y, cutting.tops.get(r) ?? 0);
         applyCutaway(r, on ? plane : null, (cutting.tops.get(r) ?? 0) + CUT_M);
-        if (bk.on()) selfLight(r, true); // glass and the lids made just now
+        if (bk.on()) selfLight(r, true, bk.shownLight()); // glass and the lids made just now
       });
     };
     setCut.current = (on) => {
@@ -751,6 +747,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         day = daylight(p.elevation);
       }
       lastSky = day.sky;
+      setWalkFill(scene, fill, !!walker.pos && !bk.on()); // inside, down-facing surfaces get no sun or sky
       const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
       roots.forEach((r) => {
         applyWarmPalette(r, q.textures, wood && cache.get(wood).map);

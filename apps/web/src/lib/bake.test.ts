@@ -110,6 +110,15 @@ test("swapping in a bake and back leaves the exact originals", () => {
   expect(glass.material.emissive.r).toBeGreaterThan(0);
   selfLight(root, false);
   expect(glass.material.emissive.r).toBe(0);
+  const ceiling = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); // not in the bake: seen while walking
+  ceiling.userData.type = "ceiling";
+  root.add(ceiling);
+  selfLight(root, true);
+  expect(ceiling.material.emissive.r).toBeGreaterThan(0);
+  selfLight(root, true, "eve");
+  expect(ceiling.material.emissive.b).toBeLessThan(ceiling.material.emissive.r); // warm, like the evening walls
+  selfLight(root, false);
+  expect(ceiling.material.emissive.r).toBe(0);
 });
 
 afterEach(() => {

@@ -144,12 +144,16 @@ export function swapBake(items: BakeItem[], bake: Loaded, light: "day" | "eve"):
   return () => undo.forEach((f) => f());
 }
 
-/** With the live lights off, what is not in the bake (glass, the cutaway's lids) lights itself. */
-export function selfLight(root: THREE.Object3D, on: boolean): void {
+// ceilings are not in the bake (it is open-top): a flat glow that follows the walls' colour of light
+const CEILING_GLOW = { day: new THREE.Color(0.62, 0.57, 0.5), eve: new THREE.Color(0.5, 0.3, 0.17) };
+
+/** With the live lights off, what is not in the bake (glass, the cutaway's lids, ceilings) lights itself. */
+export function selfLight(root: THREE.Object3D, on: boolean, light: "day" | "eve" = "day"): void {
   root.traverse((o) => {
     const m = (o as THREE.Mesh).material as Mat | undefined;
-    if (!m || Array.isArray(m) || !m.isMeshStandardMaterial || m.lightMap || !(o.userData.cap === true || opacityOf(m) < 1)) return;
+    if (!m || Array.isArray(m) || !m.isMeshStandardMaterial || m.lightMap || !(o.userData.cap === true || o.userData.type === "ceiling" || opacityOf(m) < 1)) return;
     m.emissive.copy(m.color).multiplyScalar(on ? 0.5 : 0);
+    if (on && o.userData.type === "ceiling") m.emissive.copy(m.color).multiply(CEILING_GLOW[light]);
   });
 }
 
@@ -305,6 +309,7 @@ export function createBaker(host: BakeHost) {
       timer = setTimeout(check, 150); // the viewer changes materials and lights in several steps
     },
     on: () => shown !== null,
+    shownLight: () => (shown?.light === "eve" ? "eve" : "day") as "day" | "eve",
     setLight(light: Light) {
       set({ light });
       sync();
