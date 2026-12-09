@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { clickUntil, createProject, menuItem, openFirstPlan } from "./helpers";
+import { clickUntil, createProject, menuItem, openDock, openFirstPlan, viewerReady } from "./helpers";
 
 const uid = () => `ergo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const SLOW = { timeout: 60_000 }; // the dev server compiles routes slowly under load
@@ -85,12 +85,12 @@ test("split: walk keys need focus, a plan save reloads the 3D side keeping unsav
   await expect(walk).toBeEnabled(SLOW);
   await expect(page).toHaveURL(/\/model\?floor=/, SLOW);
   const planTitle = page.getByRole("heading", { level: 1, name: /^Edit plan:/ });
-  const walking = page.getByRole("heading", { name: /^WASD\/arrows move/ });
+  const walking = page.getByText(/^WASD or arrows move/);
   const inspector = page.getByRole("complementary", { name: "Inspector" });
 
   // Walk is enabled before the model arrives, and a click then does nothing: wait for the loaded size
-  await expect(page.getByRole("heading", { level: 1, name: /m tall$/ })).toBeVisible(SLOW);
-  await page.getByRole("toolbar", { name: "Viewer tools" }).getByText("More", { exact: true }).click();
+  await expect(viewerReady(page)).toBeVisible(SLOW);
+  await openDock(page, "Scene");
   const facade = page.getByRole("button", { name: "Facade", exact: true }); // the exterior finish: on by default, off shows plain walls
   await expect(facade).toHaveAttribute("aria-pressed", "true", SLOW);
   await facade.click();
@@ -103,7 +103,7 @@ test("split: walk keys need focus, a plan save reloads the 3D side keeping unsav
   await expect(page).toHaveURL(/\/plan\//, SLOW);
   await page.keyboard.press("Escape"); // the 3D side is on screen but not focused
   await expect(walking).toBeVisible();
-  await walking.click();
+  await page.getByTestId("viewer-name").click(); // focuses the 3D side
   await expect(page).toHaveURL(/\/model/, SLOW);
   await page.keyboard.press("Escape");
   await expect(walking).toHaveCount(0);
@@ -124,7 +124,7 @@ test("split: walk keys need focus, a plan save reloads the 3D side keeping unsav
   await page.getByRole("button", { name: /^Save \(1 change\)/ }).click();
   await expect(page.getByRole("contentinfo").getByRole("status")).toHaveText("Ready", SLOW);
 
-  await page.getByRole("heading", { level: 1, name: /m tall$/ }).click();
+  await page.getByTestId("viewer-name").click();
   await expect(inspector.getByRole("region", { name: "Rooms" }).getByRole("button", { name: renamed })).toBeVisible(SLOW);
   await inspector.getByText("Lighting and sun").click();
   await expect(inspector.getByLabel("Latitude")).toHaveValue("12.5");

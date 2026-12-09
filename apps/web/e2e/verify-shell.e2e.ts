@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createProject } from "./helpers";
+import { createProject, openDock } from "./helpers";
 
 // Checkpoint-1 checklist steps 7-9 (steps 1-6 are the shell journeys in journeys.e2e.ts).
 test("share link stays standalone, old project URL redirects, narrow sidebar is a drawer", async ({ page, browser }) => {
@@ -19,7 +19,8 @@ test("share link stays standalone, old project URL redirects, narrow sidebar is 
   await guest.goto(link);
   await expect(guest).toHaveURL(/\/viewer\?/);
   await expect(guest.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
-  await expect(guest.getByRole("button", { name: "Render / screenshot…" })).toBeVisible(); // panels stay inline without the shell
+  await openDock(guest, "Tools");
+  await expect(guest.getByRole("button", { name: "Render / screenshot…" })).toBeVisible(); // the same actions, one menu away, without the shell
   await expect(guest.getByRole("navigation", { name: "Activity bar" })).toHaveCount(0);
   await expect(guest.getByRole("complementary", { name: "Explorer" })).toHaveCount(0);
   await anon.close();
