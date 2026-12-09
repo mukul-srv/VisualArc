@@ -4,8 +4,8 @@
    its head meets the deck level (within one riser) and the deck has landing room beyond the head. The
    deck gets a stairwell opening over the flight and the railing is open at the head.
 2. Else, on a ground floor, a straight stair is inferred outside the walls: it climbs towards one outline
-   edge and meets the deck through a doorway in the kerb and railing. The first position (longest edge
-   first, edge centre first) whose zone is clear of walls, openings, other stairs, columns, balconies and
+   edge and meets the deck through a doorway in the kerb and railing. The first position (the wall with the
+   fewest doors and windows first, then the longest, edge centre first) whose zone is clear of walls, openings, other stairs, columns, balconies and
    other roofs is taken.
 3. Else the deck is built without a stair and an issue says why. Nothing is silent.
 Positions and sizes come from `Settings`.
@@ -111,7 +111,13 @@ def _inferred(roof: Roof, deck: Polygon, top: float, z_floor: float, obstacles: 
         ln = math.hypot(dx, dy)
         if ln >= width + 2 * s.terrace_stair_margin_mm and (abs(dx) <= s.tolerance_mm or abs(dy) <= s.tolerance_mm):
             edges.append((ln, a, (dx / ln, dy / ln)))
-    edges.sort(key=lambda e: (-e[0], min(e[1][1], e[1][1] + e[2][1] * e[0]), min(e[1][0], e[1][0] + e[2][0] * e[0])))
+    spans = [LineString([o.span.start, o.span.end]) for o in openings]
+
+    def pierced(e) -> int:  # doors and windows in this wall: a quiet wall first
+        line = LineString([e[1], (e[1][0] + e[2][0] * e[0], e[1][1] + e[2][1] * e[0])])
+        return sum(1 for sp in spans if sp.distance(line) <= s.terrace_stair_clearance_mm)
+
+    edges.sort(key=lambda e: (pierced(e), -e[0], min(e[1][1], e[1][1] + e[2][1] * e[0]), min(e[1][0], e[1][0] + e[2][0] * e[0])))
     hard = unary_union(obstacles) if obstacles else Polygon()
     soft = unary_union([LineString([o.span.start, o.span.end]).buffer(s.terrace_opening_clearance_mm) for o in openings]) \
         if openings else Polygon()

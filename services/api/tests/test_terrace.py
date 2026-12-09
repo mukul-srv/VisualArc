@@ -121,6 +121,7 @@ def test_stair_keeps_clear_of_doors_and_picks_a_free_spot(tmp_path):
     line = LineString([door.span.start, door.span.end])
     assert Polygon(st.polygon).distance(line) >= S.terrace_opening_clearance_mm - 1e-6
     assert len(f.stairs) == 1 and "terrace_no_stair" not in codes(p)
+    assert Polygon(st.polygon).bounds[3] > 1  # not on the wall the door pierces: a wall without openings comes first
 
 
 def test_gap_is_the_stair_width_and_the_kerb_is_open_there(plan):
