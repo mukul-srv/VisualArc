@@ -32,10 +32,11 @@ def test_generation_success_serves_usable_glb(client):
     assert glb.status_code == 200 and glb.headers["content-type"] == "model/gltf-binary"
     scene = trimesh.load(trimesh.util.wrap_as_stream(glb.content), file_type="glb")
     # y min 0: the walls and the 200 mm slab start together on the base; the default gable roof (30 deg)
-    # adds 300 mm eaves on every side and a ridge (5.8 m span / 2 x tan 30 deg = 1.6743 m) above the
-    # wall tops (0.2 m slab + 3 m walls)
+    # adds 300 mm verges at the ends and 500 mm eaves along the sides; above the wall tops (0.2 m slab + 3 m
+    # walls) the sheet is 0.12 m thick, the ridge underside rises 5.2 m / 2 x tan 30 deg = 1.5011 m and the
+    # ridge cap adds 0.08 m
     np.testing.assert_allclose(
-        scene.bounds, [[-0.3, 0.0, -5.5], [8.5, 3.2 + 2.9 * 0.5773502691896257, 0.3]], atol=1e-5)
+        scene.bounds, [[-0.3, 0.0, -5.7], [8.5, 3.2 + 0.12 + 2.6 * 0.5773502691896257 + 0.08, 0.5]], atol=1e-5)
     assert "# Verification report" in client.get(body["artifacts"]["report"]).text
 
 

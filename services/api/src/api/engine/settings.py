@@ -56,10 +56,27 @@ class Settings:
     # the wall/slab outline. Per-project additions go in roof_extra. Upper case.
     roof_layer: str = "A-ROOF"
     roof_extra: tuple[str, ...] = ()
-    # Flat roof slab thickness and pitched-roof eave overhang (every side). Nominal round values,
-    # never read from a drawing, recorded `defaulted`. PROVISIONAL: unverified against any standard.
-    roof_thickness_mm: float = 200.0
-    roof_overhang_mm: float = 300.0
+    # Roof numbers (mm unless noted). Nominal round values, never read from a drawing, recorded
+    # `defaulted`. PROVISIONAL: unverified against any standard.
+    roof_thickness_mm: float = 200.0  # flat roof slab
+    roof_overhang_mm: float = 500.0  # eave: the roof edge beyond the wall line (450-600 typical)
+    roof_verge_mm: float = 300.0  # verge: the sloped edge over a gable end
+    roof_edge_mm: float = 120.0  # pitched roof sheet thickness = fascia height (100-150 typical)
+    roof_gable_wall_mm: float = 200.0  # thickness of the wall that rises to a gable or shed high side
+    roof_ridge_cap_w_mm: float = 250.0
+    roof_ridge_cap_h_mm: float = 80.0
+    roof_gutter: bool = False  # optional gutter box along the horizontal eaves
+    roof_gutter_w_mm: float = 120.0
+    roof_gutter_h_mm: float = 100.0
+    roof_parapet_mm: float = 600.0  # flat roof: parapet top (coping included) above the slab top; 0 = none
+    roof_parapet_thickness_mm: float = 150.0
+    roof_coping_mm: float = 40.0
+    roof_coping_overhang_mm: float = 30.0
+    # Gable only on an outline that fills its minimum rotated rectangle this much and whose long
+    # side is at least `roof_gable_aspect` times the short one (a clear ridge axis); else a hip roof.
+    roof_rect_fill: float = 0.995
+    roof_gable_aspect: float = 1.1
+    roof_mitre_limit: float = 10.0  # offset corners sharper than this are bevelled
 
     # Stair/ramp layers: AIA A-FLOR-STRS for stairs; the ramp layer is a project extension.
     # Each holds closed axis-aligned rectangles (the flight outline) and one axis-aligned LINE per
@@ -266,6 +283,13 @@ class Settings:
         ("floor_boundary", ("#8c7b6b", 0.8)),
         ("slab", ("#7d7266", 0.9)),
         ("roof", ("#8a4b3c", 0.8)),
+        ("roof_fascia", ("#e8e4dc", 0.7)),
+        ("roof_soffit", ("#d8d2c6", 0.9)),
+        ("roof_ridge", ("#6e382c", 0.8)),
+        ("roof_gutter", ("#4d5560", 0.5)),
+        ("roof_gable_wall", ("#e6e0d4", 0.9)),
+        ("roof_parapet", ("#e6e0d4", 0.9)),
+        ("roof_coping", ("#c9c4ba", 0.7)),
         ("stair", ("#b8ad9e", 0.85)),
         ("ramp", ("#a39b8f", 0.85)),
         ("column", ("#9a9a94", 0.85)),

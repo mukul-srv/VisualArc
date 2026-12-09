@@ -1,18 +1,20 @@
 """Roof planning: which outlines get a roof and of which kind, with fallbacks that are reported.
 
 Outlines are the closed polygons on the roof-plan layer when there are any, else the exterior of
-the union of walls, junctions and floor boundaries (one per detached part). Gable and hip need an
-axis-aligned rectangle; anything else, a square gable (ridge direction unknown) or a pitch that
-is missing or not above 0 falls back to a flat roof with an issue, never silently.
+the union of walls, junctions and floor boundaries (one per detached part). Gable needs an outline
+that is a rectangle (any rotation) with a clear long axis, otherwise it is built as a hip roof
+(straight skeleton, any simple polygon: L, T, U, slanted edges, polylines for arcs). Shed rises to
+one side of any outline. A pitch that is missing or not above 0, or an outline that is not a valid
+polygon, falls back to a flat roof with a parapet and an issue, never silently.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from shapely.geometry import Polygon
 
 from api.engine.canonical.model import Issue, Point2, SourceRef
-from api.engine.geometry2d.openings import marker_rect
+from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
 from api.engine.settings import DEFAULTS, Settings
 
 
@@ -22,6 +24,29 @@ class Outline:
     source: str  # "roof_layer" | "walls"
     refs: list[SourceRef]
     holes: tuple = ()  # enclosed rings of the wall union (rooms, courtyards); roofs ignore them
+    overhang: float | None = None  # how far the roof reaches beyond `polygon`; None = the Settings default
+    edge: tuple = ()  # a drawn outline that was shrunk to the wall line: the drawn roof edge (flat roofs keep it)
+
+
+@dataclass(frozen=True)
+class Frame:
+    """Minimum rotated rectangle of an outline: centre, unit long axis `u` (canonical sign), half
+    long side `hl` and half short side `hw`; the short axis is `v` = `u` turned 90 degrees."""
+
+    cx: float
+    cy: float
+    ux: float
+    uy: float
+    hl: float
+    hw: float
+    fill: float  # outline area / rectangle area
+
+    @property
+    def v(self) -> Point2:
+        return (-self.uy, self.ux)
+
+    def at(self, a: float, b: float) -> Point2:
+        return (self.cx + a * self.ux - b * self.uy, self.cy + a * self.uy + b * self.ux)
 
 
 @dataclass(frozen=True)
@@ -30,8 +55,64 @@ class RoofPlan:
     kind: str  # built
     requested: str
     outline: Outline
-    rect: tuple[float, float, float, float] | None  # pitched only: the outline's rectangle
-    ridge_axis: str | None
+    eave: float  # overhang beyond the outline at the eaves
+    verge: float  # overhang at sloped edges
+    ridge_axis: str | None = None
+    ridge_deg: float | None = None  # gable
+    rise_deg: float | None = None  # shed
+    ridge_height: float | None = None  # underside rise above the wall tops at the highest point
+
+
+def oriented_frame(points: list[Point2]) -> Frame:
+    poly = Polygon(points)
+    c = list(poly.minimum_rotated_rectangle.exterior.coords)[:4]
+    e1, e2 = (c[1][0] - c[0][0], c[1][1] - c[0][1]), (c[2][0] - c[1][0], c[2][1] - c[1][1])
+    long_, short = (e1, e2) if math.hypot(*e1) >= math.hypot(*e2) else (e2, e1)
+    hl, hw = math.hypot(*long_) / 2, math.hypot(*short) / 2
+    ux, uy = long_[0] / (2 * hl), long_[1] / (2 * hl)
+    ux, uy = (0.0 if abs(ux) < 1e-9 else ux), (0.0 if abs(uy) < 1e-9 else uy)
+    if ux < 0 or (ux == 0 and uy < 0):
+        ux, uy = -ux, -uy
+    return Frame(sum(p[0] for p in c) / 4, sum(p[1] for p in c) / 4, ux, uy, hl, hw, poly.area / (4 * hl * hw))
+
+
+def rise_direction(f: Frame) -> Point2:
+    """Unit vector a shed rises towards: across the long axis, to the +y side (+x when level)."""
+    vx, vy = f.v
+    return (vx, vy) if vy > 1e-9 or (abs(vy) <= 1e-9 and vx > 0) else (-vx, -vy)
+
+
+def rect_like(f: Frame, settings: Settings = DEFAULTS) -> bool:
+    return f.fill >= settings.roof_rect_fill
+
+
+def eave_ring(points: list[Point2], eave: float, settings: Settings = DEFAULTS) -> list[Point2] | None:
+    """The outline offset outwards by `eave` with mitred corners; None when that is not one simple
+    polygon without holes (a notch narrower than twice the overhang closes up)."""
+    if eave <= 0:
+        return list(points)
+    g = Polygon(points).buffer(eave, join_style="mitre", mitre_limit=settings.roof_mitre_limit)
+    if not isinstance(g, Polygon) or g.interiors:
+        return None
+    return list(g.exterior.coords)[:-1]
+
+
+def drawn_outline(
+    ring: list[Point2], ref: SourceRef, wall_shapes: list[Polygon], settings: Settings = DEFAULTS
+) -> Outline:
+    """A drawn roof-plan outline is the roof edge. When it encloses the walls, the clearance to the walls
+    is the overhang and the outline becomes the roof edge shrunk by it (the wall line), so the roof
+    sheet passes through the wall tops like every other roof. Otherwise it is used as the edge itself."""
+    from shapely.ops import unary_union
+
+    roof, walls, tol = Polygon(ring), unary_union(wall_shapes), settings.tolerance_mm
+    if roof.is_valid and walls.within(roof.buffer(tol)):
+        d = walls.distance(roof.exterior)
+        if d > tol:
+            inner = roof.buffer(-d, join_style="mitre", mitre_limit=settings.roof_mitre_limit)
+            if isinstance(inner, Polygon) and not inner.interiors and inner.area > tol:
+                return Outline(list(inner.exterior.coords)[:-1], "roof_layer", [ref], overhang=d, edge=tuple(ring))
+    return Outline(ring, "roof_layer", [ref], overhang=0.0)
 
 
 def wall_outlines(shapes: list[Polygon], settings: Settings = DEFAULTS) -> list[Outline]:
@@ -55,8 +136,8 @@ def plan_roofs(
     settings: Settings = DEFAULTS,
     assumed: bool = False,
 ) -> tuple[list[RoofPlan], list[Issue]]:
-    """`assumed`: the type is the preset's, not the user's, so a shape it cannot roof (not a plain
-    rectangle, a square) is flat without a warning: the default is gable for rectangles, flat otherwise."""
+    """`assumed`: the type is the preset's, not the user's, so a gable that has to be built as a hip
+    (not a rectangle with a clear long axis) is recorded with the info-level `roof_shape_fallback`."""
     tol, issues, plans = settings.tolerance_mm, [], []
     ordered = sorted(outlines, key=lambda o: (min(y for _, y in o.polygon), min(x for x, _ in o.polygon)))
     for a, b in ((a, b) for i, a in enumerate(ordered) for b in ordered[i + 1 :]):
@@ -66,32 +147,57 @@ def plan_roofs(
                 message="two roof outlines overlap; both built as drawn",
                 sources=[*a.refs, *b.refs],
             ))
+    tan = math.tan(math.radians(pitch)) if pitch is not None and 0 < pitch < 90 else None
     for n, o in enumerate(ordered, 1):
-        rid, kind, rect, axis, why = f"roof-{n:03d}", requested, None, None, None
+        rid, kind, why, extra = f"roof-{n:03d}", requested, None, {}
+        eave, verge = ((settings.roof_overhang_mm, settings.roof_verge_mm) if o.overhang is None
+                       else (o.overhang, o.overhang))
         if requested != "flat":
-            rect = marker_rect(o.polygon, tol)
-            if pitch is None:
+            poly = Polygon(o.polygon)
+            f = oriented_frame(o.polygon) if poly.is_valid and poly.area > tol else None
+            if requested not in ("gable", "hip", "shed"):
+                why = ("roof_type_unsupported", f"roof type {requested} is not available yet")
+            elif pitch is None:
                 why = ("roof_pitch_unknown", "no roof pitch (choose a building type or set the parameter)")
-            elif not 0 < pitch < 90:
+            elif tan is None:
                 why = ("roof_pitch_invalid", f"roof pitch {pitch:g} deg is not above 0 and below 90")
-            elif rect is None:
-                why = ("roof_shape_unsupported", f"the outline is not an axis-aligned rectangle, which {requested} roofs need")
-            elif requested == "gable" and abs((rect[2] - rect[0]) - (rect[3] - rect[1])) <= tol:
-                why = ("roof_ridge_ambiguous", "the outline is square, so the gable ridge direction is unknown")
-            if why:
-                quiet = assumed and why[0] in ("roof_shape_unsupported", "roof_ridge_ambiguous")
-                issues.append(Issue(  # an assumed type is recorded (info level in the web), never dropped
-                    code="roof_shape_fallback" if quiet else why[0], severity="warning",
-                    message=f"{rid}: {why[1]}; built as a flat roof instead",
-                    sources=o.refs,
-                ))
-                kind, rect = "flat", None
+            elif f is None:
+                why = ("roof_outline_invalid", "the outline is not a valid polygon with area")
+            elif requested == "shed":
+                kind = "shed"
+                dx, dy = rise_direction(f)
+                depth = max(dx * x + dy * y for x, y in o.polygon) - min(dx * x + dy * y for x, y in o.polygon)
+                extra = {"rise_deg": math.degrees(math.atan2(dy, dx)), "ridge_height": depth * tan}
             else:
-                axis = "x" if rect[2] - rect[0] >= rect[3] - rect[1] else "y"
-        plans.append(RoofPlan(rid, kind, requested, o, rect, axis))
+                clear = rect_like(f, settings) and f.hl >= f.hw * settings.roof_gable_aspect
+                if requested == "gable" and clear:
+                    kind = "gable"
+                    extra = {"ridge_axis": "x" if f.uy == 0 else "y" if f.ux == 0 else None,
+                             "ridge_deg": math.degrees(math.atan2(f.uy, f.ux)), "ridge_height": f.hw * tan}
+                else:
+                    kind = "hip"
+                    try:
+                        ring = eave_ring(o.polygon, eave, settings)
+                        if ring is None:
+                            raise SkeletonError("the overhang closes a notch of the outline")
+                        peak = max(t for _, _, t in straight_skeleton(ring, tol).nodes)
+                        extra = {"ridge_height": (peak - eave) * tan}
+                    except SkeletonError as e:
+                        why = ("roof_skeleton_failed", f"no hip roof could be built over the outline ({e})")
+                    if why is None and requested == "gable":
+                        code = "roof_shape_fallback" if assumed else (
+                            "roof_ridge_ambiguous" if rect_like(f, settings) else "roof_shape_unsupported")
+                        issues.append(Issue(
+                            code=code, severity="warning", sources=o.refs,
+                            message=f"{rid}: the outline is not a rectangle with a clear long axis, "
+                            "which a gable roof needs; built as a hip roof instead"))
+            if why:
+                issues.append(Issue(
+                    code=why[0], severity="warning", sources=o.refs,
+                    message=f"{rid}: {why[1]}; built as a flat roof instead"))
+                kind, extra = "flat", {}
+        if kind == "flat" and o.edge:  # a flat roof is the drawn slab itself
+            o = replace(o, polygon=list(o.edge), overhang=0.0, edge=())
+        plans.append(RoofPlan(rid, kind, requested, o, eave if kind != "flat" else 0.0,
+                              verge if kind != "flat" else 0.0, **extra))
     return plans, issues
-
-
-def ridge_height(span: float, pitch_deg: float) -> float:
-    """Rise of the ridge above the eaves plane: half the span x tan(pitch)."""
-    return span / 2 * math.tan(math.radians(pitch_deg))

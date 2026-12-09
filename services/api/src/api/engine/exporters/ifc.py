@@ -18,10 +18,12 @@ import ifcopenshell.api.root
 import ifcopenshell.api.spatial
 import ifcopenshell.api.unit
 import ifcopenshell.guid
+import trimesh
 from shapely.geometry import LineString, Point, Polygon
 
 from api.engine.canonical.model import Floor, Project
-from api.engine.geometry3d.extrude import _flight_frame, build_ramp, build_roof
+from api.engine.geometry3d.extrude import _flight_frame, build_ramp
+from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.settings import DEFAULTS
 
 
@@ -239,13 +241,17 @@ class _Builder:
             if r.base_elevation is None:
                 self.proxy(storey, r.id, r.id, r.polygon, dump(r), "ifc_roof_no_base",
                            "roof has no base elevation (no walls); kept as a footprint")
-            elif r.kind == "flat":
-                self.new(storey, "IfcRoof", r.id,
-                         [self.extrude(Polygon(r.polygon), r.base_elevation.value, r.thickness.value)],
-                         dump(r), "FLAT_ROOF")
             else:
-                self.new(storey, "IfcRoof", r.id, [self.brep(build_roof(r))], dump(r),
-                         "GABLE_ROOF" if r.kind == "gable" else "HIP_ROOF", kind="Brep")
+                parts = build_roof_parts(r)
+                shell = ("surface", "soffit", "fascia") if r.kind != "flat" else ()  # one closed shell
+                rest = [self.brep(m) for k, m in parts.items() if k not in (shell or ("surface",))]
+                if r.kind == "flat":  # the slab stays a plain extrusion; parapet and coping are breps
+                    solids = [self.extrude(Polygon(r.polygon), r.base_elevation.value, r.thickness.value), *rest]
+                else:
+                    solids = [self.brep(trimesh.util.concatenate([parts[k] for k in shell])), *rest]
+                self.new(storey, "IfcRoof", r.id, solids, dump(r),
+                         {"flat": "FLAT_ROOF", "gable": "GABLE_ROOF", "hip": "HIP_ROOF", "shed": "SHED_ROOF"}[r.kind],
+                         kind="Brep" if rest or r.kind != "flat" else "SweptSolid")
 
 
 def build_ifc(floors: list[tuple[Project, tuple[float, float]]]) -> tuple[bytes, list[dict]]:

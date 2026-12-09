@@ -8,6 +8,7 @@ import ezdxf
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from roofkit import sheet, z_at
 
 from api import jobs
 from api.engine.adapters.dxf.reader import read_dxf
@@ -15,6 +16,7 @@ from api.engine.canonical.model import Project
 from api.engine.conventions import ROLES, layer_roles, resolve
 from api.engine.exporters.glb import build_meta, build_scene
 from api.engine.geometry3d.extrude import build_meshes, build_roof
+from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.settings import DEFAULTS
 from api.main import app
 
@@ -22,7 +24,7 @@ FIXTURES = Path(__file__).resolve().parents[3] / "fixtures"
 ROOFS = FIXTURES / "input" / "fixture_roofs.dxf"
 P = "/api/v1/projects"
 TAN30 = math.tan(math.radians(30))
-H_GABLE = 2500 * TAN30  # fixture: 7000 x 5000 eaves, half-span 2500
+H_GABLE = 2200 * TAN30  # fixture: 6400 x 4400 walls, half-span 2200 (the drawn roof edge is 300 outside)
 
 
 NO_INFER = replace(DEFAULTS, infer_floor_boundary=False)  # the floor-without-an-outline path
@@ -67,22 +69,29 @@ def test_default_gable_ridge_height_and_volume_match_hand_calculation():
     assert (r.type_param.value, r.type_param.source) == ("gable", "defaulted")
     assert (r.pitch.value, r.pitch.source) == (30.0, "defaulted")
     assert r.base_elevation.value == 3200.0  # base 0 + 200 mm slab + 3000 wall height
-    assert r.ridge_height.value == pytest.approx(H_GABLE)  # half-span * tan(pitch)
-    assert (r.overhang.value, r.overhang.source) == (0.0, "source_extracted")  # a drawn outline is the edge
+    # the drawn roof edge (-300..6700 x -300..4700) is 300 outside the walls: that is the overhang
+    assert (r.overhang.value, r.overhang.source) == (300.0, "inferred")
+    assert (r.verge_overhang.value, r.edge_thickness.value) == (300.0, DEFAULTS.roof_edge_mm)
+    assert [list(map(round, c)) for c in (min(r.polygon), max(r.polygon))] == [[0, 0], [6400, 4400]]
+    assert r.ridge_height.value == pytest.approx(H_GABLE)  # half the wall span x tan(pitch)
     assert {"roof_type_defaulted"} <= set(_codes(p))
-    mesh = build_meshes(_floor(p))[r.id]
-    assert mesh.is_watertight and mesh.volume == pytest.approx(0.5 * 5000 * H_GABLE * 7000)
-    np.testing.assert_allclose(mesh.bounds, [[-300, -300, 3200], [6700, 4700, 3200 + H_GABLE]])
+    s = sheet(build_roof_parts(r))
+    assert s.is_watertight and s.volume == pytest.approx(7000 * 5000 * DEFAULTS.roof_edge_mm)  # a thin sheet, no wedge
+    et = DEFAULTS.roof_edge_mm
+    np.testing.assert_allclose(  # the eave edge hangs below the wall tops along the same plane
+        s.bounds, [[-300, -300, 3200 - 300 * TAN30], [6700, 4700, 3200 + et + H_GABLE]])
 
 
 def test_roof_from_the_walls_adds_the_eave_overhang(tmp_path):
     p = _read(_walls_only(tmp_path), settings=NO_INFER)
     (r,) = _floor(p).roofs
     assert r.outline_source == "walls" and r.sources == []
-    assert (r.overhang.value, r.overhang.source) == (300.0, "defaulted")
-    assert r.ridge_height.value == pytest.approx(H_GABLE)  # (4400 + 2 x 300) / 2 x tan 30
-    mesh = build_meshes(_floor(p))[r.id]
-    np.testing.assert_allclose(mesh.bounds, [[-300, -300, 3000], [6700, 4700, 3000 + H_GABLE]])  # no floor boundary: no slab
+    assert (r.overhang.value, r.overhang.source) == (500.0, "defaulted")
+    assert (r.verge_overhang.value, r.verge_overhang.source) == (300.0, "defaulted")
+    assert r.ridge_height.value == pytest.approx(H_GABLE)  # 4400 / 2 x tan 30
+    s = sheet(build_roof_parts(r))  # no floor boundary: no slab
+    et = DEFAULTS.roof_edge_mm
+    np.testing.assert_allclose(s.bounds, [[-300, -500, 3000 - 500 * TAN30], [6700, 4900, 3000 + et + H_GABLE]])
 
 
 def test_roof_from_the_walls_sits_on_the_inferred_slab(tmp_path):
@@ -90,31 +99,32 @@ def test_roof_from_the_walls_sits_on_the_inferred_slab(tmp_path):
     p = _read(_walls_only(tmp_path))
     assert "floor_boundary_inferred" in _codes(p)
     (r,) = _floor(p).roofs
-    mesh = build_meshes(_floor(p))[r.id]
-    np.testing.assert_allclose(mesh.bounds, [[-300, -300, 3200], [6700, 4700, 3200 + H_GABLE]])
+    s = sheet(build_roof_parts(r))
+    np.testing.assert_allclose(s.bounds[:, 2], [3200 - 500 * TAN30, 3200 + DEFAULTS.roof_edge_mm + H_GABLE])
 
 
 def test_hip_with_user_type_and_pitch(tmp_path):
     p = _read(params={"roof_type": "hip", "roof_pitch": 20})
     (r,) = _floor(p).roofs
-    h = 2500 * math.tan(math.radians(20))
+    h = 2200 * math.tan(math.radians(20))
     assert (r.kind, r.type_param.source, r.pitch.source) == ("hip", "user_provided", "user_provided")
-    assert r.ridge_height.value == pytest.approx(h)
+    assert r.ridge_axis is None and r.ridge_height.value == pytest.approx(h)
     assert not {"roof_type_defaulted", "roof_pitch_defaulted"} & set(_codes(p))
-    mesh = build_meshes(_floor(p))[r.id]
-    L, W = 7000, 5000
-    assert mesh.is_watertight and mesh.volume == pytest.approx(W * h / 6 * (3 * L - W))  # hip volume
-    # the ridge is the long side minus the short side, centred on y = 2200
-    top = mesh.vertices[mesh.vertices[:, 2] > 3200 + h - 1e-6]
+    s = sheet(build_roof_parts(r))
+    top_z = 3200 + DEFAULTS.roof_edge_mm + h
+    assert s.is_watertight and s.volume == pytest.approx(7000 * 5000 * DEFAULTS.roof_edge_mm)
+    # the ridge is the long side minus the short side of the roof edge, centred on y = 2200
+    top = s.vertices[s.vertices[:, 2] > top_z - 1e-6]
     assert sorted(set(top[:, 0].round(6))) == [2200.0, 4200.0] and set(top[:, 1].round(6)) == {2200.0}
 
 
 def test_hip_over_a_square_is_a_pyramid(tmp_path):
     p = _read(_walls_only(tmp_path, outer=(4400, 4400)), params={"roof_type": "hip"})
     (r,) = _floor(p).roofs
-    mesh = build_meshes(_floor(p))[r.id]
-    side, h = 5000, 2500 * TAN30
-    assert r.kind == "hip" and mesh.is_watertight and mesh.volume == pytest.approx(side * side * h / 3)
+    s = sheet(build_roof_parts(r))
+    top = s.vertices[s.vertices[:, 2] > s.bounds[1][2] - 1e-6]
+    assert r.kind == "hip" and s.is_watertight and len(top) == 1 and top[0][:2].tolist() == [2200.0, 2200.0]
+    assert s.volume == pytest.approx(5400 * 5400 * DEFAULTS.roof_edge_mm)
 
 
 def test_commercial_default_is_a_flat_slab():
@@ -122,9 +132,14 @@ def test_commercial_default_is_a_flat_slab():
     (r,) = _floor(p).roofs
     assert (r.kind, r.type_param.source) == ("flat", "defaulted") and r.pitch is None
     assert (r.thickness.value, r.thickness.source) == (200.0, "defaulted")
-    mesh = build_meshes(_floor(p))[r.id]
-    assert mesh.volume == pytest.approx(7000 * 5000 * 200)
-    assert mesh.bounds[:, 2].tolist() == [3250, 3450]  # 250 mm slab + 3000 walls, then 200 mm of roof
+    parts = build_roof_parts(r)
+    assert (r.parapet_height.value, r.parapet_height.source) == (DEFAULTS.roof_parapet_mm, "defaulted")
+    assert build_meshes(_floor(p))[r.id].volume == pytest.approx(7000 * 5000 * 200)
+    assert parts["surface"].bounds[:, 2].tolist() == [3250, 3450]  # 250 mm slab + 3000 walls, then 200 mm of roof
+    # the parapet stands on the slab, the coping caps it: 600 mm in all
+    assert parts["parapet"].bounds[:, 2].tolist() == [3450, 3450 + 600 - DEFAULTS.roof_coping_mm]
+    assert parts["coping"].bounds[:, 2].tolist() == [3450 + 600 - DEFAULTS.roof_coping_mm, 4050]
+    assert all(m.is_watertight for m in parts.values())
 
 
 @pytest.mark.parametrize(
@@ -141,18 +156,18 @@ def test_bad_or_missing_pitch_falls_back_to_a_reported_flat_roof(kw, code):
     assert code in _codes(p)
 
 
-def test_unsupported_outlines_fall_back_to_flat_with_an_issue(tmp_path):
+def test_outlines_that_are_not_a_clear_rectangle_get_a_hip_roof_with_an_issue(tmp_path):
     b = FIXTURES / "input" / "fixture_b.dxf"  # L-shaped building
-    p = _read(b)  # the type is the preset's: flat for a non-rectangle, no warning
+    p = _read(b)  # the type is the preset's: hip for a non-rectangle, recorded at info level
     (r,) = _floor(p).roofs
-    assert (r.kind, r.requested, r.type_param.source) == ("flat", "gable", "defaulted")
+    assert (r.kind, r.requested, r.type_param.source) == ("hip", "gable", "defaulted")
     assert "roof_shape_unsupported" not in _codes(p) and "roof_shape_fallback" in _codes(p)  # recorded, not silent
     p = _read(b, params={"roof_type": "gable"})  # the user asked for it: told
-    assert _floor(p).roofs[0].kind == "flat" and "roof_shape_unsupported" in _codes(p)
-    d = _read(_walls_only(tmp_path, outer=(4400, 4400)))  # no roof_type given: flat, recorded as info-level fallback
-    assert _floor(d).roofs[0].kind == "flat" and "roof_shape_fallback" in _codes(d) and "roof_ridge_ambiguous" not in _codes(d)
-    sq = _read(_walls_only(tmp_path, outer=(4400, 4400)), params={"roof_type": "gable"})  # square gable: ridge direction unknown
-    assert _floor(sq).roofs[0].kind == "flat" and "roof_ridge_ambiguous" in _codes(sq)
+    assert _floor(p).roofs[0].kind == "hip" and "roof_shape_unsupported" in _codes(p)
+    d = _read(_walls_only(tmp_path, outer=(4400, 4400)))  # no roof_type given: hip, recorded as info-level fallback
+    assert _floor(d).roofs[0].kind == "hip" and "roof_shape_fallback" in _codes(d) and "roof_ridge_ambiguous" not in _codes(d)
+    sq = _read(_walls_only(tmp_path, outer=(4400, 4400)), params={"roof_type": "gable"})  # square gable: no ridge axis
+    assert _floor(sq).roofs[0].kind == "hip" and "roof_ridge_ambiguous" in _codes(sq)
 
 
 def test_no_building_type_and_no_roof_type_builds_nothing_but_says_so():
@@ -184,10 +199,15 @@ def test_roof_not_on_the_top_floor_is_reported():
 
 
 def test_roof_nodes_export_in_the_glb():
-    for kw in ({}, {"params": {"roof_type": "hip"}}, {"building_type": "commercial"}):
+    for kw, parts in (({}, {"fascia", "soffit", "ridge", "gable_wall"}), ({"params": {"roof_type": "hip"}}, {"fascia", "soffit", "ridge"}),
+                      ({"params": {"roof_type": "shed"}}, {"fascia", "soffit", "gable_wall"}),
+                      ({"building_type": "commercial"}, {"parapet", "coping"})):
         p = _read(**kw)
         el = build_meta(p, build_scene(p))["elements"]
-        assert el["roof-001"]["type"] == "roof" and el["roof-001"]["watertight"]
+        assert el["roof-001"]["type"] == "roof" and (el["roof-001"]["kind"] == "flat") == el["roof-001"]["watertight"]
+        found = {v["part"] for k, v in el.items() if v["type"] == "roof_part"}
+        assert found == parts and all(el[f"roof-001-{k}"]["roof_id"] == "roof-001" for k in parts)
+        assert all(el[f"roof-001-{k}"]["watertight"] for k in parts if k not in ("fascia", "soffit"))
 
 
 def test_roof_role_in_conventions():
@@ -246,18 +266,21 @@ def test_only_the_top_floor_has_a_roof_through_add_remove_and_regenerate(client)
 
 @pytest.mark.parametrize("kind", ["gable", "hip"])
 def test_ridge_along_y_on_a_tall_building(tmp_path, kind):
-    # 4400 x 6400 outer: the long side is y, so the ridge runs along y; eaves 5000 x 7000
+    # 4400 x 6400 walls: the long side is y, so the ridge runs along y; roof edge 5000 x 7000 (500 eaves, 300 verges)
     p = _read(_walls_only(tmp_path, outer=(4400, 6400)), params={"roof_type": kind})
     (r,) = _floor(p).roofs
-    assert r.kind == kind and r.ridge_axis == "y"
-    mesh = build_meshes(_floor(p))[r.id]
-    h, W, L = H_GABLE, 5000, 7000
-    expected = 0.5 * W * h * L if kind == "gable" else W * h / 6 * (3 * L - W)
-    assert mesh.is_watertight and mesh.volume == pytest.approx(expected)
-    top = mesh.vertices[mesh.vertices[:, 2] > 3000 + h - 1e-6]
+    assert r.kind == kind and r.ridge_axis == ("y" if kind == "gable" else None)
+    s = sheet(build_roof_parts(r))
+    et = DEFAULTS.roof_edge_mm
+    assert s.is_watertight
+    top = s.vertices[s.vertices[:, 2] > 3000 + et + H_GABLE - 1e-6]
     assert set(top[:, 0].round(6)) == {2200.0}  # the ridge sits on x = 2200
-    inset = 0 if kind == "gable" else W / 2
-    assert sorted(set(top[:, 1].round(6))) == [-300.0 + inset, 6700.0 - inset]
+    if kind == "gable":
+        assert sorted(set(top[:, 1].round(6))) == [-300.0, 6700.0]  # to the verges
+        assert s.volume == pytest.approx(5400 * 7000 * et)
+    else:
+        assert sorted(set(top[:, 1].round(6))) == [2200.0, 4200.0]  # hips pull the ends in by the half span
+        assert s.volume == pytest.approx(5400 * 7400 * et)
 
 
 def test_removing_the_top_floor_reports_a_roof_that_cannot_move(client):
@@ -284,30 +307,25 @@ def test_removing_the_top_floor_reports_a_roof_that_cannot_move(client):
     assert c.delete(f"{P}/{pid2}/floors/{fid2}").status_code == 204
 
 
-def _gaps(p):
-    """Measured in mm: roof underside minus the highest wall top, and wall tops above the ceiling plane."""
-    f = _floor(p)
-    m = build_meshes(f)
-    (r,) = f.roofs
-    tops = [m[w.id].bounds[1][2] for w in f.walls]
-    ceil = max(c.elevation.value for c in f.ceilings)
-    return m[r.id], min(tops), max(tops), ceil
-
-
 @pytest.mark.parametrize("which", ["fixture", "synthetic"])
 def test_default_gable_sits_on_the_wall_tops_with_filled_ends(tmp_path, which):
     p = _read() if which == "fixture" else _read(_walls_only(tmp_path))
-    roof, lo, hi, ceil = _gaps(p)
-    (r,) = _floor(p).roofs
+    f = _floor(p)
+    (r,) = f.roofs
+    m = build_meshes(f)
+    tops = [m[w.id].bounds[1][2] for w in f.walls]
+    hi, lo, ceil = max(tops), min(tops), max(c.elevation.value for c in f.ceilings)
     assert r.kind == "gable" and r.type_param.source == "defaulted"
-    assert roof.bounds[0][2] - hi == 0 and hi - lo == 0  # eaves on every wall top, no air gap, none poking up
-    assert hi <= ceil + DEFAULTS.tolerance_mm  # interior walls stop at the ceiling
-    assert roof.bounds[1][2] == pytest.approx(hi + r.ridge_height.value)
-    ws = [w for w in _floor(p).walls]
-    xs = [c for w in ws for c in (w.centreline.start[0], w.centreline.end[0])]
-    ys = [c for w in ws for c in (w.centreline.start[1], w.centreline.end[1])]
-    assert roof.bounds[0][0] <= min(xs) and roof.bounds[1][0] >= max(xs)  # the roof covers every wall
-    assert roof.bounds[0][1] <= min(ys) and roof.bounds[1][1] >= max(ys)
-    # gable end: the end face is a full triangle, from the wall top up to the ridge
-    end = roof.vertices[np.isclose(roof.vertices[:, 0], roof.bounds[0][0])]
-    assert end[:, 2].min() == hi and end[:, 2].max() == pytest.approx(hi + r.ridge_height.value)
+    assert hi - lo == 0 and hi <= ceil + DEFAULTS.tolerance_mm and r.base_elevation.value == hi  # interior walls stop at the ceiling
+    parts = build_roof_parts(r)
+    (x0, y0), (x1, y1) = min(r.polygon), max(r.polygon)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    soffit = parts["soffit"]
+    assert z_at(soffit, cx, y0, up=False) == pytest.approx(hi) and z_at(soffit, cx, y1, up=False) == pytest.approx(hi)  # eaves = wall tops
+    assert z_at(soffit, cx, cy, up=False) == pytest.approx(hi + r.ridge_height.value)
+    s = sheet(parts)
+    assert s.bounds[0][0] <= x0 and s.bounds[1][0] >= x1 and s.bounds[0][1] <= y0 and s.bounds[1][1] >= y1  # covers the walls
+    # gable ends: a full triangle from the wall top up to the ridge, one at each end wall
+    g = parts["gable_wall"]
+    assert g.is_watertight and g.bounds[0][2] == pytest.approx(hi) and g.bounds[1][2] == pytest.approx(hi + r.ridge_height.value)
+    assert g.bounds[:, 0].tolist() == [x0, x1] and g.volume == pytest.approx(2 * 0.5 * (y1 - y0) * r.ridge_height.value * DEFAULTS.roof_gable_wall_mm)

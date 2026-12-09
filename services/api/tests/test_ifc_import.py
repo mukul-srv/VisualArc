@@ -1,5 +1,6 @@
 """IFC import (Phase 1/22): round trip through the IFC exporter, issues for what is not mapped, upload flow."""
 
+import math
 from pathlib import Path
 
 import ifcopenshell
@@ -13,6 +14,7 @@ from api.engine.adapters.ifc.reader import is_ifc, read_ifc
 from api.engine.canonical.model import Measured, Project
 from api.engine.exporters.glb import build_scene
 from api.engine.exporters.ifc import build_ifc
+from api.engine.settings import DEFAULTS
 from api.main import app
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures"
@@ -75,9 +77,14 @@ def test_round_trip_counts_and_dimensions(name, tmp_path):
         assert a.tread_depth.value == pytest.approx(b.tread_depth.value, abs=TOL)
     assert [r.kind for r in f1.roofs] == [r.kind for r in f0.roofs]
     for a, b in zip(f1.roofs, f0.roofs, strict=True):
-        assert a.base_elevation.value == pytest.approx(b.base_elevation.value, abs=TOL)
-        if b.kind != "flat":
-            assert a.ridge_height.value == pytest.approx(b.ridge_height.value, abs=TOL)
+        if b.kind == "flat":
+            assert a.base_elevation.value == pytest.approx(b.base_elevation.value, abs=TOL)
+        else:  # an import has no wall line: its base is the eave edge, which hangs below the wall tops
+            tan = math.tan(math.radians(b.pitch.value))
+            top = lambda r: r.base_elevation.value + DEFAULTS.roof_edge_mm + DEFAULTS.roof_ridge_cap_h_mm + r.ridge_height.value
+            assert a.base_elevation.value == pytest.approx(b.base_elevation.value - b.overhang.value * tan, abs=TOL)
+            assert top(a) == pytest.approx(top(b), abs=TOL)
+            assert a.pitch.value == pytest.approx(b.pitch.value, abs=0.05)
             assert a.ridge_axis == b.ridge_axis
 
 

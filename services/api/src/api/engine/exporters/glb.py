@@ -16,6 +16,7 @@ from api.engine.geometry3d.extrude import (
     build_balcony_railings,
     build_meshes,
     build_opening_parts,
+    build_roof_extras,
 )
 from api.engine.settings import DEFAULTS
 
@@ -104,6 +105,14 @@ def build_scene(project: Project) -> trimesh.Scene:
                                  "balcony_id": bal.id, "height": bal.railing_height.model_dump(mode="json"),
                                  "thickness": bal.railing_thickness.model_dump(mode="json"),
                                  "sources": [s.model_dump(mode="json") for s in bal.sources]}
+                box_uv(mesh)
+                scene.add_geometry(mesh, node_name=pid, geom_name=pid)
+            for pid, (part, roof, mesh) in build_roof_extras(floor).items():
+                mesh.apply_transform(PLAN_MM_TO_GLTF_M)
+                mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"roof_{part}"])
+                mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "roof_part", "part": part,
+                                 "roof_id": roof.id, "kind": roof.kind,
+                                 "sources": [x.model_dump(mode="json") for x in roof.sources]}
                 box_uv(mesh)
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
             for pid, (part, o, mesh) in build_opening_parts(floor).items():

@@ -69,8 +69,7 @@ from api.engine.geometry2d.openings import (
     resolve_openings,
 )
 from api.engine.geometry2d.role import resolve_roles
-from api.engine.geometry2d.roofs import Outline as RoofOutline
-from api.engine.geometry2d.roofs import plan_roofs, ridge_height, wall_outlines
+from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import Label, find_rooms
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
@@ -1197,11 +1196,10 @@ def read_dxf(
                 code="roof_type_unknown", severity="warning",
                 message="no roof type (choose a building type or set the parameter); no roof built"))
         else:
-            outs = (
-                [RoofOutline(pts, "roof_layer", [ref]) for ref, pts in roof_polys] if roof_polys
-                else wall_outlines([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
-                                   + [Polygon(b.polygon) for b in boundaries], settings)
-            )
+            shapes = ([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
+                      + [Polygon(b.polygon) for b in boundaries])
+            outs = ([drawn_outline(pts, ref, shapes, settings) for ref, pts in roof_polys] if roof_polys
+                    else wall_outlines(shapes, settings))
             plans, roof_issues = plan_roofs(outs, req_t, pitch_v, settings, assumed=t_src == "defaulted")
             issues += roof_issues
             base = None if height is None else Measured(
@@ -1215,18 +1213,18 @@ def read_dxf(
                 kw: dict = {}
                 if pl.kind == "flat":
                     kw["thickness"] = Measured(value=settings.roof_thickness_mm, source="defaulted")
+                    kw["parapet_height"] = Measured(value=settings.roof_parapet_mm, source="defaulted")
                 else:
-                    x0, y0, x1, y1 = pl.rect
-                    # a drawn roof-plan outline is the roof edge already; only the wall outline
-                    # gets the nominal eave overhang
-                    drawn = pl.outline.source == "roof_layer"
-                    o = 0.0 if drawn else settings.roof_overhang_mm
-                    short = min(x1 - x0, y1 - y0) + 2 * o
+                    # a drawn roof-plan outline is the roof edge: its clearance to the walls is the overhang
+                    src = ("defaulted" if pl.outline.overhang is None
+                           else "inferred" if pl.eave > 0 else "source_extracted")
                     kw.update(
-                        overhang=Measured(value=o, source="source_extracted" if drawn else "defaulted"),
+                        overhang=Measured(value=pl.eave, source=src),
+                        verge_overhang=Measured(value=pl.verge, source=src),
+                        edge_thickness=Measured(value=settings.roof_edge_mm, source="defaulted"),
                         pitch=Param(value=pitch_v, unit="deg", source=p_src),
-                        ridge_axis=pl.ridge_axis,
-                        ridge_height=Measured(value=ridge_height(short, pitch_v), source="inferred"),
+                        ridge_axis=pl.ridge_axis, ridge_deg=pl.ridge_deg, rise_deg=pl.rise_deg,
+                        ridge_height=Measured(value=pl.ridge_height, source="inferred"),
                     )
                 roofs.append(Roof(
                     id=pl.id, kind=pl.kind, requested=pl.requested, polygon=pl.outline.polygon,
