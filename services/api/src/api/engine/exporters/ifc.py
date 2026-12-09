@@ -130,7 +130,7 @@ class _Builder:
         self.issues.append({"code": code, "element": el_id, "message": why})
         return e
 
-    def floor(self, floor: Floor, offset: tuple[float, float], ground: bool = True):
+    def floor(self, floor: Floor, offset: tuple[float, float], ground: bool = True, above: tuple[Floor, ...] = ()):
         storey = self._spatial("IfcBuildingStorey", floor.name, self.building, self.building.ObjectPlacement,
                                (float(offset[0]), float(offset[1]), 0.0))
         storey.Elevation = floor.elevation.value
@@ -253,7 +253,7 @@ class _Builder:
                 self.new(storey, "IfcRoof", r.id, solids, dump(r),
                          {"flat": "FLAT_ROOF", "gable": "GABLE_ROOF", "hip": "HIP_ROOF", "shed": "SHED_ROOF"}[r.kind],
                          kind="Brep" if rest or r.kind != "flat" else "SweptSolid")
-        for pid, fp in build_facade(floor, ground).parts.items():  # no IFC class fits: proxies, said so
+        for pid, fp in build_facade(floor, ground, above=above).parts.items():  # no IFC class fits: proxies, said so
             why = f"facade {fp.part} has no IFC type here; exported as a proxy"
             e = self.new(storey, "IfcBuildingElementProxy", pid, [self.brep(fp.mesh)],
                          {"id": pid, "part": fp.part, "host_id": fp.host, "source": "inferred",
@@ -269,7 +269,8 @@ def build_ifc(floors: list[tuple[Project, tuple[float, float]]]) -> tuple[bytes,
         for building in project.buildings:
             low = min(f.elevation.value for f in building.floors)
             for floor in building.floors:
-                b.floor(floor, off, floor.elevation.value <= low)
+                b.floor(floor, off, floor.elevation.value <= low,
+                        tuple(u for u in building.floors if u.elevation.value > floor.elevation.value))
     b.pset(b.root, {"schema_version": first.schema_version, "source_file": first.source_file,
                     "export_issue_count": len(b.issues),
                     **({"export_issues": "; ".join(f"{i['element']}: {i['code']}" for i in b.issues)}

@@ -96,13 +96,13 @@ def _faces(floor: Floor, base: float, lift: float, s: Settings):
     """(filled footprint, straight faces of its exterior outline, each tied to its host element)."""
     tol = s.facade_edge_tol_mm
     elements = []  # (id, polygon, top, wall)
-    for w in floor.walls:
+    for w in sorted(floor.walls, key=lambda w: w.id):  # sorted: the result never depends on input order
         if w.height is None:
             continue
         rect = LineString([w.centreline.start, w.centreline.end]).buffer(w.thickness.value / 2, cap_style="flat")
         elements.append((w.id, rect, base + lift + w.height.value, w))
     tops = {e[0]: e[2] for e in elements}
-    for j in floor.junctions:
+    for j in sorted(floor.junctions, key=lambda j: j.id):
         elements.append((j.id, Polygon(j.polygon), max((tops[i] for i in j.wall_ids if i in tops), default=base), None))
     footprint = _footprint(floor, unary_union([e[1] for e in elements]), s)
     near, done = footprint.boundary.buffer(tol), None
@@ -132,7 +132,24 @@ def _aperture(o: Opening, finished: float) -> tuple[float, float]:
     return zb, zb + o.height.value
 
 
-def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS) -> Facade:
+def _clash(parts: dict[str, FacadePart], mesh: trimesh.Trimesh, host: str, tol: float) -> str | None:
+    """Id of a part of another opening that `mesh` overlaps in volume (skin and plinth are checked in plan instead)."""
+    lo, hi = mesh.bounds
+    for k, v in parts.items():
+        if v.host != host and v.part not in ("skin", "plinth") and np.all(
+                np.minimum(hi, v.mesh.bounds[1]) - np.maximum(lo, v.mesh.bounds[0]) > tol):
+            return k
+    return None
+
+
+def _plan_of(f: Floor):
+    """Plan area a floor occupies: its walls and its floor boundaries."""
+    rect = [LineString([w.centreline.start, w.centreline.end]).buffer(w.thickness.value / 2, cap_style="flat") for w in f.walls]
+    return unary_union([*rect, *(Polygon(j.polygon) for j in f.junctions), *(Polygon(b.polygon) for b in f.boundaries)])
+
+
+def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS, above: tuple[Floor, ...] = ()) -> Facade:
+    """`above`: the floors over this one; a canopy is not built where one of them reaches over the entrance."""
     out = Facade()
     if not floor.walls or any(w.height is None for w in floor.walls):
         return out
@@ -141,8 +158,9 @@ def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS) -> Facade:
     tol = s.facade_edge_tol_mm
     walls = {w.id: w for w in floor.walls}
     footprint, faces = _faces(floor, base, lift, s)
+    openings = sorted(floor.openings, key=lambda o: o.id)
     hosted: dict[str, list[Opening]] = {}
-    for o in floor.openings:
+    for o in openings:
         hosted.setdefault(o.wall_id, []).append(o)
 
     def face_of(o: Opening) -> _Face | None:
@@ -170,7 +188,7 @@ def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS) -> Facade:
     for host, ms in skins.items():
         out.parts[f"{host}-skin"] = FacadePart("skin", host, trimesh.util.concatenate(ms))
 
-    ext = [(o, f) for o in floor.openings if (f := face_of(o)) is not None]
+    ext = [(o, f) for o in openings if (f := face_of(o)) is not None]
     door_cuts = {}
     for o, f in ext:
         a, b = sorted(f.s_of(p) for p in (o.span.start, o.span.end))
@@ -220,27 +238,33 @@ def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS) -> Facade:
         cs = s.facade_canopy_side_mm
         ca, cb = a - cs, b + cs
         fits = lambda area: not area.intersects(footprint.buffer(tol)) and not area.intersects(block)
-        if not fits(step_area):
+        hit = None
+        step = f.box(sa, sb, finished - max(lift, s.facade_step_min_mm), finished, k, k + s.facade_step_depth_mm)
+        if not fits(step_area) or (hit := _clash(out.parts, step, o.id, tol)):
             out.issues.append(Issue(code="facade_entrance_no_room", severity="warning",
-                                    message=f"{o.id}: no room outside for a door step; none built"))
+                                    message=f"{o.id}: no room outside for a door step; none built"
+                                    + (f" (clashes with {hit})" if hit else "")))
         else:
             entrance = (o, f, sa, sb)
-            h = max(lift, s.facade_step_min_mm)
-            out.parts[f"{o.id}-step"] = FacadePart(
-                "step", o.id, f.box(sa, sb, finished - h, finished, k, k + s.facade_step_depth_mm))
+            out.parts[f"{o.id}-step"] = FacadePart("step", o.id, step)
             canopy_z = zt + s.facade_lintel_height_mm + s.facade_canopy_gap_mm
             depth = s.facade_canopy_depth_mm
-            if ca < 0 or cb > f.length or not fits(f.rect(ca, cb, k, k + depth)):
+            slab = f.box(ca, cb, canopy_z, canopy_z + s.facade_canopy_thickness_mm, k, k + depth)
+            area = f.rect(ca, cb, k, k + depth)
+            if ca < 0 or cb > f.length or not fits(area):
                 why = "no room outside"
+            elif above and area.intersects(unary_union([_plan_of(u) for u in above])):
+                why = "an upper floor reaches over the entrance"
             elif canopy_z + s.facade_canopy_thickness_mm > f.top:
                 why = "below the wall top there is no height"
+            elif clash := _clash(out.parts, slab, o.id, tol):
+                why = f"it would meet {clash}; no room"
             else:
                 why = None
             if why:
                 out.issues.append(Issue(code="facade_canopy_skipped", severity="warning",
                                         message=f"{o.id}: {why} for a canopy; none built"))
             else:
-                slab = f.box(ca, cb, canopy_z, canopy_z + s.facade_canopy_thickness_mm, k, k + depth)
                 out.parts[f"{o.id}-canopy"] = FacadePart("canopy", o.id, slab)
                 if s.facade_canopy_posts:
                     p = s.facade_post_mm
@@ -270,6 +294,8 @@ def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS) -> Facade:
             solids.append(m)
         if solids:
             out.parts["plinth-001"] = FacadePart("plinth", "", trimesh.util.concatenate(solids))
+    out.parts = dict(sorted(out.parts.items()))
+    out.issues.sort(key=lambda i: (i.code, i.message))
     return out
 
 

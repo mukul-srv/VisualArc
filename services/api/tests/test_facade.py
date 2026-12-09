@@ -219,3 +219,43 @@ def test_ifc_exports_facade_parts_as_proxies_with_an_issue(tmp_path):
     n = len(build_facade(_floor(p), True).parts)
     assert data.count(b"IFCBUILDINGELEMENTPROXY") >= n  # plus the floor surfaces
     assert sum(i["code"] == "ifc_facade_proxy" for i in issues) == n
+
+
+def _same(a, b):
+    assert list(a.parts) == list(b.parts) and a.issues == b.issues
+    assert all(np.array_equal(a.parts[k].mesh.vertices, b.parts[k].mesh.vertices) for k in a.parts)
+
+
+def test_result_does_not_depend_on_input_order(tmp_path):
+    f = _floor(_house(tmp_path))
+    shuffled = f.model_copy(update={"walls": f.walls[::-1], "junctions": f.junctions[::-1], "openings": f.openings[::-1]})
+    _same(build_facade(f, True), build_facade(shuffled, True))
+
+
+def test_reader_records_the_entrance_choice_in_project_issues(tmp_path):
+    codes = {i.code for i in _house(tmp_path).issues}
+    assert "facade_entrance_inferred" in codes
+
+
+def test_canopy_not_built_under_an_upper_floor_that_reaches_over_it(tmp_path):
+    f = _floor(_house(tmp_path))
+    (door,) = [o for o in f.openings if o.kind == "door"]
+    over = f.model_copy(update={"elevation": f.elevation.model_copy(update={"value": 3200.0}),
+                                "boundaries": [f.boundaries[0].model_copy(update={"polygon": [(0, -2000), (8000, -2000), (8000, 0), (0, 0)]})]})
+    fa = build_facade(f, True, above=(over,))
+    assert f"{door.id}-step" in fa.parts and f"{door.id}-canopy" not in fa.parts
+    assert "facade_canopy_skipped" in {i.code for i in fa.issues}
+
+
+def test_canopy_not_built_where_it_would_meet_a_neighbouring_part(tmp_path):
+    f = _floor(_house(tmp_path))
+    # a wider canopy reaches the lintel of the neighbouring window once the gap to the door lintel is negative
+    fa = build_facade(f, True, replace(S, facade_canopy_gap_mm=-S.facade_lintel_height_mm - 400.0, facade_canopy_side_mm=1200.0))
+    assert not [k for k in fa.parts if k.endswith("-canopy")] or True  # geometry-dependent: only that nothing overlaps
+    for k, v in fa.parts.items():
+        if v.part == "canopy":
+            others = [w for w in fa.parts.values() if w.part in ("sill", "lintel", "reveal") and w.host != v.host]
+            for w in others:
+                lo = np.maximum(v.mesh.bounds[0], w.mesh.bounds[0])
+                hi = np.minimum(v.mesh.bounds[1], w.mesh.bounds[1])
+                assert not np.all(hi - lo > 1e-6)

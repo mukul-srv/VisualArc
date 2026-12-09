@@ -1751,6 +1751,13 @@
       "message": "no roof type (choose a building type or set the parameter); no roof built",
       "sources": [],
       "suggestions": []
+    },
+    {
+      "code": "facade_entrance_inferred",
+      "severity": "warning",
+      "message": "Main entrance chosen by rule: opening-003 on the longest exterior face (not drawn)",
+      "sources": [],
+      "suggestions": []
     }
   ],
   "parameters": {

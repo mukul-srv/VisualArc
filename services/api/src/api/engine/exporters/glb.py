@@ -76,7 +76,8 @@ def build_scene(project: Project) -> trimesh.Scene:
         ground = min(f.elevation.value for f in building.floors)
         for floor in building.floors:
             meshes = build_meshes(floor)
-            facade = build_facade(floor, floor.elevation.value <= ground)
+            facade = build_facade(floor, floor.elevation.value <= ground, above=tuple(
+                u for u in building.floors if u.elevation.value > floor.elevation.value))
             facade_issues += facade.issues
             hosted: dict[str, list[dict]] = {}
             for o in floor.openings:  # openings have no node; they ride on the host
@@ -150,6 +151,13 @@ def export_glb(scene: trimesh.Scene) -> bytes:
     return b"glTF" + struct.pack("<III", 2, 12 + 8 + len(body), len(body)) + b"JSON" + body
 
 
+def _merged(project: Project, scene: trimesh.Scene) -> list[dict]:
+    """Project issues, plus facade ones the reader did not already record (a floor read alone cannot know it is the ground floor)."""
+    out = [i.model_dump(mode="json") for i in project.issues]
+    seen = {(i["code"], i["message"]) for i in out}
+    return out + [i for i in scene.metadata.get("facade_issues", []) if (i["code"], i["message"]) not in seen]
+
+
 def build_meta(project: Project, scene: trimesh.Scene) -> dict:
     """Sidecar report keyed by node name; independent of GLB extras surviving."""
     elements = {}
@@ -167,6 +175,6 @@ def build_meta(project: Project, scene: trimesh.Scene) -> dict:
         "units": {"canonical": "mm", "glb": "m"},
         "axes": "plan (x, y, z_up) -> glTF (x, z_up, -y)",
         "scene_bounds_m": scene.bounds.round(9).tolist() if elements else None,
-        "issues": [i.model_dump(mode="json") for i in project.issues] + scene.metadata.get("facade_issues", []),
+        "issues": _merged(project, scene),
         "elements": elements,
     }
