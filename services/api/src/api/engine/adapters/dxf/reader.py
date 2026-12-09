@@ -1395,6 +1395,12 @@ def read_dxf(
     hard_solids = ([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
                    + [Polygon(b.polygon) for b in balconies] + [Polygon(r.polygon) for r in ramps]
                    + [Polygon(c.polygon) if c.shape == "rect" else Point(c.centre).buffer(c.radius.value) for c in columns])
+    if not roof and given.get("roof_type") == "terrace" and not any(not s.roof_id for s in stairs) \
+            and not (boundaries and ceil_h is not None and slab_param):
+        issues.append(Issue(
+            code="terrace_no_stair", severity="warning", sources=[],
+            message=f"{floor_name}: the building has a terrace but no stair is drawn up from this floor and none can be "
+            "inferred (it needs a closed floor outline, a ceiling height and a slab thickness); draw one on the stair layer"))
     if not roof and given.get("roof_type") == "terrace" and boundaries and ceil_h is not None and slab_param \
             and not any(not s.roof_id for s in stairs):
         # a lower floor of a terraced building without a drawn stair: infer one for its own storey, in the

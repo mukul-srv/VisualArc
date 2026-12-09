@@ -1,7 +1,10 @@
 """Stairwell openings in the ceiling, slab and floor surface over a drawn stair (CI, no database, synthetic plans)."""
 
+import math
+
 import pytest
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 from test_terrace import RECT, make
 
 from api.engine.adapters.dxf.reader import read_dxf
@@ -125,3 +128,51 @@ def test_no_room_for_a_stair_reports_terrace_no_stair_naming_the_floor(tmp_path)
         issue = next(i for i in p.issues if i.code == "terrace_no_stair")
         assert p.buildings[0].floors[0].stairs == []
         assert name in issue.message or "terrace" in issue.message
+
+
+def test_inferred_stair_stays_on_free_floor_clear_of_walls_doors_and_windows(tmp_path):
+    path = make(tmp_path, [(0, 0), (9000, 0), (9000, 4000), (5000, 4000), (5000, 8000), (0, 8000)], doors=[(1200, 2100), (6000, 7000)])
+    for roof, el in ((False, 0.0), (True, 3300.0)):
+        p = read_dxf(path, 3000, ceiling_height=3000, building_type="residential", floor_elevation=el, params={"roof_type": "terrace"}, roof=roof)
+        f = p.buildings[0].floors[0]
+        (st,) = f.stairs
+        foot = Polygon(st.polygon)
+        room = unary_union([Polygon(b.polygon) for b in f.boundaries])
+        assert room.buffer(1e-6).contains(foot)
+        for w in f.walls:
+            assert foot.distance(LineString([w.centreline.start, w.centreline.end]).buffer(w.thickness.value / 2, cap_style="flat")) >= S.terrace_stair_clearance_mm - 1
+        for o in f.openings:
+            assert foot.distance(LineString([o.span.start, o.span.end])) >= S.terrace_stair_clearance_mm - 1
+            if o.kind == "door":
+                assert foot.distance(LineString([o.span.start, o.span.end])) >= S.terrace_landing_mm - 1
+
+
+@pytest.mark.parametrize("outline", [False, True])
+def test_round_room_two_floors_with_a_terrace_builds_and_records_what_it_did(tmp_path, outline):
+    import ezdxf  # a circle pair as walls: chords, then a terrace on top
+
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    for r in (5000, 4800):
+        doc.modelspace().add_circle((0, 0), r, dxfattribs={"layer": "A-WALL"})
+    if outline:  # a round floor outline drawn as a 48-gon (an arc on the floor layer is reported, not read)
+        ring = [(4800 * math.cos(a * math.pi / 24), 4800 * math.sin(a * math.pi / 24)) for a in range(48)]
+        doc.modelspace().add_lwpolyline(ring, close=True, dxfattribs={"layer": "A-FLOR"})
+    path = tmp_path / "round.dxf"
+    doc.saveas(path)
+
+    def one(el, roof, below=()):
+        return read_dxf(path, 3000, ceiling_height=3000, building_type="residential", floor_elevation=el,
+                        params={"roof_type": "terrace"}, roof=roof, stairs_below=below, floor_name=f"L{int(el)}")
+
+    lo = one(0.0, False)
+    up = one(3300.0, True, [(s.id, s.polygon) for s in lo.buildings[0].floors[0].stairs])
+    for p in (lo, up):
+        codes = [i.code for i in p.issues]
+        assert "terrace_stair_inferred" in codes or "terrace_no_stair" in codes  # never silent
+        f = p.buildings[0].floors[0]
+        assert f.walls and build_scene(p).geometry
+        for st in f.stairs:  # inside the round floor
+            assert Polygon(f.boundaries[0].polygon).buffer(1e-6).contains(Polygon(st.polygon)) or st.roof_id
+    assert outline == bool(lo.buildings[0].floors[0].boundaries)
+    assert up.buildings[0].floors[0].roofs[0].kind == "terrace"
