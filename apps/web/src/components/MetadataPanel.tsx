@@ -15,6 +15,7 @@ export function MetadataPanel({ panel }: { panel: Panel | null }) {
               <th style={{ textAlign: "left", paddingRight: 8, fontWeight: 400 }}>{r.label}</th>
               <td>
                 {r.value}
+                {r.help && <small tabIndex={0} title={r.help} aria-label={r.help} style={{ marginLeft: 6, cursor: "help" }}>?</small>}
                 {r.provenance && (
                   <span style={{ marginLeft: 6 }} className="chip prov" data-prov={r.provenance}>[{PROVENANCE_LABEL[r.provenance]}]</span>
                 )}

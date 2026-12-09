@@ -38,6 +38,8 @@ type Props = {
   onMeasure: () => void;
   surroundingsOn?: boolean;
   onSurroundings?: () => void; // absent: no switch
+  facadeOn?: boolean;
+  onFacade?: () => void; // absent: the model has no facade parts
   /** OBJ and IFC download links (absent for local /models files, which have no API model). */
   exports?: { obj: string; ifc: string } | null;
   children?: ReactNode; // shown under the tools, also on narrow screens (the notes are hidden there)
@@ -96,6 +98,7 @@ export function ViewerToolbar(p: Props) {
             <button disabled={p.walking} onClick={p.onTop} aria-pressed={p.top} {...about(HELP.topdown)}>Top-down</button>
             <button disabled={p.walking} onClick={p.onMeasure} aria-pressed={p.measuring} {...about(HELP.measure)}>Measure</button>
             {p.onSurroundings && <button onClick={p.onSurroundings} aria-pressed={p.surroundingsOn}>Surroundings</button>}
+            {p.onFacade && <button onClick={p.onFacade} aria-pressed={p.facadeOn} {...about(HELP.facade)}>Facade</button>}
             {p.exports && <a data-button href={p.exports.obj} download {...about(HELP.exportObj)}>Export OBJ</a>}
             {p.exports && <a data-button href={p.exports.ifc} download {...about(HELP.exportIfc)}>Export IFC</a>}
           </div>

@@ -26,3 +26,50 @@ export function paintFacade(root: THREE.Object3D, style: StyleId | null): void {
     mat.color.set(colour ?? engine);
   });
 }
+
+const facadeParts = (root: THREE.Object3D) => {
+  const out: THREE.Mesh[] = [];
+  root.traverse((o) => (o as THREE.Mesh).isMesh && o.userData?.type === "facade_part" && out.push(o as THREE.Mesh));
+  return out;
+};
+export const hasFacade = (root: THREE.Object3D) => facadeParts(root).length > 0;
+
+/** Show or hide every facade part (the viewer's Facade switch); the walls underneath are untouched, so they show plain.
+ *  Hidden parts leave the bake signature (bake.ts skips invisible meshes), so a bake made with them still matches when
+ *  they return and one made without them is its own: BAKE_VERSION stays. Picking skips hidden parts (pick.ts). */
+export function setFacadeVisible(root: THREE.Object3D, on: boolean): void {
+  for (const m of facadeParts(root)) m.visible = on;
+}
+
+const STICKS_OUT = new Set(["sill", "lintel", "step", "canopy"]); // single bars; a plinth or skin ring has no one depth
+/** Height of a facade part and, for a bar-shaped one, how far it sticks out of its wall (metres, from the mesh):
+ *  the short side of the smallest turned rectangle round its plan points, so slanted walls work too.
+ *  shortcut: 0.1 degree steps (about 2 mm per metre of length), enough for a label in whole millimetres of a part. */
+export function facadeSize(mesh: THREE.Mesh): { height: number; projection?: number } {
+  mesh.updateWorldMatrix(true, false);
+  const pos = mesh.geometry.getAttribute("position");
+  const v = new THREE.Vector3();
+  const pts: [number, number][] = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+    pts.push([v.x, v.z]);
+    lo = Math.min(lo, v.y);
+    hi = Math.max(hi, v.y);
+  }
+  const height = hi - lo;
+  if (!STICKS_OUT.has(mesh.userData.part)) return { height };
+  let best = { area: Infinity, short: 0 };
+  for (let a = 0; a < 900; a++) {
+    const c = Math.cos((a * Math.PI) / 1800), s = Math.sin((a * Math.PI) / 1800);
+    let u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity;
+    for (const [x, z] of pts) {
+      const u = x * c + z * s, w = -x * s + z * c;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u);
+      w0 = Math.min(w0, w); w1 = Math.max(w1, w);
+    }
+    const area = (u1 - u0) * (w1 - w0);
+    if (area < best.area - 1e-12) best = { area, short: Math.min(u1 - u0, w1 - w0) };
+  }
+  return { height, projection: best.short };
+}

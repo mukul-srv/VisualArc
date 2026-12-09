@@ -45,3 +45,35 @@ test("a facade part is described calmly, as inferred and not drawn", () => {
   expect(d.rows.find((r) => r.label === "Origin")?.provenance).toBe("inferred");
   expect(d.sources).toEqual([]);
 });
+
+test("a click may select a visible facade part (not the wall finish); a hidden one is passed through", () => {
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.2));
+  wall.userData = { type: "wall", id: "wall-001" };
+  const skin = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.01));
+  skin.position.z = 0.105;
+  skin.userData = { type: "facade_part", part: "skin", id: "wall-001-skin" };
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(1, 0.04, 0.08));
+  sill.position.set(0, 0, 0.14);
+  sill.userData = { type: "facade_part", part: "sill", id: "opening-001-sill" };
+  const root = new THREE.Group();
+  root.add(wall, skin, sill);
+  root.updateMatrixWorld(true);
+  const at = (y: number) => new THREE.Ray(new THREE.Vector3(0.1, y, 3), new THREE.Vector3(0, 0, -1));
+  expect(pickElement(root, at(0))?.mesh.userData.id).toBe("wall-001"); // default: measuring reads the wall
+  expect(pickElement(root, at(0), { facade: true })?.mesh.userData.id).toBe("opening-001-sill");
+  expect(pickElement(root, at(1), { facade: true })?.mesh.userData.id).toBe("wall-001"); // the finish never takes it
+  sill.visible = false;
+  expect(pickElement(root, at(0), { facade: true })?.mesh.userData.id).toBe("wall-001");
+});
+
+test("a facade part panel is short: kind, where, size, and why it was inferred behind a help text", () => {
+  const sill = describeElement({ id: "opening-002-sill", type: "facade_part", part: "sill", host_id: "opening-002", floor_id: "f1" } as ElementData, { height: 0.04, projection: 0.08 });
+  expect(sill.title).toBe("Window sill");
+  expect(sill.rows.map((r) => [r.label, r.value])).toEqual([["Floor", "f1"], ["On", "Opening 2"], ["Height", "0.04 m"], ["Projection", "0.08 m"], ["Origin", "built by rule"]]);
+  const canopy = describeElement({ id: "opening-003-canopy", type: "facade_part", part: "canopy", host_id: "opening-003" } as ElementData, { height: 0.1, projection: 1.2 });
+  expect(canopy.rows.find((r) => r.label === "Overhang")?.value).toBe("1.2 m");
+  expect(canopy.rows.find((r) => r.label === "Origin")?.help).toMatch(/longest outside wall/);
+  const plinth = describeElement({ id: "plinth-001", type: "facade_part", part: "plinth" } as ElementData, { height: 0.45 });
+  expect(plinth.rows.map((r) => r.label)).toEqual(["Height", "Origin"]);
+  expect(describeElement({ id: "wall-003-skin", type: "facade_part", part: "skin", host_id: "wall-003" } as ElementData).rows[0]).toEqual({ label: "On", value: "Wall 3" });
+});

@@ -78,7 +78,7 @@ export const PROVENANCE_LABEL: Record<Provenance, string> = {
   user_modified: "edited by you (differs from the drawing)",
 };
 
-export type Row = { label: string; value: string; provenance?: Provenance };
+export type Row = { label: string; value: string; provenance?: Provenance; help?: string }; // help: shown behind a "?"
 export type Panel = { title: string; id: string; rows: Row[]; sourcesLabel: string; sources: string[] };
 
 const mm = (v: number) => `${Number(v.toFixed(3))} mm`;
@@ -158,7 +158,21 @@ export function describeRoom(r: RoomData, floorId?: string): Panel {
 
 const FACADE_LABEL: Record<string, string> = { skin: "Wall finish", plinth: "Plinth", sill: "Window sill", lintel: "Lintel", reveal: "Window reveal", step: "Door step", canopy: "Entrance canopy", post: "Canopy post" };
 
-export function describeElement(ud: ElementData): Panel {
+/** "wall-003" -> "Wall 3": the host's name in plain words. */
+const hostName = (id: string) => {
+  const m = /^([a-z]+)-0*(\d+)/.exec(id);
+  const kind = ({ wall: "Wall", junction: "Corner", opening: "Opening" } as Record<string, string>)[m?.[1] ?? ""];
+  return kind && m ? `${kind} ${m[2]}` : id;
+};
+const metres = (v: number) => `${Number(v.toFixed(3))} m`;
+const FACADE_WHY: Record<string, string> = {
+  step: "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.",
+  canopy: "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.",
+  post: "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.",
+};
+
+/** `size` (metres, measured from the part's mesh by the viewer): height, and how far it sticks out of the wall. */
+export function describeElement(ud: ElementData, size?: { height: number; projection?: number }): Panel {
   const where: Row[] = ud.floor_id ? [{ label: "Floor", value: ud.floor_id }] : [];
   if (ud.type === "column") {
     return {
@@ -254,7 +268,13 @@ export function describeElement(ud: ElementData): Panel {
     return {
       title: FACADE_LABEL[ud.part ?? ""] ?? "Facade detail",
       id: ud.id,
-      rows: [...where, ...(ud.host_id ? [{ label: "On", value: ud.host_id }] : []), { label: "Origin", value: "built from the walls and openings", provenance: "inferred" as const }],
+      rows: [
+        ...where,
+        ...(ud.host_id ? [{ label: "On", value: hostName(ud.host_id) }] : []),
+        ...(size ? [{ label: "Height", value: metres(size.height) }] : []),
+        ...(size?.projection ? [{ label: ud.part === "canopy" ? "Overhang" : "Projection", value: metres(size.projection) }] : []),
+        { label: "Origin", value: "built by rule", provenance: "inferred" as const, help: FACADE_WHY[ud.part ?? ""] ?? "Built from the walls and openings by rule. It is not in your drawing." },
+      ],
       sourcesLabel: "Not drawn",
       sources: [],
     };
