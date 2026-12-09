@@ -307,3 +307,15 @@ def test_other_roof_types_are_unchanged(tmp_path):
     (r,) = floor(p).roofs
     assert r.kind == "flat" and r.access is None and r.railing_height is None and floor(p).stairs == []
     assert set(build_roof_parts(r)) == {"surface", "parapet", "coping"}
+
+
+def test_drawn_stair_without_riser_height_is_reported_not_a_crash(tmp_path):
+    from api.engine.geometry2d.terrace import plan_terrace
+
+    p = read(make(tmp_path, L_PLAN, stairs=[((1000, 1000, 5760, 2000), ((1000, 1500), (5760, 1500)))]))
+    f = floor(p)
+    (r,) = f.roofs
+    broken = f.stairs[0].model_construct(**{**f.stairs[0].__dict__, "riser_height": None})
+    tp = plan_terrace(r.model_copy(update={"access": None, "gap": None, "deck_opening": None}), [broken], [], f.openings,
+                      f.walls, f.finished_level_mm, False)
+    assert "terrace_stair_level" in [i.code for i in tp.issues] and tp.access is None

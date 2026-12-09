@@ -70,6 +70,12 @@ def _drawn(roof: Roof, stairs: list[Stair], deck: Polygon, top: float, z_floor: 
     for st in stairs:
         if st.riser_count is None or st.direction is None or st.total_rise is None:
             continue
+        if st.riser_height is None:  # steps without a riser height: cannot be matched to the deck
+            issues.append(Issue(
+                code="terrace_stair_level", severity="warning", sources=st.sources,
+                message=f"{st.id}: it has no riser height, so its top cannot be matched to the deck; "
+                "it is not used for the terrace"))
+            continue
         poly = Polygon(st.polygon)
         if not poly.within(deck.buffer(s.tolerance_mm)):
             continue  # a flight outside the building's outline does not climb to this deck
