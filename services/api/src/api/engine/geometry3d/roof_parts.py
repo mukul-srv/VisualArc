@@ -265,7 +265,7 @@ def _shed(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Sett
     walls = []
     if strips:
         big = 10 * max(poly.bounds[2] - poly.bounds[0], poly.bounds[3] - poly.bounds[1]) + 1e6
-        p0 = (dx * (s_min + s.tolerance_mm), dy * (s_min + s.tolerance_mm))
+        p0 = (dx * (s_min - s.tolerance_mm), dy * (s_min - s.tolerance_mm))  # not above s_min: a cut there leaves a sliver face that opens the wall
         half = Polygon([(p0[0] - big * dy, p0[1] + big * dx), (p0[0] + big * dy, p0[1] - big * dx),
                         (p0[0] + big * dy + big * dx, p0[1] - big * dx + big * dy),
                         (p0[0] - big * dy + big * dx, p0[1] + big * dx + big * dy)])

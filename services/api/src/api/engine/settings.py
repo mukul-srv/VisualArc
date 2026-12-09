@@ -81,6 +81,8 @@ class Settings:
     roof_simplify_mm: float = 50.0  # simplification tolerance for that
     roof_skeleton_max_events: int = 100_000  # events processed beyond this abort the skeleton (flat roof + issue)
     roof_skeleton_max_queue: int = 20_000  # queued events beyond this abort it too: bounds memory
+    roof_shed_pitch_deg: float = 10.0  # shed (mono-pitch) default; a project pitch tuned for gables is far too steep
+    roof_shed_max_rise_mm: float = 1500.0  # high-side rise cap for a default shed pitch; a user's pitch above it is only reported
     roof_offset_area_tol: float = 0.01  # an overhang that changes the outline's area by more closed a notch
     roof_cap_fit_steps: int = 16  # a ridge cap end is pulled in at most this many steps to fit on the roof
     roof_cap_step_ratio: float = 0.25  # of the cap width per step
@@ -290,6 +292,7 @@ class Settings:
         ("floor_boundary", ("#8c7b6b", 0.8)),
         ("slab", ("#7d7266", 0.9)),
         ("roof", ("#8a4b3c", 0.8)),
+        ("roof_flat", ("#aaa397", 0.95)),  # concrete / membrane: a flat roof is not tiled
         ("roof_fascia", ("#e8e4dc", 0.7)),
         ("roof_soffit", ("#d8d2c6", 0.9)),
         ("roof_ridge", ("#6e382c", 0.8)),
@@ -307,6 +310,11 @@ class Settings:
         ("opening_glass", ("#9fd0e6", 0.1)),
         ("ceiling", ("#f4f4f0", 0.95)),
     )
+
+    # Regional roof style: a drawn room label containing one of these whole words (case-insensitive;
+    # Gulf-style plans) makes the default roof flat with a parapet. Only strong regional words: STORE or
+    # TRAY alone say nothing about the region.
+    flat_roof_label_words: tuple[str, ...] = ("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA")
 
     def preset(self, building_type: str) -> BuildingPreset:
         return dict(self.building_presets)[building_type]

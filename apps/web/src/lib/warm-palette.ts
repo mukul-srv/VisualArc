@@ -8,7 +8,6 @@ export const WARM: Record<string, string> = {
   wall_neutral: "#cfc9bd",
   floor_boundary: "#b79f84",
   slab: "#8f867a",
-  roof: "#8e7566",
   opening_leaf: "#80593c",
   opening_frame: "#5d4a3b",
 };

@@ -42,3 +42,13 @@ test("the roof toggle hides and shows only roof meshes", () => {
   expect(hasRoof(g)).toBe(true);
   expect(hasRoof(new THREE.Group())).toBe(false);
 });
+
+test("roof parts hide and show with the roof, and walls are untouched", () => {
+  const g = model(2.4);
+  for (const t of ["roof_part", "roof_part"]) g.add(slab(t, 2.8));
+  setRoofVisible(g, false);
+  expect(g.children.filter((c) => c.userData.type === "roof_part").every((c) => !c.visible)).toBe(true);
+  expect(g.children.find((c) => c.userData.type === "wall")!.visible).toBe(true);
+  setRoofVisible(g, true);
+  expect(g.children.every((c) => c.visible)).toBe(true);
+});

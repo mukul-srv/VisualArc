@@ -11,7 +11,7 @@ import { bakeJob, STAGE_LABEL } from "./jobs";
 
 /** Part of the scene key: bump when the bake script or the export below changes what a bake looks like. */
 export const BAKE_VERSION = 2;
-const OPEN_TOP = new Set(["roof", "ceiling"]);
+const OPEN_TOP = new Set(["roof", "roof_part", "ceiling"]);
 
 export type Light = "day" | "eve" | "live";
 export type BakeState = { enabled: boolean; canBake: boolean; available: boolean; light: Light; busy: string | null; note: string | null };

@@ -12,7 +12,13 @@ export const PARAM_LABEL: Record<string, string> = {
   lintel_height: "Lintel (opening head) height (mm)",
   railing_height: "Railing height (mm)",
 };
-export const ROOF_CHOICES = ["flat", "gable"]; // hip stays valid for the engine; shown only when a project already has it
+/** The four roof styles of the control: value, name (tooltip and accessible name) and its Icon glyph. */
+export const ROOF_STYLES = [
+  { value: "gable", name: "Gable", icon: "roof-gable" },
+  { value: "hip", name: "Hip", icon: "roof-hip" },
+  { value: "shed", name: "Shed", icon: "roof-shed" },
+  { value: "flat", name: "Flat with parapet", icon: "roof-flat" },
+] as const;
 
 const ZERO_OK = ["roof_pitch", "window_sill"]; // every other parameter must be > 0
 

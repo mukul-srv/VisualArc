@@ -33,6 +33,8 @@ def _elements(floor):
 def material_key(el) -> str:
     if el.type == "wall":
         return f"wall_{el.role}" if el.role else "wall_neutral"
+    if el.type == "roof" and el.kind == "flat":
+        return "roof_flat"
     return "wall_neutral" if el.type == "junction" else el.type
 
 

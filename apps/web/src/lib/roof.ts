@@ -1,15 +1,16 @@
 // Roof and ceiling visibility, free of the DOM so they are unit-testable.
 import * as THREE from "three";
 
-const meshesOf = (model: THREE.Object3D, type: string) => {
+const meshesOf = (model: THREE.Object3D, ...types: string[]) => {
   const out: THREE.Mesh[] = [];
   model.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh && o.userData?.type === type) out.push(o as THREE.Mesh);
+    if ((o as THREE.Mesh).isMesh && types.includes(o.userData?.type)) out.push(o as THREE.Mesh);
   });
   return out;
 };
 
-export const roofs = (model: THREE.Object3D) => meshesOf(model, "roof");
+/** The roof surface and its parts (fascia, soffit, ridge, parapet, coping, gutter): they show and hide together. */
+export const roofs = (model: THREE.Object3D) => meshesOf(model, "roof", "roof_part");
 export const hasRoof = (model: THREE.Object3D) => roofs(model).length > 0;
 
 export function setRoofVisible(model: THREE.Object3D, visible: boolean): void {

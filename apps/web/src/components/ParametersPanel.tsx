@@ -4,7 +4,7 @@ import Icon from "./Icon";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { changeParametersJob, STAGE_LABEL } from "../lib/jobs";
-import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_CHOICES } from "../lib/parameters";
+import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_STYLES } from "../lib/parameters";
 import { HELP, PARAM_HELP } from "../lib/help";
 import { Hint } from "./Hint";
 import { getParameters, type ProjectParam } from "../lib/projects";
@@ -14,6 +14,25 @@ import styles from "./dashboard.module.css";
 
 const ESSENTIAL = ["wall_height", "ceiling_height", "roof_type", "roof_pitch"]; // what most people change
 const OTHER = (loaded: Record<string, ProjectParam>) => Object.keys(loaded).filter((k) => !ESSENTIAL.includes(k));
+
+export function RoofPicker({ label, value, disabled, onPick }: { label: string; value: string; disabled: boolean; onPick: (v: string) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className={styles.roofRow}>
+      {ROOF_STYLES.map((t) => (
+        <label key={t.value} title={t.name}>
+          <input type="radio" name="roof_type" value={t.value} aria-label={t.name} checked={value === t.value} disabled={disabled} onChange={() => onPick(t.value)} />
+          <span><Icon name={t.icon} /></span>
+        </label>
+      ))}
+      {!ROOF_STYLES.some((t) => t.value === value) && ( // a value the control has no glyph for (for example terrace): shown, not hidden
+        <label title={value}>
+          <input type="radio" name="roof_type" value={value} aria-label={value} checked readOnly />
+          <span style={{ fontSize: 11, padding: "0 6px", width: "auto" }}>{value}</span>
+        </label>
+      )}
+    </div>
+  );
+}
 
 function ParamTable({ names, loaded, text, setText, onPick, disabled }: {
   names: string[];
@@ -34,14 +53,7 @@ function ParamTable({ names, loaded, text, setText, onPick, disabled }: {
             </th>
             <td>
               {k === "roof_type" ? (
-                <div role="radiogroup" aria-label={PARAM_LABEL[k]} className={styles.seg}>
-                  {(ROOF_CHOICES.includes(text[k]) ? ROOF_CHOICES : [...ROOF_CHOICES, text[k]]).map((t) => (
-                    <label key={t}>
-                      <input type="radio" name="roof_type" value={t} checked={text[k] === t} disabled={disabled} onChange={() => { setText({ ...text, [k]: t }); onPick(k); }} />
-                      <span>{t[0].toUpperCase() + t.slice(1)}</span>
-                    </label>
-                  ))}
-                </div>
+                <RoofPicker label={PARAM_LABEL[k]} value={text[k]} disabled={disabled} onPick={(v) => { setText({ ...text, [k]: v }); onPick(k); }} />
               ) : (
                 <input id={`param-${k}`} inputMode="decimal" value={text[k] ?? ""} disabled={disabled} onChange={(e) => setText({ ...text, [k]: e.target.value })} />
               )}
@@ -59,7 +71,7 @@ function ParamTable({ names, loaded, text, setText, onPick, disabled }: {
 export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId: string; readOnly: boolean; onChanged: () => void }) {
   const [loaded, setLoaded] = useState<Record<string, ProjectParam> | null>(null);
   const [text, setText] = useState<Record<string, string>>({});
-  const [picked, setPicked] = useState<string[]>([]); // explicit choices (segmented control)
+  const [picked, setPicked] = useState<string[]>([]); // explicit choices (roof style control)
   const [status, setStatus] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
