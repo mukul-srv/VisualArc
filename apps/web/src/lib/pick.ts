@@ -58,7 +58,7 @@ export function rayOpening(ray: THREE.Ray, o: OpeningData, thicknessMm: number, 
 export function pickElement(model: THREE.Object3D | THREE.Object3D[], ray: THREE.Ray): Pick | null {
   const roots = [model].flat();
   const caster = new THREE.Raycaster(ray.origin, ray.direction);
-  const hit = caster.intersectObjects(roots, true).find((h) => h.object.userData?.type);
+  const hit = caster.intersectObjects(roots, true).find((h) => h.object.userData?.type && h.object.userData.type !== "facade_part"); // the finish layer lies on its wall: the wall is what is picked and measured
   type Cand = { opening: OpeningData; mesh: THREE.Mesh; baseY: number; point: THREE.Vector3; shift: THREE.Vector2; d: number };
   const cands: Cand[] = [];
   roots.forEach((r) => r.traverse((obj) => {

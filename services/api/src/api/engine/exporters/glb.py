@@ -18,6 +18,7 @@ from api.engine.geometry3d.extrude import (
     build_opening_parts,
     build_roof_extras,
 )
+from api.engine.geometry3d.facade import build_facade
 from api.engine.settings import DEFAULTS
 
 # rotation part has det +1, so triangle winding (and normals) survive the swap
@@ -70,9 +71,14 @@ def build_scene(project: Project) -> trimesh.Scene:
         )
         for k, (h, r) in DEFAULTS.material_palette
     }
+    facade_issues = []
     for building in project.buildings:
+        ground = min(f.elevation.value for f in building.floors)
         for floor in building.floors:
             meshes = build_meshes(floor)
+            facade = build_facade(floor, floor.elevation.value <= ground, above=tuple(
+                u for u in building.floors if u.elevation.value > floor.elevation.value))
+            facade_issues += facade.issues
             hosted: dict[str, list[dict]] = {}
             for o in floor.openings:  # openings have no node; they ride on the host
                 hosted.setdefault(o.wall_id, []).append(
@@ -117,7 +123,14 @@ def build_scene(project: Project) -> trimesh.Scene:
                                  "sources": [x.model_dump(mode="json") for x in roof.sources]}
                 box_uv(mesh)
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
-            for pid, (part, o, mesh) in build_opening_parts(floor).items():
+            for pid, fp in facade.parts.items():
+                fp.mesh.apply_transform(PLAN_MM_TO_GLTF_M)
+                fp.mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"facade_{fp.part}"])
+                fp.mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "facade_part", "part": fp.part,
+                                    "host_id": fp.host, "source": "inferred"}
+                box_uv(fp.mesh)
+                scene.add_geometry(fp.mesh, node_name=pid, geom_name=pid)
+            for pid, (part, o, mesh) in build_opening_parts(floor, facade.insets).items():
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)
                 mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"opening_{part}"])
                 # `opening` (the whole record, swing and detail included) is what the inspector shows
@@ -125,6 +138,7 @@ def build_scene(project: Project) -> trimesh.Scene:
                                  "part": part, "opening": o.model_dump(mode="json")}
                 box_uv(mesh)
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
+    scene.metadata["facade_issues"] = [i.model_dump(mode="json") for i in facade_issues]
     return scene
 
 
@@ -135,6 +149,13 @@ def export_glb(scene: trimesh.Scene) -> bytes:
     body = b'{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[]}]}'
     body += b" " * (-len(body) % 4)
     return b"glTF" + struct.pack("<III", 2, 12 + 8 + len(body), len(body)) + b"JSON" + body
+
+
+def _merged(project: Project, scene: trimesh.Scene) -> list[dict]:
+    """Project issues, plus facade ones the reader did not already record (a floor read alone cannot know it is the ground floor)."""
+    out = [i.model_dump(mode="json") for i in project.issues]
+    seen = {(i["code"], i["message"]) for i in out}
+    return out + [i for i in scene.metadata.get("facade_issues", []) if (i["code"], i["message"]) not in seen]
 
 
 def build_meta(project: Project, scene: trimesh.Scene) -> dict:
@@ -154,6 +175,6 @@ def build_meta(project: Project, scene: trimesh.Scene) -> dict:
         "units": {"canonical": "mm", "glb": "m"},
         "axes": "plan (x, y, z_up) -> glTF (x, z_up, -y)",
         "scene_bounds_m": scene.bounds.round(9).tolist() if elements else None,
-        "issues": [i.model_dump(mode="json") for i in project.issues],
+        "issues": _merged(project, scene),
         "elements": elements,
     }

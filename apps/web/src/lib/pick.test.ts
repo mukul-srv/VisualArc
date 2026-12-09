@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { openingFrame, rayOpening } from "./pick";
-import type { OpeningData } from "./selection";
+import { openingFrame, pickElement, rayOpening } from "./pick";
+import { describeElement, type ElementData, type OpeningData } from "./selection";
 
 const diag = { span: { start: [0, 0], end: [1000, 1000] }, height: { value: 2100 }, sill_height: { value: 0 } } as unknown as OpeningData;
 const axis = { span: { start: [0, 0], end: [1000, 0] }, height: { value: 2100 }, sill_height: { value: 0 } } as unknown as OpeningData;
@@ -18,4 +18,30 @@ test("axis-aligned openings are unchanged (no turn)", () => {
   expect(openingFrame(axis, 200, 0).yaw).toBe(0);
   const p = rayOpening(new THREE.Ray(new THREE.Vector3(0.5, 1, 1), new THREE.Vector3(0, 0, -1)), axis, 200, 0);
   expect(p).not.toBeNull();
+});
+
+test("the facade skin and plinth do not take the pick: the wall behind does, at its own face", () => {
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.2));
+  wall.userData = { type: "wall", id: "wall-001" };
+  const skin = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.01));
+  skin.position.z = 0.105; // 10 mm finish layer on the +z face
+  skin.userData = { type: "facade_part", part: "skin", id: "wall-001-skin" };
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(4, 0.45, 0.025));
+  plinth.position.set(0, -1.275, 0.1125);
+  plinth.userData = { type: "facade_part", part: "plinth", id: "plinth-001" };
+  const root = new THREE.Group();
+  root.add(wall, skin, plinth);
+  root.updateMatrixWorld(true);
+  for (const y of [0.5, -1.3]) {
+    const p = pickElement(root, new THREE.Ray(new THREE.Vector3(0.3, y, 3), new THREE.Vector3(0, 0, -1)));
+    expect(p?.mesh.userData.id).toBe("wall-001");
+    expect(p?.point.z).toBeCloseTo(0.1, 6); // the wall face, so a measurement is of the wall, not of the finish
+  }
+});
+
+test("a facade part is described calmly, as inferred and not drawn", () => {
+  const d = describeElement({ id: "opening-003-canopy", type: "facade_part", part: "canopy", host_id: "opening-003", floor_id: "f1" } as ElementData);
+  expect(d.title).toBe("Entrance canopy");
+  expect(d.rows.find((r) => r.label === "Origin")?.provenance).toBe("inferred");
+  expect(d.sources).toEqual([]);
 });

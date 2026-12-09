@@ -74,6 +74,7 @@ from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import Label, find_rooms
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
+from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS, Settings
@@ -1360,6 +1361,8 @@ def read_dxf(
         openings=openings,
         plan_offset=PlanOffset(x=ox, y=oy, source="user_provided") if scope else None,
     )
+    if walls and all(w.height is not None for w in walls):  # the facade's choices and skips are recorded, not silent
+        issues += build_facade(floor, floor.elevation.value <= 0, settings).issues
     return Project(
         **project, buildings=[Building(id="bldg-0", floors=[floor])], issues=issues,
         parameters=parameters,

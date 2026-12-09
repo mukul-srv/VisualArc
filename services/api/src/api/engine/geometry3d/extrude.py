@@ -74,9 +74,13 @@ def _slab_box(axis: int, a0, a1, n0, n1, z0, z1) -> trimesh.Trimesh:
     return trimesh.creation.box(bounds=[lo, hi])
 
 
-def build_opening_parts(floor: Floor) -> dict[str, tuple[str, Opening, trimesh.Trimesh]]:
+def build_opening_parts(
+    floor: Floor, insets: dict[str, tuple[float, int]] | None = None
+) -> dict[str, tuple[str, Opening, trimesh.Trimesh]]:
     """Medium detail per opening with a `detail`: `<id>-frame` and `<id>-leaf` / `<id>-glass`
-    (id -> (part, opening, mesh)). The panel is drawn closed, centred in the wall."""
+    (id -> (part, opening, mesh)). The panel is drawn closed, centred in the wall. `insets` (facade:
+    opening id -> (depth, +1/-1 = outward is the +/- across-wall direction)) sets that opening's frame
+    and panel back from the exterior face by `depth`, flush with the interior face."""
     walls = {w.id: w for w in floor.walls}
     out = {}
     for o in floor.openings:
@@ -94,6 +98,9 @@ def build_opening_parts(floor: Floor) -> dict[str, tuple[str, Opening, trimesh.T
             c = o.span.start[1 - axis]
             place = None
         t, fw, pt = walls[o.wall_id].thickness.value, d.frame_width.value, d.panel_thickness.value
+        if insets and o.id in insets:
+            depth, sign = insets[o.id]
+            t, c = t - depth, c - sign * depth / 2
         s = floor.finished_level_mm + o.sill_height.value
         top = s + o.height.value
         door = d.panel == "leaf"

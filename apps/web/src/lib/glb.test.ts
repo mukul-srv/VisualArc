@@ -27,10 +27,21 @@ beforeAll(async () => {
   ids = [...f.walls, ...f.junctions, ...f.boundaries, ...f.ceilings].map((e: { id: string }) => e.id);
 }, 120_000);
 
+/** Box of the building itself: the facade parts (plinth, sills, canopy) stand outside it. */
+const buildingBox = (root: THREE.Object3D) => {
+  const box = new THREE.Box3();
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh && o.userData.type !== "facade_part") box.expandByObject(o);
+  });
+  return box;
+};
+
 test("fixture A: node/mesh names match canonical element ids", () => {
   const meshes: THREE.Mesh[] = [];
   gltf.scene.traverse((o) => o instanceof THREE.Mesh && meshes.push(o));
-  expect(meshes.map((m) => m.name).sort()).toEqual([...ids].sort());
+  const facade = meshes.filter((m) => m.userData.type === "facade_part");
+  expect(facade.length).toBeGreaterThan(0); // skin, plinth ...: parts of their own, named by host
+  expect(meshes.filter((m) => m.userData.type !== "facade_part").map((m) => m.name).sort()).toEqual([...ids].sort());
 });
 
 test("fixture A: every mesh loads a PBR material, shared per kind", () => {
@@ -47,7 +58,7 @@ test("fixture A: every mesh loads a PBR material, shared per kind", () => {
 });
 
 test("fixture A: bounds are 8.20 x 5.20 x 3.00 m, Y-up, plan Y -> -Z", () => {
-  const box = new THREE.Box3().setFromObject(gltf.scene);
+  const box = buildingBox(gltf.scene);
   const size = box.getSize(new THREE.Vector3());
   expect(size.x).toBeCloseTo(8.2, 3);
   expect(size.y).toBeCloseTo(3.0, 3);

@@ -227,3 +227,11 @@ test("no bake, feature off or an error status keeps the live light", async () =>
     expect(t.states.at(-1)?.enabled ?? false).toBe(enabled);
   }
 });
+
+test("facade parts (skin, plinth) are baked like walls and change the key, so older bakes are never reused", async () => {
+  const { root, pivot } = floor();
+  const before = await keyOf(root, pivot);
+  root.add(mesh(8, "facade_part"), mesh(9, "facade_part"));
+  expect(bakeItems(root, new Set([pivot]))).toHaveLength(4); // wall, door leaf and the two parts
+  expect(await keyOf(root, pivot)).not.toBe(before);
+});
