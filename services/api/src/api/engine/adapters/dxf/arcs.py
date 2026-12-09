@@ -116,7 +116,7 @@ def _cuts(sweep: float, step: float, guard: float, forced: list[list[float]]) ->
 def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Segment], list[Issue]]:
     """Chord segments (in input order) and the issues for a list of arcs. An opening marker on a curved wall
     gets one chord of its own: the cuts of the wall's arcs are put at the marker's ends, so the opening lies on
-    one straight chord (a flat door leaf in a curved wall), a small margin (arc_opening_margin_mm) longer than it each side."""
+    one straight chord (a flat door leaf in a curved wall), only arc_opening_margin_mm longer than it each side."""
     arcs = merge_runs(arcs, settings)
     groups: list[list[Arc]] = []
     for a in arcs:
@@ -128,6 +128,7 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
             groups.append([a])
     sag, tol = settings.arc_chord_sagitta_mm, settings.diagonal_tol_mm
     cuts: dict[int, list[float]] = {}  # id(arc) -> its cut angles from its start (0 .. sweep)
+    extra: list[Issue] = []  # openings whose flat chord strays far from the arc
     held: dict[str, set[str]] = {}  # entity handle -> why a count is coarser than the sagitta limit
 
     def hold(g: list[Arc], why: str) -> None:
@@ -149,13 +150,22 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
                 n = fit
                 hold(g, f"chords kept at least {gap:g} mm (the wall thickness) long")
         spans = []  # (mid, half) of the markers on this arc, radians from its start
-        for c, length, _ in map(marker_span, markers):
+        for m in markers:
+            c, length, _ = marker_span(m)
             dx, dy = c[0] - g[0].centre[0], c[1] - g[0].centre[1]
             if rmin - settings.wall_thickness_max_mm <= math.hypot(dx, dy) <= rmax + settings.wall_thickness_max_mm:
-                # the inner (shorter) face chord runs past the marker by a small margin each side: the marker cuts
-                # the wall there (it needs wall to cut), leaving a short pier
-                spans.append(((math.atan2(dy, dx) - g[0].start) % math.tau,
-                              math.asin(min(1.0, (length / 2 + pier) / rmin))))
+                # the inner (shorter) face chord runs past the marker by the small margin each side, so the flat
+                # chord is the opening's own span and its gap to the arc is the sagitta of the opening width
+                half = math.asin(min(1.0, (length / 2 + pier) / rmin))
+                spans.append(((math.atan2(dy, dx) - g[0].start) % math.tau, half))
+                if (dev := rmax * (1 - math.cos(half))) > settings.arc_opening_sagitta_warn_mm:
+                    extra.append(Issue(
+                        code="opening_chord_deviates", severity="warning",
+                        message=f"{m.kind} marker {m.ref.entity_handle} is {length:g} mm wide on a curve of radius "
+                        f"{rmax:.0f} mm: a door or window frame is flat, so its wall chord lies up to {dev:.1f} mm "
+                        f"off the true arc (limit {settings.arc_opening_sagitta_warn_mm:g} mm); use a narrower "
+                        "opening or a larger radius",
+                        sources=[m.ref, g[0].ref]))
         origin = 0.0
         if sweep >= math.tau and spans:  # a circle has no end: start it in the widest gap between the markers
             spans.sort()
@@ -184,7 +194,7 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
         segs += [Segment(a.ref.entity_handle, a.ref.layer, p, q) for p, q in pairwise(pts)]
         by_entity.setdefault(a.ref.entity_handle, []).append(a)
 
-    issues: list[Issue] = []
+    issues: list[Issue] = extra
     for handle, ents in by_entity.items():
         ref = ents[0].ref
         lo, hi = min(a.radius for a in ents), max(a.radius for a in ents)

@@ -101,8 +101,8 @@ test("diffParameters persists an explicit pick equal to the assumed default", ()
 
 import { ROOF_STYLES } from "./parameters";
 
-test("the roof control offers gable, hip, shed and flat with their glyphs, values the engine accepts", () => {
-  expect(ROOF_STYLES.map((s) => s.value)).toEqual(["gable", "hip", "shed", "flat"]);
+test("the roof control offers gable, hip, shed, flat and terrace with their glyphs, values the engine accepts", () => {
+  expect(ROOF_STYLES.map((s) => s.value)).toEqual(["gable", "hip", "shed", "flat", "terrace"]);
   expect(ROOF_STYLES.find((s) => s.value === "flat")!.name).toBe("Flat with parapet");
-  expect(new Set(ROOF_STYLES.map((s) => s.icon)).size).toBe(4);
+  expect(new Set(ROOF_STYLES.map((s) => s.icon)).size).toBe(5);
 });

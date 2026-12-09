@@ -9,6 +9,7 @@ test("share: create, copy and revoke the link from the model viewer and File > S
   await page.goto(`/app/projects/${id}/model`);
   await page.getByRole("button", { name: "Share", exact: true }).click(SLOW);
   const dialog = page.getByRole("dialog", { name: "Share" });
+  await page.mouse.move(0, 0); // the dialog opens under the pointer: its ? hint would open over the button
   await dialog.getByRole("button", { name: "Create link (can view)" }).click(SLOW);
   const link = dialog.getByRole("textbox", { name: "Share link" });
   await expect(link).toHaveValue(/\/viewer\?project=[^&]+&share=[\w-]+$/);

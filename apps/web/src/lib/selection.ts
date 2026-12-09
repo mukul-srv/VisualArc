@@ -45,14 +45,16 @@ export type ElementData = {
   railing_thickness?: Measured | null;
   balcony_id?: string; // balcony_railing
   direction?: string | null; // stair, ramp: towards the top
-  kind?: "flat" | "gable" | "hip" | "shed"; // roof: what was built
-  requested?: "flat" | "gable" | "hip" | "shed"; // roof: what the parameters asked for
+  kind?: "flat" | "gable" | "hip" | "shed" | "terrace"; // roof: what was built
+  requested?: "flat" | "gable" | "hip" | "shed" | "terrace"; // roof: what the parameters asked for
   outline_source?: "roof_layer" | "walls";
   base_elevation?: Measured | null;
   overhang?: Measured | null;
   pitch?: { value: number; unit: string; source: Provenance } | null;
   ridge_axis?: "x" | "y" | null;
   ridge_height?: Measured | null;
+  access?: { id: string } | null; // terrace roof: the stair that reaches the deck
+  access_kind?: "drawn" | "inferred" | null;
   type_param?: { value: number | string; unit: string; source: Provenance } | null;
   total_rise?: Measured | null; // stair
   rise_param?: Measured | null;
@@ -218,6 +220,10 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
         ...(ud.ridge_height ? [measured("Ridge height above the base", ud.ridge_height), { label: "Ridge runs along", value: ud.ridge_axis ?? "" }] : []),
         ...(ud.overhang ? [measured("Eave overhang", ud.overhang)] : []),
         ...(ud.thickness ? [measured("Slab thickness", ud.thickness)] : []),
+        ...(ud.railing_height ? [measured("Railing height above the deck", ud.railing_height)] : []),
+        ...(ud.kind === "terrace"
+          ? [{ label: "Stair to the deck", value: !ud.access ? "none (see issues)" : ud.access_kind === "inferred" ? `${ud.access.id}, added by the engine` : `${ud.access.id}, drawn` }]
+          : []),
         { label: "Outline from", value: ud.outline_source === "roof_layer" ? "roof-plan layer" : "walls" },
       ],
       sourcesLabel: "Source entities (roof-plan outline)",

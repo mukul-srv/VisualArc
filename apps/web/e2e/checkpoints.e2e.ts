@@ -65,7 +65,7 @@ test("checkpoint 2+3: panels follow the tab, jobs show while running, palette re
   const bar = page.getByRole("menubar", { name: "Menu" });
   for (const g of new Set(COMMANDS.map((c) => c.group))) {
     await bar.getByRole("menuitem", { name: g, exact: true }).click();
-    for (const c of COMMANDS.filter((x) => x.group === g)) await expect(page.getByRole("menu", { name: g }).getByRole("menuitem", { name: new RegExp(`^${c.title}( Ctrl\+.*)?$`) })).toBeVisible(); // anchored: "Pin tab" is inside "Unpin tab"
+    for (const c of COMMANDS.filter((x) => x.group === g)) await expect(page.getByRole("menu", { name: g }).getByRole("menuitem", { name: new RegExp(`^${c.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( Ctrl\+.*)?$`) })).toBeVisible(); // anchored: "Pin tab" is inside "Unpin tab"
     await page.keyboard.press("Escape");
   }
 

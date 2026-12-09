@@ -1,6 +1,8 @@
 """Roof meshes, one per part so the viewer can material them (plan space, mm, Z up).
 
 Flat: `surface` (the slab on the wall tops), `parapet` (wall round the edge), `coping` (cap on it).
+Terrace: a flat deck whose kerb (`parapet`, `coping`) is open at the doorway and over a stairwell, plus a railing
+on every open edge (`post`, `handrail`, `baluster`, see `railing.py`) and a guard along an inferred outside stair.
 Pitched (gable, hip, shed): a thin sheet, no solid wedge. Its underside passes through the wall tops
 (eaves sit on the walls) and rises at the pitch; the sheet overhangs the outline (eaves, verges)
 along the same planes, so the eave edge hangs below the wall tops. Parts: `surface` (top faces),
@@ -9,6 +11,7 @@ along the same planes, so the eave edge hangs below the wall tops. Parts: `surfa
 fascia close one shell; every other part is a closed solid of its own.
 """
 
+import itertools
 import math
 from functools import lru_cache
 
@@ -19,7 +22,7 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from shapely.validation import make_valid
 
-from api.engine.canonical.model import Measured, Roof
+from api.engine.canonical.model import FLAT_ROOFS, Measured, Roof, Stair
 from api.engine.geometry2d.roofs import (
     Frame,
     eave_ring,
@@ -29,6 +32,7 @@ from api.engine.geometry2d.roofs import (
     skeleton_ring,
 )
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
+from api.engine.geometry3d.railing import railing
 from api.engine.settings import DEFAULTS, Settings
 
 _CONTAIN_TOL = 1e-6  # mm: a point this close outside a face still counts as on it
@@ -196,10 +200,12 @@ def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Tri
     pt, co, ch = s.roof_parapet_thickness_mm, s.roof_coping_overhang_mm, min(s.roof_coping_mm, ph)
     mitre = {"join_style": "mitre", "mitre_limit": s.roof_mitre_limit}
     solids: dict[str, list] = {"surface": [], "parapet": [], "coping": []}
+    opening = Polygon(r.deck_opening) if r.deck_opening else Polygon()  # a terrace's stairwell
+    gap = Polygon(r.gap) if r.gap else Polygon()  # a terrace's doorway
     for poly in pieces:
-        ring = poly.difference(poly.buffer(-pt, **mitre))
-        cope = poly.buffer(co, **mitre).difference(poly.buffer(-(pt + co), **mitre))
-        for name, g, z, h in (("surface", poly, z0, thick), ("parapet", ring, top, ph - ch), ("coping", cope, top + ph - ch, ch)):
+        ring = poly.difference(poly.buffer(-pt, **mitre)).difference(gap)
+        cope = poly.buffer(co, **mitre).difference(poly.buffer(-(pt + co), **mitre)).difference(gap)
+        for name, g, z, h in (("surface", poly.difference(opening), z0, thick), ("parapet", ring, top, ph - ch), ("coping", cope, top + ph - ch, ch)):
             if name != "surface" and ph <= 0:
                 continue
             for p in getattr(g, "geoms", [g]):
@@ -208,6 +214,65 @@ def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Tri
                     m.apply_translation((0, 0, z))
                     solids[name].append(m)
     return {k: trimesh.util.concatenate(v) for k, v in solids.items() if v}
+
+
+def _edges(line) -> list:
+    """Straight (start, end) pairs of a line or a collection of lines."""
+    out = []
+    for g in getattr(line, "geoms", [line]):
+        c = list(g.coords)
+        out += list(itertools.pairwise(c)) if len(c) > 1 else []
+    return out
+
+
+def _guard(st: Stair, top: float, rh: float, s: Settings) -> list:
+    """Both sides of an outside stair as (edges, base, top) runs: the handrail follows the nosings and
+    ends level with the deck railing, half a kerb past the head so it meets the doorway posts."""
+    xs, ys = [p[0] for p in st.polygon], [p[1] for p in st.polygon]
+    horizontal, sign = st.direction[1] == "x", 1 if st.direction[0] == "+" else -1
+    lo, hi = (min(xs), max(xs)) if horizontal else (min(ys), max(ys))
+    sides = (min(ys), max(ys)) if horizontal else (min(xs), max(xs))
+    start, g, riser, n = (lo if sign > 0 else hi), st.tread_depth.value, st.riser_height.value, st.riser_count
+    zf, run = top - st.total_rise.value, (n - 1) * g
+    ext = s.roof_parapet_thickness_mm / 2
+    base = lambda t: top if t >= run else zf + riser * min(max(math.ceil(t / g), 1), n - 1)
+    high = lambda t: top + rh if t >= run else zf + riser * (1 + t / g) + rh
+    runs = []
+    for c in sides:
+        a, b = (start, c), (start + sign * (run + ext), c)
+        e = (a, b) if horizontal else ((a[1], a[0]), (b[1], b[0]))
+        runs.append(([e], base, high))
+    return runs
+
+
+def _railings(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Trimesh]:
+    thick = r.thickness.value if r.thickness else s.roof_thickness_mm
+    ph = r.parapet_height.value if r.parapet_height else 0.0
+    top, rh = z0 + thick, r.railing_height.value if r.railing_height else s.terrace_railing_mm
+    if rh <= ph:
+        notes.append(("terrace_railing_low", f"the railing height {rh:g} mm is not above the kerb ({ph:g} mm); no railing built"))
+        return {}
+    deck = Polygon(r.polygon)
+    if not deck.is_valid:
+        deck = make_valid(deck)
+    gap = Polygon(r.gap) if r.gap else Polygon()
+    mitre = {"join_style": "mitre", "mitre_limit": s.roof_mitre_limit}
+    runs = []
+    for g in getattr(deck, "geoms", [deck]):
+        if isinstance(g, Polygon) and g.area > s.tolerance_mm:
+            inner = g.buffer(-s.roof_parapet_thickness_mm / 2, **mitre)  # centre line of the kerb
+            for p in getattr(inner, "geoms", [inner]):
+                runs.append((_edges(p.exterior.difference(gap)), lambda t: top + ph, lambda t: top + rh))
+    if r.deck_opening:  # round a stairwell, on the deck, just outside the opening
+        ring = Polygon(r.deck_opening).buffer(s.terrace_post_mm / 2 + s.tolerance_mm, **mitre).exterior
+        runs.append((_edges(ring.difference(gap)), lambda t: top, lambda t: top + rh))
+    if r.access is not None and r.access_kind == "inferred":
+        runs += _guard(r.access, top, rh, s)
+    parts: dict[str, list] = {}
+    for edges, base, high in runs:
+        for k, m in railing(edges, base, high, s).items():
+            parts.setdefault(k, []).append(m)
+    return {k: trimesh.util.concatenate(v) for k, v in parts.items()}
 
 
 def _hip(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings, notes: list):
@@ -298,8 +363,9 @@ def _build(r: Roof, s: Settings, notes: list) -> dict[str, trimesh.Trimesh]:
     if r.base_elevation is None:
         return {}
     z0 = r.base_elevation.value
-    if r.kind == "flat":
-        return _flat(r, z0, s, notes)
+    if r.kind in FLAT_ROOFS:
+        parts = _flat(r, z0, s, notes)
+        return {**parts, **_railings(r, z0, s, notes)} if r.kind == "terrace" else parts
     tan = math.tan(math.radians(r.pitch.value))
     o = r.overhang.value if r.overhang else 0.0
     v = r.verge_overhang.value if r.verge_overhang else o

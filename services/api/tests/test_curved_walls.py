@@ -280,5 +280,109 @@ def test_curved_plans_build_with_every_roof_type_and_the_facade(tmp_path, kind, 
     assert not nan, nan
     names = " ".join(scene.geometry)
     assert "plinth" in names and "lintel" in names  # facade parts follow the chords
-    assert any(i.code.startswith("roof") for i in p.issues) or roof_type == "flat"  # never silent: choices are recorded
+    # never silent: the roof is built, or what stopped it is recorded (a clean hip build has no issue; the ridge-cap note depends on the platform)
+    assert "roof-001" in scene.geometry or any(i.code.startswith("roof") for i in p.issues)
     assert not [i for i in p.issues if i.severity == "blocking"]
+
+
+def _pline(msp, pts, layer="A-WALL", **kw):
+    return msp.add_polyline2d(pts, dxfattribs={"layer": layer}, **kw)
+
+
+def _poly_room(tmp_path, closed=True, extrusion=None, widths=False):
+    doc = _doc()
+    for off in (T / 2, -T / 2):  # a 5 x 4 m room, faces +-T/2 off the centre line
+        pts = [(-off, -off), (5000 + off, -off), (5000 + off, 4000 + off), (-off, 4000 + off)]
+        if extrusion:
+            pts = [(-x, y) for x, y in pts]
+        e = _pline(doc.modelspace(), pts, close=closed)
+        if extrusion:
+            e.dxf.extrusion = (0, 0, -1)
+        if widths:
+            e.dxf.default_start_width = e.dxf.default_end_width = 50
+    return _read(tmp_path, doc)
+
+
+def test_polyline_rectangle_room_reads_like_lwpolyline(tmp_path):
+    p = _poly_room(tmp_path)
+    f = _floor(p)
+    (room,) = f.rooms
+    assert len(f.walls) == 4 and room.area.value == pytest.approx((5000 - T) * (4000 - T))
+    assert not {"unsupported_entity", "unpaired_segment", "polyline_width_ignored"} & set(_codes(p))
+
+
+def test_polyline_open_has_no_closing_wall_and_closed_has(tmp_path):
+    assert len(_floor(_poly_room(tmp_path, closed=False)).walls) == 3
+    assert len(_floor(_poly_room(tmp_path, closed=True)).walls) == 4
+
+
+def test_polyline_extrusion_minus_one_mirrors_into_the_plan(tmp_path):
+    f = _floor(_poly_room(tmp_path, extrusion=True))
+    (room,) = f.rooms
+    assert room.area.value == pytest.approx((5000 - T) * (4000 - T))
+    plain = _floor(_poly_room(tmp_path))  # (-x, y) in an extrusion -1 OCS is world (x, y)
+    ends = lambda fl: sorted(tuple(round(v) for v in pt) for w in fl.walls for pt in (w.centreline.start, w.centreline.end))
+    assert ends(f) == ends(plain)
+
+
+def test_polyline_widths_are_ignored_and_reported(tmp_path):
+    p = _poly_room(tmp_path, widths=True)
+    assert "polyline_width_ignored" in _codes(p)
+    assert all(abs(w.thickness.value - T) < 1.0 for w in _floor(p).walls)
+
+
+def test_polyline_bulged_vertex_matches_the_lwpolyline_d_room(tmp_path):
+    doc = _doc()
+    for off in (T / 2, -T / 2):
+        _pline(doc.modelspace(), [(-off, -(2000 + off), 0), (6000, -(2000 + off), 1), (6000, 2000 + off, 0), (-off, 2000 + off, 0)],
+               format="xyb", close=True)
+    p = _read(tmp_path, doc)
+    q = _d_room(tmp_path)
+    assert len(_floor(p).walls) == len(_floor(q).walls)
+    assert _floor(p).rooms[0].area.value == pytest.approx(_floor(q).rooms[0].area.value, rel=1e-6)
+    assert "arc_tessellated" in _codes(p) and "unsupported_entity" not in _codes(p)
+
+
+def test_3d_polyline_is_reported_not_read(tmp_path):
+    doc = _doc()
+    doc.modelspace().add_polyline3d([(0, 0, 0), (5000, 0, 0), (5000, 4000, 100)], dxfattribs={"layer": "A-WALL"})
+    p = _read(tmp_path, doc)
+    issue = next(i for i in p.issues if i.code == "unsupported_entity" and "3D polyline" in i.message)
+    assert issue.sources[0].layer == "A-WALL"
+
+
+def _quarter_arc_with_two(tmp_path, window_len=800.0):
+    doc = _doc()
+    msp = doc.modelspace()
+    for r in (3000 + T / 2, 3000 - T / 2):
+        msp.add_arc((0, 0), r, 0, 90, dxfattribs={"layer": "A-WALL"})
+    for deg, length, layer in ((25, 900.0, "A-DOOR"), (65, window_len, "A-GLAZ")):
+        a = math.radians(deg)
+        c, u, n = (3000 * math.cos(a), 3000 * math.sin(a)), (-math.sin(a), math.cos(a)), (math.cos(a), math.sin(a))
+        msp.add_lwpolyline([(c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t)
+                            for s, t in ((-length / 2, -T / 2), (length / 2, -T / 2), (length / 2, T / 2), (-length / 2, T / 2))],
+                           close=True, dxfattribs={"layer": layer})
+    return _read(tmp_path, doc)
+
+
+def test_opening_chord_deviates_from_the_arc_by_the_sagitta_of_the_opening_width_only(tmp_path):
+    p = _quarter_arc_with_two(tmp_path)
+    f = _floor(p)
+    m, ri = DEFAULTS.arc_opening_margin_mm, 3000 - T / 2
+    assert "opening_straddles_chords" not in _codes(p) and "opening_chord_deviates" not in _codes(p)
+    assert len(f.openings) == 2
+    for o in f.openings:
+        w = next(w for w in f.walls if w.id == o.wall_id)
+        a, b = w.centreline.start, w.centreline.end
+        theta = math.asin((o.width.value / 2 + m) / ri)  # the chord spans the opening plus the margin on the inner face
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        assert 3000 - math.hypot(*mid) == pytest.approx(3000 * (1 - math.cos(theta)), abs=0.05)  # the centre line's sagitta
+        assert math.dist(a, b) / 2 == pytest.approx(o.width.value / 2 + m, abs=0.1 * T)  # not the old 100 mm margin
+    assert _floor(_quarter_arc_with_two(tmp_path)).model_dump() == f.model_dump()  # deterministic
+
+
+def test_a_wide_window_on_a_curve_reports_its_deviation(tmp_path):
+    p = _quarter_arc_with_two(tmp_path, window_len=2000.0)
+    (issue,) = [i for i in p.issues if i.code == "opening_chord_deviates"]
+    assert "2000 mm wide" in issue.message and "limit 40 mm" in issue.message
+    assert "opening_straddles_chords" not in _codes(p)
