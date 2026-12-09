@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 import pytest
+from shapely.geometry import Polygon
 
 from api.engine.geometry2d.walls import Segment, find_junctions, pair_walls
 from api.engine.settings import DEFAULTS
@@ -279,3 +280,17 @@ def test_loose_line_that_is_not_a_wall_end_cap_stays_unpaired():
     assert len(walls) == 1
     assert [i.code for i in issues] == ["unpaired_segment", "unpaired_segment", "wall_end_caps_consumed"]
     assert [s.entity_handle for s in next(i for i in issues if i.code == "wall_end_caps_consumed").sources] == ["H2"]
+
+
+def test_open_outer_corner_where_face_lines_stop_at_the_centre_is_filled():
+    # two 200 mm walls whose faces stop at the corner's centre point: the 100x100 outer square is drawn nowhere
+    walls, junctions, issues = run([
+        ((0, -100), (1000, -100)), ((0, 100), (1000, 100)),
+        ((-100, 0), (-100, 1000)), ((100, 0), (100, 1000)),
+    ])
+    assert len(walls) == 2 and not issues
+    assert len(junctions) == 1 and sorted(junctions[0].wall_ids) == sorted(w.id for w in walls)
+    xs, ys = [p[0] for p in junctions[0].polygon], [p[1] for p in junctions[0].polygon]
+    assert (min(xs), min(ys), max(xs), max(ys)) == (-100, -100, 0, 0)
+    for w in walls:
+        assert not Polygon(junctions[0].polygon).intersection(w.rect()).area > 1e-6

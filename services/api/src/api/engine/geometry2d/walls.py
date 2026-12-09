@@ -9,7 +9,7 @@ union of the same points, nothing measured changes) and reported as a warning.
 
 import math
 from dataclasses import dataclass, replace
-from itertools import combinations
+from itertools import combinations, permutations
 
 from shapely import set_precision
 from shapely.geometry import LineString, Polygon, box
@@ -550,6 +550,18 @@ def find_junctions(
     faces = polygonize(unary_union(net))
     material = unary_union([f for f in faces if f.intersection(covered).area > tol])
     leftover = material.difference(covered)
+    # an L joint whose face lines stop at the centre point leaves its outer square open: no enclosed region,
+    # so the lines alone never fill it. The square is inferred from the two thicknesses (a junction piece).
+    horiz = lambda w: w.start[1] == w.end[1] and w.start[0] != w.end[0]
+    vert = lambda w: w.start[0] == w.end[0] and w.start[1] != w.end[1]
+    ends = [(w, e) for w in walls if horiz(w) or vert(w) for e in (w.start, w.end)]
+    squares = [
+        box(p[0] - v.thickness / 2, p[1] - h.thickness / 2, p[0] + v.thickness / 2, p[1] + h.thickness / 2)
+        for (h, p), (v, q) in permutations(ends, 2)
+        if horiz(h) and vert(v) and math.dist(p, q) <= tol
+    ]
+    if squares:
+        leftover = unary_union([leftover, unary_union(squares).difference(covered)])
     if diagonal:
         # a diagonal wall's footprint matches its face lines only to float noise: the hairline slivers along
         # it would join separate corner pieces, so thin strips (a thousandth of a mm) are opened away
