@@ -232,13 +232,14 @@ def test_drawn_stair_with_no_landing_or_wrong_level_is_not_used(tmp_path):
     assert r.access_kind == "inferred" and ("terrace_stair_no_landing" in codes(p) or "terrace_stair_level" in codes(p))
 
 
-def test_upper_floor_gets_no_outside_stair_but_says_so(tmp_path):
+def test_upper_floor_gets_an_inside_stair_through_the_deck(tmp_path):
     p = read(make(tmp_path, RECT), floor_elevation=3200.0)
     f = floor(p)
-    (r,) = f.roofs
-    assert r.access is None and f.stairs == [] and r.gap is None
-    issue = next(i for i in p.issues if i.code == "terrace_no_stair")
-    assert issue.severity == "warning" and "ground floor" in issue.message
+    (r,), (st,) = f.roofs, f.stairs
+    assert r.access == st and r.access_kind == "inferred" and st.roof_id is None  # inside: it stays with the floor
+    assert r.deck_opening == st.polygon and r.gap is not None
+    issue = next(i for i in p.issues if i.code == "terrace_stair_inferred")
+    assert issue.severity == "warning" and "inside the top floor" in issue.message
     parts = build_roof_parts(r)  # still a deck with a railing all round
     assert {"surface", "parapet", "post", "handrail", "baluster"} <= set(parts)
 

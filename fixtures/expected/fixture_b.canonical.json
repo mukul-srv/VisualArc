@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.15.0",
+  "schema_version": "0.16.0",
   "id": "fixture_b",
   "units": "mm",
   "source_file": "fixture_b.dxf",
@@ -457,7 +457,8 @@
                   "entity_handle": "3D"
                 }
               ],
-              "source": "source_extracted"
+              "source": "source_extracted",
+              "holes": []
             }
           ],
           "openings": [],
@@ -491,6 +492,7 @@
                   4800.0
                 ]
               ],
+              "holes": [],
               "elevation": {
                 "value": 3000.0,
                 "unit": "mm",

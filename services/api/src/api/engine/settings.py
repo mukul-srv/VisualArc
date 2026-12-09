@@ -102,6 +102,8 @@ class Settings:
     terrace_opening_clearance_mm: float = 1500.0  # ... and this from doors and windows (step and canopy reach)
     terrace_landing_mm: float = 900.0  # deck depth needed beyond the head of a drawn stair
     terrace_stair_min_risers: int = 3
+    stairwell_clearance_mm: float = 100.0  # the ceiling opening over a stair reaches this far beyond its footprint
+    stairwell_edge_mm: float = 50.0  # a stairwell opening leaves this much slab to the slab's edge
     terrace_stair_rise_mm: float = 175.0  # used when the project has no stair_rise / stair_run (no building type)
     terrace_stair_run_mm: float = 280.0
 
