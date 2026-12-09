@@ -29,7 +29,7 @@ export const PARAM_HELP: Record<string, string> = {
   wall_height: "How tall the walls are: the height of the rooms you see.",
   ceiling_height: "Height of the ceiling inside rooms. Only drawn in walk mode.",
   slab_thickness: "Thickness of the floor slab under the building (it sits below the floor level).",
-  roof_type: "Whole project. Flat, or gable (two slopes) on a plain rectangle; other shapes stay flat. Residential defaults to gable. Terrace is not available yet.",
+  roof_type: "Whole project; your pick always wins. With none, a majlis or maid-room plan starts flat, else gable on a rectangle, hip elsewhere.",
   roof_pitch: "Slope of a gable or hip roof, in degrees.",
   stair_rise: "Height of one step. Sets how many steps a stair has.",
   stair_run: "Depth of one step. The drawn stair length is checked against it.",

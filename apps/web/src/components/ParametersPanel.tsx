@@ -4,7 +4,7 @@ import Icon from "./Icon";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { changeParametersJob, STAGE_LABEL } from "../lib/jobs";
-import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_CHOICES } from "../lib/parameters";
+import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_STYLES } from "../lib/parameters";
 import { HELP, PARAM_HELP } from "../lib/help";
 import { Hint } from "./Hint";
 import { getParameters, type ProjectParam } from "../lib/projects";
@@ -34,11 +34,11 @@ function ParamTable({ names, loaded, text, setText, onPick, disabled }: {
             </th>
             <td>
               {k === "roof_type" ? (
-                <div role="radiogroup" aria-label={PARAM_LABEL[k]} className={styles.seg}>
-                  {(ROOF_CHOICES.includes(text[k]) ? ROOF_CHOICES : [...ROOF_CHOICES, text[k]]).map((t) => (
-                    <label key={t}>
-                      <input type="radio" name="roof_type" value={t} checked={text[k] === t} disabled={disabled} onChange={() => { setText({ ...text, [k]: t }); onPick(k); }} />
-                      <span>{t[0].toUpperCase() + t.slice(1)}</span>
+                <div role="radiogroup" aria-label={PARAM_LABEL[k]} className={styles.roofRow}>
+                  {ROOF_STYLES.map((t) => (
+                    <label key={t.value} title={t.name}>
+                      <input type="radio" name="roof_type" value={t.value} aria-label={t.name} checked={text[k] === t.value} disabled={disabled} onChange={() => { setText({ ...text, [k]: t.value }); onPick(k); }} />
+                      <span><Icon name={t.icon} /></span>
                     </label>
                   ))}
                 </div>
@@ -59,7 +59,7 @@ function ParamTable({ names, loaded, text, setText, onPick, disabled }: {
 export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId: string; readOnly: boolean; onChanged: () => void }) {
   const [loaded, setLoaded] = useState<Record<string, ProjectParam> | null>(null);
   const [text, setText] = useState<Record<string, string>>({});
-  const [picked, setPicked] = useState<string[]>([]); // explicit choices (segmented control)
+  const [picked, setPicked] = useState<string[]>([]); // explicit choices (roof style control)
   const [status, setStatus] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
