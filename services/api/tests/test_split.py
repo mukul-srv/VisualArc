@@ -216,8 +216,9 @@ def test_split_creates_project_with_one_generation_per_floor(client):
         scene = trimesh.load(trimesh.util.wrap_as_stream(client.get(fl["artifacts"]["glb"]).content), file_type="glb")
         ext = scene.bounds[1] - scene.bounds[0]
         top = max(x["elevation"]["value"] for x in m["floors"])
-        eaves = 0.6 if fl["floor"]["elevation"]["value"] == top else 0  # only the top floor has a roof: 300 mm overhang a side
-        assert (ext[0], ext[2]) == pytest.approx((w / 1000 + eaves, h / 1000 + eaves), abs=1e-6)  # in m
+        roofed = fl["floor"]["elevation"]["value"] == top  # only the top floor has a roof: the gable ridge runs along
+        # the long side x, so 300 mm verges at both ends and 500 mm eaves along both sides
+        assert (ext[0], ext[2]) == pytest.approx((w / 1000 + 0.6 * roofed, h / 1000 + 1.0 * roofed), abs=1e-6)  # in m
 
 
 def test_split_prefix_variant(client):

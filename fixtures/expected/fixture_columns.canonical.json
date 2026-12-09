@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.13.0",
+  "schema_version": "0.14.0",
   "id": "fixture_columns",
   "units": "mm",
   "source_file": "fixture_columns.dxf",
@@ -615,8 +615,19 @@
                 "source": "inferred"
               },
               "thickness": null,
+              "parapet_height": null,
               "overhang": {
+                "value": 500.0,
+                "unit": "mm",
+                "source": "defaulted"
+              },
+              "verge_overhang": {
                 "value": 300.0,
+                "unit": "mm",
+                "source": "defaulted"
+              },
+              "edge_thickness": {
+                "value": 120.0,
                 "unit": "mm",
                 "source": "defaulted"
               },
@@ -626,8 +637,10 @@
                 "source": "defaulted"
               },
               "ridge_axis": "x",
+              "ridge_deg": 0.0,
+              "rise_deg": null,
               "ridge_height": {
-                "value": 1443.3756729740644,
+                "value": 1270.1705922171766,
                 "unit": "mm",
                 "source": "inferred"
               },

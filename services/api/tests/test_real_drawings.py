@@ -2,6 +2,7 @@
 real files do (overlapping duplicate lines, door/window blocks, a wrong units header). Skipped when the
 files are absent. Expected values are properties of the rules, not of the files' coordinates."""
 
+import math
 from pathlib import Path
 
 import ezdxf
@@ -87,6 +88,7 @@ def test_villa_outer_corners_are_filled_and_the_roof_base_is_the_wall_top():
     """The villa's face lines stop at each corner's centre point: the four 100 mm outer squares are
     inferred junctions, the wall outline is one rectangle, and the roof sits exactly on the wall tops."""
     from api.engine.geometry3d.extrude import build_meshes
+    from api.engine.geometry3d.roof_parts import build_roof_parts
 
     p = read_dxf(LOCAL / "villa-gf.dxf", building_type="residential", **KW)
     f = p.buildings[0].floors[0]
@@ -95,4 +97,7 @@ def test_villa_outer_corners_are_filled_and_the_roof_base_is_the_wall_top():
     top = max(meshes[w.id].bounds[1][2] for w in f.walls)
     assert top == pytest.approx(f.finished_level_mm + KW["wall_height"])
     assert f.roofs and all(r.base_elevation.value == pytest.approx(top) for r in f.roofs)
-    assert all(meshes[r.id].bounds[0][2] == pytest.approx(top) for r in f.roofs)
+    for r in f.roofs:  # a flat slab stands on the wall tops; a pitched sheet's underside passes through them
+        parts = build_roof_parts(r)
+        drop = 0 if r.kind == "flat" else r.overhang.value * math.tan(math.radians(r.pitch.value))
+        assert (parts["surface"] if r.kind == "flat" else parts["soffit"]).bounds[0][2] == pytest.approx(top - drop)

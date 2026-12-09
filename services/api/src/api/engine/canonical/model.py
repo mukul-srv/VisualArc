@@ -34,7 +34,11 @@ from api.engine.settings import DEFAULTS
 # 0.13.0: diagonal walls. An Opening span may run along a diagonal host (it starts at the lower y); everything else is
 # unchanged (a Wall centreline was always any line). Older files read unchanged.
 # 0.12.0: Issue.suggestions (concrete, never auto-applied fixes: units, layer role, gap close, confirm an inferred element). Older files read unchanged.
-SCHEMA_VERSION = "0.13.0"
+# 0.14.0: roofs. Roof.kind/requested gain "shed"; a pitched roof records its verge overhang, sheet thickness,
+# ridge direction (any angle) or shed rise direction, and a flat roof its parapet height. `overhang` is the eave
+# beyond the wall line and `ridge_height` the rise of the underside at the highest point above the wall tops.
+# Older files read unchanged.
+SCHEMA_VERSION = "0.14.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -267,24 +271,29 @@ class Ramp(_Model):
 
 
 class Roof(_Model):
-    """Roof over one building outline: a flat slab, or a solid gable/hip volume above the top of
-    the walls. `kind` is what was built, `requested` what the parameters asked for (they differ
-    when an unsupported outline fell back to flat, with an issue). Pitched: `polygon` is the
-    outline, the roof extends `overhang` beyond it on every side (0 for a drawn roof-plan outline,
-    which already is the roof edge) and the ridge rises
-    `ridge_height` above the eaves plane (half the overall short span x tan pitch)."""
+    """Roof over one building outline. `kind` is what was built, `requested` what the parameters asked
+    for (they differ when the outline cannot take it, with an issue). `polygon` is the wall outline (a drawn
+    roof-plan outline is shrunk by its clearance to the walls, which becomes the overhang). Flat: a slab on the wall tops with a parapet. Pitched (gable, hip,
+    shed): a thin sheet whose underside passes through the wall tops and rises at `pitch`; it extends
+    `overhang` (eaves) and `verge_overhang` (sloped edges) beyond the outline. `ridge_height` is the rise of the underside at the highest
+    point above the wall tops (gable: half the span x tan pitch)."""
 
     id: str
     type: Literal["roof"] = "roof"
-    kind: Literal["flat", "gable", "hip"]
-    requested: Literal["flat", "gable", "hip"]
+    kind: Literal["flat", "gable", "hip", "shed"]
+    requested: Literal["flat", "gable", "hip", "shed"]
     polygon: list[Point2]
     outline_source: Literal["roof_layer", "walls"]
     base_elevation: Measured | None = None  # floor elevation + wall height (inferred); None: no walls
     thickness: Measured | None = None  # flat roofs
-    overhang: Measured | None = None  # pitched roofs
+    parapet_height: Measured | None = None  # flat roofs: parapet top above the slab top, 0 = none
+    overhang: Measured | None = None  # pitched roofs: eaves
+    verge_overhang: Measured | None = None  # pitched roofs; absent = same as `overhang`
+    edge_thickness: Measured | None = None  # pitched roofs: sheet thickness = fascia height
     pitch: Param | None = None  # pitched roofs, degrees
-    ridge_axis: Literal["x", "y"] | None = None  # pitched roofs: the ridge runs along it
+    ridge_axis: Literal["x", "y"] | None = None  # gable: the ridge runs along it (None: neither axis)
+    ridge_deg: float | None = None  # gable: ridge direction in the plan, degrees from +x
+    rise_deg: float | None = None  # shed: plan direction the roof rises towards, degrees from +x
     ridge_height: Measured | None = None  # pitched roofs (inferred)
     type_param: Param | None = None  # the roof_type parameter with its provenance
     sources: list[SourceRef] = []  # roof-plan outline; empty when taken from the walls

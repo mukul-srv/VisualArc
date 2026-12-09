@@ -431,8 +431,13 @@ def _roof(ctx: _Ctx, e) -> Roof | None:
     top = v[v[:, 2] >= z1 - ctx.s.ifc_snap_mm]
     along_x = np.ptp(top[:, 0]) >= np.ptp(top[:, 1])
     half_span = min(x1 - x0, y1 - y0) / 2
+    # the IFC has no sheet: take the nominal sheet thickness and ridge cap off the top, so the underside rises from z0 to the ridge
+    rise = (z1 - z0) - ctx.s.roof_edge_mm - ctx.s.roof_ridge_cap_h_mm
+    if rise <= 0:
+        ctx.issue("ifc_roof_unclassified", f"IfcRoof {e.GlobalId} is not taller than a roof sheet; not imported", [e])
+        return None
     return Roof(id="roof-0", kind=kind, requested=kind, polygon=[(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
                 outline_source="roof_layer", base_elevation=_m(z0), overhang=_m(0.0, "inferred"),
-                pitch=Param(value=math.degrees(math.atan2(z1 - z0, half_span)), unit="deg", source="inferred"),
-                ridge_axis="x" if along_x else "y", ridge_height=_m(z1 - z0, "inferred"), sources=[_ref(e)])
+                pitch=Param(value=math.degrees(math.atan2(rise, half_span)), unit="deg", source="inferred"),
+                ridge_axis="x" if along_x else "y", ridge_height=_m(rise, "inferred"), sources=[_ref(e)])
 

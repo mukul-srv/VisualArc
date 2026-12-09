@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.13.0",
+  "schema_version": "0.14.0",
   "id": "fixture_roofs",
   "units": "mm",
   "source_file": "fixture_roofs.dxf",
@@ -447,20 +447,20 @@
               "requested": "gable",
               "polygon": [
                 [
-                  -300.0,
-                  -300.0
+                  0.0,
+                  0.0
                 ],
                 [
-                  6700.0,
-                  -300.0
+                  0.0,
+                  4400.0
                 ],
                 [
-                  6700.0,
-                  4700.0
+                  6400.0,
+                  4400.0
                 ],
                 [
-                  -300.0,
-                  4700.0
+                  6400.0,
+                  0.0
                 ]
               ],
               "outline_source": "roof_layer",
@@ -470,10 +470,21 @@
                 "source": "inferred"
               },
               "thickness": null,
+              "parapet_height": null,
               "overhang": {
-                "value": 0.0,
+                "value": 300.0,
                 "unit": "mm",
-                "source": "source_extracted"
+                "source": "inferred"
+              },
+              "verge_overhang": {
+                "value": 300.0,
+                "unit": "mm",
+                "source": "inferred"
+              },
+              "edge_thickness": {
+                "value": 120.0,
+                "unit": "mm",
+                "source": "defaulted"
               },
               "pitch": {
                 "value": 30.0,
@@ -481,8 +492,10 @@
                 "source": "defaulted"
               },
               "ridge_axis": "x",
+              "ridge_deg": 0.0,
+              "rise_deg": null,
               "ridge_height": {
-                "value": 1443.3756729740644,
+                "value": 1270.1705922171766,
                 "unit": "mm",
                 "source": "inferred"
               },
