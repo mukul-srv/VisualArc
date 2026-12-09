@@ -53,7 +53,10 @@ def plan_roofs(
     requested: str,
     pitch: float | None,
     settings: Settings = DEFAULTS,
+    assumed: bool = False,
 ) -> tuple[list[RoofPlan], list[Issue]]:
+    """`assumed`: the type is the preset's, not the user's, so a shape it cannot roof (not a plain
+    rectangle, a square) is flat without a warning: the default is gable for rectangles, flat otherwise."""
     tol, issues, plans = settings.tolerance_mm, [], []
     ordered = sorted(outlines, key=lambda o: (min(y for _, y in o.polygon), min(x for x, _ in o.polygon)))
     for a, b in ((a, b) for i, a in enumerate(ordered) for b in ordered[i + 1 :]):
@@ -76,11 +79,12 @@ def plan_roofs(
             elif requested == "gable" and abs((rect[2] - rect[0]) - (rect[3] - rect[1])) <= tol:
                 why = ("roof_ridge_ambiguous", "the outline is square, so the gable ridge direction is unknown")
             if why:
-                issues.append(Issue(
-                    code=why[0], severity="warning",
-                    message=f"{rid}: {why[1]}; built as a flat roof instead",
-                    sources=o.refs,
-                ))
+                if not (assumed and why[0] in ("roof_shape_unsupported", "roof_ridge_ambiguous")):
+                    issues.append(Issue(
+                        code=why[0], severity="warning",
+                        message=f"{rid}: {why[1]}; built as a flat roof instead",
+                        sources=o.refs,
+                    ))
                 kind, rect = "flat", None
             else:
                 axis = "x" if rect[2] - rect[0] >= rect[3] - rect[1] else "y"

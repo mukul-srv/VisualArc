@@ -143,10 +143,12 @@ def test_bad_or_missing_pitch_falls_back_to_a_reported_flat_roof(kw, code):
 
 def test_unsupported_outlines_fall_back_to_flat_with_an_issue(tmp_path):
     b = FIXTURES / "input" / "fixture_b.dxf"  # L-shaped building
-    p = _read(b)
+    p = _read(b)  # the type is the preset's: flat for a non-rectangle, no warning
     (r,) = _floor(p).roofs
-    assert (r.kind, r.requested) == ("flat", "gable") and "roof_shape_unsupported" in _codes(p)
-    sq = _read(_walls_only(tmp_path, outer=(4400, 4400)))  # square gable: ridge direction unknown
+    assert (r.kind, r.requested, r.type_param.source) == ("flat", "gable", "defaulted") and "roof_shape_unsupported" not in _codes(p)
+    p = _read(b, params={"roof_type": "gable"})  # the user asked for it: told
+    assert _floor(p).roofs[0].kind == "flat" and "roof_shape_unsupported" in _codes(p)
+    sq = _read(_walls_only(tmp_path, outer=(4400, 4400)), params={"roof_type": "gable"})  # square gable: ridge direction unknown
     assert _floor(sq).roofs[0].kind == "flat" and "roof_ridge_ambiguous" in _codes(sq)
 
 
@@ -277,3 +279,32 @@ def test_removing_the_top_floor_reports_a_roof_that_cannot_move(client):
     _add(c, pid2, "First", 3200)
     fid2 = next(f["id"] for f in c.get(f"{P}/{pid2}").json()["floors"] if f["name"] == "First")
     assert c.delete(f"{P}/{pid2}/floors/{fid2}").status_code == 204
+
+
+def _gaps(p):
+    """Measured in mm: roof underside minus the highest wall top, and wall tops above the ceiling plane."""
+    f = _floor(p)
+    m = build_meshes(f)
+    (r,) = f.roofs
+    tops = [m[w.id].bounds[1][2] for w in f.walls]
+    ceil = max(c.elevation.value for c in f.ceilings)
+    return m[r.id], min(tops), max(tops), ceil
+
+
+@pytest.mark.parametrize("which", ["fixture", "synthetic"])
+def test_default_gable_sits_on_the_wall_tops_with_filled_ends(tmp_path, which):
+    p = _read() if which == "fixture" else _read(_walls_only(tmp_path))
+    roof, lo, hi, ceil = _gaps(p)
+    (r,) = _floor(p).roofs
+    assert r.kind == "gable" and r.type_param.source == "defaulted"
+    assert roof.bounds[0][2] - hi == 0 and hi - lo == 0  # eaves on every wall top, no air gap, none poking up
+    assert hi <= ceil + DEFAULTS.tolerance_mm  # interior walls stop at the ceiling
+    assert roof.bounds[1][2] == pytest.approx(hi + r.ridge_height.value)
+    ws = [w for w in _floor(p).walls]
+    xs = [c for w in ws for c in (w.centreline.start[0], w.centreline.end[0])]
+    ys = [c for w in ws for c in (w.centreline.start[1], w.centreline.end[1])]
+    assert roof.bounds[0][0] <= min(xs) and roof.bounds[1][0] >= max(xs)  # the roof covers every wall
+    assert roof.bounds[0][1] <= min(ys) and roof.bounds[1][1] >= max(ys)
+    # gable end: the end face is a full triangle, from the wall top up to the ridge
+    end = roof.vertices[np.isclose(roof.vertices[:, 0], roof.bounds[0][0])]
+    assert end[:, 2].min() == hi and end[:, 2].max() == pytest.approx(hi + r.ridge_height.value)

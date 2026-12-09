@@ -1202,7 +1202,7 @@ def read_dxf(
                 else wall_outlines([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
                                    + [Polygon(b.polygon) for b in boundaries], settings)
             )
-            plans, roof_issues = plan_roofs(outs, req_t, pitch_v, settings)
+            plans, roof_issues = plan_roofs(outs, req_t, pitch_v, settings, assumed=t_src == "defaulted")
             issues += roof_issues
             base = None if height is None else Measured(
                 value=elevation.value + floor_t + height.value, source="inferred")
@@ -1236,7 +1236,7 @@ def read_dxf(
             if plans and t_src == "defaulted":
                 issues.append(Issue(
                     code="roof_type_defaulted", severity="warning",
-                    message=f"Roof type {req_t} assumed ({building_type} default)"
+                    message=f"Roof type {plans[0].kind} assumed ({building_type} default)"
                     + (f" at {pitch_v:g} deg pitch"
                        if any(p.kind != "flat" for p in plans) and p_src == "defaulted" else "")
                     + "; not in the DXF"))
