@@ -128,6 +128,7 @@ const CATALOG: Record<string, Entry> = {
   roof_style_assumed: { title: "Flat roof assumed", help: "A room label (such as majlis or maid room) suggests a flat roof with a parapet, so that was built. Pick another roof under Parameters to change it.", info: true },
   terrace_stair_inferred: { title: "Roof stair added", help: "No drawn stair reaches the terrace, so a straight stair was placed outside the quietest wall. Draw your own on the stair layer to replace it.", info: true },
   terrace_no_stair: { title: "Terrace has no stair", help: "No drawn stair reaches the terrace and none fits outside the walls (or this is not the ground floor). The deck was built without one; draw a stair on the stair layer." },
+  stairwell_clipped: { title: "Stair opening clipped", help: "The stair reaches past the floor outline, so the opening over it stops at the edge. Check the headroom there or move the stair inside the outline." },
   terrace_stair_level: { title: "Stair does not meet the roof", help: "A drawn stair climbs more than one riser away from the roof deck, so it was not used for the terrace." },
   terrace_stair_no_landing: { title: "No room at the stair head", help: "A drawn stair has no deck beyond its head to step onto, so it was not used for the terrace." },
   terrace_railing_low: { title: "Railing not above the kerb", help: "The railing height is not above the terrace kerb, so no railing was built. Raise the railing height under Parameters." },
