@@ -136,6 +136,8 @@ def test_defaults_match_document_08():
         "diagonal_walls": True,
         "diagonal_angle_tol_deg": 0.05,
         "diagonal_tol_mm": 1.0,
+        "arc_chord_sagitta_mm": 5.0,
+        "arc_max_chords": 128,
         "heal_wall_gaps": True,
         "heal_gap_max_mm": 30.0,
         "dimension_rel_tolerance": 0.02,
