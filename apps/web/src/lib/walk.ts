@@ -14,7 +14,8 @@
 import * as THREE from "three";
 
 export const WALK = {
-  radius: 0.25, // m, body radius
+  radius: 0.25, // m, body radius against walls
+  furnitureRadius: 0.18, // m, body radius against furniture: a visible 0.45 m gap lets the walker through; above the 0.1 m camera near plane, so the eye never clips a piece
   eye: 1.6, // m above the floor
   probeHeights: [0.3, 0.6, 1.2, 1.6, 1.75], // m above the floor (1.75: just above the eye, so a low lintel is hit)
   lateral: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], // x radius; spacing 75 mm < a 100 mm wall stub
@@ -111,6 +112,10 @@ export function moveWithCollision(
     // slide: the push out of a solid runs along its surface; it is dropped (the sub-step undone) if a wall is in the way
     const [x1, z1] = [pos.x, pos.z];
     if (!settle(pos)) continue;
+    if (settle(pos)) { // still inside a piece after the passes (a concave pinch): refuse the sub-step
+      [pos.x, pos.z] = [x0, z0];
+      continue;
+    }
     const [mx, mz] = [pos.x - x1, pos.z - z1];
     const len = Math.hypot(mx, mz);
     pos.x = x1;

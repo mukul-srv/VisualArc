@@ -47,7 +47,7 @@ describe("footprint", () => {
 });
 
 describe("circle against a rotated rectangle", () => {
-  const r = WALK.radius;
+  const r = WALK.furnitureRadius;
   it("is clear beyond the radius and pushed out along the normal inside it", () => {
     expect(pushOut(sofa, 0.5 + r + 0.01, 0, r)).toBeNull();
     const [dx, dz] = pushOut(sofa, 0.5 + r - 0.1, 0.2, r)!;
@@ -88,11 +88,11 @@ describe("walking into furniture", () => {
   };
   it("stops at the surface (not through it)", () => {
     const pos = walk(-3, 0, [sofa]);
-    expect(pos.x).toBeCloseTo(0.5 + WALK.radius, 1);
+    expect(pos.x).toBeCloseTo(0.5 + WALK.furnitureRadius, 1);
   });
   it("slides along the piece when walking at it aslant", () => {
     const pos = walk(-1.5, 1, [sofa]);
-    expect(pos.x).toBeGreaterThanOrEqual(0.5 + WALK.radius - 1e-6);
+    expect(pos.x).toBeGreaterThanOrEqual(0.5 + WALK.furnitureRadius - 1e-6);
     expect(pos.z).toBeGreaterThan(0.9); // the sideways part of the move still counts
   });
   it("walks freely with no solids", () => {
@@ -108,6 +108,63 @@ describe("walking into furniture", () => {
 });
 
 // every door of a furnished fixture room can be reached by a walker circle, the walk the furnisher keeps clear
+// a table and a chair side by side: the gap is the only thing that decides whether the walker passes
+describe("gaps between pieces", () => {
+  // two blocks side by side along three's x, `gap` apart (a table top and a chair body); the walker crosses between them along z
+  const X = -Math.PI / 2; // plan rot that lays the width axis along three's x
+  const pair = (gap: number): Solid[] => {
+    const table = solidOf(piece("dining-table", { w: 1600, d: 900, h: 750, rot: X }))!;
+    const chair = solidOf(piece("chair", { w: 450, d: 450, h: 850, rot: X }))!;
+    return [table, { ...chair, x: table.x + table.hx + gap + chair.hx, z: table.z }];
+  };
+  const gapMid = (g: Solid[]) => g[0].x + g[0].hx + (g[1].x - g[1].hx - g[0].x - g[0].hx) / 2;
+  const crossGap = (solids: Solid[]) => {
+    const t = solids[0];
+    const pos = new THREE.Vector3(gapMid(solids), 0, t.z - t.hz - 1);
+    for (let i = 0; i < 400; i++) moveWithCollision(pos, new THREE.Vector2(0, 0.02), 0, [], (p) => resolve(p, solids, 0));
+    return pos.z - (t.z + t.hz);
+  };
+  it("passes end to end through a 0.45 m clear gap", () => expect(crossGap(pair(0.45))).toBeGreaterThan(0.5));
+  it("is blocked by a 0.30 m gap", () => expect(crossGap(pair(0.3))).toBeLessThan(0));
+  it("is the same on every run", () => expect(crossGap(pair(0.45))).toBe(crossGap(pair(0.45))));
+  it("lets a chair tucked under a table top pass, but not the table", () => {
+    const table = piece("dining-table", { x: 0, y: 0 });
+    const tucked = piece("chair", { id: "c1", x: 0, y: 300, w: 450, d: 450 });
+    const beside = piece("chair", { id: "c2", x: 0, y: 3000, w: 450, d: 450 });
+    expect(solidsOf([table, tucked]).length).toBe(1);
+    expect(solidsOf([table, beside]).length).toBe(2); // a chair clear of the table blocks its own body
+  });
+  it("does not trap a walker pressed into the pinch between two pieces", () => {
+    const solids = pair(0.3);
+    const t = solids[0];
+    const pos = new THREE.Vector3(gapMid(solids) + 0.1, 0, t.z - t.hz - 1);
+    for (let i = 0; i < 200; i++) moveWithCollision(pos, new THREE.Vector2(-0.003, 0.02), 0, [], (p) => resolve(p, solids, 0));
+    expect(Number.isFinite(pos.x + pos.z)).toBe(true);
+    expect(solids.every((s) => !pushOut(s, pos.x, pos.z, WALK.furnitureRadius - 1e-3))).toBe(true); // out of both
+    const z = pos.z;
+    moveWithCollision(pos, new THREE.Vector2(0, -0.3), 0, [], (p) => resolve(p, solids, 0));
+    expect(pos.z).toBeLessThan(z); // and free to back out
+  });
+});
+
+describe("footprint of a placed mesh", () => {
+  it("is the mesh bounds, not the catalogue size", () => {
+    const parent = new THREE.Group();
+    const g = buildPiece(piece("dining-table", { x: 1000, y: 500, rot: 0.4, w: 1600, d: 900, h: 750 }), 0);
+    parent.add(g);
+    // a model swapped in that is smaller than w x d
+    g.clear();
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 0.7, 0.5));
+    m.position.set(0.2, 0.35, 0);
+    g.add(m);
+    const [s] = solidsOfGroups([parent]);
+    expect([s.hx, s.hz]).toEqual([0.5, 0.25]);
+    const w = new THREE.Vector3();
+    m.getWorldPosition(w);
+    expect([s.x, s.z].map((v) => +v.toFixed(6))).toEqual([w.x, w.z].map((v) => +v.toFixed(6)));
+  });
+});
+
 describe("doors stay reachable in furnished rooms", () => {
   const dir = new URL("../../../../fixtures/expected/", import.meta.url);
   type Canon = FloorIn & { openings: (FloorIn["openings"][number] & { sill_height?: { value: number } | null; height?: { value: number } | null })[] };
@@ -149,7 +206,7 @@ describe("doors stay reachable in furnished rooms", () => {
         if (!inside(p, room.polygon) || (room.holes ?? []).some((h) => inside(p, h))) continue;
         if (rings.some((ring) => ring.some((a, k) => dseg(p, a, ring[(k + 1) % ring.length]) < R))) continue;
         const at = { x: p[0] / 1000, z: -p[1] / 1000 };
-        free[i] = solids.some((s) => hitsAt(s, 0) && pushOut(s, at.x, at.z, WALK.radius)) ? 0 : 1;
+        free[i] = solids.some((s) => hitsAt(s, 0) && pushOut(s, at.x, at.z, WALK.furnitureRadius)) ? 0 : 1;
       }
       // components of free cells (8-neighbour)
       const comp = new Int32Array(free.length).fill(-1);
