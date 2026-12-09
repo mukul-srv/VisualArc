@@ -1,10 +1,7 @@
 import { LightPlan } from "./LightPlan";
-import { QUALITY, QUALITY_IDS, type QualityId } from "../lib/quality";
 import { MAX_LIGHTS, type ArtificialLight, type SiteLighting } from "../lib/site-lighting";
 
 type Props = {
-  quality: QualityId;
-  onQuality: (q: QualityId) => void;
   site: SiteLighting;
   onSite: (s: SiteLighting) => void;
   droppedLights: number; // saved lights beyond the limit that are not shown (saving removes them)
@@ -22,7 +19,7 @@ type Props = {
 
 const field = { width: 70 } as const;
 
-/** Lighting controls. Quality is for everyone (viewer-local); location, north and artificial lights are
+/** Lighting controls (Quality lives in the dock's Scene menu). Location, north and artificial lights are
  *  project settings, editable and saveable by editors only. The sun follows the current local date and time. */
 export function LightingPanel(p: Props) {
   const loc = p.site.location;
@@ -34,17 +31,6 @@ export function LightingPanel(p: Props) {
   return (
     <details open aria-label="Lighting" style={{ marginTop: 8 }}>
       <summary>Lighting</summary>
-      <label>
-        Quality{" "}
-        <select value={p.quality} onChange={(e) => p.onQuality(e.target.value as QualityId)}>
-          {QUALITY_IDS.map((q) => (
-            <option key={q} value={q}>
-              {QUALITY[q].label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {p.quality === "accuracy" && <div>Accuracy: flat look, no textures, shadows, reflections or added lights.</div>}
       <fieldset style={{ marginTop: 6 }}>
         <legend>Site (saved with the project)</legend>
         <label>
@@ -122,7 +108,7 @@ export function LightingPanel(p: Props) {
           {p.dirty ? "Save location, north and lights" : "Saved"}
         </button>
       )}
-      {!edit && <div>Location, north and lights are saved by editors; you can still change quality, date and time.</div>}
+      {!edit && <div>Location, north and lights are saved by editors; you can still change the quality (Scene menu).</div>}
     </details>
   );
 }

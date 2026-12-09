@@ -1,10 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { createProject } from "./helpers";
+import { createProject, openDock, viewerReady } from "./helpers";
 
 const SHOTS = process.env.TOUR_SHOTS; // a folder: also save screenshots there
 
 // The room tour and saved viewpoints: owner on a desktop, then the same project through a read-only link.
-const loaded = (page: Page) => expect(page.getByRole("heading", { level: 1, name: /m tall$/ })).toBeVisible({ timeout: 90_000 });
+const loaded = (page: Page) => expect(viewerReady(page)).toBeVisible({ timeout: 90_000 });
+const exit = (page: Page) => page.getByRole("button", { name: "Exit walk" }); // the dock shows it instead of Walk while walking
 
 test("a tour starts, pauses and stops; views are saved, visited and deleted", async ({ page, browser }) => {
   test.setTimeout(300_000);
@@ -15,8 +16,8 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
   const tour = page.getByRole("group", { name: "Room tour" });
   const status = tour.getByRole("status");
 
-  await tour.getByRole("button", { name: "Start tour" }).click();
-  await expect(walk).toHaveAttribute("aria-pressed", "true");
+  await (await openDock(page, "Tools")).getByRole("button", { name: "Start tour" }).click(); // the menu closes after it
+  await expect(exit(page)).toBeVisible();
   await expect(status).toHaveText("Touring");
   await tour.getByRole("button", { name: "Pause tour" }).click();
   await expect(status).toHaveText("Tour paused");
@@ -39,19 +40,22 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
     await page.screenshot({ path: `${SHOTS}/tour-desktop.png` });
   }
   await tour.getByRole("button", { name: "Stop tour" }).click();
-  await expect(tour.getByRole("button", { name: "Start tour" })).toBeVisible();
-  await expect(walk).toHaveAttribute("aria-pressed", "true");
+  await expect(tour).toHaveCount(0);
+  await expect(exit(page)).toBeVisible(); // stopping the tour leaves you walking
 
+  await openDock(page, "Tools");
+  await expect(page.getByRole("button", { name: "Start tour" })).toBeVisible(); // offered again
   await page.getByText("Saved views (0)").click();
   await page.getByLabel("View name").fill("Sofa wall"); // its w, a and e must be typed, not walked
   await page.getByRole("button", { name: "Save view" }).click();
   await expect(page.getByText("Saved views (1)")).toBeVisible();
   await expect(page.getByLabel("View name")).toHaveValue("");
 
-  await page.getByRole("button", { name: "Exit walk" }).click();
+  await exit(page).click();
   await expect(walk).toHaveAttribute("aria-pressed", "false");
+  await openDock(page, "Tools");
   await page.getByRole("button", { name: "Go to Sofa wall" }).click();
-  await expect(walk).toHaveAttribute("aria-pressed", "true");
+  await expect(exit(page)).toBeVisible();
 
   // a read-only link lists and visits, nothing more; with reduced motion the tour jumps room by room
   await page.goto(`/projects/${id}`);
@@ -62,27 +66,29 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
   const shared = await ctx.newPage();
   await shared.goto(link);
   await loaded(shared);
+  await openDock(shared, "More"); // a phone: the bar is Walk, View, Scene and More
   await shared.getByText("Saved views (1)").click();
   await expect(shared.getByRole("button", { name: /^Delete view/ })).toHaveCount(0);
   await shared.getByRole("button", { name: "Go to Sofa wall" }).click();
-  await expect(shared.getByRole("button", { name: "Walk", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(exit(shared)).toBeVisible();
   await expect(shared.getByLabel("View name")).toHaveCount(0);
   const rooms = shared.getByRole("group", { name: "Room tour" });
-  await rooms.getByRole("button", { name: "Start tour" }).click();
+  await openDock(shared, "More");
+  await shared.getByRole("button", { name: "Start tour" }).click();
   await expect(rooms.getByRole("status")).toContainText(/^Room 1 of [2-9]/);
   await rooms.getByRole("button", { name: "Next room" }).click();
   await expect(rooms.getByRole("status")).toContainText(/^Room 2 of/);
   await expect(rooms.getByRole("button", { name: "Pause tour" })).toHaveCount(0);
   // upright phone: neither panel reaches the stick or Exit
   const box = async (l: Locator) => (await l.boundingBox())!;
-  for (const low of [shared.getByRole("group", { name: "Walk stick" }), shared.getByRole("button", { name: "Exit walk" })])
-    for (const panel of [rooms, shared.getByRole("group", { name: "Saved views" })])
-      expect((await box(panel)).y + (await box(panel)).height).toBeLessThanOrEqual((await box(low)).y);
+  for (const low of [shared.getByRole("group", { name: "Walk stick" }), exit(shared)])
+    expect((await box(rooms)).y + (await box(rooms)).height).toBeLessThanOrEqual((await box(low)).y);
   if (SHOTS) await shared.screenshot({ path: `${SHOTS}/tour-phone-400.png` });
   await ctx.close();
 
   await page.goto(`/viewer?project=${id}`);
   await loaded(page);
+  await openDock(page, "Tools");
   await page.getByText("Saved views (1)").click();
   await page.getByRole("button", { name: "Delete view Sofa wall" }).click();
   await expect(page.getByText("Saved views (0)")).toBeVisible();

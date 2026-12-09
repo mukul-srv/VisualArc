@@ -31,3 +31,11 @@ export function onShare(cb: (projectId: string) => void): () => void {
   window.addEventListener(SHARE, h);
   return () => window.removeEventListener(SHARE, h);
 }
+
+// The viewer's "Open model sheet" and lighting entries ask the shell to show its inspector.
+const INSPECTOR = "va:open-inspector";
+export const emitOpenInspector = () => window.dispatchEvent(new Event(INSPECTOR));
+export function onOpenInspector(cb: () => void): () => void {
+  window.addEventListener(INSPECTOR, cb);
+  return () => window.removeEventListener(INSPECTOR, cb);
+}

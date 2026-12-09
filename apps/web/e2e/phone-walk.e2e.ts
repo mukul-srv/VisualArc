@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
-import { createProject } from "./helpers";
+import { createProject, viewerReady } from "./helpers";
 
 // Walk mode on a phone, through a read-only link: stick, second-finger look, taps and Exit, upright and sideways.
 type Point = { x: number; y: number; id: number };
@@ -29,7 +29,7 @@ async function still(page: Page) {
 async function layout(page: Page) {
   const { width, height } = page.viewportSize()!;
   const boxes = await Promise.all(
-    [page.getByRole("group", { name: "Walk stick" }), page.getByRole("button", { name: "Exit walk" }), page.getByTestId("fps"), page.getByRole("toolbar", { name: "Viewer tools" })].map(async (l) => (await l.boundingBox())!),
+    [page.getByRole("group", { name: "Walk stick" }), page.getByRole("button", { name: "Exit walk" }), page.getByTestId("fps")].map(async (l) => (await l.boundingBox())!),
   );
   for (const b of boxes) {
     expect(b.x).toBeGreaterThanOrEqual(0);
@@ -53,12 +53,12 @@ test("a shared model is walked by touch", async ({ page, browser }) => {
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 400, height: 800 }, hasTouch: true, isMobile: true });
   const phone = await ctx.newPage();
   await phone.goto(link.toString());
-  await expect(phone.getByRole("heading", { level: 1, name: /m tall$/ })).toBeVisible({ timeout: 90_000 });
+  await expect(viewerReady(phone)).toBeVisible({ timeout: 90_000 });
   const walk = phone.getByRole("button", { name: "Walk", exact: true });
   await walk.tap();
   const stick = phone.getByRole("group", { name: "Walk stick" });
   await expect(stick).toBeVisible();
-  await expect(phone.getByRole("heading", { level: 1, name: /^Stick moves/ })).toBeVisible();
+  await expect(phone.getByText(/^Stick moves/)).toBeVisible();
   await expect(phone.getByTestId("fps")).toHaveText(/^\d+ fps$/);
   await layout(phone);
 

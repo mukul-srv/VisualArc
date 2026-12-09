@@ -24,6 +24,11 @@ export const HELP = {
   light: "Baked light shows the open-top view. Walking, measuring, the roof and the Accuracy quality use the live light.",
   topdown: "Look straight down at the plan.",
   measure: "Click two points to measure the distance between them.",
+  quality: "How much detail the view draws. Lower is smoother on a phone; Accuracy is the flat drawing look with no textures, shadows or added lights.",
+  tour: "A guided walk through the rooms, door to door.",
+  views: "Places you saved while walking. Go back to one, or share them through the link.",
+  lighting: "Where the building stands and which way is north, so the sun is right. Lights you add are saved with the project.",
+  render: "A path-traced still or a screenshot at a size you choose.",
 } as const;
 
 export const PARAM_HELP: Record<string, string> = {

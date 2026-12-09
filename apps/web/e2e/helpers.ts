@@ -58,3 +58,15 @@ export async function clickUntil(page: Page, found: () => Promise<boolean>) {
     }
   throw new Error("nothing on the canvas matched");
 }
+
+/** The viewer has loaded its model: the info button (next to the name) only exists then. */
+export const viewerReady = (page: Page) => page.getByRole("button", { name: "Model info" });
+
+/** Open one of the viewer dock's menus (View, Furnish, Scene, Tools; on a phone also More) and return it. */
+export async function openDock(page: Page, menu: string) {
+  const bar = page.getByRole("toolbar", { name: "Viewer tools" });
+  const panel = bar.getByRole("group", { name: menu, exact: true });
+  if (!(await panel.isVisible())) await bar.getByRole("button", { name: menu, exact: true }).click();
+  await expect(panel).toBeVisible();
+  return panel;
+}

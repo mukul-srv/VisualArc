@@ -76,7 +76,7 @@ export const COMMANDS: Command[] = [
   { id: "view.openToSide", title: "Open to the side", group: "View", enabled: (c) => c.sideHref !== null, run: (c) => c.openSide() },
   { id: "view.moveToGroup", title: "Move to other group", group: "View", enabled: (c) => !c.narrow && c.tabs.tabs.length > 1, run: (c) => c.updateWorkspace(moveToOther) },
   { id: "view.closeSplit", title: "Close split", group: "View", enabled: (c) => c.split !== null, run: (c) => c.updateWorkspace((w) => ({ ...w, split: null })) },
-  { id: "view.theme", title: "Change theme (system, light, dark)", group: "View", run: (c) => c.cycleTheme() },
+  { id: "view.theme", title: "Change theme (light, dark)", group: "View", run: (c) => c.cycleTheme() },
   { id: "view.saveLayout", title: "Save layout as…", group: "View", run: (c) => c.saveLayout() },
   { id: "view.loadLayout", title: "Load layout", group: "View", run: (c) => c.loadLayout() },
   { id: "project.all", title: "All projects", group: "Project", run: (c) => c.go(hrefs.welcome) },

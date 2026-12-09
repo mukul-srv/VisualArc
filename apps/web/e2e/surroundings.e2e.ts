@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { openDock } from "./helpers";
 
 test("Surroundings switch: on and off keep the canvas rendering", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/viewer?model=demo_villa");
   await expect(page.getByRole("button", { name: "Walk" })).toBeVisible({ timeout: 60_000 });
-  await page.getByText("More", { exact: true }).click();
+  await openDock(page, "Scene");
   const sw = page.getByRole("button", { name: "Surroundings" });
   await expect(sw).toHaveAttribute("aria-pressed", "false");
   await sw.click();

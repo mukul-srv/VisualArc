@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { applyTheme, nextTheme, storedTheme, watchSystemTheme, type ThemePref } from "../lib/theme";
+import { applyTheme, nextTheme, storedTheme, type ThemePref } from "../lib/theme";
 import type { IconName } from "./Sprite";
 import Icon from "./Icon";
 
-const ICON: Record<ThemePref, IconName> = { system: "contrast", light: "sun", dark: "moon" };
+const ICON: Record<ThemePref, IconName> = { light: "sun", dark: "moon" };
 
-/** A quiet icon button that cycles system, light, dark. The label names the current choice, the tooltip the next. */
+/** A quiet icon button that flips light and dark. The label names the current look, the tooltip the other. */
 export function ThemeToggle({ className }: { className?: string }) {
-  const [pref, setPref] = useState<ThemePref>("system");
+  const [pref, setPref] = useState<ThemePref>("light");
   useEffect(() => {
     const read = () => setPref(storedTheme());
     read();
@@ -22,6 +22,3 @@ export function ThemeToggle({ className }: { className?: string }) {
     </button>
   );
 }
-
-/** The standalone pages have no shell to follow the OS theme while the choice is "system". */
-export const useSystemTheme = () => useEffect(watchSystemTheme, []);

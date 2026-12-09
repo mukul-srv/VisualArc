@@ -17,6 +17,26 @@ function collapse(html: string): string {
   }
 }
 
+/** Remove the bodies of closed popovers (`<div ... class="vp-panel" hidden="">`): their button is the one control. */
+function dropPanels(html: string): string {
+  const open = /<div\b[^>]*class="vp-panel"[^>]*\bhidden=""[^>]*>/;
+  for (;;) {
+    const m = open.exec(html);
+    if (!m) return html;
+    const tag = /<(\/?)div\b[^>]*>/g;
+    tag.lastIndex = m.index + m[0].length;
+    let depth = 1;
+    for (let t = tag.exec(html); t; t = tag.exec(html)) {
+      depth += t[1] ? -1 : 1;
+      if (depth === 0) {
+        html = html.slice(0, m.index) + html.slice(tag.lastIndex);
+        break;
+      }
+    }
+    if (depth !== 0) return html.slice(0, m.index);
+  }
+}
+
 export function visibleControls(html: string): number {
-  return [...collapse(html).matchAll(TAGS)].filter((m) => !/type="hidden"/.test(m[0])).length;
+  return [...collapse(dropPanels(html)).matchAll(TAGS)].filter((m) => !/type="hidden"/.test(m[0])).length;
 }

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { createProject, generateFixture } from "./helpers";
+import { createProject, generateFixture, viewerReady } from "./helpers";
 
 const KNOWN_SUMMARY_SIZE = ["target-size"]; // <details> summaries under 24px, see journeys.e2e.ts
 
@@ -126,9 +126,13 @@ test("dashboard: an unsaved model is listed under Unsaved models", async ({ page
 
 test("viewer: plain title and hint, lighting folded away", async ({ page }) => {
   await generateFixture(page);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(/Unsaved model: \d+\.\d\d m x \d+\.\d\d m, \d+\.\d\d m tall/, { timeout: 60_000 });
-  await expect(page.getByRole("tooltip").filter({ hasText: "Drag to look around. Walk: use W A S D to move." })).toHaveCSS("opacity", "0"); // behind the ? hint: in the page for screen readers, not shown
-  await expect(page.getByRole("note", { name: "Help" }).first()).toBeVisible();
+  await expect(page.getByTestId("viewer-name")).toHaveText("Unsaved model");
+  await viewerReady(page).click({ timeout: 60_000 }); // the size and the by-rule notes sit behind the info button, not in the page
+  const info = page.getByRole("dialog", { name: "Model info" });
+  await expect(info).toContainText(/\d+\.\d\d m x \d+\.\d\d m, \d+\.\d\d m tall/);
+  await expect(info).toContainText("Drag to look around. Walk: W A S D to move");
+  await page.keyboard.press("Escape");
+  await expect(info).toBeHidden();
   await expect(page.getByText("Lighting and sun")).toBeVisible();
   await expect(page.getByRole("button", { name: "Save as project" })).toBeVisible();
 });
