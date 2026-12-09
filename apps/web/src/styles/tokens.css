@@ -1,4 +1,20 @@
 /* Graphite design tokens. Day on :root, evening on .eve (landing toggle, dark band, overlays). */
+/* Colour tokens as registered properties so a theme switch can ease them (see lib/theme-transition.ts). Without the API they just snap. */
+@property --page { syntax: "<color>"; inherits: true; initial-value: #F2F1EE; }
+@property --panel { syntax: "<color>"; inherits: true; initial-value: #F9F8F6; }
+@property --raised { syntax: "<color>"; inherits: true; initial-value: #FFFFFF; }
+@property --hair { syntax: "<color>"; inherits: true; initial-value: #DEDCD7; }
+@property --ink { syntax: "<color>"; inherits: true; initial-value: #191A1C; }
+@property --ink-2 { syntax: "<color>"; inherits: true; initial-value: #55575C; }
+@property --accent { syntax: "<color>"; inherits: true; initial-value: #A3442A; }
+@property --on-accent { syntax: "<color>"; inherits: true; initial-value: #FFFFFF; }
+@property --stage-a { syntax: "<color>"; inherits: true; initial-value: #F5F4F1; }
+@property --stage-b { syntax: "<color>"; inherits: true; initial-value: #E3E1DC; }
+@property --grid-line { syntax: "<color>"; inherits: true; initial-value: rgba(28, 26, 23, .035); }
+@property --hover { syntax: "<color>"; inherits: true; initial-value: rgba(28, 26, 23, .05); }
+@property --thumb { syntax: "<color>"; inherits: true; initial-value: rgba(28, 26, 23, .28); }
+@property --plan-ink { syntax: "<color>"; inherits: true; initial-value: #232427; }
+html[data-theming=""] { transition: --page 400ms var(--ease-io), --panel 400ms var(--ease-io), --raised 400ms var(--ease-io), --hair 400ms var(--ease-io), --ink 400ms var(--ease-io), --ink-2 400ms var(--ease-io), --accent 400ms var(--ease-io), --on-accent 400ms var(--ease-io), --stage-a 400ms var(--ease-io), --stage-b 400ms var(--ease-io), --grid-line 400ms var(--ease-io), --hover 400ms var(--ease-io), --thumb 400ms var(--ease-io), --plan-ink 400ms var(--ease-io); }
 :root {
   --page: #F2F1EE; --panel: #F9F8F6; --raised: #FFFFFF; --hair: #DEDCD7; --ink: #191A1C; --ink-2: #55575C;
   --accent: #A3442A; --on-accent: #FFFFFF; --stage-a: #F5F4F1; --stage-b: #E3E1DC; --dusk-a: #2C2D31; --dusk-b: #17181A;
