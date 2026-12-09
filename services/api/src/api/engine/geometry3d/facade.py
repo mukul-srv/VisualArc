@@ -293,11 +293,12 @@ def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS, above: tupl
             if p.area <= tol * tol:
                 continue
             m = trimesh.creation.extrude_polygon(p, s.facade_plinth_height_mm)
-            m.update_faces(m.nondegenerate_faces())  # near-collinear outline points (curved walls) give zero-area faces: NaN normals
             m.apply_translation((0, 0, base))
             solids.append(m)
         if solids:
-            out.parts["plinth-001"] = FacadePart("plinth", "", trimesh.util.concatenate(solids))
+            plinth = trimesh.util.concatenate(solids)
+            plinth.process(validate=True)  # near-collinear outline points (curved walls) give degenerate faces: NaN normals
+            out.parts["plinth-001"] = FacadePart("plinth", "", plinth)
     out.parts = dict(sorted(out.parts.items()))
     out.issues.sort(key=lambda i: (i.code, i.message))
     return out
