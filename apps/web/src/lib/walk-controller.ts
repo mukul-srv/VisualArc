@@ -32,6 +32,7 @@ type Host = {
   view: () => View;
   notify: (message: string) => void;
   tour?: (state: TourState) => void;
+  extraColliders?: () => THREE.Mesh[]; // solids outside the model that also stop the walker (the surroundings wall), read every step so a switch made while walking counts at once
 };
 
 export type TourState = "playing" | "paused" | "done" | null;
@@ -70,7 +71,7 @@ export function createFpsMeter(windowMs = 500) {
   };
 }
 
-export function createWalker({ camera, doors, building, view, notify, tour: report }: Host) {
+export function createWalker({ camera, doors, building, view, notify, tour: report, extraColliders }: Host) {
   let walk: State | null = null;
   let lastBlocked: string | null = null;
   const keys = new Set<string>();
@@ -332,7 +333,7 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
       } else return;
       const from = walk.pos.clone();
       // walls and every door that is closed; an open door is passable at once
-      moveWithCollision(walk.pos, d, walk.floorY, [...walk.colliders, ...blocking(doors)]);
+      moveWithCollision(walk.pos, d, walk.floorY, [...walk.colliders, ...(extraColliders?.() ?? []), ...blocking(doors)]);
       const step = stepOnto(walk.pos.x, walk.pos.z, walk.floorY, from.distanceTo(walk.pos), walk.supports, walk.baseY, walk.stepUp);
       if (!step.ok) walk.pos.copy(from); // a stair's side or riser, a ramp's side or underside, a too steep ramp
       else {
