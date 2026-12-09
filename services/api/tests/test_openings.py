@@ -139,6 +139,7 @@ def test_1_worked_example_exact_values(tmp_path):
         "elevation_defaulted": 1,
         "wall_role_inferred": 1,
         "ceiling_not_built": 1,  # worked example draws no A-FLOR boundary
+        "facade_entrance_inferred": 1,  # its one exterior door is taken as the entrance
     }
     assert not _codes(p, "blocking")
     caps = [i for i in p.issues if i.code == "wall_end_caps_consumed"]  # e0 and e1: the wall's two end caps
