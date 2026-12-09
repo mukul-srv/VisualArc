@@ -244,3 +244,40 @@ def test_extruded_arc_matches_its_mirror(tmp_path):
     p = _read(tmp_path, doc)
     xs = [x for w in _floor(p).walls for x in (w.centreline.start[0], w.centreline.end[0])]
     assert max(xs) < 0 + 1e-6 and min(xs) < -1900  # drawn mirrored about the y axis: the quarter lies at x < 0
+
+
+def _room_with_openings(tmp_path, kind, roof_type):
+    doc = _doc()
+    msp = doc.modelspace()
+    if kind == "round":
+        _ring(msp, 3100)
+        _ring(msp, 2900)
+        spots = ((270, "A-DOOR"), (30, "A-GLAZ"), (150, "A-GLAZ"))
+        for deg, layer in spots:
+            a = math.radians(deg)
+            c, u, n = (3000 * math.cos(a), 3000 * math.sin(a)), (-math.sin(a), math.cos(a)), (math.cos(a), math.sin(a))
+            msp.add_lwpolyline([(c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t)
+                                for s, t in ((-450, -T / 2), (450, -T / 2), (450, T / 2), (-450, T / 2))],
+                               close=True, dxfattribs={"layer": layer})
+    else:
+        for off in (T / 2, -T / 2):
+            msp.add_lwpolyline([(-off, -(2500 + off), 0), (6000, -(2500 + off), 1), (6000, 2500 + off, 0), (-off, 2500 + off, 0)],
+                               format="xyb", close=True, dxfattribs={"layer": "A-WALL"})
+        msp.add_lwpolyline([(1000, -2600), (1900, -2600), (1900, -2400), (1000, -2400)], close=True, dxfattribs={"layer": "A-DOOR"})
+        msp.add_lwpolyline([(3000, 2400), (4200, 2400), (4200, 2600), (3000, 2600)], close=True, dxfattribs={"layer": "A-GLAZ"})
+    path = tmp_path / "r.dxf"
+    doc.saveas(path)
+    return read_dxf(path, 2700, ceiling_height=2700, params={"roof_type": roof_type, "roof_pitch": 30})
+
+
+@pytest.mark.parametrize("kind", ["round", "d"])
+@pytest.mark.parametrize("roof_type", ["flat", "gable", "hip", "shed"])
+def test_curved_plans_build_with_every_roof_type_and_the_facade(tmp_path, kind, roof_type):
+    p = _room_with_openings(tmp_path, kind, roof_type)
+    scene = build_scene(p)
+    assert len(export_glb(scene)) > 1000
+    assert all(np.isfinite(g.vertex_normals).all() for g in scene.geometry.values())
+    names = " ".join(scene.geometry)
+    assert "plinth" in names and "lintel" in names  # facade parts follow the chords
+    assert any(i.code.startswith("roof") for i in p.issues) or roof_type == "flat"  # never silent: choices are recorded
+    assert not [i for i in p.issues if i.severity == "blocking"]
