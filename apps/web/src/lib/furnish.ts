@@ -8,7 +8,9 @@ export type RoomIn = { id: string; name: string; name_source?: string; polygon: 
 export type OpeningIn = { kind: string; span: { start: Pt; end: Pt }; width: { value: number } };
 export type StairIn = { polygon: Pt[] };
 export type ColumnIn = { polygon?: Pt[] | null; centre?: Pt | null; radius?: { value: number } | null };
-export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[]; ceiling_height?: { value: number } | null };
+// a wall's own height (null: unknown, so it limits nothing); thickness widens "this wall bounds that room" to its own width
+export type WallIn = { centreline: { start: Pt; end: Pt }; thickness: { value: number }; height?: { value: number } | null };
+export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[]; walls?: WallIn[]; ceiling_height?: { value: number } | null };
 
 export type Kind =
   | "sofa" | "armchair" | "coffee-table" | "tv-unit" | "rug" | "plant" | "floor-lamp"
@@ -27,6 +29,7 @@ export type Result = {
   pieces: Piece[];
   skipped: { room: string; name: string; why: string }[];
   chosen: { room: string; name: string; type: RoomType; fitted: boolean }[]; // furnished by the user's choice
+  limited: number; // pieces lowered or left out because the room's walls are lower than the piece
 };
 
 // Words in the room's own label, never a guess: an unrecognised name stays empty and is reported.
@@ -115,7 +118,7 @@ const SIZES: Record<Kind, [number, number, number]> = {
 };
 const SOFT: Kind[] = ["rug", "shower", "runner", "art", "pendant"]; // lie flat or hang: others may stand there
 
-type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number; h: number })[]; walk: Walk | null; out: Piece[]; n: number; ceil: number };
+type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number; h: number })[]; walk: Walk | null; out: Piece[]; n: number; ceil: number; limited: number };
 
 // ---- walkway: a flood fill from the doors over the cells a person's centre can occupy (600 mm clear)
 const CELL = 100, CLEAR = 300;
@@ -216,14 +219,27 @@ function fits(ctx: Ctx, b: Box, kind: Kind, h: number, grow: number): boolean {
   if (kind === "wall-cabinet" || kind === "pendant") return true; // they hang above what shares their footprint
   return !ctx.placed.some((o) => !SOFT.includes(o.kind) && overlap(corners(b, grow), corners(o, 0)));
 }
+const HANG: Partial<Record<Kind, number>> = { "wall-cabinet": 1400 }; // height of the underside of what hangs on the wall (furniture.ts builds it there)
+const MIN_HUNG = 300; // a wall cabinet shorter than this is not worth hanging
+const UNCAPPED: Kind[] = ["pendant", "art", "curtain"]; // these already follow the room height
+/** Height the piece can have under the room's top, or null when it cannot hang or stand there at all. */
+function limit(ctx: Ctx, kind: Kind, h: number): number | null {
+  if (UNCAPPED.includes(kind) || SOFT.includes(kind)) return h;
+  const room = ctx.ceil - (HANG[kind] ?? 0);
+  if (h <= room) return h;
+  return room >= (HANG[kind] ? MIN_HUNG : 0) && room > 0 ? room : null;
+}
 /** Place the piece, unless it would break the walkway. */
 function put(ctx: Ctx, kind: Kind, b: Box, grow: number, size?: [number, number, number], defaulted = false): Piece | null {
+  const [w, d, full] = size ?? SIZES[kind];
+  const h = limit(ctx, kind, full);
+  if (h === null || h < full) ctx.limited++;
+  if (h === null) return null;
   if (ctx.walk && !PASSABLE.includes(kind)) {
     const next = walkWith(ctx.walk, b, kind);
     if (!next) return null;
     ctx.walk = next;
   }
-  const [w, d, h] = size ?? SIZES[kind];
   const p: Piece = { id: `${ctx.room.id}-${kind}-${ctx.n++}`, room: ctx.room.id, kind, x: Math.round(b.x), y: Math.round(b.y), rot: b.rot, w, d, h, source: defaulted ? "defaulted" : "inferred" };
   ctx.placed.push({ ...b, kind, grow, h });
   ctx.out.push(p);
@@ -534,8 +550,21 @@ const DECOR: Record<RoomType, (c: Ctx) => void> = {
   store() {}, // a store room stays plain
 };
 
+/** The room's usable height: the ceiling, or the lowest known wall around the room when that is lower (a user-given wall height is kept, so the furniture follows it). */
+function roomHeight(floor: FloorIn, poly: Pt[]): number {
+  const edges = poly.map((p, i) => [p, poly[(i + 1) % poly.length]] as [Pt, Pt]);
+  const bounds = ({ centreline: { start: a, end: b }, thickness }: WallIn) => {
+    const n = Math.max(1, Math.ceil(dist(a, b) / CELL)); // sampled along the centreline: one end may lie in another room
+    return Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n] as Pt)
+      .some((q) => edges.some(([e, f]) => distToSeg(q, e, f) <= thickness.value));
+  };
+  const heights = (floor.walls ?? []).filter((w) => w.height && bounds(w)).map((w) => w.height!.value);
+  return Math.min(floor.ceiling_height?.value ?? 2700, ...heights);
+}
+
 /** Furnish every room whose own label names a known type, or that the user chose one for. The others stay empty and are listed in `skipped`. */
 export function furnish(floor: FloorIn): Result {
+  let limited = 0;
   const pieces: Piece[] = [];
   const skipped: Result["skipped"] = [];
   const chosen: Result["chosen"] = [];
@@ -558,20 +587,24 @@ export function furnish(floor: FloorIn): Result {
       return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 1800 : 300 }), tall: !door }];
     });
     const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind === "door"));
-    const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil: floor.ceiling_height?.value ?? 2700 };
+    const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil: roomHeight(floor, poly), limited: 0 };
     const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining, store };
     types.forEach((t) => run[t](ctx));
     if (types.some((t) => ["living", "dining", "bedroom", "study"].includes(t))) curtains(ctx, floor.openings.filter((o) => o.kind === "window"));
     types.forEach((t) => DECOR[t](ctx));
+    limited += ctx.limited;
     if (!roomTypes(room.name).length) chosen.push({ room: room.id, name: room.name.split("\n")[0], type: types[0], fitted: pieces.length > before });
   }
-  return { pieces, skipped, chosen };
+  return { pieces, skipped, chosen, limited };
 }
 function distToSeg(p: Pt, a: Pt, b: Pt): number {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
   const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
   return dist(p, [a[0] + t * dx, a[1] + t * dy]);
 }
+
+/** The viewer's note on pieces cut to the walls. */
+export const limitedNote = (n: number) => `${n} ${n === 1 ? "piece was" : "pieces were"} lowered or left out because the walls are lower than the furniture. Raise the wall height in the project parameters (2700 mm is the standard).`;
 
 /** The viewer's note on rooms left empty (the name is one the rules do not know, or there is none). */
 export const skippedNote = (n: number) => `${n} ${n === 1 ? "room has a name the rules do not know, or none, and stays" : "rooms have a name the rules do not know, or none, and stay"} empty. A room is furnished once its name says what it is, such as Bedroom or Kitchen, or once an editor picks a type under Furnish as.`;

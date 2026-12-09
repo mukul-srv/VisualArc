@@ -175,6 +175,7 @@ const CATALOG: Record<string, Entry> = {
   no_plan_geometry: { title: "No floor plan in this drawing", help: "Nothing lies on a wall or floor layer, so this does not look like a floor plan (a title sheet or detail, perhaps). If it is a plan, map its layers under Layer conventions." },
   units_implausible: { title: "Drawing size looks wrong for its units", help: "The walls are far smaller or larger than a building, so the drawing may be in other units than its header says. Nothing was changed: choose the real unit in the form to override the header." },
   units_overridden: { title: "Header units overridden", help: "You chose units that differ from the drawing header, and yours were used.", info: true },
+  wall_height_below_standard: { title: "Walls are lower than standard", help: "The wall height is below the usual minimum, so tall furniture is lowered or left out to stay under the walls. The height is kept as given. Raise it in the project parameters; 2700 mm is the standard." },
   wall_height_defaulted: { title: "Wall height assumed", help: "The drawing gives none, so the preset value was used. Enter your own to replace it.", info: true },
   wall_height_missing: { title: "Wall height needed", help: "Enter the wall height in the form before generating." },
   wall_role_conflict: { title: "Wall on conflicting role layers", help: "A wall is drawn on both the exterior and interior layers. Fix it in the drawing." },

@@ -27,7 +27,7 @@ export const HELP = {
 } as const;
 
 export const PARAM_HELP: Record<string, string> = {
-  wall_height: "How tall the walls are: the height of the rooms you see.",
+  wall_height: "How tall the walls are: the height of the rooms you see. 2700 mm is the standard; clear the field to use it. Lower walls make tall furniture shrink or drop out.",
   ceiling_height: "Height of the ceiling inside rooms. Only drawn in walk mode.",
   slab_thickness: "Thickness of the floor slab under the building (it sits below the floor level).",
   roof_type: "Whole project; your pick always wins. With none, a majlis or maid-room plan starts flat, else gable on a rectangle, hip elsewhere.",
