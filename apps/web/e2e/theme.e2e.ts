@@ -24,3 +24,12 @@ test("theme: View menu cycles system, light, dark; the choice survives a reload 
   await expect(html).toHaveAttribute("data-theme", "light", EXPECT);
   expect(await page.evaluate(() => localStorage.getItem("edifeye-theme"))).toBe("system");
 });
+
+test("theme: the top bar button cycles the look and names the current choice", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/app");
+  await page.getByRole("button", { name: "Theme: system" }).click(); // -> light
+  await page.getByRole("button", { name: "Theme: light" }).click(); // -> dark
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark", EXPECT);
+  await expect(page.getByRole("button", { name: "Theme: dark" })).toBeVisible();
+});
