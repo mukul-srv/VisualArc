@@ -108,3 +108,10 @@ test("the roof control is one radio group of four named styles with the current 
   expect(html.match(/checked=""/g)).toHaveLength(1);
   expect(html).toMatch(/value="hip"[^>]*checked=""|checked=""[^>]*value="hip"/);
 });
+
+test("an unknown roof value (terrace) stays visible and checked, never an empty group", async () => {
+  const { RoofPicker } = await import("./ParametersPanel");
+  const html = renderToStaticMarkup(<RoofPicker label="Roof type" value="terrace" disabled={false} onPick={() => {}} />);
+  expect(html.match(/type="radio"/g)).toHaveLength(5);
+  expect(html).toMatch(/aria-label="terrace"[^>]*checked=""|checked=""[^>]*aria-label="terrace"/);
+});

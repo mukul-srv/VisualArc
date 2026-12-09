@@ -9,7 +9,7 @@ export type StyleId = "warm" | "light" | "dark";
 export type Style = { label: string; floor: Record<RoomType, string>; wall: { material: string; tint: string; exterior?: string }; trim: string; ceiling: string; roof: Record<RoofMaterial, string> };
 
 /** The engine's roof material names (one shared GLB material per kind); a style colours each. */
-export const ROOF_MATERIALS = ["roof", "roof_fascia", "roof_soffit", "roof_ridge", "roof_gutter", "roof_gable_wall", "roof_parapet", "roof_coping"] as const;
+export const ROOF_MATERIALS = ["roof", "roof_flat", "roof_fascia", "roof_soffit", "roof_ridge", "roof_gutter", "roof_gable_wall", "roof_parapet", "roof_coping"] as const;
 export type RoofMaterial = (typeof ROOF_MATERIALS)[number];
 const GUTTER_METAL = 0.3;
 
@@ -19,21 +19,21 @@ export const STYLES: Record<StyleId, Style> = {
     floor: { living: "wood-floor-oak", dining: "wood-floor-oak", study: "wood-floor-oak", bedroom: "carpet", hall: "marble", kitchen: "travertine", bath: "tile-white", store: "concrete" },
     wall: { material: "plaster", tint: "#f6ecdd", exterior: "#e0cfb8" }, trim: "#f4efe6", ceiling: "#f4f0e8",
     // clay tiles, white-painted fascia, painted-wood soffit, render and stone coping
-    roof: { roof: "#a65a41", roof_fascia: "#f1ece2", roof_soffit: "#e4dccd", roof_ridge: "#8a4531", roof_gutter: "#6b7480", roof_gable_wall: "#e0cfb8", roof_parapet: "#e0cfb8", roof_coping: "#d6cfc2" },
+    roof: { roof: "#a65a41", roof_flat: "#b5ada0", roof_fascia: "#f1ece2", roof_soffit: "#e4dccd", roof_ridge: "#8a4531", roof_gutter: "#6b7480", roof_gable_wall: "#e0cfb8", roof_parapet: "#e0cfb8", roof_coping: "#d6cfc2" },
   },
   light: {
     label: "Light",
     floor: { living: "travertine", dining: "travertine", study: "travertine", bedroom: "carpet", hall: "marble", kitchen: "tile-white", bath: "marble", store: "concrete" },
     wall: { material: "plaster", tint: "#ffffff" }, trim: "#ffffff", ceiling: "#fbfbf9",
     // pale zinc sheet
-    roof: { roof: "#8b929a", roof_fascia: "#ffffff", roof_soffit: "#f3f1ec", roof_ridge: "#6e757e", roof_gutter: "#9aa1a8", roof_gable_wall: "#ffffff", roof_parapet: "#ffffff", roof_coping: "#e4e2dc" },
+    roof: { roof: "#8b929a", roof_flat: "#c4c1ba", roof_fascia: "#ffffff", roof_soffit: "#f3f1ec", roof_ridge: "#6e757e", roof_gutter: "#9aa1a8", roof_gable_wall: "#ffffff", roof_parapet: "#ffffff", roof_coping: "#e4e2dc" },
   },
   dark: {
     label: "Dark",
     floor: { living: "wood-floor", dining: "wood-floor", study: "wood-floor", bedroom: "wood-floor", hall: "marble", kitchen: "marble", bath: "travertine", store: "concrete" },
     wall: { material: "plaster", tint: "#8d857b" }, trim: "#3b332d", ceiling: "#cdc6bb",
     // charcoal slate, stained-wood fascia
-    roof: { roof: "#3c4148", roof_fascia: "#4a3a2e", roof_soffit: "#6b5a4a", roof_ridge: "#2b2f34", roof_gutter: "#555d66", roof_gable_wall: "#8d857b", roof_parapet: "#8d857b", roof_coping: "#5b5650" },
+    roof: { roof: "#3c4148", roof_flat: "#6a655e", roof_fascia: "#4a3a2e", roof_soffit: "#6b5a4a", roof_ridge: "#2b2f34", roof_gutter: "#555d66", roof_gable_wall: "#8d857b", roof_parapet: "#8d857b", roof_coping: "#5b5650" },
   },
 };
 

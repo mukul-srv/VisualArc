@@ -24,6 +24,12 @@ export function RoofPicker({ label, value, disabled, onPick }: { label: string; 
           <span><Icon name={t.icon} /></span>
         </label>
       ))}
+      {!ROOF_STYLES.some((t) => t.value === value) && ( // a value the control has no glyph for (for example terrace): shown, not hidden
+        <label title={value}>
+          <input type="radio" name="roof_type" value={value} aria-label={value} checked readOnly />
+          <span style={{ fontSize: 11, padding: "0 6px", width: "auto" }}>{value}</span>
+        </label>
+      )}
     </div>
   );
 }
