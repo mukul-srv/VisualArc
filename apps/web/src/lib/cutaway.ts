@@ -1,8 +1,8 @@
-// Cutaway: walls, junctions, doors/windows and columns are clipped at a low height so rooms read from above
+// Cutaway: walls, junctions, doors/windows and columns are clipped at door-head height so rooms read from above
 // (viewer only: the GLB, picking and measurements are untouched). Free of the DOM so it is unit-testable.
 import * as THREE from "three";
 
-export const CUT_M = 1.2;
+export const CUT_M = 2.1; // door-head height: every furnished piece fits under the cut and doors stay whole
 const CLIPPED = new Set(["wall", "junction", "opening", "opening_part", "facade_part", "column"]);
 const CAPPED = new Set(["wall", "junction", "column"]);
 const CAP_LOWER = 0.002; // the cap sits just under the plane so the clip never eats it
