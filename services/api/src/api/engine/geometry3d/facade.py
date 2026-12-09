@@ -1,0 +1,277 @@
+"""Facade parts, one mesh per part so the viewer can finish each (plan space, mm, Z up).
+
+Nothing here is drawn: every part is built from the walls and openings (provenance `inferred`) and no
+canonical field is added. The exterior is the outline of the wall union (with enclosed voids that no floor
+covers, i.e. courtyards, counted as outside), so slanted walls work the same as orthogonal ones.
+
+Parts (id -> `FacadePart`):
+- `<wall or junction id>-skin`: the exterior finish layer on the faces on the outline, `facade_skin_mm` thick,
+  apertures cut out. The wall's own mesh is unchanged (still closed, still picked); the skin lies on it.
+- `plinth-NNN`: band proud of the outline from the structural base, ground floor only; gaps at exterior doors
+  (and the step). `<opening id>-sill` (windows), `-lintel` (windows and doors), `-reveal` (linings of the
+  recess made by setting the frame back, see `Facade.insets`): exterior openings only.
+- `<door id>-step`, `-canopy`, `-post`: at the main entrance (the exterior ground-floor door on the longest
+  exterior face, ties broken by lowest y, then x), only where nothing else stands in the way.
+What is skipped or chosen by rule goes to `Facade.issues`; nothing is dropped silently.
+"""
+
+import math
+from dataclasses import dataclass, field
+from itertools import pairwise
+
+import numpy as np
+import trimesh
+from shapely.geometry import LineString, Polygon, box
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
+
+from api.engine.canonical.model import Floor, Issue, Opening, _axis
+from api.engine.settings import DEFAULTS, Settings
+
+
+@dataclass
+class FacadePart:
+    part: str
+    host: str  # id of the wall, junction or opening the part belongs to ("" for the plinth)
+    mesh: trimesh.Trimesh
+    extra: dict = field(default_factory=dict)
+
+
+@dataclass
+class Facade:
+    parts: dict[str, FacadePart] = field(default_factory=dict)
+    insets: dict[str, tuple[float, int]] = field(default_factory=dict)  # opening id -> (reveal depth, across sign)
+    issues: list[Issue] = field(default_factory=list)
+
+
+@dataclass
+class _Face:
+    """A straight piece of exterior face: local (s along `e` from `p0`, z up, w outward along `n`)."""
+
+    host: str
+    p0: np.ndarray
+    e: np.ndarray
+    n: np.ndarray  # (ey, -ex): right of e, so (e, z, n) is right-handed and winding survives
+    length: float
+    top: float  # top of the host element
+
+    def matrix(self) -> np.ndarray:
+        return np.array([[self.e[0], 0, self.n[0], self.p0[0]], [self.e[1], 0, self.n[1], self.p0[1]],
+                         [0, 1, 0, 0], [0, 0, 0, 1]])
+
+    def box(self, s0, s1, z0, z1, w0, w1) -> trimesh.Trimesh:
+        m = trimesh.creation.box(bounds=[(s0, z0, w0), (s1, z1, w1)])
+        m.apply_transform(self.matrix())
+        return m
+
+    def rect(self, s0, s1, w0, w1) -> Polygon:
+        c = [self.p0 + self.e * s + self.n * w for s, w in ((s0, w0), (s1, w0), (s1, w1), (s0, w1))]
+        return Polygon(c)
+
+    def s_of(self, pt) -> float:
+        return float(np.dot(np.array(pt) - self.p0, self.e))
+
+
+def _lines(g):
+    return [x for x in getattr(g, "geoms", [g]) if x.geom_type == "LineString" and x.length > 0]
+
+
+def _polys(g):
+    return [x for x in getattr(g, "geoms", [g]) if x.geom_type == "Polygon" and not x.is_empty]
+
+
+def _footprint(floor: Floor, solid, s: Settings):
+    """The wall union with every enclosed void filled except courtyards (voids a floor covers < `facade_cover_ratio`)."""
+    rings = [Polygon(b.polygon) for b in floor.boundaries] + [Polygon(r.polygon) for r in floor.rooms if len(r.polygon) >= 3]
+    cover = unary_union(rings)
+    out = []
+    for g in _polys(solid):
+        yard = [h for h in g.interiors
+                if not cover.is_empty and Polygon(h).intersection(cover).area < s.facade_cover_ratio * Polygon(h).area]
+        out.append(Polygon(g.exterior, yard))
+    return unary_union(out)
+
+
+def _faces(floor: Floor, base: float, lift: float, s: Settings):
+    """(filled footprint, straight faces of its exterior outline, each tied to its host element)."""
+    tol = s.facade_edge_tol_mm
+    elements = []  # (id, polygon, top, wall)
+    for w in floor.walls:
+        if w.height is None:
+            continue
+        rect = LineString([w.centreline.start, w.centreline.end]).buffer(w.thickness.value / 2, cap_style="flat")
+        elements.append((w.id, rect, base + lift + w.height.value, w))
+    tops = {e[0]: e[2] for e in elements}
+    for j in floor.junctions:
+        elements.append((j.id, Polygon(j.polygon), max((tops[i] for i in j.wall_ids if i in tops), default=base), None))
+    footprint = _footprint(floor, unary_union([e[1] for e in elements]), s)
+    near, done = footprint.boundary.buffer(tol), None
+    faces: list[_Face] = []
+    for el_id, poly, top, _ in elements:
+        ring = list(orient(poly, 1.0).exterior.coords)
+        for a, b in pairwise(ring):
+            seg = LineString([a, b])
+            if seg.length < s.facade_min_piece_mm:
+                continue
+            e = (np.array(b) - np.array(a)) / seg.length
+            for ln in _lines(seg.intersection(near)):
+                if done is not None:  # the same stretch seen from a neighbouring element
+                    ln = ln.difference(done)
+                for piece in _lines(ln):
+                    if piece.length < s.facade_min_piece_mm:
+                        continue
+                    pts = sorted((np.array(piece.coords[0]), np.array(piece.coords[-1])), key=lambda q: float(np.dot(q, e)))
+                    faces.append(_Face(el_id, pts[0], e, np.array([e[1], -e[0]]), piece.length, top))
+                    cov = piece.buffer(tol)
+                    done = cov if done is None else done.union(cov)
+    return footprint, faces
+
+
+def _aperture(o: Opening, finished: float) -> tuple[float, float]:
+    zb = finished + o.sill_height.value
+    return zb, zb + o.height.value
+
+
+def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS) -> Facade:
+    out = Facade()
+    if not floor.walls or any(w.height is None for w in floor.walls):
+        return out
+    base, finished = floor.elevation.value, floor.finished_level_mm
+    lift = finished - base
+    tol = s.facade_edge_tol_mm
+    walls = {w.id: w for w in floor.walls}
+    footprint, faces = _faces(floor, base, lift, s)
+    hosted: dict[str, list[Opening]] = {}
+    for o in floor.openings:
+        hosted.setdefault(o.wall_id, []).append(o)
+
+    def face_of(o: Opening) -> _Face | None:
+        mid = ((o.span.start[0] + o.span.end[0]) / 2, (o.span.start[1] + o.span.end[1]) / 2)
+        for f in faces:
+            if f.host == o.wall_id and -tol <= f.s_of(mid) <= f.length + tol:
+                return f
+        return None
+
+    # skin: one part per host element, pieces of its exterior faces joined
+    skins: dict[str, list[trimesh.Trimesh]] = {}
+    for f in faces:
+        holes = []
+        for o in hosted.get(f.host, []):
+            a, b = sorted(f.s_of(p) for p in (o.span.start, o.span.end))
+            zb, zt = _aperture(o, finished)
+            holes.append(box(a, zb, b, zt))
+        profile = box(0, base, f.length, f.top)
+        if holes:
+            profile = profile.difference(unary_union(holes))
+        for p in _polys(profile):
+            m = trimesh.creation.extrude_polygon(p, s.facade_skin_mm)
+            m.apply_transform(f.matrix())
+            skins.setdefault(f.host, []).append(m)
+    for host, ms in skins.items():
+        out.parts[f"{host}-skin"] = FacadePart("skin", host, trimesh.util.concatenate(ms))
+
+    ext = [(o, f) for o in floor.openings if (f := face_of(o)) is not None]
+    door_cuts = {}
+    for o, f in ext:
+        a, b = sorted(f.s_of(p) for p in (o.span.start, o.span.end))
+        zb, zt = _aperture(o, finished)
+        t = walls[o.wall_id].thickness.value
+        if o.detail is not None:  # frame set back: the recess shows the reveal
+            r = min(s.facade_reveal_mm, t / 2)
+            perp = (0.0, 1.0) if _axis(o.span) == 0 else (1.0, 0.0) if _axis(o.span) == 1 else (
+                -(o.span.end[1] - o.span.start[1]) / math.dist(o.span.start, o.span.end),
+                (o.span.end[0] - o.span.start[0]) / math.dist(o.span.start, o.span.end))
+            out.insets[o.id] = (r, 1 if float(np.dot(f.n, perp)) > 0 else -1)
+            k = s.facade_skin_mm
+            boxes = [f.box(a, a + k, zb, zt, -r, 0), f.box(b - k, b, zb, zt, -r, 0), f.box(a + k, b - k, zt - k, zt, -r, 0)]
+            if o.kind == "window":
+                boxes.append(f.box(a + k, b - k, zb, zb + k, -r, 0))
+            out.parts[f"{o.id}-reveal"] = FacadePart("reveal", o.id, trimesh.util.concatenate(boxes))
+        lo, hi = max(0.0, a - s.facade_lintel_bearing_mm), min(f.length, b + s.facade_lintel_bearing_mm)
+        top = min(zt + s.facade_lintel_height_mm, f.top)
+        if top - zt > tol:
+            out.parts[f"{o.id}-lintel"] = FacadePart("lintel", o.id, f.box(lo, hi, zt, top, 0, s.facade_lintel_proud_mm))
+        if top - zt <= tol:
+            out.issues.append(Issue(code="facade_lintel_skipped", severity="warning",
+                                    message=f"{o.id}: no room under the wall top for a lintel; not built"))
+        if o.kind == "window" and o.sill_height.value >= s.facade_sill_thickness_mm:
+            lo, hi = max(0.0, a - s.facade_sill_overhang_mm), min(f.length, b + s.facade_sill_overhang_mm)
+            out.parts[f"{o.id}-sill"] = FacadePart(
+                "sill", o.id, f.box(lo, hi, zb - s.facade_sill_thickness_mm, zb, 0, s.facade_sill_proud_mm))
+        if ground:
+            door_cuts[o.id] = (f, a, b)
+
+    # entrance: the exterior door on the longest exterior face (rule, not drawn)
+    entrance = None
+    doors = [(o, f) for o, f in ext if ground and o.kind == "door"]
+    if doors:
+        def key(c):
+            o, f = c
+            mid = [(o.span.start[i] + o.span.end[i]) / 2 for i in (0, 1)]
+            return (-f.length, mid[1], mid[0], o.id)
+
+        o, f = min(doors, key=key)
+        _, a, b = door_cuts[o.id]
+        zb, zt = _aperture(o, finished)
+        side, k = s.facade_step_side_mm, s.facade_skin_mm
+        sa, sb = max(0.0, a - side), min(f.length, b + side)
+        block = unary_union([Polygon(x.polygon) for x in floor.balconies])
+        step_area = f.rect(sa, sb, k, k + s.facade_step_depth_mm)
+        cs = s.facade_canopy_side_mm
+        ca, cb = a - cs, b + cs
+        fits = lambda area: not area.intersects(footprint.buffer(tol)) and not area.intersects(block)
+        if not fits(step_area):
+            out.issues.append(Issue(code="facade_entrance_no_room", severity="warning",
+                                    message=f"{o.id}: no room outside for a door step; none built"))
+        else:
+            entrance = (o, f, sa, sb)
+            h = max(lift, s.facade_step_min_mm)
+            out.parts[f"{o.id}-step"] = FacadePart(
+                "step", o.id, f.box(sa, sb, finished - h, finished, k, k + s.facade_step_depth_mm))
+            canopy_z = zt + s.facade_lintel_height_mm + s.facade_canopy_gap_mm
+            depth = s.facade_canopy_depth_mm
+            if ca < 0 or cb > f.length or not fits(f.rect(ca, cb, k, k + depth)):
+                why = "no room outside"
+            elif canopy_z + s.facade_canopy_thickness_mm > f.top:
+                why = "below the wall top there is no height"
+            else:
+                why = None
+            if why:
+                out.issues.append(Issue(code="facade_canopy_skipped", severity="warning",
+                                        message=f"{o.id}: {why} for a canopy; none built"))
+            else:
+                slab = f.box(ca, cb, canopy_z, canopy_z + s.facade_canopy_thickness_mm, k, k + depth)
+                out.parts[f"{o.id}-canopy"] = FacadePart("canopy", o.id, slab)
+                if s.facade_canopy_posts:
+                    p = s.facade_post_mm
+                    out.parts[f"{o.id}-post"] = FacadePart("post", o.id, trimesh.util.concatenate([
+                        f.box(x0, x0 + p, base, canopy_z, k + depth - p, k + depth) for x0 in (ca, cb - p)]))
+            out.issues.append(Issue(
+                code="facade_entrance_inferred", severity="warning",
+                message=f"Main entrance chosen by rule: {o.id} on the longest exterior face (not drawn)"))
+
+    if ground:  # plinth band round the outline; gaps at exterior doors (wider at the entrance step)
+        band = footprint.buffer(s.facade_plinth_proud_mm, join_style="mitre",
+                                mitre_limit=s.facade_mitre_limit).difference(footprint)
+        cuts = []
+        for oid, (f, a, b) in door_cuts.items():
+            if floor_door(floor, oid):
+                if entrance and entrance[0].id == oid:
+                    a, b = entrance[2], entrance[3]
+                cuts.append(f.rect(a, b, -2 * tol, s.facade_plinth_proud_mm + 2 * tol))
+        if cuts:
+            band = band.difference(unary_union(cuts))
+        solids = []
+        for p in _polys(band):
+            if p.area <= tol * tol:
+                continue
+            m = trimesh.creation.extrude_polygon(p, s.facade_plinth_height_mm)
+            m.apply_translation((0, 0, base))
+            solids.append(m)
+        if solids:
+            out.parts["plinth-001"] = FacadePart("plinth", "", trimesh.util.concatenate(solids))
+    return out
+
+
+def floor_door(floor: Floor, oid: str) -> bool:
+    return any(o.id == oid and o.kind == "door" for o in floor.openings)

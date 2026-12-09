@@ -87,6 +87,33 @@ class Settings:
     roof_cap_fit_steps: int = 16  # a ridge cap end is pulled in at most this many steps to fit on the roof
     roof_cap_step_ratio: float = 0.25  # of the cap width per step
 
+    # Facade (outside of the building; built from the walls, nothing is drawn): millimetres. Round
+    # trade values, not a standard. The skin is the exterior finish layer on the wall faces on the
+    # outline of the wall union; every other part stands proud of it.
+    facade_skin_mm: float = 10.0
+    facade_edge_tol_mm: float = 1.0  # a wall face this close to the outline counts as on it
+    facade_min_piece_mm: float = 20.0  # shorter face pieces are noise
+    facade_cover_ratio: float = 0.5  # an enclosed void is a courtyard (outside) when under this share has a floor
+    facade_plinth_height_mm: float = 450.0  # 300-600 typical
+    facade_plinth_proud_mm: float = 25.0  # 20-30 typical
+    facade_reveal_mm: float = 60.0  # the frame sits this far behind the exterior wall face
+    facade_sill_proud_mm: float = 50.0
+    facade_sill_thickness_mm: float = 40.0
+    facade_sill_overhang_mm: float = 100.0  # each side of the window
+    facade_lintel_height_mm: float = 150.0
+    facade_lintel_bearing_mm: float = 150.0  # each side of the opening
+    facade_lintel_proud_mm: float = 20.0
+    facade_step_min_mm: float = 50.0  # step height when there is no slab to step down from
+    facade_step_depth_mm: float = 400.0
+    facade_step_side_mm: float = 100.0  # the step is wider than the door by this each side
+    facade_canopy_depth_mm: float = 1200.0
+    facade_canopy_side_mm: float = 400.0  # the canopy is wider than the door by this each side
+    facade_canopy_thickness_mm: float = 100.0
+    facade_canopy_gap_mm: float = 100.0  # canopy underside above the door lintel
+    facade_canopy_posts: bool = False  # off = cantilever
+    facade_post_mm: float = 120.0
+    facade_mitre_limit: float = 5.0  # plinth corners sharper than this are bevelled
+
     # Stair/ramp layers: AIA A-FLOR-STRS for stairs; the ramp layer is a project extension.
     # Each holds closed axis-aligned rectangles (the flight outline) and one axis-aligned LINE per
     # flight drawn from the bottom towards the top (the direction). Upper case.
@@ -305,6 +332,14 @@ class Settings:
         ("column", ("#9a9a94", 0.85)),
         ("balcony", ("#8f8579", 0.85)),
         ("balcony_railing", ("#4d5560", 0.6)),
+        ("facade_skin", ("#e0d6c4", 0.95)),
+        ("facade_plinth", ("#8d877d", 0.9)),
+        ("facade_sill", ("#cfc9bd", 0.8)),
+        ("facade_lintel", ("#cfc9bd", 0.8)),
+        ("facade_reveal", ("#e0d6c4", 0.95)),
+        ("facade_step", ("#b9b3a8", 0.9)),
+        ("facade_canopy", ("#d9d4ca", 0.8)),
+        ("facade_post", ("#d9d4ca", 0.8)),
         ("opening_frame", ("#5b4636", 0.7)),
         ("opening_leaf", ("#a9824f", 0.7)),
         ("opening_glass", ("#9fd0e6", 0.1)),

@@ -18,6 +18,7 @@ from api.engine.geometry3d.extrude import (
     build_opening_parts,
     build_roof_extras,
 )
+from api.engine.geometry3d.facade import build_facade
 from api.engine.settings import DEFAULTS
 
 # rotation part has det +1, so triangle winding (and normals) survive the swap
@@ -70,9 +71,13 @@ def build_scene(project: Project) -> trimesh.Scene:
         )
         for k, (h, r) in DEFAULTS.material_palette
     }
+    facade_issues = []
     for building in project.buildings:
+        ground = min(f.elevation.value for f in building.floors)
         for floor in building.floors:
             meshes = build_meshes(floor)
+            facade = build_facade(floor, floor.elevation.value <= ground)
+            facade_issues += facade.issues
             hosted: dict[str, list[dict]] = {}
             for o in floor.openings:  # openings have no node; they ride on the host
                 hosted.setdefault(o.wall_id, []).append(
@@ -117,7 +122,14 @@ def build_scene(project: Project) -> trimesh.Scene:
                                  "sources": [x.model_dump(mode="json") for x in roof.sources]}
                 box_uv(mesh)
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
-            for pid, (part, o, mesh) in build_opening_parts(floor).items():
+            for pid, fp in facade.parts.items():
+                fp.mesh.apply_transform(PLAN_MM_TO_GLTF_M)
+                fp.mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"facade_{fp.part}"])
+                fp.mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "facade_part", "part": fp.part,
+                                    "host_id": fp.host, "source": "inferred"}
+                box_uv(fp.mesh)
+                scene.add_geometry(fp.mesh, node_name=pid, geom_name=pid)
+            for pid, (part, o, mesh) in build_opening_parts(floor, facade.insets).items():
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)
                 mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"opening_{part}"])
                 # `opening` (the whole record, swing and detail included) is what the inspector shows
@@ -125,6 +137,7 @@ def build_scene(project: Project) -> trimesh.Scene:
                                  "part": part, "opening": o.model_dump(mode="json")}
                 box_uv(mesh)
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
+    scene.metadata["facade_issues"] = [i.model_dump(mode="json") for i in facade_issues]
     return scene
 
 
@@ -154,6 +167,6 @@ def build_meta(project: Project, scene: trimesh.Scene) -> dict:
         "units": {"canonical": "mm", "glb": "m"},
         "axes": "plan (x, y, z_up) -> glTF (x, z_up, -y)",
         "scene_bounds_m": scene.bounds.round(9).tolist() if elements else None,
-        "issues": [i.model_dump(mode="json") for i in project.issues],
+        "issues": [i.model_dump(mode="json") for i in project.issues] + scene.metadata.get("facade_issues", []),
         "elements": elements,
     }

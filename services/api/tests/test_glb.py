@@ -18,6 +18,7 @@ from api.engine.canonical.model import (
     Wall,
 )
 from api.engine.exporters.glb import build_meta, build_scene
+from api.engine.geometry3d.facade import build_facade
 from api.engine.settings import DEFAULTS
 
 FIXTURE_A = Path(__file__).resolve().parents[3] / "fixtures" / "input" / "fixture_a.dxf"
@@ -46,8 +47,8 @@ def _one_wall_project() -> Project:
 def test_axis_swap_and_metres():
     # plan x 0..4000, y 0..200, z_up 0..3000 mm -> glTF x 0..4, y 0..3, z -0.2..0 m
     loaded = _roundtrip(build_scene(_one_wall_project()))
-    np.testing.assert_allclose(loaded.bounds, [[0, 0, -0.2], [4, 3, 0]], atol=1e-9)
     mesh = loaded.geometry["w-1"]
+    np.testing.assert_allclose(mesh.bounds, [[0, 0, -0.2], [4, 3, 0]], atol=1e-9)  # the wall itself (the plinth adds the rest)
     solid = trimesh.Trimesh(mesh.vertices, mesh.faces, process=True)  # UVs unmerge vertices: re-merge to test
     assert solid.is_watertight and mesh.volume > 0  # winding not flipped by swap
     assert mesh.volume == pytest.approx(4 * 0.2 * 3)
@@ -57,10 +58,12 @@ def test_fixture_a_metadata_roundtrip():
     project = read_dxf(FIXTURE_A, wall_height=3000, ceiling_height=3000)
     floor = project.buildings[0].floors[0]
     ids = {e.id for e in [*floor.walls, *floor.junctions, *floor.boundaries, *floor.ceilings]}
+    ids |= set(build_facade(floor, True).parts)  # facade parts are nodes of their own
     loaded = _roundtrip(build_scene(project))
 
     assert set(loaded.graph.nodes_geometry) == ids
-    np.testing.assert_allclose(loaded.extents, [8.2, 3.0, 5.2], atol=1e-9)
+    own = trimesh.util.concatenate([g for n, g in loaded.geometry.items() if n in {e.id for e in floor.walls}])
+    np.testing.assert_allclose(own.extents, [8.2, 3.0, 5.2], atol=1e-9)  # the walls; facade parts stand proud of them
     assert loaded.metadata["schema_version"] == project.schema_version
     for w in floor.walls:
         extras = loaded.geometry[w.id].metadata
@@ -110,9 +113,10 @@ def test_meta_report_fixture_a():
     project = read_dxf(FIXTURE_A, wall_height=3000, ceiling_height=3000)
     scene = build_scene(project)
     meta = build_meta(project, scene)
+    P = DEFAULTS.facade_plinth_proud_mm / 1000
     assert set(meta["elements"]) == set(scene.graph.nodes_geometry)
     np.testing.assert_allclose(
-        meta["scene_bounds_m"], [[0, 0, -5.2], [8.2, 3, 0]], atol=1e-9
+        meta["scene_bounds_m"], [[-P, 0, -5.2 - P], [8.2 + P, 3, P]], atol=1e-9  # the plinth stands P proud
     )
     solids = [e for e in meta["elements"].values() if e["type"] not in ("floor_boundary", "ceiling")]
     assert all(e["watertight"] for e in solids)
