@@ -118,6 +118,8 @@ const CATALOG: Record<string, Entry> = {
   roof_pitch_unknown: { title: "Roof pitch needed", help: "A gable or hip roof needs a pitch. Choose a building type or set it under Parameters. A flat roof was built instead." },
   roof_ridge_ambiguous: { title: "Square gable roof", help: "On a square outline the ridge direction is unknown, so a flat roof was built. Use a hip roof or a rectangular outline." },
   roof_shape_unsupported: { title: "Roof shape not supported", help: "Gable and hip roofs need an axis-aligned rectangular outline. A flat roof was built instead." },
+  roof_shed_pitch_lowered: { title: "Shed pitch lowered", help: "A shed roof rises to one side, so the default pitch was lowered to keep its high side low. Set a pitch under Parameters to choose your own.", info: true },
+  roof_shed_rise_high: { title: "Tall shed roof", help: "With this pitch the high side of the shed roof rises very far. Your pitch was kept; lower it under Parameters for a flatter roof." },
   roof_style_assumed: { title: "Flat roof assumed", help: "A room label (such as majlis or maid room) suggests a flat roof with a parapet, so that was built. Pick another roof under Parameters to change it.", info: true },
   roof_type_defaulted: { title: "Roof type assumed", help: "No roof type was given, so the building-type preset was used (flat for commercial, gable for residential). Set it under Parameters.", info: true },
   roof_shape_fallback: { title: "Roof built flat", help: "The roof type was assumed (gable) but the outline is not a plain rectangle, or is square, so the roof is flat. Choose a roof type under Parameters to change it.", info: true },

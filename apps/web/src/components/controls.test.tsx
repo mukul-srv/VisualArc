@@ -99,3 +99,12 @@ test("the long walk and furnishing notes sit behind a ? hint, not in the default
   expect(html).toContain('role="tooltip"');
   expect(html).toContain("staged by rule");
 });
+
+test("the roof control is one radio group of four named styles with the current one checked", async () => {
+  const { RoofPicker } = await import("./ParametersPanel");
+  const html = renderToStaticMarkup(<RoofPicker label="Roof type" value="hip" disabled={false} onPick={() => {}} />);
+  expect(html.match(/type="radio"/g)).toHaveLength(4);
+  for (const n of ["Gable", "Hip", "Shed", "Flat with parapet"]) expect(html).toContain(`aria-label="${n}"`);
+  expect(html.match(/checked=""/g)).toHaveLength(1);
+  expect(html).toMatch(/value="hip"[^>]*checked=""|checked=""[^>]*value="hip"/);
+});
