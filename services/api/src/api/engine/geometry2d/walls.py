@@ -526,6 +526,9 @@ def _min_side(p: Polygon) -> float:
 def _ring(p: Polygon) -> list[Point2]:
     """CCW exterior ring, collinear points dropped, starting at the min vertex."""
     pts = list(orient(p.simplify(0), 1.0).exterior.coords)[:-1]
+    # float noise from turned walls leaves a vertex twice (the ring's last point on its first): a zero-length edge
+    # makes zero-area triangles, whose normals are NaN
+    pts = [q for i, q in enumerate(pts) if math.dist(q, pts[i - 1]) > DEFAULTS.tolerance_mm]
     k = pts.index(min(pts))
     return pts[k:] + pts[:k]
 
