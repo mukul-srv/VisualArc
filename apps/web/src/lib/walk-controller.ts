@@ -32,6 +32,7 @@ type Host = {
   view: () => View;
   notify: (message: string) => void;
   tour?: (state: TourState) => void;
+  extraColliders?: () => THREE.Mesh[]; // solids outside the model that also stop the walker (the surroundings wall)
 };
 
 export type TourState = "playing" | "paused" | "done" | null;
@@ -70,7 +71,7 @@ export function createFpsMeter(windowMs = 500) {
   };
 }
 
-export function createWalker({ camera, doors, building, view, notify, tour: report }: Host) {
+export function createWalker({ camera, doors, building, view, notify, tour: report, extraColliders }: Host) {
   let walk: State | null = null;
   let lastBlocked: string | null = null;
   const keys = new Set<string>();
@@ -219,7 +220,7 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
       const blocked = b ? blockedStairs(b) : new Set<string>();
       const isBlocked = (m: THREE.Mesh) => m.userData?.type === "stair" && blocked.has(`${m.userData.floor_id}/${m.userData.id}`);
       const surfaces = walkRoots.flatMap(collectSupports);
-      const colliders = [...walkRoots.flatMap(collectColliders), ...surfaces.filter(isBlocked)];
+      const colliders = [...walkRoots.flatMap(collectColliders), ...surfaces.filter(isBlocked), ...(extraColliders?.() ?? [])];
       walk = {
         pos: spawn.pos,
         floorY: spawn.floorY,
