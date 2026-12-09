@@ -73,6 +73,7 @@ from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import Label, find_rooms
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
+from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS, Settings
 
@@ -1226,11 +1227,16 @@ def read_dxf(
                         ridge_axis=pl.ridge_axis, ridge_deg=pl.ridge_deg, rise_deg=pl.rise_deg,
                         ridge_height=Measured(value=pl.ridge_height, source="inferred"),
                     )
-                roofs.append(Roof(
+                roof = Roof(
                     id=pl.id, kind=pl.kind, requested=pl.requested, polygon=pl.outline.polygon,
                     outline_source=pl.outline.source, base_elevation=base,
                     type_param=Param(value=req_t, unit="none", source=t_src),
-                    sources=pl.outline.refs, **kw))
+                    sources=pl.outline.refs, **kw)
+                roofs.append(roof)
+                notes: list = []
+                build_roof_parts(roof, settings, notes)  # what the build repaired or left out is recorded, not silent
+                issues += [Issue(code=c, severity="warning", message=f"{pl.id}: {m}", sources=pl.outline.refs)
+                           for c, m in dict(notes).items()]
             if plans and t_src == "defaulted":
                 issues.append(Issue(
                     code="roof_type_defaulted", severity="warning",

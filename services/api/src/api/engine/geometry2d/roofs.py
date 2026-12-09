@@ -86,6 +86,20 @@ def rect_like(f: Frame, settings: Settings = DEFAULTS) -> bool:
     return f.fill >= settings.roof_rect_fill
 
 
+def skeleton_ring(points: list[Point2], eave: float, settings: Settings = DEFAULTS) -> list[Point2]:
+    """The outline offset by `eave`, ready for the skeleton. More vertices than
+    `roof_skeleton_max_vertices` are simplified by `roof_simplify_mm` first; still too many, or an
+    overhang that closes a notch, raises SkeletonError (code `roof_overhang_closed` / `roof_skeleton_failed`)."""
+    ring = eave_ring(points, eave, settings)
+    if ring is None:
+        raise SkeletonError("the overhang closes a notch of the outline", "roof_overhang_closed")
+    if len(ring) > settings.roof_skeleton_max_vertices:
+        ring = list(Polygon(ring).simplify(settings.roof_simplify_mm).exterior.coords)[:-1]
+        if len(ring) > settings.roof_skeleton_max_vertices:
+            raise SkeletonError(f"{len(ring)} vertices after simplifying (the limit is {settings.roof_skeleton_max_vertices})")
+    return ring
+
+
 def eave_ring(points: list[Point2], eave: float, settings: Settings = DEFAULTS) -> list[Point2] | None:
     """The outline offset outwards by `eave` with mitred corners; None when that is not one simple
     polygon without holes (a notch narrower than twice the overhang closes up)."""
@@ -93,6 +107,9 @@ def eave_ring(points: list[Point2], eave: float, settings: Settings = DEFAULTS) 
         return list(points)
     g = Polygon(points).buffer(eave, join_style="mitre", mitre_limit=settings.roof_mitre_limit)
     if not isinstance(g, Polygon) or g.interiors:
+        return None
+    back = g.buffer(-eave, join_style="mitre", mitre_limit=settings.roof_mitre_limit)
+    if abs(back.area - Polygon(points).area) > 0.01 * Polygon(points).area:  # a notch or slot closed up
         return None
     return list(g.exterior.coords)[:-1]
 
@@ -177,13 +194,10 @@ def plan_roofs(
                 else:
                     kind = "hip"
                     try:
-                        ring = eave_ring(o.polygon, eave, settings)
-                        if ring is None:
-                            raise SkeletonError("the overhang closes a notch of the outline")
-                        peak = max(t for _, _, t in straight_skeleton(ring, tol).nodes)
+                        peak = max(t for _, _, t in straight_skeleton(skeleton_ring(o.polygon, eave, settings), tol, settings.roof_skeleton_max_events).nodes)
                         extra = {"ridge_height": (peak - eave) * tan}
                     except SkeletonError as e:
-                        why = ("roof_skeleton_failed", f"no hip roof could be built over the outline ({e})")
+                        why = (e.code, f"no hip roof could be built over the outline ({e})")
                     if why is None and requested == "gable":
                         code = "roof_shape_fallback" if assumed else (
                             "roof_ridge_ambiguous" if rect_like(f, settings) else "roof_shape_unsupported")

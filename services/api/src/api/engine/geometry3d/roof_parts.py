@@ -18,13 +18,14 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from shapely.validation import make_valid
 
-from api.engine.canonical.model import Roof
+from api.engine.canonical.model import Measured, Roof
 from api.engine.geometry2d.roofs import (
     Frame,
     eave_ring,
     oriented_frame,
     rect_like,
     rise_direction,
+    skeleton_ring,
 )
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
 from api.engine.settings import DEFAULTS, Settings
@@ -122,7 +123,7 @@ def _sheet(faces: list[np.ndarray], drop: float) -> tuple[dict[str, trimesh.Trim
     return parts, free
 
 
-def _caps(faces: list[np.ndarray], arcs: list, s: Settings) -> trimesh.Trimesh | None:
+def _caps(faces: list[np.ndarray], arcs: list, s: Settings, notes: list) -> trimesh.Trimesh | None:
     """A chevron-section cap along every convex arc (ridge, hip): its underside lies on the two roof
     planes, so it touches the surface and never sinks into it."""
     w, h, solids = s.roof_ridge_cap_w_mm, s.roof_ridge_cap_h_mm, []
@@ -137,14 +138,17 @@ def _caps(faces: list[np.ndarray], arcs: list, s: Settings) -> trimesh.Trimesh |
         zl, zr = _plane_z(left), _plane_z(right)
         pl, pr = Polygon(left[:, :2]).buffer(1e-6), Polygon(right[:, :2]).buffer(1e-6)
         # an end on the roof edge (a hip's foot) is pulled in until the cap's sides lie on the roof
-        ends = []
+        ends, k = [], 0
         for e, sign in ((p, 1), (q, -1)):
             k = 0
             while k < 16 and not (pl.contains(Point(e[:2] + n * w / 2)) and pr.contains(Point(e[:2] - n * w / 2))):
                 k += 1
                 e = e + (q - p) / length * sign * w / 4
             ends.append(e)
-        if (ends[1] - ends[0]) @ (q - p) <= 0:
+            if k >= 16:
+                break
+        if k >= 16 or (ends[1] - ends[0]) @ (q - p) <= 0:  # no place where the cap fits: left out, said so
+            notes.append(("roof_ridge_cap_omitted", "a ridge or hip is too short or narrow for its cap; the cap was left out"))
             continue
         ring = []
         for e in ends:
@@ -177,10 +181,11 @@ def _between(poly: Polygon, z0: float, top) -> trimesh.Trimesh | None:
     return _mesh(tris)
 
 
-def _flat(r: Roof, z0: float, s: Settings) -> dict[str, trimesh.Trimesh]:
+def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Trimesh]:
     shape = Polygon(r.polygon)
     if not shape.is_valid:  # only reachable for a fallback over an invalid outline: keep every lobe
         shape = make_valid(shape)
+        notes.append(("roof_outline_repaired", "the roof outline was not a valid polygon; it was repaired and every part kept"))
     pieces = [g for g in getattr(shape, "geoms", [shape]) if isinstance(g, Polygon) and g.area > s.tolerance_mm]
     thick = r.thickness.value if r.thickness else s.roof_thickness_mm
     ph = r.parapet_height.value if r.parapet_height else 0.0
@@ -202,18 +207,15 @@ def _flat(r: Roof, z0: float, s: Settings) -> dict[str, trimesh.Trimesh]:
     return {k: trimesh.util.concatenate(v) for k, v in solids.items() if v}
 
 
-def _hip(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings):
-    ring = eave_ring(r.polygon, o, s)
-    if ring is None:  # the overhang closes a notch: the planner would not have chosen this
-        ring, o = list(r.polygon), 0.0
-    sk = straight_skeleton(ring, s.tolerance_mm)
+def _hip(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings, notes: list):
+    sk = straight_skeleton(skeleton_ring(r.polygon, o, s), s.tolerance_mm, s.roof_skeleton_max_events)  # SkeletonError: the caller builds a flat roof
     zq = z0 + et - o * tan  # sheet top at the eave edge
     xyz = np.array([(x, y, zq + t * tan) for x, y, t in sk.nodes])
     faces = [xyz[c] for c in sk.faces]
     return faces, [(xyz[a], xyz[b], ea, eb) for a, b, ea, eb in sk.arcs], []
 
 
-def _gable(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings):
+def _gable(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings, notes: list):
     f = oriented_frame(r.polygon)
     big_a, big_b = f.hl + v, f.hw + o
     zq, zr = z0 + et - o * tan, z0 + et + f.hw * tan
@@ -231,7 +233,7 @@ def _gable(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Set
     return faces, arcs, walls
 
 
-def _shed(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings):
+def _shed(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings, notes: list):
     f = oriented_frame(r.polygon)
     dx, dy = (math.cos(math.radians(r.rise_deg)), math.sin(math.radians(r.rise_deg))) if r.rise_deg is not None \
         else rise_direction(f)
@@ -245,7 +247,10 @@ def _shed(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Sett
         corners = [(lo - v, s_min - o), (hi + v, s_min - o), (hi + v, max(bs) + v), (lo - v, max(bs) + v)]
         ring = [(dy * a + dx * b, -dx * a + dy * b) for a, b in corners]
     else:
-        ring = eave_ring(r.polygon, o, s) or list(r.polygon)
+        ring = eave_ring(r.polygon, o, s)
+        if ring is None:
+            notes.append(("roof_overhang_closed", "the overhang closes a notch of the outline; the shed roof has no overhang"))
+            ring = list(r.polygon)
     ring = list(orient(Polygon(ring), 1.0).exterior.coords)[:-1]
     face = np.array([(x, y, under(x, y) + et) for x, y in ring])
     # wall under the sheet: the strips along the edges that stand above the wall tops, one solid per piece
@@ -269,20 +274,29 @@ def _shed(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Sett
     return [face], [], walls
 
 
-def build_roof_parts(r: Roof, s: Settings = DEFAULTS) -> dict[str, trimesh.Trimesh]:
-    """Part name -> mesh (see module doc); empty without a base elevation (no wall height)."""
+def build_roof_parts(r: Roof, s: Settings = DEFAULTS, notes: list | None = None) -> dict[str, trimesh.Trimesh]:
+    """Part name -> mesh (see module doc); empty without a base elevation (no wall height). Anything that
+    had to be repaired or left out is appended to `notes` as (issue code, message); a pitched roof whose
+    skeleton cannot be built becomes a flat roof with a parapet, never an error."""
+    notes = [] if notes is None else notes
     if r.base_elevation is None:
         return {}
     z0 = r.base_elevation.value
     if r.kind == "flat":
-        return _flat(r, z0, s)
+        return _flat(r, z0, s, notes)
     tan = math.tan(math.radians(r.pitch.value))
     o = r.overhang.value if r.overhang else 0.0
     v = r.verge_overhang.value if r.verge_overhang else o
     et = r.edge_thickness.value if r.edge_thickness else s.roof_edge_mm
-    faces, arcs, walls = {"hip": _hip, "gable": _gable, "shed": _shed}[r.kind](r, z0, tan, o, v, et, s)
+    try:
+        faces, arcs, walls = {"hip": _hip, "gable": _gable, "shed": _shed}[r.kind](r, z0, tan, o, v, et, s, notes)
+    except SkeletonError as e:
+        notes.append((e.code, f"no {r.kind} roof could be built ({e}); built as a flat roof instead"))
+        flat = r.model_copy(update={"kind": "flat", "thickness": Measured(value=s.roof_thickness_mm, source="defaulted"),
+                                    "parapet_height": Measured(value=s.roof_parapet_mm, source="defaulted")})
+        return _flat(flat, z0, s, notes)
     parts, free = _sheet(faces, et)
-    if (ridge := _caps(faces, arcs, s)) is not None:
+    if (ridge := _caps(faces, arcs, s, notes)) is not None:
         parts["ridge"] = ridge
     if walls:
         parts["gable_wall"] = trimesh.util.concatenate(walls)

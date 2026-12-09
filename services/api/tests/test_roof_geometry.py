@@ -79,7 +79,7 @@ def test_wings_and_reflex_corners_get_valleys_and_ridge_caps_only_on_convex_edge
     sk = straight_skeleton(eave_ring(pts, r.overhang.value))
     from api.engine.geometry3d.roof_parts import _hip
 
-    faces, arcs, _ = _hip(r, BASE, TAN30, r.overhang.value, r.verge_overhang.value, ET, DEFAULTS)
+    faces, arcs, _ = _hip(r, BASE, TAN30, r.overhang.value, r.verge_overhang.value, ET, DEFAULTS, [])
     valleys = [a for a in arcs if not _is_ridge(faces[a[2]], faces[a[3]])]
     reflex = sum(1 for i, p in enumerate(pts)
                  if (p[0] - pts[i - 1][0]) * (pts[(i + 1) % len(pts)][1] - p[1]) - (p[1] - pts[i - 1][1]) * (pts[(i + 1) % len(pts)][0] - p[0]) < 0)
@@ -229,3 +229,93 @@ def test_hip_roof_exports_to_ifc_with_its_parts():
     assert roof.PredefinedType == "SHED_ROOF" and not [i for i in issues if "roof" in i["code"]]
     items = roof.Representation.Representations[0].Items
     assert len(items) == 2  # the closed sheet (surface, soffit, fascia) and the wall under its high side
+
+
+NOTCH = [(0, 0), (8000, 0), (8000, 6000), (4400, 6000), (4400, 2000), (3600, 2000), (3600, 6000), (0, 6000)]  # 800 wide slot
+
+
+NO_EAVE = replace(DEFAULTS, roof_overhang_mm=0.0)  # a wavy outline's valleys are narrower than the overhang
+
+
+def _jagged(n):  # a zigzag of 200 mm that no simplification removes
+    return [((4000 + (200 if a % 2 else -200)) * math.cos(a / n * 2 * math.pi), (3000 + (200 if a % 2 else -200)) * math.sin(a / n * 2 * math.pi)) for a in range(n)]
+
+
+def _wavy(n):
+    return [((4000 + 800 * math.cos(a / n * 40 * math.pi)) * math.cos(a / n * 2 * math.pi),
+             (3000 + 600 * math.cos(a / n * 40 * math.pi)) * math.sin(a / n * 2 * math.pi)) for a in range(n)]
+
+
+def test_300_vertex_outline_falls_back_fast_with_an_issue():
+    import time
+
+    t = time.perf_counter()
+    r, issues = _roof(_jagged(300), "hip", settings=NO_EAVE)
+    parts = build_roof_parts(r)
+    assert r.kind == "flat" and [i.code for i in issues] == ["roof_skeleton_failed"] and "parapet" in parts
+    assert time.perf_counter() - t < 5.0
+
+
+def test_80_vertex_outline_gets_a_real_hip():
+    import time
+
+    t = time.perf_counter()
+    r, issues = _roof(_wavy(80), "hip", settings=NO_EAVE)
+    assert r.kind == "hip" and not issues and sheet(build_roof_parts(r)).is_watertight
+    assert time.perf_counter() - t < 10.0
+
+
+def test_event_limit_aborts_the_skeleton_instead_of_growing():
+    with pytest.raises(SkeletonError, match="events|settle"):
+        straight_skeleton(_wavy(80), max_events=50)
+
+
+def test_outline_above_the_vertex_limit_is_simplified_then_refused():
+    s = replace(DEFAULTS, roof_skeleton_max_vertices=60)
+    r, issues = _roof(_wavy(200), "hip", settings=replace(s, roof_overhang_mm=0.0))  # 200 vertices: simplified within the tolerance, still too many
+    assert r.kind == "flat" and [i.code for i in issues] == ["roof_skeleton_failed"] and "limit" in issues[0].message
+    arc = [(5000 * math.cos(a / 400 * math.pi), 3000 * math.sin(a / 400 * math.pi)) for a in range(400)]
+    r, issues = _roof(arc, "hip", settings=replace(DEFAULTS, roof_skeleton_max_vertices=100))
+    assert r.kind == "hip" and not issues  # a smooth arc simplifies to few vertices
+    notes = []
+    flat = _roof(_wavy(200), "hip", settings=NO_EAVE)[0].model_copy(update={"kind": "hip"})
+    assert build_roof_parts(flat, s, notes)["parapet"] is not None and notes[0][0] == "roof_skeleton_failed"  # export never raises
+
+
+def test_overhang_that_closes_a_notch_is_a_flat_roof_with_an_issue_not_zero_overhang():
+    r, issues = _roof(NOTCH, "hip")
+    assert r.kind == "flat" and [i.code for i in issues] == ["roof_overhang_closed"]
+    hip = r.model_copy(update={"kind": "hip", "pitch": Param(value=30.0, unit="deg", source="defaulted"),
+                               "overhang": Measured(value=500.0, source="defaulted")})
+    notes = []
+    parts = build_roof_parts(hip, notes=notes)  # a stored hip roof that can no longer be built
+    assert "parapet" in parts and [c for c, _ in notes] == ["roof_overhang_closed"]
+
+
+def test_shed_notch_keeps_the_outline_and_says_so():
+    shed = _roof(RECT, "shed")[0].model_copy(update={"polygon": NOTCH, "rise_deg": 90.0})
+    notes = []
+    parts = build_roof_parts(shed, notes=notes)
+    assert sheet(parts).is_watertight and ("roof_overhang_closed", notes[0][1]) == notes[0]
+    assert sheet(parts).bounds[0][0] == 0.0  # no overhang: the outline itself
+
+
+def test_cap_that_does_not_fit_is_left_out_and_recorded():
+    r, _ = _roof(RECT, "hip")
+    notes = []
+    parts = build_roof_parts(r, replace(DEFAULTS, roof_ridge_cap_w_mm=20000.0), notes)
+    assert "ridge" not in parts and {c for c, _ in notes} == {"roof_ridge_cap_omitted"}
+
+
+def test_repaired_outline_is_recorded():
+    r, _ = _roof([(0, 0), (6000, 4000), (6000, 0), (0, 4000)], "hip")
+    notes = []
+    build_roof_parts(r, notes=notes)
+    assert [c for c, _ in notes] == ["roof_outline_repaired"]
+
+
+def test_build_notes_reach_the_project_issues():
+    p = read_dxf(FIXTURES / "fixture_roofs.dxf", 3000, ceiling_height=3000, building_type="residential",
+                 params={"roof_type": "hip"}, settings=replace(DEFAULTS, roof_ridge_cap_w_mm=20000.0))
+    assert "roof_ridge_cap_omitted" in [i.code for i in p.issues]
+    build_ifc([(p, (0, 0))])  # and the export still works
