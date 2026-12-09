@@ -387,3 +387,25 @@ test("wall-hung decor is cut with the walls on its own materials; pendants show 
   expect(bakeItems(new THREE.Group().add(group), new Set()).some((i) => i.mesh.userData.overhead)).toBe(false);
   disposeFurniture(group);
 });
+
+test("pieces made to stand against a wall sit within 10 mm of its face and never inside it", () => {
+  // rooms as the engine gives them for a 200 mm outer / 100 mm inner wall plan: polygons are the wall faces
+  const rooms = [
+    room("Kitchen", rect(100, 100, 4850, 4350)), room("Maid Room", rect(5050, 100, 3400, 4350)),
+    room("Majlis", rect(100, 6050, 5850, 5850)), room("Living", rect(6050, 6050, 5400, 5850)),
+  ];
+  const { pieces } = furnish({ rooms, openings: [], ceiling_height: { value: 3000 } });
+  const backed = pieces.filter((p) => ["sofa", "bed", "wardrobe", "tv-unit", "counter", "fridge", "bookcase", "console", "sideboard"].includes(p.kind));
+  expect(backed.length).toBeGreaterThan(8);
+  for (const p of backed) {
+    const ring = rooms.find((r) => r.id === p.room)!.polygon;
+    const gap = (q: Pt) => Math.min(...ring.map((a, i) => {
+      const b = ring[(i + 1) % ring.length];
+      const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)));
+      return Math.hypot(q[0] - a[0] - t * (b[0] - a[0]), q[1] - a[1] - t * (b[1] - a[1]));
+    }));
+    const cs = rectCorners(p);
+    expect(cs.every((q) => inside(q, ring)), `${p.id} inside`).toBe(true);
+    expect(Math.min(...cs.map(gap)), `${p.id} gap`).toBeLessThanOrEqual(10);
+  }
+});

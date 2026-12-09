@@ -799,12 +799,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (!plane) cutting.planes.set(r, (plane = cutPlane(0)));
         plane.constant = cutHeight(r.position.y, cutting.tops.get(r) ?? 0);
         applyCutaway(r, on ? plane : null, (cutting.tops.get(r) ?? 0) + CUT_M);
+        setRoofVisible(r, view3d.roof && !on); // a roof over walls cut at 1.2 m would hover 2 m above them
         if (bk.on()) selfLight(r, true, bk.shownLight()); // glass and the lids made just now
       });
     };
     setCut.current = (on) => {
       cutting.user = on;
       cutApply();
+      bk.sync(); // the roof comes or goes with the cut
     };
     applyView.current = (v, reframe) => {
       if (!model) return;
@@ -963,7 +965,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setRoofOn(true);
         setRoof.current = (on) => {
           view3d.roof = on;
-          roots.forEach((r) => setRoofVisible(r, on));
+          cutApply(); // shows the roof only when the walls are not cut
           bk.sync();
         };
         setCeilingPresent([...roots.values()].some(hasCeiling));
