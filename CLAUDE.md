@@ -9,6 +9,7 @@ Portfolio project: restricted DXF floor plans → canonical building model with 
 - `docs/` (local only): `project/` specs, `implementation/` plans (`phase-1-plan.md` = Phase 1 roadmap; `remaining-work-plan.md` = Phase 0 history), `architecture/decisions/` ADRs, `learning/` Obsidian vault.
 
 ## Always
+- UX: premium, luxurious, smooth. Simplicity is the luxury: minimum text and controls on screen, never overwhelm the user. Explanations go behind a "?" or a hover, not in the page. Actions happen in place (dialog or inline), never by sending the user to another tab.
 - Implement only agreed scope. No unrelated refactors or new dependencies. Free/open-source only; ask before paid services.
 - Never guess, silently discard unsupported geometry, or alter known measurements. Record unsupported inputs and uncertainty explicitly.
 - Never weaken tests or hardcode fixture coordinates.
