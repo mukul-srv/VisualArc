@@ -27,7 +27,8 @@ test("info is quiet: the tab badge and the summary count it apart", () => {
   expect(problemCount(all)).toBe(1);
   expect(summarize(all)).toMatchObject({ warning: 1, info: 2, total: 3 });
   expect(groupIssues(all).map((g) => g.level)).toEqual(["warning", "info", "info"]);
-=======
+});
+
 test("every terrace issue code the engine can emit has a catalog entry", () => {
   const dir = path.resolve(import.meta.dirname, "../../../../services/api/src/api/engine");
   const src = ["geometry2d/terrace.py", "geometry3d/roof_parts.py", "exporters/ifc.py"].map((f) => readFileSync(path.join(dir, f), "utf8")).join("\n");
