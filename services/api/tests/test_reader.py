@@ -446,6 +446,15 @@ def test_a_ceiling_higher_than_the_walls_raises_the_walls_to_it_and_says_so():
     assert {(w.height.value, w.height.source) for w in r.buildings[0].floors[0].walls} == {(3000.0, "user_provided")}
 
 
+def test_a_wall_height_below_the_standard_warns_and_is_kept():
+    p = read_dxf(FIXTURE_A, 2000, ceiling_height=2000)
+    (i,) = _by_code(p, "wall_height_below_standard")
+    assert i.severity == "warning" and "2000" in i.message and "2400" in i.message
+    assert {(w.height.value, w.height.source) for w in p.buildings[0].floors[0].walls} == {(2000.0, "user_provided")}
+    for q in (read_dxf(FIXTURE_A, 2400, ceiling_height=2400), read_dxf(FIXTURE_A, building_type="residential")):  # at the minimum, and the preset
+        assert not _by_code(q, "wall_height_below_standard")
+
+
 def _metre_house(tmp_path: Path, insunits: int):
     walls = [((0, 0), (8, 0)), ((0, 0.15), (8, 0.15)), ((0, 4), (8, 4)), ((0, 4.15), (8, 4.15))]
     return _dxf(tmp_path, insunits, walls)

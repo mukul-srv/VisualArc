@@ -983,6 +983,15 @@ def read_dxf(
                 message="DXF has no wall height; supply --wall-height (mm)",
             )
         )
+    if paired and height is not None and height.source == "user_provided" and height.value < settings.min_standard_wall_height_mm:
+        issues.append(
+            Issue(
+                code="wall_height_below_standard",
+                severity="warning",
+                message=f"wall height {height.value:g} mm is below the standard {settings.min_standard_wall_height_mm:g} mm; "
+                "kept as given, so tall furniture is lowered or left out",
+            )
+        )
     # A ceiling above the walls leaves a gap (a roof at the wall tops with the ceiling, and a stair to it,
     # hidden above it). An ASSUMED wall height (the preset's) is raised to the ceiling, so the model stays
     # whole, and the issue below says so. A wall height the user gave is a known measurement and is never

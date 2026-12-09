@@ -192,3 +192,15 @@ def test_storey_without_elevation_is_inferred_and_reported(tmp_path):
     f = q.buildings[0].floors[0]
     assert f.elevation.source == "inferred" and f.elevation.value == 0.0
     assert "ifc_elevation_inferred" in {i.code for i in q.issues}
+
+
+def test_low_walls_in_the_file_are_reported_not_raised(tmp_path):
+    p = _project("fixture_a")
+    f = p.buildings[0].floors[0]
+    low = [w.model_copy(update={"height": Measured(value=2000.0, source="user_provided")}) for w in f.walls]
+    p = p.model_copy(update={"buildings": [p.buildings[0].model_copy(update={"floors": [f.model_copy(update={"walls": low})]})]})
+    q = _roundtrip(p, tmp_path)
+    (i,) = [i for i in q.issues if i.code == "wall_height_below_standard"]
+    assert "2000" in i.message and "2400" in i.message
+    assert {w.height.value for w in q.buildings[0].floors[0].walls} == {2000.0}
+    assert not [i for i in _roundtrip(_project("fixture_a"), tmp_path).issues if i.code == "wall_height_below_standard"]
