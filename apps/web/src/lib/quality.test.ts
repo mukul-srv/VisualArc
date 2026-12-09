@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { DEFAULT_QUALITY, QUALITY, QUALITY_IDS, shadowFrustum } from "./quality";
+import { DEFAULT_QUALITY, QUALITY, QUALITY_IDS, shadowFrustum, startQuality } from "./quality";
 
 test("presets get heavier from low to high; accuracy is flat", () => {
   expect(QUALITY_IDS).toEqual(["low", "medium", "high", "accuracy"]);
@@ -17,4 +17,9 @@ test("shadow frustum encloses the bounds from any direction", () => {
   expect(centre).toEqual([5, 3, -2]);
   expect(radius).toBeCloseTo(Math.hypot(10, 6, 4) / 2);
   expect(shadowFrustum([0, 0, 0], [0, 0, 0]).radius).toBe(1);
+});
+
+test("touch devices start on low, others on the default", () => {
+  expect(startQuality(true)).toBe("low");
+  expect(startQuality(false)).toBe(DEFAULT_QUALITY);
 });
