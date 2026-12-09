@@ -147,7 +147,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [style, setStyle] = useState<StyleId>("warm"); // staged look only: session state, never saved
   const styleRef = useRef<StyleId>("warm");
   const restyle = useRef<() => void>(() => {});
-  const [cutOn, setCutOn] = useState(false); // walls cut low so rooms read from above (on once staged furniture arrives; walking shows full height)
+  const [cutOn, setCutOn] = useState(false); // walls cut at door height so rooms read from above (on once staged furniture arrives; walking shows full height)
   const setCut = useRef<(on: boolean) => void>(() => {});
   const [surroundOn, setSurroundOn] = useState(false); // lawn, path, wall and trees around the building; off = the clean grid
   const surroundRef = useRef(false); // survives a reload of the scene
@@ -839,7 +839,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (!plane) cutting.planes.set(r, (plane = cutPlane(0)));
         plane.constant = cutHeight(r.position.y, cutting.tops.get(r) ?? 0);
         applyCutaway(r, on ? plane : null, (cutting.tops.get(r) ?? 0) + CUT_M);
-        setRoofVisible(r, view3d.roof && !on); // a roof over walls cut at 1.2 m would hover 2 m above them
+        setRoofVisible(r, view3d.roof && !on); // a roof over walls cut at 2.1 m would hover 0.6 m above them
         if (bk.on()) selfLight(r, true, bk.shownLight()); // glass and the lids made just now
       });
     };
