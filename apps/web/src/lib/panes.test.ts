@@ -93,3 +93,11 @@ test("promoteGeneration swaps an unsaved-model tab for the project's model tab i
   const s = promoteGeneration({ ...w, split: { right: [g.key], other: "welcome" } }, "g1", "p1", "House");
   expect(s.split?.right).toEqual(["model:p1::"]);
 });
+
+test("promoteGeneration switches to the project model tab when it is already open", () => {
+  const g = t("/app/models/g1");
+  const w: Workspace = { tabs: [g, t("/app/projects/p1/model")].reduce((s, x) => openTab(s, x), EMPTY), split: null };
+  const p = promoteGeneration({ ...w, tabs: activateTab(w.tabs, g.key) }, "g1", "p1", "House");
+  expect(p.tabs.tabs.map((x) => x.key)).toEqual(["model:p1::"]);
+  expect(p.tabs.active).toBe("model:p1::");
+});

@@ -42,11 +42,16 @@ export function promoteGeneration(w: Workspace, generation: string, projectId: s
   const to = tabFromUrl(`/app/projects/${encodeURIComponent(projectId)}/model`);
   if (!to || !w.tabs.tabs.some((t) => t.key === from)) return w;
   const k = (key: string) => (key === from ? to.key : key);
-  const tabs = { tabs: w.tabs.tabs.map((t) => (t.key === from ? { ...t, ...to, title } : t)), active: w.tabs.active && k(w.tabs.active) };
+  const active = w.tabs.active && k(w.tabs.active);
+  if (w.tabs.tabs.some((t) => t.key === to.key)) { // already open: switch to it instead of duplicating
+    const tabs = { tabs: w.tabs.tabs.filter((t) => t.key !== from), active };
+    return { tabs, split: w.split && fit(tabs, { ...w.split, right: w.split.right.filter((x) => x !== from), other: k(w.split.other) }) };
+  }
+  const tabs = { tabs: w.tabs.tabs.map((t) => (t.key === from ? { ...t, ...to, title } : t)), active };
   return { tabs, split: w.split && { ...w.split, right: w.split.right.map(k), other: k(w.split.other) } };
 }
 
-const neighbourOf =(list: Tab[], key: string): string | undefined => {
+const neighbourOf = (list: Tab[], key: string): string | undefined => {
   const i = list.findIndex((t) => t.key === key);
   return (list[i + 1] ?? list[i - 1])?.key;
 };
