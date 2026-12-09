@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor } from "./project";
+import { parseManifest, pickFloor, shareLink, sortFloors, viewerUrl, type Floor } from "./project";
 
 const g = (c: string) => c.repeat(32);
 const floor = (id: string, value: number, c = "a"): Floor => ({
@@ -42,4 +42,8 @@ test("viewerUrl appends the share token; parseManifest keeps a valid role", () =
   const m = { id: "p", name: "n", floors: [], role: "viewer" };
   expect(parseManifest(m)?.role).toBe("viewer");
   expect(parseManifest({ ...m, role: "root" })?.role).toBeUndefined();
+});
+
+test("shareLink is origin + viewer URL with the token last", () => {
+  expect(shareLink("https://x.test/", "p 1", "a_b-c")).toBe("https://x.test/viewer?project=p%201&share=a_b-c");
 });

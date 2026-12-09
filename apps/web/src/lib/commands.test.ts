@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { COMMANDS, commandForKey, filterCommands, isEnabled, matchesKey, type CmdCtx } from "./commands";
 import { EMPTY, openTab, tabFromUrl, type Tab, type TabState } from "./tabs";
 
-const ctx = (o: Partial<CmdCtx> = {}): CmdCtx => ({ commands: COMMANDS, saveLayout: vi.fn(), loadLayout: vi.fn(), activeKind: "welcome", tabs: EMPTY, updateTabs: vi.fn(), split: null, narrow: false, updateWorkspace: vi.fn(), sideHref: null, openSide: vi.fn(), go: vi.fn(), toggleSide: vi.fn(), togglePanel: vi.fn(), toggleInspector: vi.fn(), openPalette: vi.fn(), openSearch: vi.fn(), projectId: null, toggleStar: vi.fn(), edit: vi.fn(), logout: vi.fn(), cycleTheme: vi.fn(), ...o });
+const ctx = (o: Partial<CmdCtx> = {}): CmdCtx => ({ commands: COMMANDS, saveLayout: vi.fn(), loadLayout: vi.fn(), activeKind: "welcome", tabs: EMPTY, updateTabs: vi.fn(), split: null, narrow: false, updateWorkspace: vi.fn(), sideHref: null, openSide: vi.fn(), go: vi.fn(), toggleSide: vi.fn(), togglePanel: vi.fn(), toggleInspector: vi.fn(), openPalette: vi.fn(), openSearch: vi.fn(), projectId: null, toggleStar: vi.fn(), edit: vi.fn(), logout: vi.fn(), cycleTheme: vi.fn(), share: vi.fn(), ...o });
 const key = (k: string, o: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
 
 test("ids are unique and every menu action has a command", () => {
@@ -78,4 +78,9 @@ test("split commands are enabled only when they can act", () => {
   expect(on({ tabs: two })).toEqual(["view.moveToGroup"]);
   expect(on({ tabs: two, split, sideHref: "/app/projects/p/model?floor=f" })).toEqual(["view.openToSide", "view.moveToGroup", "view.closeSplit"]);
   expect(on({ tabs: two, narrow: true })).toEqual([]);
+});
+
+test("File > Share… needs an active project", () => {
+  expect(filterCommands(COMMANDS, ctx(), "share")).toEqual([]);
+  expect(filterCommands(COMMANDS, ctx({ projectId: "p" }), "share").map((x) => x.id)).toEqual(["file.share"]);
 });

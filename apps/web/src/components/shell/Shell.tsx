@@ -13,10 +13,11 @@ import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { applyTheme, nextTheme, storedTheme, watchSystemTheme } from "../../lib/theme";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
-import { emitEditCommand, emitProjectsChanged, onProjectsChanged } from "../../lib/shell-events";
+import { emitEditCommand, emitProjectsChanged, onProjectsChanged, onShare } from "../../lib/shell-events";
 import { applyOverrides, cleanOverrides, keysKey, mergeOverrides, type Overrides } from "../../lib/keys";
 import { freshLayouts, loadLayouts, layoutsKey, pruneWorkspace, putLayout, type SavedLayout } from "../../lib/layouts";
 import { listProjects } from "../../lib/projects";
+import { ShareDialog } from "../ShareDialog";
 import { LayoutDialog } from "./LayoutDialog";
 import { createSearchIndex } from "../../lib/search";
 import { fresh, loadStars, loadVisits, recentKey, save, starsKey, toggleStar, visit } from "../../lib/stars";
@@ -184,6 +185,8 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     setLayouts((list) => freshLayouts(userId, list));
     setLayoutDialog(mode);
   };
+  const [sharing, setSharing] = useState<string | null>(null); // project whose share dialog is open
+  useEffect(() => onShare(setSharing), []);
   const [layoutDialog, setLayoutDialog] = useState<"save" | "load" | null>(null);
   const layoutRun = useRef(0); // closing the dialog drops a load still waiting for the project list
   const [pending, setPending] = useState<{ view: unknown; workspace: Workspace; note: string | null } | null>(null); // a load that would lose unsaved edits
@@ -296,6 +299,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     projectId: activeProject,
     toggleStar: star,
     edit: emitEditCommand,
+    share: () => activeProject && setSharing(activeProject),
     cycleTheme: () => applyTheme(nextTheme(storedTheme())),
     logout: async () => {
       await logout();
@@ -424,6 +428,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
             setTimeout(() => document.getElementById(`tab-model:${pid}::`)?.focus()); // the opener is gone: focus the tab it became
           }} />
       )}
+      {sharing && <ShareDialog key={sharing} projectId={sharing} onClose={() => setSharing(null)} />}
       {layoutDialog && (
         <LayoutDialog
           mode={layoutDialog}
