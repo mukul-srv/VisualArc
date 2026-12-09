@@ -110,3 +110,19 @@ describe("planTour", () => {
     expect(tour.points.flatMap((p) => p.door ?? [])).toEqual(["dw", "dw", "de"]);
   });
 });
+
+describe("planTour on a huge floor", () => {
+  it("plans a 200 m x 200 m floor of 4 rooms quickly", () => {
+    const h = 100000;
+    const floor: TourFloor = {
+      rooms: [rect(0, 0, h - 100, h - 100), rect(h + 100, 0, 2 * h, h - 100), rect(0, h + 100, h - 100, 2 * h), rect(h + 100, h + 100, 2 * h, 2 * h)].map((polygon, i) => ({ id: `r${i}`, name: `R${i}`, polygon })),
+      openings: [],
+      walls,
+    };
+    const t = performance.now();
+    const tour = planTour(floor);
+    const ms = performance.now() - t;
+    expect(tour.stops.length + tour.unreachable.length).toBe(4);
+    expect(ms).toBeLessThan(5000); // generous: guards against a sort per call blowing up, not a tight budget
+  });
+});
