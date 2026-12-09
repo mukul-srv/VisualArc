@@ -65,3 +65,6 @@ export const pickFloor = (m: Manifest, floorId: string | null): Floor | null =>
 
 /** "1 floor", "2 floors". */
 export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** The full read-only share URL: nothing after the token, so a pasted link never picks up punctuation. */
+export const shareLink = (origin: string, projectId: string, token: string) => `${origin.replace(/\/+$/, "")}${viewerUrl(projectId, undefined, undefined, token)}`;

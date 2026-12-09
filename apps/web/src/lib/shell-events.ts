@@ -22,3 +22,12 @@ export function onEditCommand(cb: (kind: "undo" | "redo") => void): () => void {
   window.addEventListener(EDIT, h);
   return () => window.removeEventListener(EDIT, h);
 }
+
+// Share buttons and File > Share… ask the shell to open its share dialog for a project.
+const SHARE = "va:share";
+export const emitShare = (projectId: string) => window.dispatchEvent(new CustomEvent(SHARE, { detail: projectId }));
+export function onShare(cb: (projectId: string) => void): () => void {
+  const h = (e: Event) => cb((e as CustomEvent<string>).detail);
+  window.addEventListener(SHARE, h);
+  return () => window.removeEventListener(SHARE, h);
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { ThemeToggle } from "../ThemeToggle";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { hrefs } from "../../lib/tabs";
@@ -133,6 +134,7 @@ export function MenuBar({ ctx, project, userName }: { ctx: CmdCtx; project?: str
         ))}
       </div>
       <span className={styles.project}>{project}</span>
+      <ThemeToggle className={styles.theme} />
       <Link href={hrefs.profile} className={styles.face} aria-label="Your profile" title={userName}>
         <span aria-hidden="true">{userName.trim().charAt(0).toUpperCase()}</span>
       </Link>

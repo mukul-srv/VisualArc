@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getProject } from "../../lib/api";
 import { parseManifest, type Floor } from "../../lib/project";
-import { emitProjectsChanged } from "../../lib/shell-events";
+import { emitProjectsChanged, emitShare } from "../../lib/shell-events";
 import { PlanEditor } from "../PlanEditor";
 import { useTabCrumbs, useTabTitle } from "./slots";
 
@@ -12,6 +12,7 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
   const [floor, setFloor] = useState<Floor | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [projectName, setProjectName] = useState<string | null>(null);
+  const [owner, setOwner] = useState(false);
   useTabTitle(floor && projectName ? `${projectName} / ${floor.name} (plan)` : null);
   const [room, setRoom] = useState<string | null>(null);
   useTabCrumbs(floor && projectName ? { project: { id: projectId, name: projectName }, floor: { name: floor.name }, room } : null);
@@ -23,6 +24,7 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
     if (!f) return setError("This floor no longer exists.");
     setError(null);
     setProjectName(m.name);
+    setOwner(m.role === "owner");
     setFloor(f);
   }, [projectId, floorId]);
   useEffect(() => {
@@ -52,7 +54,7 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
     );
   return (
     <main style={{ padding: "16px 24px 32px" }}>
-      <h1>Edit plan: {floor.name}</h1>
+      <h1>Edit plan: {floor.name}{owner && <button type="button" data-size="s" style={{ marginLeft: 12, verticalAlign: "middle" }} onClick={() => emitShare(projectId)}>Share</button>}</h1>
       <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={onSaved} onRoomChange={setRoom} />
     </main>
   );

@@ -26,6 +26,8 @@ export type CmdCtx = {
   edit: (kind: "undo" | "redo") => void; // dispatched to the active plan editor
   logout: () => void;
   cycleTheme: () => void;
+  canShare: boolean; // the active project is the user's own (only owners share)
+  share: () => void; // opens the share dialog for the active project
 };
 
 export const GROUPS = ["File", "Edit", "View", "Project"] as const;
@@ -56,6 +58,7 @@ const moveBy = (step: -1 | 1) => (s: TabState, key: string, split: Split | null)
 
 export const COMMANDS: Command[] = [
   { id: "file.newProject", title: "New project", group: "File", run: (c) => c.go(hrefs.newProject) },
+  { id: "file.share", title: "Share…", group: "File", enabled: (c) => c.canShare, run: (c) => c.share() },
   { id: "file.profile", title: "Profile", group: "File", run: (c) => c.go(hrefs.profile) },
   { id: "file.keys", title: "Keyboard shortcuts", group: "File", run: (c) => c.go(hrefs.keys) },
   { id: "file.logout", title: "Log out", group: "File", run: (c) => c.logout() },

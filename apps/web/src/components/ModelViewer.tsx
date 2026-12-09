@@ -17,7 +17,7 @@ import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { floorAtHeight, floorState, GAP, manifestBuilding, placements, type View } from "@/lib/building-view";
 import { setGhost } from "@/lib/ghost";
 import { BuildingControls, BuildingStats } from "@/components/BuildingControls";
-import { onProjectsChanged } from "@/lib/shell-events";
+import { emitShare, onProjectsChanged } from "@/lib/shell-events";
 import { hrefs } from "@/lib/tabs";
 import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manifest } from "@/lib/project";
 import { resolveStem } from "@/lib/model-stem";
@@ -209,6 +209,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const applyView = useRef<(v: View, reframe: boolean) => void>(() => {});
   const floorId = view.activeId;
   const share = useRef<string | null>(null); // read-only link token
+  const [sheetOpen, setSheetOpen] = useState(true); // the standalone sheet starts closed on touch and narrow screens
+  useEffect(() => queueMicrotask(() => setSheetOpen(!window.matchMedia("(pointer: coarse), (max-width: 900px)").matches)), []);
   const [shared, setShared] = useState<boolean | null>(null); // null until the URL is read; true: opened through a share link (no account pages)
   const projectTarget = (m: Manifest) => ({
     stem: m.name,
@@ -1533,6 +1535,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                 onJump={(n) => tourApi.current.jump(n)}
               />
             )}
+            {inShell && manifest?.role === "owner" && shared === false && viewing === null && (
+              <button type="button" data-size="s" onClick={() => emitShare(manifest.id)}>Share</button>
+            )}
             {manifest && (
               <SavedViews
                 views={saved}
@@ -1613,13 +1618,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           </>
         )
       ) : (
-        <div
-          className="viewer-panel glass"
-          hidden={failed}
-        >
-          <h2 className="viewer-panel-head">Model sheet</h2>
+        <details className="viewer-panel glass" hidden={failed} open={sheetOpen} onToggle={(e) => setSheetOpen(e.currentTarget.open)}>
+          <summary><h2 className="viewer-panel-head">Model sheet</h2></summary>
           {panelBody}
-        </div>
+        </details>
       )}
       {renderOpen && (
         <ActiveOnly>

@@ -32,9 +32,11 @@ export function sunDirection(azimuth: number, elevation: number, northDeg: numbe
   return [Math.sin(b) * Math.cos(el), Math.sin(el), -Math.cos(b) * Math.cos(el)];
 }
 
+/** Night sky level: an unbaked model has no other light, so below this its interior walls go black. */
+const NIGHT_SKY = 0.45;
 /** Sun and sky strength (0..1) from the sun's elevation: the sun fades out over the first ~10 degrees and
- *  the sky never goes fully black. */
+ *  the sky never goes below NIGHT_SKY. */
 export function daylight(elevation: number): { sun: number; sky: number } {
   const t = Math.max(0, Math.min(1, elevation / 10));
-  return { sun: t * t * (3 - 2 * t), sky: 0.15 + 0.85 * Math.max(0, Math.min(1, (elevation + 6) / 16)) };
+  return { sun: t * t * (3 - 2 * t), sky: Math.max(NIGHT_SKY, 0.15 + 0.85 * Math.max(0, Math.min(1, (elevation + 6) / 16))) }; // the floor only bites below ~0 deg: daytime values are unchanged
 }
