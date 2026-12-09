@@ -108,6 +108,8 @@ def build_scene(project: Project) -> trimesh.Scene:
                 box_uv(mesh)
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
             for pid, (part, roof, mesh) in build_roof_extras(floor).items():
+                mesh.update_faces(mesh.area_faces > 1.0)  # sliver faces (< 1 mm2, no visible area) give NaN normals, which GLTFLoader rejects
+                mesh.remove_unreferenced_vertices()
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)
                 mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"roof_{part}"])
                 mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "roof_part", "part": part,
