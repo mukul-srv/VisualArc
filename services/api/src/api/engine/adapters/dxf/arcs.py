@@ -51,9 +51,9 @@ def _chords(a: Arc, cuts: list[float]) -> list[Point2]:
     """Points of arc `a` at the angles `cuts` (0 = its start, `sweep` = its end)."""
     pts = []
     for k, off in enumerate(cuts):
-        if k == 0 and a.p0:
+        if off == 0 and a.p0:
             pts.append(a.p0)
-        elif k == len(cuts) - 1 and a.p1:
+        elif off == a.sweep and a.p1:
             pts.append(a.p1)
         elif k == len(cuts) - 1 and a.sweep >= math.tau:
             pts.append(pts[0])  # a full circle closes on its first point
@@ -72,10 +72,50 @@ def marker_span(m) -> tuple[Point2, float, Point2]:
             ((b[0] - a[0]) / length, (b[1] - a[1]) / length))
 
 
+def merge_runs(arcs: list[Arc], settings: Settings) -> list[Arc]:
+    """Consecutive bulged segments of one polyline on the same circle (end of one = start of the next) as one
+    arc, so a circle drawn as four quarters is one run and an opening on a seam does not straddle two arcs."""
+    out: list[Arc] = []
+    near = math.radians(settings.diagonal_angle_tol_deg)
+    for a in arcs:
+        b = out[-1] if out else None
+        if (b is not None and b.ref.entity_handle == a.ref.entity_handle and b.p1 and a.p0
+                and math.dist(b.p1, a.p0) <= settings.diagonal_tol_mm
+                and math.dist(b.centre, a.centre) <= settings.diagonal_tol_mm
+                and abs(b.radius - a.radius) <= settings.diagonal_tol_mm and b.sweep + a.sweep <= math.tau + near):
+            sweep = b.sweep + a.sweep
+            out[-1] = Arc(b.ref, b.centre, b.radius, b.start, math.tau if sweep >= math.tau - near else sweep, b.p0, a.p1)
+        else:
+            out.append(a)
+    return out
+
+
+def _cuts(sweep: float, step: float, guard: float, forced: list[list[float]]) -> list[float]:
+    """Cut angles over 0..sweep: each forced stretch is one chord, the rest is cut evenly at about `step`. A free
+    stretch shorter than `guard` is absorbed into its neighbour(s), so no chord is shorter than the wall is thick."""
+    parts, cur = [], 0.0  # (from, to, forced)
+    for lo, hi in forced:
+        parts += [(cur, lo, False)] if lo > cur else []
+        parts.append((lo, hi, True))
+        cur = hi
+    parts += [(cur, sweep, False)] if cur < sweep else []
+    while (short := next((i for i, (a, b, f) in enumerate(parts) if not f and b - a < guard and len(parts) > 1), None)) is not None:
+        lo, hi = max(short - 1, 0), min(short + 1, len(parts) - 1)
+        parts[lo : hi + 1] = [(parts[lo][0], parts[hi][1], True)]
+    cuts = [0.0]
+    for a, b, f in parts:
+        k = 1 if f else max(1, math.ceil((b - a) / step - 1e-9))
+        if guard:
+            k = min(k, max(1, math.floor((b - a) / guard)))
+        cuts += [a + (b - a) * i / k for i in range(1, k + 1)]
+    return cuts
+
+
 def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Segment], list[Issue]]:
     """Chord segments (in input order) and the issues for a list of arcs. An opening marker on a curved wall
     gets one chord of its own: the cuts of the wall's arcs are put at the marker's ends, so the opening lies on
     one straight chord (a flat door leaf in a curved wall), a wall thickness longer than it each side."""
+    arcs = merge_runs(arcs, settings)
     groups: list[list[Arc]] = []
     for a in arcs:
         for g in groups:
@@ -106,22 +146,34 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
             if (fit := max(1, math.floor(sweep / guard))) < n:
                 n = fit
                 hold(g, f"chords kept at least {gap:g} mm (the wall thickness) long")
-        grid = [sweep * k / n for k in range(n + 1)]
+        spans = []  # (mid, half) of the markers on this arc, radians from its start
         for c, length, _ in map(marker_span, markers):
             dx, dy = c[0] - g[0].centre[0], c[1] - g[0].centre[1]
-            if not rmin - settings.wall_thickness_max_mm <= math.hypot(dx, dy) <= rmax + settings.wall_thickness_max_mm:
-                continue
-            # the inner (shorter) face chord must run past the marker by a wall thickness each side: the marker cuts
-            # the wall there and a shorter stub than the wall is thick would read as the end cap of its neighbour
-            half = math.asin(min(1.0, (length / 2 + pier) / rmin))
-            mid = (math.atan2(dy, dx) - g[0].start + math.pi) % math.tau - math.pi  # -pi .. pi from the start
-            for m in (mid, mid + math.tau):  # the arc may run past +pi
-                lo, hi = max(0.0, m - half), min(sweep, m + half)
-                if hi - lo > tol / rmax:
-                    grid = [x for x in grid if x in (0.0, sweep) or x <= lo - guard or x >= hi + guard]
-                    grid = sorted({*grid, lo, hi})
+            if rmin - settings.wall_thickness_max_mm <= math.hypot(dx, dy) <= rmax + settings.wall_thickness_max_mm:
+                # the inner (shorter) face chord runs past the marker by a wall thickness each side: the marker
+                # cuts the wall there, and a stub shorter than the wall is thick reads as the end cap of its neighbour
+                spans.append(((math.atan2(dy, dx) - g[0].start) % math.tau,
+                              math.asin(min(1.0, (length / 2 + pier) / rmin))))
+        origin = 0.0
+        if sweep >= math.tau and spans:  # a circle has no end: start it in the widest gap between the markers
+            spans.sort()
+            nxt = spans[1:] + spans[:1]
+            gaps = [(b[0] - b[1] - a[0] - a[1]) % math.tau for a, b in zip(spans, nxt, strict=True)]
+            k = max(range(len(spans)), key=gaps.__getitem__)
+            origin = (spans[k][0] + spans[k][1] + gaps[k] / 2) % math.tau
+        stretches = sorted(
+            (max(0.0, m - half), min(sweep, m + half))
+            for mid, half in spans
+            for m in (mid - origin, mid - origin + math.tau, mid - origin - math.tau))  # an arc may run past a turn
+        forced: list[list[float]] = []  # the stretches (from the origin) that must be one chord each, merged
+        for lo, hi in stretches:
+            if hi - lo > tol / rmax:
+                if forced and lo <= forced[-1][1]:
+                    forced[-1][1] = max(forced[-1][1], hi)
+                else:
+                    forced.append([lo, hi])
         for a in g:
-            cuts[id(a)] = grid
+            cuts[id(a)] = [origin + x for x in _cuts(sweep, sweep / n, guard, forced)]
 
     segs: list[Segment] = []
     by_entity: dict[str, list[Arc]] = {}
@@ -194,11 +246,10 @@ def snap_markers(markers: list, chords: list[Segment], settings: Settings) -> tu
         if not mates:
             out.append(m)
             continue
-        faces = [s0, min(mates, key=lambda s: abs((s.start[0] - c[0]) * n[0] + (s.start[1] - c[1]) * n[1]))]
+        faces = [s0, min(mates, key=lambda s: abs((s.start[0] - s0.start[0]) * n[0] + (s.start[1] - s0.start[1]) * n[1]))]
+        # the chords are flat, so the drawn centre can lie beside the chord pair (by up to the sagitta): the marker
+        # is placed on the pair, offsets are taken from the centre
         off = [(s.start[0] - c[0]) * n[0] + (s.start[1] - c[1]) * n[1] for s in faces]
-        if off[0] * off[1] >= 0:  # both on one side of the centre: not a wall under the marker
-            out.append(m)
-            continue
         nxt = [math.acos(min(1.0, abs(frame(t)[0][0] * u[0] + frame(t)[0][1] * u[1])))
                for t in chords if t is not s0 and t.handle == s0.handle
                and (math.dist(t.start, s0.end) <= tol or math.dist(t.end, s0.start) <= tol

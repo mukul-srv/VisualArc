@@ -610,7 +610,9 @@ def find_junctions(
         eps = tol * 1000
         leftover = leftover.buffer(-eps, join_style="mitre").buffer(eps, join_style="mitre")
     if mitres := _mitres(walls, settings):  # exact, so added after the hairline cleanup that would round their tips off
-        leftover = unary_union([leftover, *(m.difference(covered) for m in mitres)])
+        exact = unary_union([m.difference(covered) for m in mitres])
+        # the closed-outline fill of the same joint (if any) matches the exact one to float noise: replace it
+        leftover = unary_union([leftover.difference(exact.buffer(settings.diagonal_tol_mm, join_style="mitre")), exact])
 
     parts = [
         g
