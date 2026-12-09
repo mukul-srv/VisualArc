@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { inside, type Pt } from "./furnish";
-import { passable, planTour, type TourFloor } from "./tour";
+import { gridOf, nearest, passable, planTour, sight, TIGHT, type TourFloor } from "./tour";
 
 const dir = new URL("../../../../fixtures/expected/", import.meta.url);
 const fixtures = readdirSync(dir)
@@ -108,5 +108,41 @@ describe("planTour", () => {
     const tour = check(f);
     expect(tour.stops.map((s) => s.room)).toEqual(["hall", "w", "e"]);
     expect(tour.points.flatMap((p) => p.door ?? [])).toEqual(["dw", "dw", "de"]);
+  });
+});
+
+describe("planTour on a huge floor", () => {
+  it("plans a 200 m x 200 m floor of 4 rooms quickly", () => {
+    const h = 100000;
+    const floor: TourFloor = {
+      rooms: [rect(0, 0, h - 100, h - 100), rect(h + 100, 0, 2 * h, h - 100), rect(0, h + 100, h - 100, 2 * h), rect(h + 100, h + 100, 2 * h, 2 * h)].map((polygon, i) => ({ id: `r${i}`, name: `R${i}`, polygon })),
+      openings: [],
+      walls,
+    };
+    const t = performance.now();
+    const tour = planTour(floor);
+    const ms = performance.now() - t;
+    expect(tour.stops.length + tour.unreachable.length).toBe(4);
+    expect(ms).toBeLessThan(5000); // generous: guards against a sort per call blowing up, not a tight budget
+  });
+});
+
+describe("nearest", () => {
+  it("picks the same cell as the old stable sort when distances tie behind a wall", () => {
+    const poly = rect(0, 0, 6000, 3000);
+    const g = gridOf({ poly, rings: [rect(2900, 0, 3100, 2000)] }); // a wall with a gap above it
+    const p: Pt = [2500, g.y0 + (Math.floor(1500 / g.cell) + 0.5) * g.cell]; // on a cell-centre row: cells above and below tie
+    const ok = (i: number) => g.clear[i] >= 0 && g.x0 + ((i % g.nx) + 0.5) * g.cell > 3100;
+    const centre = (i: number): Pt => [g.x0 + ((i % g.nx) + 0.5) * g.cell, g.y0 + (Math.floor(i / g.nx) + 0.5) * g.cell];
+    // the old implementation: sort every ok cell by distance (stable), take the first in sight
+    const sorted: [number, number][] = [];
+    for (let i = 0; i < g.clear.length; i++) if (ok(i)) sorted.push([Math.hypot(centre(i)[0] - p[0], centre(i)[1] - p[1]), i]);
+    sorted.sort((a, b) => a[0] - b[0]);
+    const first = sorted[0][1];
+    const got = nearest(g, p, ok);
+    expect(got).toBeGreaterThanOrEqual(0);
+    expect(got).not.toBe(first); // the closest cell is behind the wall, so the fallback ran
+    const oracle = sorted.find(([, i]) => sight(g, p, centre(i), TIGHT))?.[1];
+    expect(got).toBe(oracle);
   });
 });

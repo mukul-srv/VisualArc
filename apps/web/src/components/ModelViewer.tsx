@@ -119,7 +119,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [noGl, setNoGl] = useState(false);
   const [attempt, setAttempt] = useState(0); // "Try again" after a WebGL failure rebuilds the scene
   const [progress, setProgress] = useState<number | null>(null);
-  const [walkable, setWalkable] = useState(true); // false: no floor outline to walk on, so Walk is disabled with a reason
+  const [walkable, setWalkable] = useState<boolean | null>(null); // null: model still loading (Walk calmly disabled, no text); false: no floor outline, disabled with a reason
   const [missing, setMissing] = useState(false); // the id is malformed or the API says 404: "not found", other errors show their reason
   const [panel, setPanel] = useState<Panel | null>(null);
   const [rooms, setRooms] = useState<RoomData[]>([]);
@@ -350,6 +350,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       accent = themeColor("accent", "#a3442a");
       around.theme();
       for (const o of mObjs) ((o as THREE.Mesh | THREE.Line).material as THREE.MeshBasicMaterial).color.set(o instanceof THREE.Line ? themeColor("ink", "#191a1c") : accent); // measure markers and line
+      if (selected) (selected.mesh.material as THREE.MeshStandardMaterial).emissive.set(accent); // the picked element's highlight
+      if (overlay) (overlay.material as THREE.MeshBasicMaterial).color.set(accent); // the picked opening's box
     };
     document.addEventListener("theme", regrid);
     // catches the building's shadow so it sits on the drafting paper
@@ -1127,6 +1129,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       .catch(() => {
         console.warn(`could not load ${loads.map((l) => l.url).join(", ")}: missing, unreachable or not a valid GLB (API models: is the backend running and on the same data dir? ?model=: copy it to apps/web/public/models/)`);
         setStatus("error: the file is missing or unreachable");
+        setWalkable(false); // nothing to walk in: Walk must not stay in its loading state
       });
 
     // the selected room's name and area ride on its label point
@@ -1491,7 +1494,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         <div className="viewer-bar">
           <ViewerToolbar
             walking={walking}
-            walkBlocked={walkable ? null : "Walking needs a floor outline; this model has none."}
+            walkBlocked={walkable === false ? "Walking needs a floor outline; this model has none." : null}
+            walkWait={walkable === null}
             top={top}
             measuring={measuring}
             roofPresent={roofPresent}

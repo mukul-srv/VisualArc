@@ -20,7 +20,7 @@ export type TourStop = { room: string; name: string; index: number };
 export type Tour = { points: TourPoint[]; stops: TourStop[]; unreachable: { id: string; name: string }[] };
 
 const BODY = WALK.radius * 1000;
-const TIGHT = 150; // mm: the least clearance accepted in a narrow spot
+export const TIGHT = 150; // mm: the least clearance accepted in a narrow spot
 const CELL = 100;
 
 /** Floor-level sill and a head above the walker's highest probe: what walk mode lets through (lib/walk.ts). */
@@ -48,7 +48,7 @@ function clearance(r: Area, p: Pt): number {
 }
 
 type Grid = Area & { x0: number; y0: number; nx: number; ny: number; cell: number; clear: Float64Array };
-function gridOf(r: Area): Grid {
+export function gridOf(r: Area): Grid {
   const xs = r.poly.map((p) => p[0]), ys = r.poly.map((p) => p[1]);
   const x0 = Math.min(...xs), y0 = Math.min(...ys);
   const w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
@@ -61,13 +61,39 @@ function gridOf(r: Area): Grid {
 const centreOf = (g: Grid, i: number): Pt => [g.x0 + ((i % g.nx) + 0.5) * g.cell, g.y0 + (Math.floor(i / g.nx) + 0.5) * g.cell];
 
 /** The nearest of the `ok` cells reachable from `p` in a straight clear line, however far; -1 when none is. */
-function nearest(g: Grid, p: Pt, ok: (i: number) => boolean): number {
-  const cells: [number, number][] = [];
+export function nearest(g: Grid, p: Pt, ok: (i: number) => boolean): number {
+  // linear min scan: the closest cell is usually in sight; only when it is not, a min-heap gives the next ones
+  const dist = (i: number) => Math.hypot(g.x0 + ((i % g.nx) + 0.5) * g.cell - p[0], g.y0 + (Math.floor(i / g.nx) + 0.5) * g.cell - p[1]);
+  let best = -1, bd = Infinity;
   for (let i = 0; i < g.clear.length; i++) {
-    const c = centreOf(g, i);
-    if (ok(i)) cells.push([Math.hypot(c[0] - p[0], c[1] - p[1]), i]);
+    if (!ok(i)) continue;
+    const di = dist(i);
+    if (di < bd) [best, bd] = [i, di];
   }
-  return cells.sort((a, b) => a[0] - b[0]).find(([, i]) => sight(g, p, centreOf(g, i), TIGHT))?.[1] ?? -1;
+  if (best < 0 || sight(g, p, centreOf(g, best), TIGHT)) return best;
+  const d: number[] = [], id: number[] = [];
+  const down = (k: number, n: number) => {
+    for (;;) {
+      let m = k;
+      for (const c of [2 * k + 1, 2 * k + 2]) if (c < n && (d[c] < d[m] || (d[c] === d[m] && id[c] < id[m]))) m = c; // ties keep the lower cell, as a stable sort did
+      if (m === k) return;
+      [d[k], d[m], id[k], id[m]] = [d[m], d[k], id[m], id[k]];
+      k = m;
+    }
+  };
+  for (let i = 0; i < g.clear.length; i++) {
+    if (!ok(i)) continue;
+    d.push(dist(i));
+    id.push(i);
+  }
+  for (let n = d.length, k = (n >> 1) - 1; k >= 0; k--) down(k, n);
+  for (let n = d.length; n > 0; n--) {
+    if (sight(g, p, centreOf(g, id[0]), TIGHT)) return id[0];
+    d[0] = d[n - 1]; id[0] = id[n - 1];
+    d.pop(); id.pop();
+    down(0, n - 1);
+  }
+  return -1;
 }
 
 /** Shortest paths over the free cells from the one nearest `from`; cells closer to a wall than the body cost more. */
@@ -115,7 +141,7 @@ function flood(g: Grid, from: Pt) {
 }
 
 /** Every point of a-b keeps `need` clearance. */
-function sight(r: Area, a: Pt, b: Pt, need: number): boolean {
+export function sight(r: Area, a: Pt, b: Pt, need: number): boolean {
   const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 50));
   for (let k = 0; k <= n; k++) if (clearance(r, [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]) < need - 1e-6) return false;
   return true;
