@@ -23,8 +23,9 @@ def default_dir(root: Path = _ROOT) -> Path:
         for line in git.read_text(encoding="utf-8").splitlines():
             if line.startswith("gitdir:"):
                 gitdir = (root / line.split(":", 1)[1].strip()).resolve()  # <main>/.git/worktrees/<name>
-                if gitdir.parent.name == "worktrees":
-                    return gitdir.parent.parent.parent / "var" / "data"
+                common = gitdir.parent.parent  # <main>/.git
+                if gitdir.parent.name == "worktrees" and common.name == ".git" and common.parent.is_dir():
+                    return common.parent / "var" / "data"
     return root / "var" / "data"
 
 
