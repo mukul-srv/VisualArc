@@ -4,7 +4,8 @@
 // Bake: parts are closed solids and are baked like walls (not in bake.ts OPEN_TOP), so BAKE_VERSION stays.
 // Walking: the plinth is 25 mm proud, a step not a wall, so it is not an obstruction (walk.ts OBSTRUCTIONS).
 import * as THREE from "three";
-import type { StyleId } from "./finishes";
+import { setLook, type StyleId } from "./finishes";
+import type { MaterialDef } from "./material-library";
 
 export type FacadePart = "skin" | "plinth" | "sill" | "lintel" | "reveal" | "step" | "canopy" | "post";
 
@@ -15,8 +16,11 @@ export const FACADE: Record<StyleId, Record<FacadePart, string>> = {
   dark: { skin: "#8d857b", plinth: "#4f4a44", sill: "#6c655d", lintel: "#6c655d", reveal: "#8d857b", step: "#5d5750", canopy: "#3b332d", post: "#3b332d" },
 };
 
-/** Colour every facade part for `style`; null restores the engine's own colours. */
-export function paintFacade(root: THREE.Object3D, style: StyleId | null): void {
+/** Library set under a part's colour: render on the walls, stone on the base, concrete on the step. */
+export const FACADE_FINISH: Partial<Record<FacadePart, string>> = { skin: "plaster", reveal: "plaster", plinth: "stone", step: "concrete" };
+
+/** Colour every facade part for `style`; null restores the engine's own colours. With `tex`, the finish shows too. */
+export function paintFacade(root: THREE.Object3D, style: StyleId | null, tex?: Parameters<typeof setLook>[2]): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || m.userData?.type !== "facade_part") return;
@@ -24,6 +28,7 @@ export function paintFacade(root: THREE.Object3D, style: StyleId | null): void {
     const engine = (mat.userData.engineColor ??= mat.color.getHex()) as number;
     const colour = style ? FACADE[style][m.userData.part as FacadePart] : undefined;
     mat.color.set(colour ?? engine);
+    setLook(mat, style ? FACADE_FINISH[m.userData.part as FacadePart] : null, tex);
   });
 }
 
