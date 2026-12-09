@@ -43,6 +43,9 @@ ambientCG 1K-JPG sets, licence CC0 1.0 Universal (checked at https://docs.ambien
 | travertine/ | ambientCG Travertine009, https://ambientcg.com/view?id=Travertine009 | CC0 1.0 | 2026-12-07 |
 | marble/ | ambientCG Marble012, https://ambientcg.com/view?id=Marble012 | CC0 1.0 | 2026-12-07 |
 | carpet/ | ambientCG Carpet016, https://ambientcg.com/view?id=Carpet016 | CC0 1.0 | 2026-12-07 |
+| site/grass/ (apps/web/public/site/, surroundings ground) | ambientCG Grass004, https://ambientcg.com/view?id=Grass004 | CC0 1.0 | 2026-12-09 |
+| site/pavers/ | ambientCG PavingStones070, https://ambientcg.com/view?id=PavingStones070 | CC0 1.0 | 2026-12-09 |
+| site/gravel/ | ambientCG Gravel023, https://ambientcg.com/view?id=Gravel023 | CC0 1.0 | 2026-12-09 |
 
 ## Viewer runtime dependencies added for the path tracer (npm)
 
