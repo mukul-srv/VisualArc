@@ -148,3 +148,39 @@ test("keyboard: Esc closes a More menu back to its button; upload leaves focus o
   await expect(rename).toBeHidden();
   await expect(more).toBeFocused();
 });
+
+test("viewer: Save as project opens a dialog in place; Enter saves and the open tab becomes the project's model tab", async ({ page }) => {
+  const name = uid();
+  await generateFixture(page);
+  const tabs = page.getByRole("tablist", { name: "Open tabs" });
+  const url = page.url();
+  await page.getByRole("note").getByRole("button", { name: "Save as project" }).click();
+  const dialog = page.getByRole("dialog", { name: "Save as project" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape"); // cancels: still the unsaved model, nothing created
+  await expect(dialog).toHaveCount(0);
+  expect(page.url()).toBe(url);
+  expect(await countNamed(page, name)).toBe(0);
+
+  await page.getByRole("note").getByRole("button", { name: "Save as project" }).click();
+  await page.getByLabel("Project name").fill(name);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/projects\/[^/]+\/model$/, EXPECT);
+  await expect(tabs.getByRole("tab", { name, selected: true })).toBeVisible(EXPECT); // same tab, now named
+  await expect(tabs.getByRole("tab", { name: "Unsaved model" })).toHaveCount(0);
+  await expect(page.getByRole("tree", { name: "Projects and models" }).getByRole("treeitem", { name })).toBeVisible(EXPECT);
+  expect(await countNamed(page, name)).toBe(1);
+});
+
+test("Explorer: an unsaved model can be saved from its row", async ({ page }) => {
+  const name = uid();
+  const gid = await generateFixture(page);
+  await page.goto("/app");
+  const tree = page.getByRole("tree", { name: "Projects and models" });
+  await tree.getByTestId(`explorer-u:${gid}`).click();
+  await page.getByRole("complementary", { name: "Explorer" }).getByRole("button", { name: "Save as project" }).click();
+  await page.getByLabel("Project name").fill(name);
+  await page.keyboard.press("Enter");
+  await expect(tree.getByRole("treeitem", { name })).toBeVisible(EXPECT);
+  expect(await countNamed(page, name)).toBe(1);
+});

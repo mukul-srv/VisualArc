@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { change, closeInGroup, dropTab, groupTabs, moveToOther, openToSide, restoreSplit, sideHref, stepTab, type Workspace } from "./panes";
+import { change, closeInGroup, dropTab, groupTabs, moveToOther, openToSide, promoteGeneration, restoreSplit, sideHref, stepTab, type Workspace } from "./panes";
 import { activateTab, EMPTY, openTab, tabFromUrl, type Tab } from "./tabs";
 
 const t = (path: string, search = "") => tabFromUrl(path, search) as Tab;
@@ -79,4 +79,25 @@ test("restoring a saved split tolerates old and bad layouts", () => {
   for (const bad of [undefined, null, 5, {}, { right: "new" }, { right: ["gone"] }, { right: ["welcome", "profile", "new"] }]) expect(restoreSplit(bad, tabs)).toBeNull();
   expect(restoreSplit({ right: ["new", "gone", 7], other: "gone", size: "wide" }, tabs)).toEqual({ right: ["new"], other: "welcome" });
   expect(restoreSplit({ right: ["new"], other: "profile", size: 400 }, tabs)).toEqual({ right: ["new"], other: "profile", size: 400 });
+});
+
+test("promoteGeneration swaps an unsaved-model tab for the project's model tab in place, keeping focus and group", () => {
+  const g = t("/app/models/g1");
+  let w: Workspace = { tabs: [t("/app"), g, t("/app/profile")].reduce((s, x) => openTab(s, x), EMPTY), split: null };
+  w = { ...w, tabs: activateTab(w.tabs, g.key) };
+  const p = promoteGeneration(w, "g1", "p1", "House");
+  expect(p.tabs.tabs.map((x) => x.key)).toEqual(["welcome", "model:p1::", "profile"]);
+  expect(p.tabs.tabs[1]).toMatchObject({ title: "House", href: "/app/projects/p1/model" });
+  expect(p.tabs.active).toBe("model:p1::");
+  expect(promoteGeneration(w, "other", "p1", "x")).toBe(w);
+  const s = promoteGeneration({ ...w, split: { right: [g.key], other: "welcome" } }, "g1", "p1", "House");
+  expect(s.split?.right).toEqual(["model:p1::"]);
+});
+
+test("promoteGeneration switches to the project model tab when it is already open", () => {
+  const g = t("/app/models/g1");
+  const w: Workspace = { tabs: [g, t("/app/projects/p1/model")].reduce((s, x) => openTab(s, x), EMPTY), split: null };
+  const p = promoteGeneration({ ...w, tabs: activateTab(w.tabs, g.key) }, "g1", "p1", "House");
+  expect(p.tabs.tabs.map((x) => x.key)).toEqual(["model:p1::"]);
+  expect(p.tabs.active).toBe("model:p1::");
 });

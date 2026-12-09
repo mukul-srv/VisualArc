@@ -1,6 +1,6 @@
 // Two editor groups over the one flat tab list. Pure. The focused group is the one holding `tabs.active` (which the URL
 // names), so it is not stored; `other` is the tab showing in the other group. A group that empties ends the split.
-import { closeKeepingWelcome, openTab, reorder, type Tab, type TabState } from "./tabs";
+import { closeKeepingWelcome, openTab, reorder, tabFromUrl, type Tab, type TabState } from "./tabs";
 
 export type Split = { right: string[]; other: string; size?: number }; // size: left group width in px (unset = half)
 export type Workspace = { tabs: TabState; split: Split | null };
@@ -35,6 +35,21 @@ export const change = (w: Workspace, f: (s: TabState) => TabState): Workspace =>
   const tabs = f(w.tabs);
   return tabs === w.tabs ? w : { tabs, split: settle(w.tabs, tabs, w.split) };
 };
+
+/** A saved unsaved-model tab becomes the project's model tab in place (same spot, group and focus), named `title`. */
+export function promoteGeneration(w: Workspace, generation: string, projectId: string, title: string): Workspace {
+  const from = `model:gen:${generation}`;
+  const to = tabFromUrl(`/app/projects/${encodeURIComponent(projectId)}/model`);
+  if (!to || !w.tabs.tabs.some((t) => t.key === from)) return w;
+  const k = (key: string) => (key === from ? to.key : key);
+  const active = w.tabs.active && k(w.tabs.active);
+  if (w.tabs.tabs.some((t) => t.key === to.key)) { // already open: switch to it instead of duplicating
+    const tabs = { tabs: w.tabs.tabs.filter((t) => t.key !== from), active };
+    return { tabs, split: w.split && fit(tabs, { ...w.split, right: w.split.right.filter((x) => x !== from), other: k(w.split.other) }) };
+  }
+  const tabs = { tabs: w.tabs.tabs.map((t) => (t.key === from ? { ...t, ...to, title } : t)), active };
+  return { tabs, split: w.split && { ...w.split, right: w.split.right.map(k), other: k(w.split.other) } };
+}
 
 const neighbourOf = (list: Tab[], key: string): string | undefined => {
   const i = list.findIndex((t) => t.key === key);

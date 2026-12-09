@@ -46,7 +46,7 @@ import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import Wordmark from "@/components/Wordmark";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
-import { ActiveOnly, InspectorPortal, useInShell, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
+import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from "@/lib/quality";
 import { applyWarmPalette } from "@/lib/warm-palette";
@@ -78,7 +78,9 @@ export type ModelViewerParams = {
 };
 
 // `embedded`: shown inside a shell tab (fills its positioned parent, leaves the URL alone) instead of the standalone full-screen page.
-export function ModelViewer({ params, active = true, focused = true, embedded = false }: { params: ModelViewerParams; active?: boolean; focused?: boolean; embedded?: boolean }) {
+export function ModelViewer({ params, active = true, focused = true, embedded = false, onClose }: { params: ModelViewerParams; active?: boolean; focused?: boolean; embedded?: boolean; onClose?: () => void }) {
+  const [retry, setRetry] = useState(0); // "Retry" after a failed load resolves the model again
+  const saveModel = useSaveModel();
   const inShell = useInShell(); // in the shell the side panels render into its inspector, not over the scene
   const glCanvas = useRef<HTMLCanvasElement | null>(null);
   const embeddedRef = useRef(embedded);
@@ -260,7 +262,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (name === null) return queueMicrotask(() => setStatus("error: invalid model name (allowed: letters, digits, _ and -)"));
       queueMicrotask(() => setTarget({ stem: name, loads: [{ id: null, url: `/models/${name}.glb` }] }));
     }
-  }, [setSite, setSavedSite, choices, views]);
+  }, [setSite, setSavedSite, choices, views, retry]);
 
   // Rooms live in the canonical JSON, not the GLB: list them for the loaded model (API models only).
   const roomsUrl = (target?.loads.find((l) => l.id === floorId) ?? target?.loads[0])?.url;
@@ -1094,7 +1096,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setWalkable([...roots.values()].some((r) => spawnPoint(r) !== null));
         setStatus(`${stem.startsWith("generation ") ? "Unsaved model" : stem}: ${s.x.toFixed(2)} m x ${s.z.toFixed(2)} m, ${s.y.toFixed(2)} m tall`);
       })
-      .catch(() => setStatus(`error: could not load ${loads.map((l) => l.url).join(", ")} (missing, unreachable or not a valid GLB). For API models check the backend is running; for ?model= build it and copy it to apps/web/public/models/`));
+      .catch(() => {
+        console.warn(`could not load ${loads.map((l) => l.url).join(", ")}: missing, unreachable or not a valid GLB (API models: is the backend running and on the same data dir? ?model=: copy it to apps/web/public/models/)`);
+        setStatus("error: the file is missing or unreachable");
+      });
 
     // the selected room's name and area ride on its label point
     const pinAt = new THREE.Vector3();
@@ -1549,7 +1554,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         ) : failed ? (
           <main role="alert" className="glass viewer-card">
             <h1>{missing ? "This model could not be found." : `This model could not be shown: ${status.replace(/^error:\s*/, "")}`}</h1>
-            <Link href="/app">Back to projects</Link>
+            {!missing && <button type="button" data-variant="primary" onClick={() => { setMissing(false); setStatus("loading…"); setRetry((n) => n + 1); }}>Retry</button>}{" "}
+            {onClose ? <button type="button" onClick={onClose}>Close</button> : <Link href="/app">Back to projects</Link>}
           </main>
         ) : (
           <>
@@ -1560,16 +1566,18 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           </p>
         )}
         {current && <b className="viewer-title">{current.name}</b>}
-        <span role="heading" aria-level={1}>
-          {walking ? (
-            <>
-              <span className="fine-only">WASD/arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
-              <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
-            </>
-          ) : status}
-        </span>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span role="heading" aria-level={1}>
+            {walking ? (
+              <>
+                <span className="fine-only">WASD/arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
+                <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
+              </>
+            ) : status}
+          </span>
+          <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} onSave={saveModel && generationId ? () => saveModel(generationId) : undefined} />
+        </div>
         {hint && <div role="status" style={{ color: "var(--warn)" }}>{hint}</div>}
-        <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} />
         {building && building.floors.length > 1 && (
           <BuildingControls view={view} disabled={walking} onChange={changeView} />
         )}

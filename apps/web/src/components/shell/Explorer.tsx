@@ -16,12 +16,13 @@ import Icon from "../Icon";
 const rowId = (id: string) => `explorer-${id}`;
 
 /** Project tree: projects > floors (2D plan / 3D model) and sections, plus unsaved models. Floors load when a project is expanded. */
-export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits, onToggleStar }: { stars: string[]; visits: Visits; onToggleStar: (projectId: string) => void; onOpen: (href: string) => void; onProjectDeleted: (id: string) => void; unsavedPlans: (projectId: string) => number }) {
+export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits, onToggleStar, onSaveModel }: { stars: string[]; visits: Visits; onToggleStar: (projectId: string) => void; onSaveModel: (generationId: string) => void; onOpen: (href: string) => void; onProjectDeleted: (id: string) => void; unsavedPlans: (projectId: string) => number }) {
   const [data, setData] = useState<ExplorerData>({ projects: null, floors: {}, unsaved: [] });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(INITIAL_EXPANDED));
   const [focus, setFocus] = useState<string>("g:projects");
   const [current, setCurrent] = useState<string | null>(null); // the row last activated (opened or expanded/collapsed), not merely focused
   const [selected, setSelected] = useState<string | null>(null); // the project the row actions apply to
+  const [unsavedRow, setUnsavedRow] = useState<string | null>(null); // the unsaved model last activated
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null); // bound to the project it started on
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,6 +69,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
     setFocus(r.id);
     setCurrent(r.id);
     if (r.project) setSelected(r.project);
+    setUnsavedRow(r.generation ?? null);
     if (r.expandable) toggle(r, !r.expanded);
     if (r.href) onOpen(r.href);
   };
@@ -126,6 +128,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
           <div
             key={r.id}
             id={rowId(r.id)}
+            data-testid={rowId(r.id)}
             role="treeitem"
             tabIndex={r.id === tabStop ? 0 : -1}
             aria-selected={current === r.id}
@@ -144,6 +147,9 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
           </div>
         ))}
       </div>
+      {unsavedRow && data.unsaved.some((g) => g.generation_id === unsavedRow && !g.project_id) && (
+        <button type="button" onClick={() => onSaveModel(unsavedRow)}>Save as project</button>
+      )}
       {project && (
         <div role="group" aria-label="Project actions">
           <button type="button" aria-pressed={stars.includes(project.id)} aria-label={`Star ${project.name}`} onClick={() => onToggleStar(project.id)}>
