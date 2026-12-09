@@ -12,7 +12,7 @@ export const PARAM_LABEL: Record<string, string> = {
   lintel_height: "Lintel (opening head) height (mm)",
   railing_height: "Railing height (mm)",
 };
-export const ROOF_TYPES = ["flat", "gable", "hip"];
+export const ROOF_CHOICES = ["flat", "gable"]; // hip stays valid for the engine; shown only when a project already has it
 
 const ZERO_OK = ["roof_pitch", "window_sill"]; // every other parameter must be > 0
 

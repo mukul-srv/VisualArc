@@ -202,3 +202,9 @@
 .floorName { flex-basis: 100%; font: 400 20px/26px var(--serif); }
 .floorSheet .row { margin: 0; }
 @media (max-width: 600px) { .floorSheet { grid-template-columns: minmax(0, 1fr); } }
+.seg { display: inline-flex; border: 1px solid var(--hair-strong); border-radius: 999px; overflow: hidden; }
+.seg label { position: relative; cursor: pointer; }
+.seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.seg span { display: block; padding: 4px 14px; transition: background-color var(--dur-fast, 0.2s), color var(--dur-fast, 0.2s); }
+.seg input:checked + span { background: var(--ink); color: var(--raised); }
+.seg input:focus-visible + span { outline: 2px solid currentColor; outline-offset: -2px; }

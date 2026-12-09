@@ -4,7 +4,7 @@ import Icon from "./Icon";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { changeParametersJob, STAGE_LABEL } from "../lib/jobs";
-import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_TYPES } from "../lib/parameters";
+import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_CHOICES } from "../lib/parameters";
 import { HELP, PARAM_HELP } from "../lib/help";
 import { Hint } from "./Hint";
 import { getParameters, type ProjectParam } from "../lib/projects";
@@ -33,9 +33,14 @@ function ParamTable({ names, loaded, text, setText, disabled }: {
             </th>
             <td>
               {k === "roof_type" ? (
-                <select id={`param-${k}`} value={text[k] ?? ""} disabled={disabled} onChange={(e) => setText({ ...text, [k]: e.target.value })}>
-                  {ROOF_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
+                <div role="radiogroup" aria-label={PARAM_LABEL[k]} className={styles.seg}>
+                  {(ROOF_CHOICES.includes(text[k]) ? ROOF_CHOICES : [...ROOF_CHOICES, text[k]]).map((t) => (
+                    <label key={t}>
+                      <input type="radio" name="roof_type" value={t} checked={text[k] === t} disabled={disabled} onChange={() => setText({ ...text, [k]: t })} />
+                      <span>{t[0].toUpperCase() + t.slice(1)}</span>
+                    </label>
+                  ))}
+                </div>
               ) : (
                 <input id={`param-${k}`} inputMode="decimal" value={text[k] ?? ""} disabled={disabled} onChange={(e) => setText({ ...text, [k]: e.target.value })} />
               )}
