@@ -96,6 +96,8 @@ def test_defaults_match_document_08():
         "terrace_opening_clearance_mm": 1500.0,
         "terrace_landing_mm": 900.0,
         "terrace_stair_min_risers": 3,
+        "stairwell_clearance_mm": 100.0,
+        "stairwell_edge_mm": 50.0,
         "terrace_stair_rise_mm": 175.0,
         "terrace_stair_run_mm": 280.0,
         "facade_skin_mm": 10.0,

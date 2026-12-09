@@ -42,7 +42,9 @@ from api.engine.settings import DEFAULTS
 # railing height, the stair that reaches it (`access`, drawn or inferred), the stairwell opening in the deck and the
 # doorway gap in the kerb and railing. Stair.roof_id marks an inferred outside stair that only serves a roof.
 # Older files read unchanged.
-SCHEMA_VERSION = "0.15.0"
+# 0.16.0: stairwell openings. Ceiling.holes: the ceiling is open over each stair of its floor (footprint plus
+# `Settings.stairwell_clearance_mm`), as are the slab and floor boundary of a floor over its own stair.
+SCHEMA_VERSION = "0.16.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -133,6 +135,7 @@ class FloorBoundary(_Model):
     polygon: list[Point2]  # closed ring, first point not repeated
     sources: list[SourceRef]  # the polyline drawn; for an inferred boundary, the walls around it
     source: Literal["source_extracted", "inferred"] = "source_extracted"
+    holes: list[list[Point2]] = []  # stairwell openings: no walkable floor over a stair arriving here
 
 
 class Param(_Model):
@@ -178,7 +181,7 @@ class Slab(_Model):
     boundary_id: str | None = None  # the floor boundary it lies under
     boundary_ids: list[str] = []  # every floor boundary inside it (its top face is theirs)
     polygon: list[Point2]  # the floor boundary's ring
-    holes: list[list[Point2]] = []  # 0.7.1 only; always empty now
+    holes: list[list[Point2]] = []  # stairwell openings (0.16.0); 0.7.1 had them too
     thickness: Measured
     sources: list[SourceRef]  # the boundary's sources
 
@@ -318,7 +321,8 @@ class Ceiling(_Model):
 
     id: str
     type: Literal["ceiling"] = "ceiling"
-    polygon: list[Point2]  # same ring as its boundary
+    polygon: list[Point2]  # same ring as its boundary (a stairwell that reaches the edge is cut out of it)
+    holes: list[list[Point2]] = []  # stairwell openings inside the ring
     # derived sum (floor elevation + ceiling height): never source_extracted
     elevation: Measured
     height: Measured | None = None  # the ceiling-height parameter it was built from

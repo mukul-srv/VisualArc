@@ -8,9 +8,10 @@
 // meshes that carry one (floor boundaries, balconies, stair steps, ramps). Walk mode uses it to
 // climb stairs and ramps; Section C (whole-building roaming) can reuse it per floor unchanged.
 import * as THREE from "three";
+import { WALK } from "./walk";
 
 /** Types whose top surface can be walked on. */
-export const SUPPORT_TYPES = ["floor_boundary", "balcony", "stair", "ramp"];
+export const SUPPORT_TYPES = ["floor_boundary", "balcony", "stair", "ramp", "roof"];
 
 /** Level of the grid (the common base of slab and walls), in metres (three.js Y).
  *  `lowestElevationMm`: the lowest floor of the project, when known (several floors share one ground);
@@ -30,8 +31,12 @@ export function groundLevel(model: THREE.Object3D, lowestElevationMm?: number | 
 export function collectSupports(model: THREE.Object3D): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
   model.traverse((o) => {
-    // a terrace's outside stair hides with the roof: hidden, it is neither climbed nor a wall
-    if ((o as THREE.Mesh).isMesh && SUPPORT_TYPES.includes(o.userData?.type) && !(o.userData?.roof_id && !o.visible)) out.push(o as THREE.Mesh);
+    if (!(o as THREE.Mesh).isMesh || !SUPPORT_TYPES.includes(o.userData?.type)) return;
+    // only a terrace deck is walked on (a pitched or flat roof is not); a roof hidden by Roof or Cutaway, and
+    // the outside stair that serves it, are neither climbed nor a wall
+    if (o.userData.type === "roof" && o.userData.kind !== "terrace") return;
+    if ((o.userData.type === "roof" || o.userData.roof_id) && !o.visible) return;
+    out.push(o as THREE.Mesh);
   });
   return out;
 }
@@ -70,6 +75,8 @@ export function supportAt(x: number, z: number, fromY: number, supports: THREE.M
   return hit ? { y: hit.point.y, type: hit.object.userData?.type } : null;
 }
 
+const DECK_EDGE = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
 export type Step = { ok: true; ground: number } | { ok: false };
 
 /** Surfaces that are solid BODIES (down to the floor): a stair is a solid mass, a ramp a wedge. A floor
@@ -95,6 +102,9 @@ export function stepOnto(
   const top = supportAt(x, z, feetY, supports.filter((m) => BODY_TYPES.includes(m.userData?.type)), 1000);
   if (top && top.y > feetY + stepUp) return { ok: false };
   const s = supportAt(x, z, feetY, supports, stepUp);
+  // a terrace deck has a railing round its edge: stay a body radius inside it (the stair head is deck-free
+  // but has the stair under it, so it still counts as ground); four rays, only while standing on a deck
+  if (s && s.type === "roof" && DECK_EDGE.some(([dx, dz]) => !supportAt(x + dx * WALK.deckEdge, z + dz * WALK.deckEdge, feetY, supports, stepUp))) return { ok: false };
   if (s && s.type === "ramp" && s.y > feetY && travel > 0 && (s.y - feetY) / travel > STEP.maxSlope) return { ok: false };
   return { ok: true, ground: s ? s.y : baseY };
 }

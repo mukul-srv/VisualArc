@@ -19,6 +19,7 @@ export const WALK = {
   probeHeights: [0.3, 0.6, 1.2, 1.6, 1.75], // m above the floor (1.75: just above the eye, so a low lintel is hit)
   lateral: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], // x radius; spacing 75 mm < a 100 mm wall stub
   speed: 2.0, // m/s
+  deckEdge: 0.25, // m a walker keeps from the edge of a terrace deck (its railing); open at the stair head, where a stair lies below
 };
 
 /** Ceilings live on their own layer: three's Raycaster only tests layer 0, so they are

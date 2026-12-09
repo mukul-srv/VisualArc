@@ -217,7 +217,7 @@ def build_meshes(floor: Floor) -> dict[str, trimesh.Trimesh]:
             Polygon(j.polygon), base, max(heights[i] for i in j.wall_ids) + lift
         )
     for b in floor.boundaries:
-        meshes[b.id] = _flat(Polygon(b.polygon), z0)
+        meshes[b.id] = _flat(Polygon(b.polygon, b.holes), z0)
     for st in floor.stairs:  # without direction or heights: reported by the reader, no mesh
         if (m := build_stair(st, z0)) is not None:
             meshes[st.id] = m
@@ -239,7 +239,7 @@ def build_meshes(floor: Floor) -> dict[str, trimesh.Trimesh]:
                           else _flat(Polygon(bal.polygon), z0))
     for sl in floor.slabs:
         t = sl.thickness.value
-        m = _prism(Polygon(sl.polygon), z0 - t, t)
+        m = _prism(Polygon(sl.polygon, sl.holes), z0 - t, t)
         # the top face is the floor boundary's surface: drop it here (open top) so the two
         # coplanar faces do not z-fight; boundary + slab together are the closed solid
         top = (m.face_normals[:, 2] > 0.5) & (m.triangles_center[:, 2] > z0 - 1e-6)
@@ -247,5 +247,5 @@ def build_meshes(floor: Floor) -> dict[str, trimesh.Trimesh]:
         m.remove_unreferenced_vertices()
         meshes[sl.id] = m
     for c in floor.ceilings:  # underside faces down so it shows from inside
-        meshes[c.id] = _flat(Polygon(c.polygon), c.elevation.value, up=False)
+        meshes[c.id] = _flat(Polygon(c.polygon, c.holes), c.elevation.value, up=False)
     return meshes

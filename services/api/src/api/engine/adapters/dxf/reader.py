@@ -75,7 +75,8 @@ from api.engine.geometry2d.roof_style import flat_roof_label
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import Label, find_rooms
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
-from api.engine.geometry2d.terrace import plan_terrace
+from api.engine.geometry2d.stairwell import stairwell_holes
+from api.engine.geometry2d.terrace import infer_inside, plan_terrace
 from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
@@ -412,6 +413,7 @@ def read_dxf(
     elevation_assumed: str | None = None,  # why floor_elevation is an assumption, if it is
     params: dict[str, float | str] | None = None,  # user-given project parameters (parameters.py)
     roof: bool = True,  # False: not the top floor of its project, so no roof
+    stairs_below: Sequence[tuple[str, Sequence]] = (),  # (id, polygon) of the stairs of the floor below, in this frame
     edits: Sequence = (),  # the user's edits of this floor, in order (engine/edits.py)
 ) -> Project:
     if building_type is not None and building_type not in dict(settings.building_presets):
@@ -1389,11 +1391,40 @@ def read_dxf(
                     value=settings.railing_thickness_mm, source="defaulted"),
                 railings=p.railings if railing_h is not None else [],
                 sources=[p.ref]))
+    floor_polys = [Polygon(b.polygon) for b in boundaries]
+    hard_solids = ([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
+                   + [Polygon(b.polygon) for b in balconies] + [Polygon(r.polygon) for r in ramps]
+                   + [Polygon(c.polygon) if c.shape == "rect" else Point(c.centre).buffer(c.radius.value) for c in columns])
+    if not roof and given.get("roof_type") == "terrace" and not any(not s.roof_id for s in stairs) \
+            and not (boundaries and ceil_h is not None and slab_param):
+        issues.append(Issue(
+            code="terrace_no_stair", severity="warning", sources=[],
+            message=f"{floor_name}: the building has a terrace but no stair is drawn up from this floor and none can be "
+            "inferred (it needs a closed floor outline, a ceiling height and a slab thickness); draw one on the stair layer"))
+    if not roof and given.get("roof_type") == "terrace" and boundaries and ceil_h is not None and slab_param \
+            and not any(not s.roof_id for s in stairs):
+        # a lower floor of a terraced building without a drawn stair: infer one for its own storey, in the
+        # same search as the top floor's, so equal outlines stack their stairs
+        r_p = given.get("stair_rise", preset.stair_rise if preset else settings.terrace_stair_rise_mm)
+        n_p = given.get("stair_run", preset.stair_run if preset else settings.terrace_stair_run_mm)
+        st = infer_inside(
+            floor_polys, hard_solids + [Polygon(s.polygon) for s in stairs], openings, ceil_h.value + slab_param,
+            Measured(value=r_p, source="user_provided" if "stair_rise" in given else "defaulted"), Measured(value=n_p, source="user_provided" if "stair_run" in given else "defaulted"),
+            "stair-inferred", [b.sources[0] for b in boundaries[:1]], settings)
+        if st is None:
+            issues.append(Issue(
+                code="terrace_no_stair", severity="warning", sources=[b.sources[0] for b in boundaries[:1]],
+                message=f"{floor_name}: the building has a terrace but no clear position for a stair up from this floor; "
+                "draw one on the stair layer"))
+        else:
+            stairs.append(st)
+            issues.append(Issue(
+                code="terrace_stair_inferred", severity="warning", sources=st.sources,
+                message=f"{floor_name}: no stair is drawn up to the next floor, so a straight stair of "
+                f"{st.riser_count} risers was added; confirm or draw your own",
+                suggestions=[Suggestion(kind="confirm_inferred", value="stair", label="keep the inferred stair")]))
     if any(r.kind == "terrace" for r in roofs):  # needs the balconies, stairs and openings of this floor
-        solids = ([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
-                  + [Polygon(b.polygon) for b in boundaries] + [Polygon(b.polygon) for b in balconies]
-                  + [Polygon(r.polygon) for r in ramps] + [Polygon(c.polygon) if c.shape == "rect"
-                                                               else Point(c.centre).buffer(c.radius.value) for c in columns])
+        solids = hard_solids + [Polygon(b.polygon) for b in boundaries]
         z_floor = elevation.value + floor_t
         t_rise, t_run = given.get("stair_rise", preset.stair_rise if preset else None), given.get("stair_run", preset.stair_run if preset else None)
         for i, rf in enumerate(roofs):
@@ -1404,7 +1435,7 @@ def read_dxf(
                 openings, walls, z_floor, elevation.value <= 0,
                 None if t_rise is None else Measured(value=t_rise, source="user_provided" if "stair_rise" in given else "defaulted"),
                 None if t_run is None else Measured(value=t_run, source="user_provided" if "stair_run" in given else "defaulted"),
-                settings)
+                settings, inside=(floor_polys, hard_solids), floor_name=floor_name)
             issues += tp.issues
             if tp.kind == "inferred":
                 stairs.append(tp.access)
@@ -1441,6 +1472,27 @@ def read_dxf(
                 message=f"{len(bare)} enclosed space(s) have no closed polyline on {settings.floor_label}, so "
                 "they get no floor slab and no walking surface (a courtyard is fine; a room needs its outline)",
                 sources=[s for b in boundaries for s in b.sources[:1]][: settings.unmapped_ref_cap]))
+    # Stairwell openings. The ceiling is open over this floor's own stairs (they climb to the floor above,
+    # when there is one); the slab and floor surface are open over the stairs of the floor below
+    # (`stairs_below`, in this floor's frame), which arrive here whether or not this floor draws them.
+    clipped = set()
+
+    def opened(items, over):
+        out = []
+        for it in items:
+            holes, bad = stairwell_holes(it.polygon, over, settings)
+            clipped.update(bad)
+            out.append(it.model_copy(update={"holes": holes}) if holes else it)
+        return out
+
+    if not roof and ceilings:
+        ceilings = opened(ceilings, [(s.id, s.polygon) for s in stairs if not s.roof_id])
+    if stairs_below:
+        slabs, boundaries = opened(slabs, list(stairs_below)), opened(boundaries, list(stairs_below))
+    issues += [Issue(
+        code="stairwell_clipped", severity="warning",
+        message=f"{s}: the stair reaches past the floor outline, so the opening over it stops at the "
+        "edge; check the headroom there", sources=[]) for s in sorted(clipped)]
     # one report for the default, whichever of slabs, balconies, stairs or ramps use it
     slab_default = given.get("slab_thickness") is None and preset is not None
     if slab_default and (

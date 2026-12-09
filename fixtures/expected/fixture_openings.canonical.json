@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.15.0",
+  "schema_version": "0.16.0",
   "id": "fixture_openings",
   "units": "mm",
   "source_file": "fixture_openings.dxf",
@@ -733,7 +733,8 @@
                   "entity_handle": "64"
                 }
               ],
-              "source": "source_extracted"
+              "source": "source_extracted",
+              "holes": []
             },
             {
               "id": "fb-002",
@@ -763,7 +764,8 @@
                   "entity_handle": "65"
                 }
               ],
-              "source": "source_extracted"
+              "source": "source_extracted",
+              "holes": []
             },
             {
               "id": "fb-003",
@@ -793,7 +795,8 @@
                   "entity_handle": "66"
                 }
               ],
-              "source": "source_extracted"
+              "source": "source_extracted",
+              "holes": []
             }
           ],
           "openings": [
@@ -1280,6 +1283,7 @@
                   3800.0
                 ]
               ],
+              "holes": [],
               "elevation": {
                 "value": 3000.0,
                 "unit": "mm",
@@ -1319,6 +1323,7 @@
                   3800.0
                 ]
               ],
+              "holes": [],
               "elevation": {
                 "value": 3000.0,
                 "unit": "mm",
@@ -1358,6 +1363,7 @@
                   3800.0
                 ]
               ],
+              "holes": [],
               "elevation": {
                 "value": 3000.0,
                 "unit": "mm",

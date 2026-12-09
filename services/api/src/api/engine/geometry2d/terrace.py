@@ -7,7 +7,10 @@
    edge and meets the deck through a doorway in the kerb and railing. The first position (the wall with the
    fewest doors and windows first, then the longest, edge centre first) whose zone is clear of walls, openings, other stairs, columns, balconies and
    other roofs is taken.
-3. Else the deck is built without a stair and an issue says why. Nothing is silent.
+3. Else, above the ground floor, a straight stair is inferred inside the floor (`infer_inside`): the first clear
+   position that meets the deck as a drawn stair would. Lower floors of a terraced building get the same
+   stair for their own storey, at the same position when their outlines match (the search is deterministic).
+4. Else the deck is built without a stair and an issue says why. Nothing is silent.
 Positions and sizes come from `Settings`.
 """
 
@@ -155,13 +158,53 @@ def _inferred(roof: Roof, deck: Polygon, top: float, z_floor: float, obstacles: 
     return None, None
 
 
+def infer_inside(
+    floors: list[Polygon], hard: list[Polygon], openings: list[Opening], total: float, rise_p: Measured,
+    run_p: Measured, sid: str, sources, s: Settings, accept=lambda st: True,
+) -> Stair | None:
+    """A straight stair inside the floor outlines `floors`: the first position (nearest an outline edge, then
+    lowest y, x; four directions) whose footprint plus clearance lies on free floor, away from `hard` solids and
+    the door and window zones, and that `accept` takes. None when no position is clear."""
+    n = max(s.terrace_stair_min_risers, round(total / rise_p.value))
+    length, width = (n - 1) * run_p.value, s.terrace_stair_width_mm
+    free = unary_union(floors).difference(unary_union(hard).buffer(s.terrace_stair_clearance_mm) if hard else Polygon())
+    # inside, a window needs only the stair clearance; a door keeps a landing in front of it
+    soft = unary_union([LineString([o.span.start, o.span.end]).buffer(
+        s.terrace_landing_mm if o.kind == "door" else s.terrace_stair_clearance_mm) for o in openings]) if openings else Polygon()
+    if free.is_empty:
+        return None
+    edge = unary_union(floors).boundary
+    x0, y0, x1, y1 = free.bounds
+    step = s.terrace_stair_step_mm
+    found = []
+    for dirn, (w, h) in (("+x", (length, width)), ("-x", (length, width)), ("+y", (width, length)), ("-y", (width, length))):
+        for i in range(int((x1 - x0 - w) // step) + 1):
+            for j in range(int((y1 - y0 - h) // step) + 1):
+                ax, ay = x0 + i * step, y0 + j * step
+                rect = Polygon([(ax, ay), (ax + w, ay), (ax + w, ay + h), (ax, ay + h)])
+                if free.contains(rect) and rect.intersection(soft).area <= s.tolerance_mm:
+                    found.append((round(rect.distance(edge), 3), ay, ax, dirn, rect))
+    for _, _, _, dirn, rect in sorted(found, key=lambda c: c[:4]):
+        pts = [tuple(round(c, 3) for c in p) for p in rect.exterior.coords][:-1]
+        st = Stair(
+            id=sid, polygon=pts, direction=dirn, total_rise=Measured(value=total, source="inferred"),
+            rise_param=rise_p, run_param=run_p, riser_count=n,
+            riser_height=Measured(value=total / n, source="inferred"),
+            tread_depth=Measured(value=run_p.value, source="inferred"), sources=sources)
+        if accept(st):
+            return st
+    return None
+
+
 def plan_terrace(
     roof: Roof, stairs: list[Stair], obstacles: list[Polygon], openings: list[Opening], walls: list[Wall],
     z_floor: float, ground: bool, rise_p: Measured | None = None, run_p: Measured | None = None,
-    settings: Settings = DEFAULTS,
+    settings: Settings = DEFAULTS, inside: tuple[list[Polygon], list[Polygon]] | None = None,
+    floor_name: str = "",
 ) -> TerracePlan:
     """`obstacles`: everything on the floor an inferred stair must stay clear of (walls, junctions, floor
-    boundaries, columns, balconies, ramps, stairs, other roofs). `z_floor`: finished floor of the roof's floor."""
+    boundaries, columns, balconies, ramps, stairs, other roofs). `z_floor`: finished floor of the roof's floor.
+    `inside`: (floor outlines, solids a stair must keep clear of) for an inside stair above the ground floor."""
     top = deck_top(roof, settings)
     if top is None:
         return TerracePlan(None, None, None, None, [])
@@ -181,7 +224,22 @@ def plan_terrace(
                 "confirm or draw your own",
                 suggestions=[Suggestion(kind="confirm_inferred", value="stair", label="keep the inferred roof stair")]))
             return TerracePlan(st, "inferred", None, gap, issues)
+    if not ground and inside is not None:
+        def reaches(c):
+            return _drawn(roof, [c], deck, top, z_floor, settings)[0] is not None
+        st = infer_inside(*inside, openings, top - z_floor, rise_p, run_p, f"stair-{roof.id}",
+                          roof.sources[:1] or (walls[0].sources[:1] if walls else []), settings, reaches)
+        if st is not None:
+            _, opening, gap, _ = _drawn(roof, [st], deck, top, z_floor, settings)
+            issues.append(Issue(
+                code="terrace_stair_inferred", severity="warning", sources=st.sources,
+                message=f"{roof.id} on {floor_name}: no stair in the drawing reaches the terrace, so a straight stair of "
+                f"{st.riser_count} risers was added inside the top floor with an opening in the deck; "
+                "confirm or draw your own",
+                suggestions=[Suggestion(kind="confirm_inferred", value="stair", label="keep the inferred roof stair")]))
+            return TerracePlan(st, "inferred", opening, gap, issues)
     why = ("no position outside the walls is clear of walls, openings and other elements" if ground
+           else "no position inside the floor is clear for a stair that meets the deck" if inside is not None
            else "an outside stair would start in the air (this is not the ground floor)")
     issues.append(Issue(
         code="terrace_no_stair", severity="warning", sources=roof.sources,
