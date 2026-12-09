@@ -1,6 +1,6 @@
 """DXF -> canonical Project, MVP-0 convention.
 
-Walls = paired parallel LINE/LWPOLYLINE/ARC/CIRCLE lines on A-WALL (curves cut into chords, arcs.py); floors = closed
+Walls = paired parallel LINE/LWPOLYLINE/2D POLYLINE/ARC/CIRCLE lines on A-WALL (curves cut into chords, arcs.py); floors = closed
 LWPOLYLINE on A-FLOR; openings = closed rectangular LWPOLYLINE markers on
 A-DOOR/A-GLAZ filling wall gaps (ADR-002). Everything is converted to mm via
 $INSUNITS.
@@ -209,6 +209,8 @@ def check_complexity(doc, settings: Settings = DEFAULTS) -> None:
                 segments += 1
             elif kind == "LWPOLYLINE":
                 segments += len(e) if e.closed else len(e) - 1
+            elif kind == "POLYLINE":
+                segments += len(e.vertices)
         elif layer in opening_layers and kind == "LWPOLYLINE":
             markers += 1
     for count, limit, what in (
@@ -249,6 +251,13 @@ def _wcs_xy(e) -> list[tuple[float, float]]:
     return [(v.x, v.y) for v in e.vertices_in_wcs()]
 
 
+def _poly(e) -> tuple[list[tuple[float, float]], list[float], bool]:
+    """World XY vertices, bulges and closed flag of an LWPOLYLINE or a 2D POLYLINE."""
+    if e.dxftype() == "LWPOLYLINE":
+        return _wcs_xy(e), [b for *_, b in e.get_points("xyb")], bool(e.closed)
+    return [(p.x, p.y) for p in e.points_in_wcs()], [v.dxf.bulge for v in e.vertices], bool(e.is_closed)
+
+
 def _extrusion_issue(e, settings: Settings) -> Issue | None:
     """Only extrusion (0,0,+-1) maps onto the plan; anything else is not guessed."""
     x, y, _ = e.dxf.extrusion
@@ -285,10 +294,11 @@ def _arc_issue(e) -> Issue:
 
 def _bulged_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: Settings) -> Issue | None:
     """A wall LWPOLYLINE with bulges: straight pieces stay wall lines, bulged ones become arcs. None when read."""
-    pts = [mm(p) for p in _wcs_xy(e)]
+    xy, raw, closed = _poly(e)
+    pts = [mm(p) for p in xy]
     flip = -1 if e.dxf.extrusion[2] < 0 else 1  # a bulge turns the other way seen from the plan
-    bulges = [flip * b for *_, b in e.get_points("xyb")]
-    n = len(pts) if e.closed else len(pts) - 1
+    bulges = [flip * b for b in raw]
+    n = len(pts) if closed else len(pts) - 1
     parts: list[Arc | Segment] = []
     for i in range(n):
         a, b = pts[i], pts[(i + 1) % len(pts)]
@@ -301,6 +311,27 @@ def _bulged_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: Se
     segments += [p for p in parts if isinstance(p, Segment)]
     curves += [p for p in parts if isinstance(p, Arc)]
     return None
+
+
+def _polyline_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: Settings) -> list[Issue]:
+    """A wall-layer old-style POLYLINE: a 2D one is read like an LWPOLYLINE (bulges, closed flag, extrusion);
+    3D polylines, meshes and curve/spline-fitted ones are reported and not read. Vertex widths are not wall
+    thickness: ignored, and reported when present."""
+    if not e.is_2d_polyline or e.dxf.flags & (2 | 4):  # DXF flags: curve fit, spline fit
+        kind = "3D polyline, mesh or curve/spline-fitted polyline"
+        return [Issue(code="unsupported_entity", severity="warning", sources=[_ref(e)],
+                      message=f"POLYLINE {e.dxf.handle} on {e.dxf.layer} is a {kind}; unsupported, ignored")]
+    if bad := _extrusion_issue(e, settings):
+        return [bad]
+    issues = []
+    if e.dxf.default_start_width or e.dxf.default_end_width or any(
+            v.dxf.start_width or v.dxf.end_width for v in e.vertices):
+        issues.append(Issue(code="polyline_width_ignored", severity="warning", sources=[_ref(e)],
+                            message=f"POLYLINE {e.dxf.handle} has vertex widths; they are not wall thickness and "
+                            "are ignored (walls take their thickness from the paired lines)"))
+    if bad := _bulged_wall(e, mm, curves, segments, settings):
+        issues.append(bad)
+    return issues
 
 
 def _wall_arc(e, k: float, mm, curves: list[Arc], settings: Settings) -> Issue | None:
@@ -613,6 +644,8 @@ def read_dxf(
             segments.append(
                 Segment(e.dxf.handle, e.dxf.layer, mm(e.dxf.start), mm(e.dxf.end))
             )
+        elif layer in wall_layers and kind == "POLYLINE":
+            issues += _polyline_wall(e, mm, curves, segments, settings)
         elif kind == "LWPOLYLINE" and (bad := _extrusion_issue(e, settings)):
             issues.append(bad)
         elif layer in wall_layers and kind == "LWPOLYLINE" and any(b for *_, b in e.get_points("xyb")):
