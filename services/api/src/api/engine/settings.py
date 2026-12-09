@@ -308,6 +308,10 @@ class Settings:
         ("ceiling", ("#f4f4f0", 0.95)),
     )
 
+    # Regional roof style: a drawn room label with one of these whole words (upper case; Gulf-style
+    # plans) makes the default roof flat with a parapet. A bare STORE is not enough on its own.
+    flat_roof_label_words: tuple[str, ...] = ("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA", "TRAY")
+
     def preset(self, building_type: str) -> BuildingPreset:
         return dict(self.building_presets)[building_type]
 

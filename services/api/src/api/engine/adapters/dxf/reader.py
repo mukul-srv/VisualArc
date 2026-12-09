@@ -69,6 +69,7 @@ from api.engine.geometry2d.openings import (
     resolve_openings,
 )
 from api.engine.geometry2d.role import resolve_roles
+from api.engine.geometry2d.roof_style import flat_roof_label
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import Label, find_rooms
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
@@ -1175,6 +1176,7 @@ def read_dxf(
                     value=run_p, source="user_provided" if "stair_run" in given else "defaulted"),
                 sources=srcs, **kw))
     roofs = []
+    style_label = None
     if not roof and roof_polys:
         issues.append(Issue(
             code="roof_not_top_floor", severity="warning",
@@ -1190,6 +1192,11 @@ def read_dxf(
     if roof and paired:
         req_t = given.get("roof_type", preset.roof_type if preset else None)
         t_src = "user_provided" if "roof_type" in given else "defaulted"
+        style_label = None
+        if t_src == "defaulted" and req_t is not None:
+            style_label = flat_roof_label(rooms, settings)
+            if style_label:
+                req_t = "flat"
         pitch_v = given.get("roof_pitch", preset.roof_pitch if preset else None)
         p_src = "user_provided" if "roof_pitch" in given else "defaulted"
         if req_t is None:
@@ -1237,7 +1244,13 @@ def read_dxf(
                 build_roof_parts(roof, settings, notes)  # what the build repaired or left out is recorded, not silent
                 issues += [Issue(code=c, severity="warning", message=f"{pl.id}: {m}", sources=pl.outline.refs)
                            for c, m in dict(notes).items()]
-            if plans and t_src == "defaulted":
+            if plans and style_label:
+                issues.append(Issue(
+                    code="roof_style_assumed", severity="warning",
+                    message=f"Roof assumed flat with a parapet because of the room label "
+                    f"{style_label[0]!r}; choose another roof type to change it",
+                    sources=style_label[1]))
+            elif plans and t_src == "defaulted":
                 issues.append(Issue(
                     code="roof_type_defaulted", severity="warning",
                     message=f"Roof type {req_t} assumed for the project ({building_type} default)"
@@ -1321,7 +1334,8 @@ def read_dxf(
     parameters = {
         name: Param(value=given[name], unit=unit, source="user_provided")
         if name in given
-        else Param(value=getattr(preset, name), unit=unit, source="defaulted")
+        else Param(value="flat" if name == "roof_type" and style_label else getattr(preset, name),
+                   unit=unit, source="defaulted")
         for name, unit in PARAMS.items()
         if name in given or preset
     }
