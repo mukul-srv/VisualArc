@@ -19,13 +19,14 @@
   color-scheme: light;
 }
 @media (pointer: fine) { :root { --row: 32px; } }
-.eve {
+.eve, html[data-theme="dark"]:not(:has([data-landing])) {
   --page: #17181A; --panel: #1F2023; --raised: #26282B; --hair: rgba(255, 255, 255, .12); --ink: #F1EFEA; --ink-2: rgba(241, 239, 234, .74);
   --accent: #F0A285; --on-accent: #1A0E08; --pen: #F0A285; --stage-a: #2C2D31; --stage-b: #17181A;
   --danger: #FDA4AF; --warn: #F2C46D; --ok: #93D3A6; --info: #9CC3F0; --hover: rgba(255, 255, 255, .06); --thumb: rgba(241, 239, 234, .3);
+  --plan-ink: #E6E3DC; --prov-user: #9DB4E0; --prov-modified: #C3AEEB; --grid-line: rgba(255, 255, 255, .04); --grid-fine: rgba(255, 255, 255, .02);
   color-scheme: dark; color: var(--ink);
 }
-:root, .eve {
+:root, .eve, html[data-theme="dark"] {
   --hair-strong: color-mix(in srgb, var(--ink-2) 35%, transparent);
   --selection: color-mix(in srgb, var(--accent) 18%, transparent);
   --hatch: repeating-linear-gradient(135deg, var(--hair) 0 1px, transparent 1px 6px);

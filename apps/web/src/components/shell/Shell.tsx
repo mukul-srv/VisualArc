@@ -10,6 +10,7 @@ import type { Anchor } from "../../lib/comments";
 import type { Panel } from "../../lib/selection";
 import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
+import { applyTheme, nextTheme, storedTheme, watchSystemTheme } from "../../lib/theme";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
 import { emitEditCommand, onProjectsChanged } from "../../lib/shell-events";
 import { applyOverrides, cleanOverrides, keysKey, mergeOverrides, type Overrides } from "../../lib/keys";
@@ -293,11 +294,13 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     projectId: activeProject,
     toggleStar: star,
     edit: emitEditCommand,
+    cycleTheme: () => applyTheme(nextTheme(storedTheme())),
     logout: async () => {
       await logout();
       router.replace("/login");
     },
   };
+  useEffect(watchSystemTheme, []);
   const latestCtx = useRef(ctx);
   useEffect(() => {
     latestCtx.current = ctx;
