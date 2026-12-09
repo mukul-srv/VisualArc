@@ -109,10 +109,11 @@ test("success path: openings fixture -> viewer-loadable GLB with metadata", asyn
 
   const gltf = await loadGlb(api.glbUrl(gen.generation_id));
   const size = new THREE.Box3().setFromObject(gltf.scene).getSize(new THREE.Vector3());
-  // the default gable roof (30 deg) adds 300 mm eaves a side and a ridge of (4.0 + 0.6) / 2 x tan 30 deg
+  // the default gable roof (30 deg): 300 mm verge along the ridge, 500 mm eaves across it, a ridge of 4.0 / 2 x tan 30 deg
+  // above the eaves plane, 120 mm of roof edge under it and an 80 mm ridge cap (settings.py roof_*)
   expect(size.x).toBeCloseTo(9.6 + 0.6, 3);
-  expect(size.y).toBeCloseTo(0.2 + 3.0 + 2.3 * Math.tan(Math.PI / 6), 3); // slab + walls + ridge
-  expect(size.z).toBeCloseTo(4.0 + 0.6, 3);
+  expect(size.y).toBeCloseTo(0.2 + 3.0 + 0.12 + 2.0 * Math.tan(Math.PI / 6) + 0.08, 3); // slab + walls + roof
+  expect(size.z).toBeCloseTo(4.0 + 1.0, 3);
 
   // opening metadata made it through API -> GLB -> three.js userData
   let openings = 0;
@@ -487,7 +488,8 @@ test("a tall ceiling alone no longer leaves the walls and roof short: everything
   const ceilingPlane = top("ceiling").top; // finished floor 0.2 + 9.0
   expect(ceilingPlane).toBeCloseTo(9.2, 3);
   expect(top("wall").top).toBeGreaterThanOrEqual(ceilingPlane - 1e-6); // walls reach the ceiling
-  expect(top("roof").bottom).toBeGreaterThanOrEqual(ceilingPlane - 1e-6); // the roof sits on top of them, not below the ceiling
+  // the roof sits on top of them; only its eave edge, 500 mm out along a 30 deg slope, hangs below the wall tops
+  expect(top("roof").bottom).toBeGreaterThanOrEqual(ceilingPlane - 0.5 * Math.tan(Math.PI / 6) - 1e-6);
   // and every mesh the walking camera should draw is visible on its layers (nothing is hidden by a rule)
   const camera = new THREE.PerspectiveCamera();
   camera.layers.enable(1);
