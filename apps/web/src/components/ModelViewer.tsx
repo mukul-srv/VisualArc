@@ -1467,7 +1467,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             top={top}
             measuring={measuring}
             roofPresent={roofPresent}
-            roofOn={roofOn}
+            roofOn={roofOn && !(cutOn && !walking)}
             onWalk={() => toggleWalk.current()}
             recording={recLeft}
             recordNote={recNote}
@@ -1507,8 +1507,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               setCeiling.current(!ceilingOn);
             }}
             onRoof={() => {
-              setRoofOn(!roofOn);
-              setRoof.current(!roofOn);
+              const cut = cutOn && !walking; // the roof is hidden by Cutaway: asking for it ends the cut
+              if (cut) {
+                setCutOn(false);
+                setCut.current(false);
+              }
+              setRoofOn(cut || !roofOn);
+              setRoof.current(cut || !roofOn);
             }}
             onTop={() => {
               setTopState(!top);

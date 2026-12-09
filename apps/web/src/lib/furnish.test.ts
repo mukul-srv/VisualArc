@@ -388,7 +388,7 @@ test("wall-hung decor is cut with the walls on its own materials; pendants show 
   disposeFurniture(group);
 });
 
-test("pieces made to stand against a wall sit within 10 mm of its face and never inside it", () => {
+test("pieces made to stand against a wall sit 5 mm from its face and never inside it", () => {
   // rooms as the engine gives them for a 200 mm outer / 100 mm inner wall plan: polygons are the wall faces
   const rooms = [
     room("Kitchen", rect(100, 100, 4850, 4350)), room("Maid Room", rect(5050, 100, 3400, 4350)),
@@ -406,6 +406,6 @@ test("pieces made to stand against a wall sit within 10 mm of its face and never
     }));
     const cs = rectCorners(p);
     expect(cs.every((q) => inside(q, ring)), `${p.id} inside`).toBe(true);
-    expect(Math.min(...cs.map(gap)), `${p.id} gap`).toBeLessThanOrEqual(10);
+    expect(Math.min(...cs.map(gap)), `${p.id} gap`).toBeCloseTo(5, 0);
   }
 });
