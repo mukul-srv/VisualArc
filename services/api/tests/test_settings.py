@@ -138,6 +138,7 @@ def test_defaults_match_document_08():
             ("residential", dict_preset(2700, 2700, 2100, 1200, 900, 3000, 200, "gable", 30, 900)),
             ("commercial", dict_preset(3000, 2700, 2100, 1500, 900, 3600, 250, "flat", 0, 1100)),
         ),
+        "min_standard_wall_height_mm": 2400.0,
         "wall_thickness_min_mm": 50.0,
         "wall_thickness_max_mm": 600.0,
         "plausible_footprint_mm": (1000.0, 500_000.0),
