@@ -560,8 +560,9 @@ def find_junctions(
         for (h, p), (v, q) in permutations(ends, 2)
         if horiz(h) and vert(v) and math.dist(p, q) <= tol
     ]
+    inferred = unary_union(squares).difference(covered).difference(leftover) if squares else None
     if squares:
-        leftover = unary_union([leftover, unary_union(squares).difference(covered)])
+        leftover = unary_union([leftover, inferred])
     if diagonal:
         # a diagonal wall's footprint matches its face lines only to float noise: the hairline slivers along
         # it would join separate corner pieces, so thin strips (a thousandth of a mm) are opened away
@@ -583,6 +584,17 @@ def find_junctions(
             junctions.append(
                 JunctionPiece(f"junction-{len(junctions) + 1:03d}", _ring(p), touching)
             )
+            if inferred is not None and p.intersection(inferred).area > tol:
+                issues.append(
+                    Issue(
+                        code="corner_square_inferred",
+                        severity="warning",
+                        message=f"{junctions[-1].id}: the face lines stop at the corner's centre, so the "
+                        f"outer square {x0:.1f},{y0:.1f}..{x1:.1f},{y1:.1f} is not drawn; filled from "
+                        "the two wall thicknesses (inferred, not in the DXF)",
+                        sources=[s.ref for w in walls if w.id in touching for s in w.sources],
+                    )
+                )
         else:
             issues.append(
                 Issue(
