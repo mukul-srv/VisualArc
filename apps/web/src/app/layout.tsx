@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Gloock, IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
 import PlanLoader from "@/components/PlanLoader";
 import Effects from "@/components/Effects";
@@ -20,6 +20,8 @@ export const metadata: Metadata = {
   title: { default: "Edifeye", template: "%s | Edifeye" },
   description: "Floor plans to 3D building models in the browser.",
 };
+
+export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: light)", color: "#F2F1EE" }, { media: "(prefers-color-scheme: dark)", color: "#17181A" }] };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

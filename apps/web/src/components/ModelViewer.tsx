@@ -324,7 +324,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     renderer.localClippingEnabled = true; // the cutaway clips per material
     const onLost = () => setNoGl(true);
     renderer.domElement.addEventListener("webglcontextlost", onLost);
-    const accent = themeColor("accent", "#a3442a");
+    let accent = themeColor("accent", "#a3442a");
     renderer.setSize(el.clientWidth, el.clientHeight);
     el.appendChild(renderer.domElement);
     glCanvas.current = renderer.domElement;
@@ -337,7 +337,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     let grid = new THREE.GridHelper(20, 20); // 1 cell = 1 m; resized to the model once loaded
     scene.add(grid);
     // the grid follows the theme (the stage behind the canvas is CSS)
-    const regrid = () => (grid.material as THREE.LineBasicMaterial).color.set(themeColor("ink-2", "#55575c"));
+    const regrid = () => {
+      (grid.material as THREE.LineBasicMaterial).color.set(themeColor("ink-2", "#55575c"));
+      accent = themeColor("accent", "#a3442a");
+      for (const o of mObjs) ((o as THREE.Mesh | THREE.Line).material as THREE.MeshBasicMaterial).color.set(o instanceof THREE.Line ? themeColor("ink", "#191a1c") : accent); // measure markers and line
+    };
     document.addEventListener("theme", regrid);
     // catches the building's shadow so it sits on the drafting paper
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.3 }));

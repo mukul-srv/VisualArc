@@ -1,6 +1,6 @@
 /* Glass (landing cards, popovers, menus, palette, toasts, viewer toolbar). Docked panels stay solid. */
 :root { --glass-fill: linear-gradient(180deg, rgba(255, 255, 255, .78), rgba(255, 255, 255, .66)); --glass-blur: blur(20px) saturate(1.4); --glass-edge: inset 0 0 0 1px rgba(255, 255, 255, .55), 0 0 0 1px rgba(28, 26, 23, .06); }
-.eve { --glass-fill: linear-gradient(180deg, color-mix(in srgb, var(--raised) 78%, transparent), color-mix(in srgb, var(--raised) 66%, transparent)); --glass-edge: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+.eve, html[data-theme="dark"]:not(:has([data-landing])) { --glass-fill: linear-gradient(180deg, color-mix(in srgb, var(--raised) 78%, transparent), color-mix(in srgb, var(--raised) 66%, transparent)); --glass-edge: inset 0 0 0 1px rgba(255, 255, 255, .14); }
 @media (max-width: 900px) { :root { --glass-blur: blur(12px); } }
 .glass { background: var(--glass-fill); box-shadow: var(--glass-edge), var(--shadow-2); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-radius: 12px; color: var(--ink); }
 @supports not (backdrop-filter: blur(1px)) { .glass { background: color-mix(in srgb, var(--raised) 94%, transparent); } }
