@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { FACADE, paintFacade } from "./facade-paint";
+import { FACADE, facadeSize, hasFacade, paintFacade, setFacadeVisible } from "./facade-paint";
 
 const part = (p: string) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: "#123456" }));
@@ -21,4 +21,30 @@ test("each facade part gets its style colour, null restores the engine colour, o
   expect((wall.material as THREE.MeshStandardMaterial).color.getHexString()).toBe("abcdef");
   paintFacade(g, null);
   expect((skin.material as THREE.MeshStandardMaterial).color.getHexString()).toBe("123456");
+});
+
+test("the facade switch hides and shows every facade part and nothing else", () => {
+  const g = new THREE.Group();
+  const wall = new THREE.Mesh(new THREE.BoxGeometry());
+  wall.userData = { type: "wall" };
+  g.add(wall, part("skin"), part("plinth"), part("canopy"));
+  expect(hasFacade(g)).toBe(true);
+  setFacadeVisible(g, false);
+  expect(g.children.map((c) => c.visible)).toEqual([true, false, false, false]);
+  setFacadeVisible(g, true);
+  expect(g.children.every((c) => c.visible)).toBe(true);
+  expect(hasFacade(new THREE.Group().add(wall))).toBe(false);
+});
+
+test("a part's height and projection come from its mesh, also on a turned wall", () => {
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.04, 0.08)); // 1.2 m long, 80 mm out
+  sill.userData = { type: "facade_part", part: "sill" };
+  sill.rotation.y = Math.PI / 6;
+  sill.position.set(3, 1, -2);
+  const s = facadeSize(sill);
+  expect(s.height).toBeCloseTo(0.04, 6);
+  expect(s.projection).toBeCloseTo(0.08, 2);
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(5, 0.45, 5));
+  plinth.userData = { type: "facade_part", part: "plinth" };
+  expect(facadeSize(plinth)).toEqual({ height: expect.closeTo(0.45, 6) });
 });

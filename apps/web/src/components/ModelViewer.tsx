@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { paintFacade } from "@/lib/facade-paint";
+import { facadeSize, hasFacade, paintFacade, setFacadeVisible } from "@/lib/facade-paint";
 import { buildFloorFinishes, defaultMaterials, paintRoof, paintStaged, STYLES, userChoseFloor, type StyleId } from "@/lib/finishes";
 import { buildTrim } from "@/lib/trim";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
@@ -148,6 +148,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [surroundOn, setSurroundOn] = useState(false); // lawn, path, wall and trees around the building; off = the clean grid
   const surroundRef = useRef(false); // survives a reload of the scene
   const setSurround = useRef<(on: boolean) => void>(() => {});
+  const [facadePresent, setFacadePresent] = useState(false);
+  const [facadeOn, setFacadeOn] = useState(true); // plinth, wall finish, sills, lintels, reveals, step and canopy; off = plain walls
+  const facadeRef = useRef(true); // survives a reload of the scene
+  const setFacade = useRef<(on: boolean) => void>(() => {});
   const [bake, setBake] = useState<BakeState>(NO_BAKE);
   const baker = useRef<Baker | null>(null);
   const setRoof = useRef<(on: boolean) => void>(() => {});
@@ -439,6 +443,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         paintStaged(r, fid, map, useDefaults ? styleRef.current : null);
         paintRoof(r, useDefaults ? styleRef.current : null);
         paintFacade(r, useDefaults ? styleRef.current : null);
+        setFacadeVisible(r, facadeRef.current);
         setCeilingVisible(r, ceilingShown); // a swapped ceiling material needs the depth offset again
         const fin = finishes.get(r);
         if (fin) fin.visible = useDefaults && !userChoseFloor(r, fid, map);
@@ -538,7 +543,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const gate = createTapGate();
     const select = (ray: THREE.Ray) => {
       if (!model || walker.pos) return;
-      const pick = pickElement(pickable(), ray);
+      const pick = pickElement(pickable(), ray, { facade: true });
       clearSelection();
       if (!pick) return setPanel(null);
       const ud = pick.mesh.userData as ElementData;
@@ -550,7 +555,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       }
       highlight(pick.mesh);
       setPicked({ floor: (rootOf(pick.mesh)?.userData.floorId as string | null) ?? null, id: ud.id, type: ud.type });
-      setPanel(describeElement(ud));
+      setPanel(describeElement(ud, ud.type === "facade_part" ? facadeSize(pick.mesh) : undefined, buildingRef.current?.floors.find((f) => f.id === rootOf(pick.mesh)?.userData.floorId)?.name));
     };
     const onUp = (e: PointerEvent) => {
       // walking has its own taps (onLookUp)
@@ -999,6 +1004,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           cutApply(); // shows the roof only when the walls are not cut
           bk.sync();
         };
+        setFacadePresent([...roots.values()].some(hasFacade));
+        setFacade.current = (on) => {
+          facadeRef.current = on;
+          roots.forEach((r) => setFacadeVisible(r, on));
+          bk.sync(); // the bake key follows what is shown
+        };
+        setFacade.current(facadeRef.current);
         setCeilingPresent([...roots.values()].some(hasCeiling));
         setCeilingOn(true);
         setCeiling.current = (on) => {
@@ -1532,6 +1544,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               surroundRef.current = !surroundOn;
               setSurround.current(!surroundOn);
             }}
+            facadeOn={facadeOn}
+            onFacade={facadePresent ? () => {
+              setFacadeOn(!facadeOn);
+              setFacade.current(!facadeOn);
+            } : undefined}
             cutOn={cutOn}
             onCut={() => {
               setCutOn(!cutOn);

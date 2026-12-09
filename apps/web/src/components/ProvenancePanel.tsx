@@ -38,7 +38,7 @@ export function ProvenancePanel({ panel, issues, empty = "Select an element to s
   return (
     <section aria-label="Provenance of the selection">
       <h2 style={{ fontSize: 16 }}>
-        {panel.title} <code>{panel.id}</code>
+        {panel.title} {!panel.quietId && <code>{panel.id}</code>}
       </h2>
       {note && <p>{note}</p>}
       <p>

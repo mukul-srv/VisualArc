@@ -6,7 +6,7 @@ export function MetadataPanel({ panel }: { panel: Panel | null }) {
   return (
     <aside aria-label="Selection">
       <h2 style={{ margin: "0 0 4px", fontSize: 16 }}>
-        {panel.title} <code>{panel.id}</code>
+        {panel.title} {!panel.quietId && <code>{panel.id}</code>}
       </h2>
       <table>
         <tbody>
@@ -15,7 +15,9 @@ export function MetadataPanel({ panel }: { panel: Panel | null }) {
               <th style={{ textAlign: "left", paddingRight: 8, fontWeight: 400 }}>{r.label}</th>
               <td>
                 {r.value}
-                {r.provenance && (
+                {/* help replaces the long provenance tag: the "?" gives the reason */}
+                {r.help && <small tabIndex={0} title={r.help} aria-label={r.help} style={{ marginLeft: 6, cursor: "help", textDecoration: "underline dotted" }}>?</small>}
+                {r.provenance && !r.help && (
                   <span style={{ marginLeft: 6 }} className="chip prov" data-prov={r.provenance}>[{PROVENANCE_LABEL[r.provenance]}]</span>
                 )}
               </td>
