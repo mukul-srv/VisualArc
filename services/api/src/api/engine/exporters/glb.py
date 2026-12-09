@@ -116,11 +116,6 @@ def build_scene(project: Project) -> trimesh.Scene:
                                  "roof_id": roof.id, "kind": roof.kind,
                                  "sources": [x.model_dump(mode="json") for x in roof.sources]}
                 box_uv(mesh)
-                # a zero-area face has no normal; NaN normals make GLTFLoader reject the file. The face stays.
-                vn = mesh.vertex_normals.copy()
-                if not np.isfinite(vn).all():
-                    vn[~np.isfinite(vn).all(axis=1)] = (0.0, 1.0, 0.0)
-                    mesh.vertex_normals = vn
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
             for pid, (part, o, mesh) in build_opening_parts(floor).items():
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)

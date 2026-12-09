@@ -81,17 +81,19 @@ def test_flat_by_label_gets_the_flat_material_and_a_commercial_flat_default_is_n
 L = [(0, 0), (9000, 0), (9000, 4500), (4500, 4500), (4500, 8500), (0, 8500)]
 
 
-def test_roof_part_normals_are_finite_for_every_shape_and_keep_all_faces(tmp_path):
+def test_roof_parts_have_no_sliver_faces_and_stay_closed_for_every_style(tmp_path):
+    """A sliver (zero-area) face gave NaN normals, so GLTFLoader refused the file; closed parts stay closed."""
     import numpy as np
 
     from api.engine.adapters.dxf.reader import read_dxf
-    from api.engine.exporters.glb import build_scene
     from api.engine.geometry3d.extrude import build_roof_extras
 
-    for rt in ("gable", "hip", "shed", "flat"):
-        p = read_dxf(_plan(tmp_path, None, L), 3000, ceiling_height=3000, building_type="residential", params={"roof_type": rt})
-        scene = build_scene(p)
-        parts = build_roof_extras(p.buildings[0].floors[0])
-        for pid, (_, _, m) in parts.items():
-            g = scene.geometry[pid]
-            assert np.isfinite(g.vertex_normals).all() and len(g.faces) == len(m.faces)
+    for outline in (None, L):
+        for rt in ("gable", "hip", "shed", "flat"):
+            p = read_dxf(_plan(tmp_path, None, outline), 3000, ceiling_height=3000, building_type="residential", params={"roof_type": rt})
+            for pid, (part, _, m) in build_roof_extras(p.buildings[0].floors[0]).items():
+                tri = m.vertices[m.faces]
+                area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2
+                assert area.min() > 1.0, (rt, pid)
+                if part not in ("fascia", "soffit"):
+                    assert m.is_watertight, (rt, pid)
