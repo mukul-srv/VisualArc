@@ -25,6 +25,7 @@ for (const [name, viewport, touch] of [["desktop", { width: 1280, height: 800 },
       tick();
     });
     const toasts = page.getByRole("status", { name: "Job notifications" });
+    await expect(toasts).toContainText("Done", { timeout: 15_000 }); // a toast is on screen while the layout is sampled
     await expect(toasts).not.toContainText("Done", { timeout: 30_000 });
     const seen = await page.evaluate(() => [...(window as unknown as { __seen: Set<string> }).__seen]);
     expect(seen).toHaveLength(1);

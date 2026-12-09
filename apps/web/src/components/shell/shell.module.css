@@ -63,7 +63,7 @@
 .splitV:active::after, .splitH:active::after { background: var(--accent); }
 
 /* an overlay above the status bar, not a grid row: a toast arriving or leaving must not resize the editor (the 3D view reframed with each one). Right padding keeps clear of the mascot launcher */
-.toasts { position: fixed; z-index: var(--z-toast); right: 0; bottom: 28px; max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-height: 30dvh; overflow: hidden auto; padding: 0 80px 0 8px; pointer-events: none; }
+.toasts { position: fixed; z-index: var(--z-toast); right: 0; bottom: 28px; max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-height: 30vh; max-height: 30dvh; overflow: hidden auto; padding: 0 80px 0 8px; pointer-events: none; }
 .toast { pointer-events: auto; position: relative; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; padding: 8px 12px; overflow-wrap: anywhere; animation: toast-in var(--dur-3) var(--spring-ui); }
 .toast[data-state="failed"] > svg:first-child { color: var(--danger); }
 .toast[data-state="succeeded"] > svg:first-child { color: var(--ok); }

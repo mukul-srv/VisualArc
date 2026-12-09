@@ -60,3 +60,24 @@ it("without the API: the page cross-fades through data-theming, removed after th
   vi.advanceTimersByTime(THEME_MS + 60);
   expect(s.attrs.has("data-theming")).toBe(false);
 });
+
+it("a rapid second toggle keeps data-theming until its own end", () => {
+  vi.useFakeTimers();
+  const s = setup({});
+  transitionTheme(vi.fn());
+  vi.advanceTimersByTime(THEME_MS - 100);
+  transitionTheme(vi.fn());
+  vi.advanceTimersByTime(200); // the first one's timer has fired
+  expect(s.attrs.has("data-theming")).toBe(true);
+  vi.advanceTimersByTime(THEME_MS);
+  expect(s.attrs.has("data-theming")).toBe(false);
+});
+
+it("a throwing startViewTransition falls back to the cross-fade", () => {
+  const s = setup({ vt: true });
+  s.startViewTransition.mockImplementationOnce(() => { throw new Error("nope"); });
+  const change = vi.fn();
+  transitionTheme(change);
+  expect(change).toHaveBeenCalledOnce();
+  expect(s.attrs.has("data-theming")).toBe(true);
+});
