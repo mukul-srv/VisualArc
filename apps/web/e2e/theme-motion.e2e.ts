@@ -29,14 +29,26 @@ test("theme motion: without the View Transitions API the page cross-fades", asyn
   await page.addInitScript(() => { Object.defineProperty(document, "startViewTransition", { value: undefined }); });
   await open(page);
   const from = await bg(page);
+  // every colour the body shows over the next second, sampled per frame in the page (a poll from here could miss the fade)
+  await page.evaluate(() => {
+    const w = window as unknown as { __c: Set<string>; __done: boolean };
+    w.__c = new Set();
+    const t0 = performance.now();
+    const tick = () => {
+      w.__c.add(getComputedStyle(document.body).backgroundColor);
+      if (performance.now() - t0 < 1000) requestAnimationFrame(tick);
+      else w.__done = true;
+    };
+    tick();
+  });
   await page.getByRole("button", { name: "Theme: light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator("html")).toHaveAttribute("data-theming", "");
-  const seen = new Set<string>();
-  await expect.poll(async () => { seen.add(await bg(page)); return await page.locator("html").getAttribute("data-theming"); }, { timeout: 5_000, intervals: [30] }).toBeNull();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __done: boolean }).__done), { timeout: 5_000 }).toBe(true);
+  const seen = await page.evaluate(() => [...(window as unknown as { __c: Set<string> }).__c]);
   const to = await bg(page);
   expect(to).not.toBe(from);
-  expect([...seen].filter((c) => c !== from && c !== to).length).toBeGreaterThan(0); // in-between colours were painted
+  expect(seen.filter((c) => c !== from && c !== to).length).toBeGreaterThan(0); // in-between colours were painted
+  await expect(page.locator("html")).not.toHaveAttribute("data-theming", /.*/);
 });
 
 test("theme motion: reduced motion switches at once", async ({ page }) => {
