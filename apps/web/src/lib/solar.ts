@@ -32,10 +32,10 @@ export function sunDirection(azimuth: number, elevation: number, northDeg: numbe
   return [Math.sin(b) * Math.cos(el), Math.sin(el), -Math.cos(b) * Math.cos(el)];
 }
 
-/** Sun and sky strength (0..1) from the sun's elevation: the sun fades out over the first ~10 degrees and
- *  the sky never goes below NIGHT_SKY. */
 /** Night sky level: an unbaked model has no other light, so below this its interior walls go black. */
 const NIGHT_SKY = 0.45;
+/** Sun and sky strength (0..1) from the sun's elevation: the sun fades out over the first ~10 degrees and
+ *  the sky never goes below NIGHT_SKY. */
 export function daylight(elevation: number): { sun: number; sky: number } {
   const t = Math.max(0, Math.min(1, elevation / 10));
   return { sun: t * t * (3 - 2 * t), sky: NIGHT_SKY + (1 - NIGHT_SKY) * Math.max(0, Math.min(1, (elevation + 6) / 16)) };
