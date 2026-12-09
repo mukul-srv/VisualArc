@@ -11,7 +11,7 @@ import type { Anchor } from "../../lib/comments";
 import type { Panel } from "../../lib/selection";
 import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
-import { applyTheme, nextTheme, storedTheme, watchSystemTheme } from "../../lib/theme";
+import { applyTheme, nextTheme, storedTheme } from "../../lib/theme";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
 import { emitEditCommand, emitProjectsChanged, onProjectsChanged, onShare } from "../../lib/shell-events";
 import { applyOverrides, cleanOverrides, keysKey, mergeOverrides, type Overrides } from "../../lib/keys";
@@ -313,7 +313,6 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
       router.replace("/login");
     },
   };
-  useEffect(watchSystemTheme, []);
   const latestCtx = useRef(ctx);
   useEffect(() => {
     latestCtx.current = ctx;
