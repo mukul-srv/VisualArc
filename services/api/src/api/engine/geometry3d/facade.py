@@ -107,18 +107,21 @@ def _faces(floor: Floor, base: float, lift: float, s: Settings):
     footprint = _footprint(floor, unary_union([e[1] for e in elements]), s)
     near, done = footprint.boundary.buffer(tol), None
     faces: list[_Face] = []
-    for el_id, poly, top, _ in elements:
+    for el_id, poly, top, wall in elements:
+        # a junction's outline edge can be short (the mitre of a bend in a curved wall): it still skins the V
+        # between its neighbours' panels, so it only has to beat the edge tolerance
+        least = s.facade_min_piece_mm if wall is not None else s.facade_bend_piece_mm
         ring = list(orient(poly, 1.0).exterior.coords)
         for a, b in pairwise(ring):
             seg = LineString([a, b])
-            if seg.length < s.facade_min_piece_mm:
+            if seg.length < least:
                 continue
             e = (np.array(b) - np.array(a)) / seg.length
             for ln in _lines(seg.intersection(near)):
                 if done is not None:  # the same stretch seen from a neighbouring element
                     ln = ln.difference(done)
                 for piece in _lines(ln):
-                    if piece.length < s.facade_min_piece_mm:
+                    if piece.length < least:
                         continue
                     pts = sorted((np.array(piece.coords[0]), np.array(piece.coords[-1])), key=lambda q: float(np.dot(q, e)))
                     faces.append(_Face(el_id, pts[0], e, np.array([e[1], -e[0]]), piece.length, top))
@@ -293,7 +296,11 @@ def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS, above: tupl
             m.apply_translation((0, 0, base))
             solids.append(m)
         if solids:
-            out.parts["plinth-001"] = FacadePart("plinth", "", trimesh.util.concatenate(solids))
+            plinth = trimesh.util.concatenate(solids)
+            ok = plinth.nondegenerate_faces(height=s.facade_edge_tol_mm / 1000) & np.isfinite(plinth.face_angles).all(axis=1)
+            plinth.update_faces(ok)  # near-collinear outline points (curved walls) give
+            plinth.remove_unreferenced_vertices()  # degenerate faces, whose normals are NaN
+            out.parts["plinth-001"] = FacadePart("plinth", "", plinth)
     out.parts = dict(sorted(out.parts.items()))
     out.issues.sort(key=lambda i: (i.code, i.message))
     return out

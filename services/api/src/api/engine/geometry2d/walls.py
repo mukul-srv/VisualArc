@@ -12,9 +12,10 @@ from dataclasses import dataclass, replace
 from itertools import combinations, permutations
 
 from shapely import set_precision
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import LineString, MultiPoint, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
+from shapely.strtree import STRtree
 
 from api.engine.canonical.model import Issue, Point2, SourceRef, Suggestion
 from api.engine.settings import DEFAULTS, Settings
@@ -525,8 +526,49 @@ def _min_side(p: Polygon) -> float:
 def _ring(p: Polygon) -> list[Point2]:
     """CCW exterior ring, collinear points dropped, starting at the min vertex."""
     pts = list(orient(p.simplify(0), 1.0).exterior.coords)[:-1]
+    # float noise from turned walls leaves a vertex twice (the ring's last point on its first): a zero-length edge
+    # makes zero-area triangles, whose normals are NaN
+    pts = [q for i, q in enumerate(pts) if math.dist(q, pts[i - 1]) > DEFAULTS.tolerance_mm]
     k = pts.index(min(pts))
     return pts[k:] + pts[:k]
+
+
+def _mitres(walls: list[PairedWall], settings: Settings) -> list[Polygon]:
+    """Mitre fills for bends between walls (at least one off the axes: a chord of a curved wall, a diagonal): two
+    walls whose face lines share both end points meet in a bend, and the wedge between their square-cut ends
+    on the outer side is filled (convex hull of the shared points and the two ends' corners, minus the walls).
+    Needs no closed outline, so a free-standing curved wall is joined as well as a room's."""
+    tol = settings.diagonal_tol_mm
+    thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
+    skew = lambda w: w.start[0] != w.end[0] and w.start[1] != w.end[1]
+    rects = [w.rect() for w in walls]
+    tree, out = STRtree(rects), []
+    for i, a in enumerate(walls):
+        for j in sorted(int(x) for x in tree.query(rects[i].buffer(tol))):
+            b = walls[j]
+            if j <= i or not (skew(a) or skew(b)):
+                continue
+            shared: list[Point2] = []
+            for s in a.sources:
+                for p in (s.start, s.end):
+                    if any(math.dist(p, q) <= tol for t in b.sources for q in (t.start, t.end)) and all(
+                            math.dist(p, r) > tol for r in shared):
+                        shared.append(p)
+            if len(shared) != 2 or not thk_min - tol <= math.dist(*shared) <= thk_max + tol:
+                continue
+            mid = ((shared[0][0] + shared[1][0]) / 2, (shared[0][1] + shared[1][1]) / 2)
+            corners = list(shared)
+            for w in (a, b):
+                end = min((w.start, w.end), key=lambda p: math.dist(p, mid))
+                nx, ny = normal(w.start, w.end)
+                h = w.thickness / 2
+                corners += [(end[0] - nx * h, end[1] - ny * h), (end[0] + nx * h, end[1] + ny * h)]
+            hull = MultiPoint(corners).convex_hull
+            if isinstance(hull, Polygon):
+                wedge = hull.difference(unary_union([rects[i], rects[j]]))
+                if wedge.area > settings.tolerance_mm:
+                    out.append(wedge)
+    return out
 
 
 def find_junctions(
@@ -548,7 +590,9 @@ def find_junctions(
     if diagonal:  # turned lines meet to float noise only: put the nodes on a thousandth-of-a-mm grid
         net = [set_precision(g, tol * 1000) for g in net]
     faces = polygonize(unary_union(net))
-    material = unary_union([f for f in faces if f.intersection(covered).area > tol])
+    # on the thousandth-mm grid a face next to turned walls overlaps them by strips of that width: not material
+    touch = tol * 1000 * sum(math.dist(w.start, w.end) for w in walls) if diagonal else tol
+    material = unary_union([f for f in faces if f.intersection(covered).area > touch])
     leftover = material.difference(covered)
     # an L joint whose face lines stop at the centre point leaves its outer square open: no enclosed region,
     # so the lines alone never fill it. The square is inferred from the two thicknesses (a junction piece).
@@ -568,6 +612,10 @@ def find_junctions(
         # it would join separate corner pieces, so thin strips (a thousandth of a mm) are opened away
         eps = tol * 1000
         leftover = leftover.buffer(-eps, join_style="mitre").buffer(eps, join_style="mitre")
+    if mitres := _mitres(walls, settings):  # exact, so added after the hairline cleanup that would round their tips off
+        exact = unary_union([m.difference(covered) for m in mitres])
+        # the closed-outline fill of the same joint (if any) matches the exact one to float noise: replace it
+        leftover = unary_union([leftover.difference(exact.buffer(settings.diagonal_tol_mm, join_style="mitre")), exact])
 
     parts = [
         g

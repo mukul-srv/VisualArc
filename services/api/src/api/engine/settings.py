@@ -93,6 +93,7 @@ class Settings:
     facade_skin_mm: float = 10.0
     facade_edge_tol_mm: float = 1.0  # a wall face this close to the outline counts as on it
     facade_min_piece_mm: float = 20.0  # shorter face pieces are noise
+    facade_bend_piece_mm: float = 2.0  # ... except a junction's, which closes the bend between two wall panels
     facade_cover_ratio: float = 0.5  # an enclosed void is a courtyard (outside) when under this share has a floor
     facade_plinth_height_mm: float = 450.0  # 300-600 typical
     facade_plinth_proud_mm: float = 25.0  # 20-30 typical
@@ -215,6 +216,17 @@ class Settings:
     diagonal_walls: bool = True
     diagonal_angle_tol_deg: float = 0.05
     diagonal_tol_mm: float = 1.0
+
+    # Curved walls: a wall-layer ARC, CIRCLE or bulged LWPOLYLINE segment is cut into straight chords (each a
+    # normal wall line, so every diagonal-wall rule applies). Chord count per arc = fewest chords whose sagitta
+    # (gap between chord and true arc) stays within arc_chord_sagitta_mm, at most arc_max_chords. Concentric
+    # arcs with the same start and sweep (the two faces of one wall) share a chord count so their chords pair.
+    # PROVISIONAL: 5 mm is invisible at plan and 3D scale; 128 keeps a 10 m radius circle under 3 deg a chord.
+    arc_chord_sagitta_mm: float = 5.0
+    arc_max_chords: int = 128
+    # An opening marker on a curve gets one straight chord, this much longer than it on each side (a pier the cut
+    # leaves); the chord's gap to the true arc grows with its length, so this stays small. PROVISIONAL.
+    arc_opening_margin_mm: float = 100.0
 
     # Gap healing: a gap up to this wide between two collinear wall lines on the same layer is closed
     # (the lines are joined), ALWAYS reported as `wall_gap_healed` with its size. Never applied at or above

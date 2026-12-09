@@ -1,0 +1,284 @@
+"""Curved walls: ARC, CIRCLE and bulged LWPOLYLINE wall lines are cut into chords that behave as one smooth wall
+(adapters/dxf/arcs.py). Plans are built here with ezdxf; expected values come from the circle formulas."""
+
+import math
+from dataclasses import replace
+
+import ezdxf
+import ifcopenshell
+import numpy as np
+import pytest
+
+from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.exporters.glb import build_scene, export_glb
+from api.engine.exporters.ifc import build_ifc
+from api.engine.settings import DEFAULTS
+
+T = 200.0  # wall thickness
+QUARTER = math.tan(math.pi / 8)  # bulge of a 90 degree segment
+
+
+def _doc(*layers):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.units = ezdxf.units.MM
+    for name in ("A-WALL", "A-DOOR", "A-GLAZ", *layers):
+        doc.layers.add(name)
+    return doc
+
+
+def _ring(msp, r, centre=(0.0, 0.0), layer="A-WALL"):
+    """A circle of radius r as a closed LWPOLYLINE of four 90 degree bulged segments."""
+    pts = [(centre[0] + r * math.cos(a), centre[1] + r * math.sin(a), QUARTER) for a in (0, math.pi / 2, math.pi, 1.5 * math.pi)]
+    msp.add_lwpolyline(pts, format="xyb", close=True, dxfattribs={"layer": layer})
+
+
+def _read(tmp_path, doc, settings=DEFAULTS):
+    path = tmp_path / "c.dxf"
+    doc.saveas(path)
+    return read_dxf(path, 2700, ceiling_height=2700, settings=settings)
+
+
+def _floor(p):
+    return p.buildings[0].floors[0]
+
+
+def _codes(p):
+    return [i.code for i in p.issues]
+
+
+def _round_room(tmp_path, r=2400.0, settings=DEFAULTS):
+    doc = _doc()
+    msp = doc.modelspace()
+    _ring(msp, r + T / 2)
+    _ring(msp, r - T / 2)
+    return _read(tmp_path, doc, settings)
+
+
+def _d_room(tmp_path, length=6000.0, r=2000.0):
+    """A rectangle `length` long whose right end is a semicircle (centre on its end line), faces +-T/2."""
+    doc = _doc()
+    for off in (T / 2, -T / 2):
+        doc.modelspace().add_lwpolyline(
+            [(-off, -(r + off), 0), (length, -(r + off), 1), (length, r + off, 0), (-off, r + off, 0)],
+            format="xyb", close=True, dxfattribs={"layer": "A-WALL"})
+    return _read(tmp_path, doc)
+
+
+def _sagitta_polygon_area(r, chords):  # area of the regular polygon the chords make
+    return 0.5 * chords * r * r * math.sin(2 * math.pi / chords)
+
+
+def test_round_room_closes_with_the_circle_area_and_no_joint_issues(tmp_path):
+    p = _round_room(tmp_path)
+    f = _floor(p)
+    (room,) = f.rooms
+    chords = len(f.walls)
+    assert chords == len(f.junctions) and 8 <= chords <= DEFAULTS.arc_max_chords
+    r_in = 2400 - T / 2  # the clear room is bounded by the inner ring
+    assert room.area.value == pytest.approx(math.pi * r_in**2, rel=0.01)
+    assert room.area.value == pytest.approx(_sagitta_polygon_area(r_in, chords), rel=0.002)
+    bad = {"corner_square_inferred", "unexplained_region", "room_outline_open", "unsupported_arc",
+           "unpaired_segment", "non_orthogonal_segment", "unsupported_entity"}
+    assert not bad & set(_codes(p))
+
+
+def test_chords_keep_the_source_handle_and_say_how_they_were_cut(tmp_path):
+    p = _round_room(tmp_path)
+    f = _floor(p)
+    handles = {s.entity_handle for w in f.walls for s in w.sources}
+    notes = [i for i in p.issues if i.code == "arc_tessellated"]
+    assert {i.sources[0].entity_handle for i in notes} == handles and len(handles) == 2
+    assert all("radius" in i.message and "sweep 360.0 deg" in i.message and "straight chords" in i.message for i in notes)
+    assert all(w.thickness.source == "source_extracted" for w in f.walls)
+    assert max(abs(w.thickness.value - T) for w in f.walls) < 1.0  # a chord pair is slightly closer than the radii
+
+
+def test_sagitta_stays_within_the_limit_and_chord_count_is_capped(tmp_path):
+    p = _round_room(tmp_path)
+    assert not [i for i in p.issues if i.code == "arc_chords_coarse"]
+    capped = _round_room(tmp_path, settings=replace(DEFAULTS, arc_max_chords=12))
+    f = _floor(capped)
+    assert len(f.walls) <= 4 * 12  # four 90 degree segments, 12 chords each at most
+    coarse = next(i for i in capped.issues if i.code == "arc_chords_coarse" and "limit of 12" in i.message)
+    assert "sagitta limit" in coarse.message  # reported, never silent
+    assert _floor(capped).rooms  # still a closed room
+
+
+def test_deterministic(tmp_path):
+    a, b = _round_room(tmp_path), _round_room(tmp_path)
+    assert _floor(a).model_dump() == _floor(b).model_dump()
+    assert [i.model_dump() for i in a.issues] == [i.model_dump() for i in b.issues]
+
+
+def test_d_room_one_arc_wall(tmp_path):
+    p = _d_room(tmp_path)
+    f = _floor(p)
+    (room,) = f.rooms
+    r, length = 2000 - T / 2, 6000.0
+    # clear room: x from T/2 to the arc centre line, +-r high, plus the half disc
+    assert room.area.value == pytest.approx((length - T / 2) * 2 * r + math.pi * r * r / 2, rel=0.005)
+    assert len(f.junctions) == len(f.walls) and len(f.walls) > 4
+    assert not {"corner_square_inferred", "unexplained_region", "room_outline_open", "unsupported_arc"} & set(_codes(p))
+    # the straight walls kept their own handle, the arc chords are sourced to the polylines
+    assert {s.entity_handle for w in f.walls for s in w.sources} == {i.sources[0].entity_handle for i in p.issues if i.code == "arc_tessellated"}
+
+
+def test_arc_and_circle_entities_pair_like_polyline_arcs(tmp_path):
+    doc = _doc()
+    msp = doc.modelspace()
+    for r in (2500, 2300):
+        msp.add_circle((0, 0), r, dxfattribs={"layer": "A-WALL"})
+    p = _read(tmp_path, doc)
+    (room,) = _floor(p).rooms
+    assert room.area.value == pytest.approx(math.pi * 2300**2, rel=0.01)
+    doc = _doc()
+    for r in (2500, 2300):  # a half ring from 0 to 180 degrees closed by two straight end caps
+        doc.modelspace().add_arc((0, 0), r, 0, 180, dxfattribs={"layer": "A-WALL"})
+    doc.modelspace().add_line((2300, 0), (2500, 0), dxfattribs={"layer": "A-WALL"})
+    doc.modelspace().add_line((-2300, 0), (-2500, 0), dxfattribs={"layer": "A-WALL"})
+    p = _read(tmp_path, doc)
+    assert len(_floor(p).walls) > 8
+    assert "unsupported_entity" not in _codes(p)
+
+
+def _quarter_arc_with_door(tmp_path, door_len=900.0, at_deg=45.0, **kw):
+    """A free-standing quarter arc wall (radius 3000 centreline, 0 to 90 degrees) and a door marker on it."""
+    doc = _doc()
+    msp = doc.modelspace()
+    for r in (3000 + T / 2, 3000 - T / 2):
+        msp.add_arc((0, 0), r, 0, 90, dxfattribs={"layer": "A-WALL"})
+    a = math.radians(at_deg)
+    c, u = (3000 * math.cos(a), 3000 * math.sin(a)), (-math.sin(a), math.cos(a))
+    n = (u[1] * -1, u[0])  # outward
+    w, h = door_len / 2, T / 2
+    corners = [(c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t) for s, t in ((-w, -h), (w, -h), (w, h), (-w, h))]
+    msp.add_lwpolyline(corners, close=True, dxfattribs={"layer": "A-DOOR"})
+    return _read(tmp_path, doc, **kw)
+
+
+def test_door_on_a_curved_wall_lands_on_one_chord(tmp_path):
+    p = _quarter_arc_with_door(tmp_path)
+    f = _floor(p)
+    (door,) = [o for o in f.openings if o.kind == "door"]
+    assert door.width.value == pytest.approx(900.0, abs=1.0)
+    assert "opening_snapped_to_chord" in _codes(p) and "opening_straddles_chords" not in _codes(p)
+    wall = next(w for w in f.walls if w.id == door.wall_id)
+    assert any(s.entity_handle for s in wall.sources)
+    assert not {"unsupported_arc", "unsupported_entity", "invalid_opening_marker"} & set(_codes(p))
+    # the wall and the opening export: GLB scene and IFC walls (one per chord piece) build without error
+    scene = build_scene(p)
+    assert len(export_glb(scene)) > 1000
+    assert all(np.isfinite(g.vertex_normals).all() for g in scene.geometry.values())  # no degenerate sliver faces
+    data, ifc_issues = build_ifc([(p, (0.0, 0.0))])
+    names = {w.Name for w in ifcopenshell.file.from_string(data.decode()).by_type("IfcWall")}
+    assert {w.id for w in f.walls} <= names  # every chord wall is an IfcWall
+    assert not [i for i in ifc_issues if i["code"] != "ifc_facade_proxy"]  # facade parts are proxies by design
+
+
+def test_several_openings_on_one_ring_each_get_a_chord(tmp_path):
+    doc = _doc()
+    msp = doc.modelspace()
+    _ring(msp, 3100)
+    _ring(msp, 2900)
+    for deg, layer in ((270, "A-DOOR"), (330, "A-GLAZ"), (30, "A-GLAZ"), (90, "A-GLAZ"), (150, "A-GLAZ"), (210, "A-GLAZ")):
+        a = math.radians(deg)
+        c, u, n = (3000 * math.cos(a), 3000 * math.sin(a)), (-math.sin(a), math.cos(a)), (math.cos(a), math.sin(a))
+        msp.add_lwpolyline([(c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t)
+                            for s, t in ((-500, -T / 2), (500, -T / 2), (500, T / 2), (-500, T / 2))],
+                           close=True, dxfattribs={"layer": layer})
+    p = _read(tmp_path, doc)
+    assert len(_floor(p).openings) == 6
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    assert "opening_straddles_chords" not in _codes(p)
+
+
+def test_opening_chord_is_the_opening_plus_the_margin_and_the_gap_is_reported(tmp_path):
+    p = _quarter_arc_with_door(tmp_path)
+    m = DEFAULTS.arc_opening_margin_mm
+    half = (900 / 2 + m) / (3000 - T / 2)  # sin of the half angle on the inner face
+    expected = (3000 + T / 2) * (1 - math.cos(math.asin(half)))  # outer face, the larger gap
+    note = next(i for i in p.issues if i.code == "arc_tessellated" and "radius 3100.0" in i.message)
+    got = float(note.message.split("largest sagitta ")[1].split(" mm")[0])
+    assert got == pytest.approx(expected, rel=0.05) and got < DEFAULTS.arc_chord_sagitta_mm * 20
+    assert not [i for i in p.issues if i.code.startswith("short_cross_pair")]
+
+
+def test_door_running_past_the_wall_end_is_reported_not_moved(tmp_path):
+    p = _quarter_arc_with_door(tmp_path, at_deg=3.0)  # 157 mm from the arc end, 450 mm half length
+    assert "opening_straddles_chords" in _codes(p) and "opening_snapped_to_chord" not in _codes(p)
+
+
+def test_arcs_off_the_wall_layers_and_unsupported_curves_stay_as_before(tmp_path):
+    doc = _doc("A-FLOR")
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 0, 0), (4000, 0, 0.5), (4000, 3000, 0), (0, 3000, 0)], format="xyb", close=True,
+                       dxfattribs={"layer": "A-FLOR"})  # a bulge on the floor layer: unsupported as before
+    msp.add_ellipse((0, 0), (2000, 0), 0.5, dxfattribs={"layer": "A-WALL"})
+    msp.add_spline([(0, 0), (500, 800), (1000, 0)], dxfattribs={"layer": "A-WALL"})
+    p = _read(tmp_path, doc)
+    codes = _codes(p)
+    assert codes.count("unsupported_arc") == 1  # the floor-layer polyline only
+    assert codes.count("unsupported_entity") == 2  # ELLIPSE and SPLINE walls
+    assert "arc_tessellated" not in codes
+
+
+def test_a_bulge_of_nearly_a_full_turn_is_reported_not_read(tmp_path):
+    doc = _doc()
+    doc.modelspace().add_lwpolyline([(0, 0, 1e6), (1000, 0, 0), (1000, 800, 0)], format="xyb",
+                                    dxfattribs={"layer": "A-WALL"})
+    p = _read(tmp_path, doc)
+    assert "unsupported_arc" in _codes(p) and "arc_tessellated" not in _codes(p)
+
+
+def test_a_lone_arc_face_is_reported_unpaired(tmp_path):
+    doc = _doc()
+    doc.modelspace().add_arc((0, 0), 2000, 0, 90, dxfattribs={"layer": "A-WALL"})
+    assert "arc_unpaired" in _codes(_read(tmp_path, doc))
+
+
+def test_extruded_arc_matches_its_mirror(tmp_path):
+    doc = _doc()
+    for r in (2100, 1900):
+        arc = doc.modelspace().add_arc((0, 0), r, 0, 90, dxfattribs={"layer": "A-WALL"})
+        arc.dxf.extrusion = (0, 0, -1)
+    p = _read(tmp_path, doc)
+    xs = [x for w in _floor(p).walls for x in (w.centreline.start[0], w.centreline.end[0])]
+    assert max(xs) < 0 + 1e-6 and min(xs) < -1900  # drawn mirrored about the y axis: the quarter lies at x < 0
+
+
+def _room_with_openings(tmp_path, kind, roof_type):
+    doc = _doc()
+    msp = doc.modelspace()
+    if kind == "round":
+        _ring(msp, 3100)
+        _ring(msp, 2900)
+        spots = ((270, "A-DOOR"), (30, "A-GLAZ"), (150, "A-GLAZ"))
+        for deg, layer in spots:
+            a = math.radians(deg)
+            c, u, n = (3000 * math.cos(a), 3000 * math.sin(a)), (-math.sin(a), math.cos(a)), (math.cos(a), math.sin(a))
+            msp.add_lwpolyline([(c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t)
+                                for s, t in ((-450, -T / 2), (450, -T / 2), (450, T / 2), (-450, T / 2))],
+                               close=True, dxfattribs={"layer": layer})
+    else:
+        for off in (T / 2, -T / 2):
+            msp.add_lwpolyline([(-off, -(2500 + off), 0), (6000, -(2500 + off), 1), (6000, 2500 + off, 0), (-off, 2500 + off, 0)],
+                               format="xyb", close=True, dxfattribs={"layer": "A-WALL"})
+        msp.add_lwpolyline([(1000, -2600), (1900, -2600), (1900, -2400), (1000, -2400)], close=True, dxfattribs={"layer": "A-DOOR"})
+        msp.add_lwpolyline([(3000, 2400), (4200, 2400), (4200, 2600), (3000, 2600)], close=True, dxfattribs={"layer": "A-GLAZ"})
+    path = tmp_path / "r.dxf"
+    doc.saveas(path)
+    return read_dxf(path, 2700, ceiling_height=2700, params={"roof_type": roof_type, "roof_pitch": 30})
+
+
+@pytest.mark.parametrize("kind", ["round", "d"])
+@pytest.mark.parametrize("roof_type", ["flat", "gable", "hip", "shed"])
+def test_curved_plans_build_with_every_roof_type_and_the_facade(tmp_path, kind, roof_type):
+    p = _room_with_openings(tmp_path, kind, roof_type)
+    scene = build_scene(p)
+    assert len(export_glb(scene)) > 1000
+    nan = [n for n, g in scene.geometry.items() if not np.isfinite(g.vertex_normals).all()]
+    assert not nan, nan
+    names = " ".join(scene.geometry)
+    assert "plinth" in names and "lintel" in names  # facade parts follow the chords
+    assert any(i.code.startswith("roof") for i in p.issues) or roof_type == "flat"  # never silent: choices are recorded
+    assert not [i for i in p.issues if i.severity == "blocking"]
