@@ -21,11 +21,13 @@ import ifcopenshell.guid
 import trimesh
 from shapely.geometry import LineString, Point, Polygon
 
-from api.engine.canonical.model import Floor, Project
+from api.engine.canonical.model import FLAT_ROOFS, Floor, Project
 from api.engine.geometry3d.extrude import _flight_frame, build_ramp
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.settings import DEFAULTS
+
+RAILING_PARTS = ("post", "handrail", "baluster")
 
 
 def _props(dump: dict) -> dict:
@@ -244,15 +246,24 @@ class _Builder:
                            "roof has no base elevation (no walls); kept as a footprint")
             else:
                 parts = build_roof_parts(r)
-                shell = ("surface", "soffit", "fascia") if r.kind != "flat" else ()  # one closed shell
-                rest = [self.brep(m) for k, m in parts.items() if k not in (shell or ("surface",))]
+                shell = ("surface", "soffit", "fascia") if r.kind not in FLAT_ROOFS else ()  # one closed shell
+                rest = [self.brep(m) for k, m in parts.items() if k not in (shell or ("surface",)) and k not in RAILING_PARTS]
                 if r.kind == "flat":  # the slab stays a plain extrusion; parapet and coping are breps
                     solids = [self.extrude(Polygon(r.polygon), r.base_elevation.value, r.thickness.value), *rest]
+                elif r.kind == "terrace":  # the deck may have a stairwell opening: its own mesh
+                    solids = [self.brep(parts["surface"]), *rest]
                 else:
                     solids = [self.brep(trimesh.util.concatenate([parts[k] for k in shell])), *rest]
                 self.new(storey, "IfcRoof", r.id, solids, dump(r),
-                         {"flat": "FLAT_ROOF", "gable": "GABLE_ROOF", "hip": "HIP_ROOF", "shed": "SHED_ROOF"}[r.kind],
-                         kind="Brep" if rest or r.kind != "flat" else "SweptSolid")
+                         {"flat": "FLAT_ROOF", "gable": "GABLE_ROOF", "hip": "HIP_ROOF", "shed": "SHED_ROOF", "terrace": "FLAT_ROOF"}[r.kind],
+                         kind="Brep" if rest or r.kind not in FLAT_ROOFS else "SweptSolid")
+                for k in RAILING_PARTS:  # posts, handrail and balusters: proxies, said so
+                    if k in parts:
+                        why = f"terrace railing {k} is exported as a proxy"
+                        self.new(storey, "IfcBuildingElementProxy", f"{r.id}-{k}", [self.brep(parts[k])],
+                                 {"id": f"{r.id}-{k}", "part": k, "roof_id": r.id, "source": "inferred",
+                                  "ExportIssue": f"ifc_railing_proxy: {why}"}, kind="Brep")
+                        self.issues.append({"code": "ifc_railing_proxy", "element": f"{r.id}-{k}", "message": why})
         for pid, fp in build_facade(floor, ground, above=above).parts.items():  # no IFC class fits: proxies, said so
             why = f"facade {fp.part} has no IFC type here; exported as a proxy"
             e = self.new(storey, "IfcBuildingElementProxy", pid, [self.brep(fp.mesh)],

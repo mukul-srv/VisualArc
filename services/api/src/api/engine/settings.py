@@ -86,6 +86,24 @@ class Settings:
     roof_offset_area_tol: float = 0.01  # an overhang that changes the outline's area by more closed a notch
     roof_cap_fit_steps: int = 16  # a ridge cap end is pulled in at most this many steps to fit on the roof
     roof_cap_step_ratio: float = 0.25  # of the cap width per step
+    # Terrace roof (a flat deck with a low parapet kerb, a railing on every open edge, a stair up).
+    terrace_parapet_mm: float = 300.0  # kerb: top (coping included) above the deck; the railing stands on it
+    terrace_railing_mm: float = 1100.0  # railing top above the deck (1000-1100 typical); a user's railing_height wins
+    terrace_post_mm: float = 60.0  # square post section
+    terrace_post_pitch_mm: float = 1500.0  # largest distance between post centres
+    terrace_handrail_w_mm: float = 60.0
+    terrace_handrail_h_mm: float = 40.0
+    terrace_baluster_mm: float = 16.0  # square baluster section
+    terrace_baluster_gap_mm: float = 100.0  # largest clear gap between balusters (the 100 mm sphere rule)
+    terrace_stair_width_mm: float = 1000.0  # inferred stair
+    terrace_stair_margin_mm: float = 300.0  # an inferred stair keeps this from the ends of its wall
+    terrace_stair_step_mm: float = 250.0  # positions tried along a wall
+    terrace_stair_clearance_mm: float = 300.0  # an inferred stair keeps this from anything else
+    terrace_opening_clearance_mm: float = 1500.0  # ... and this from doors and windows (step and canopy reach)
+    terrace_landing_mm: float = 900.0  # deck depth needed beyond the head of a drawn stair
+    terrace_stair_min_risers: int = 3
+    terrace_stair_rise_mm: float = 175.0  # used when the project has no stair_rise / stair_run (no building type)
+    terrace_stair_run_mm: float = 280.0
 
     # Facade (outside of the building; built from the walls, nothing is drawn): millimetres. Round
     # trade values, not a standard. The skin is the exterior finish layer on the wall faces on the
@@ -341,6 +359,9 @@ class Settings:
         ("roof_gable_wall", ("#e6e0d4", 0.9)),
         ("roof_parapet", ("#e6e0d4", 0.9)),
         ("roof_coping", ("#c9c4ba", 0.7)),
+        ("roof_post", ("#4d5560", 0.5)),
+        ("roof_handrail", ("#3d444c", 0.5)),
+        ("roof_baluster", ("#6b737c", 0.5)),
         ("stair", ("#b8ad9e", 0.85)),
         ("ramp", ("#a39b8f", 0.85)),
         ("column", ("#9a9a94", 0.85)),

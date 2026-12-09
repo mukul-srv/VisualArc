@@ -30,7 +30,8 @@ export function groundLevel(model: THREE.Object3D, lowestElevationMm?: number | 
 export function collectSupports(model: THREE.Object3D): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
   model.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh && SUPPORT_TYPES.includes(o.userData?.type)) out.push(o as THREE.Mesh);
+    // a terrace's outside stair hides with the roof: hidden, it is neither climbed nor a wall
+    if ((o as THREE.Mesh).isMesh && SUPPORT_TYPES.includes(o.userData?.type) && !(o.userData?.roof_id && !o.visible)) out.push(o as THREE.Mesh);
   });
   return out;
 }

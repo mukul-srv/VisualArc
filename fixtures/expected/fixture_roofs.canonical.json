@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.14.0",
+  "schema_version": "0.15.0",
   "id": "fixture_roofs",
   "units": "mm",
   "source_file": "fixture_roofs.dxf",
@@ -510,7 +510,12 @@
                   "layer": "A-ROOF",
                   "entity_handle": "3B"
                 }
-              ]
+              ],
+              "railing_height": null,
+              "access": null,
+              "access_kind": null,
+              "deck_opening": null,
+              "gap": null
             }
           ],
           "ramps": [],

@@ -16,13 +16,14 @@ from pathlib import Path
 import ezdxf
 from ezdxf import bbox as ezbbox
 from ezdxf import units
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.arcs import Arc, arc_from_bulge, snap_markers, tessellate
 from api.engine.adapters.dxf.interpret import classify_block, dimension_check
 from api.engine.adapters.dxf.split import FloorScope, detect_floors, strip_floor_prefix
 from api.engine.canonical.model import (
+    FLAT_ROOFS,
     Area,
     Balcony,
     Building,
@@ -74,6 +75,7 @@ from api.engine.geometry2d.roof_style import flat_roof_label
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import Label, find_rooms
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
+from api.engine.geometry2d.terrace import plan_terrace
 from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
@@ -1308,9 +1310,15 @@ def read_dxf(
                     "but not built"))
             for pl in plans:
                 kw: dict = {}
-                if pl.kind == "flat":
+                if pl.kind in FLAT_ROOFS:
                     kw["thickness"] = Measured(value=settings.roof_thickness_mm, source="defaulted")
-                    kw["parapet_height"] = Measured(value=settings.roof_parapet_mm, source="defaulted")
+                    kw["parapet_height"] = Measured(
+                        value=settings.terrace_parapet_mm if pl.kind == "terrace" else settings.roof_parapet_mm,
+                        source="defaulted")
+                    if pl.kind == "terrace":  # the user's railing height wins over the terrace default
+                        kw["railing_height"] = (
+                            Measured(value=given["railing_height"], source="user_provided") if "railing_height" in given
+                            else Measured(value=settings.terrace_railing_mm, source="defaulted"))
                 else:
                     # a drawn roof-plan outline is the roof edge: its clearance to the walls is the overhang
                     src = ("defaulted" if pl.outline.overhang is None
@@ -1330,10 +1338,11 @@ def read_dxf(
                     type_param=Param(value=req_t, unit="none", source=t_src),
                     sources=pl.outline.refs, **kw)
                 roofs.append(roof)
-                notes: list = []
-                build_roof_parts(roof, settings, notes)  # what the build repaired or left out is recorded, not silent
-                issues += [Issue(code=c, severity="warning", message=f"{pl.id}: {m}", sources=pl.outline.refs)
-                           for c, m in dict(notes).items()]
+                if roof.kind != "terrace":  # a terrace is built after its stair is placed (below)
+                    notes: list = []
+                    build_roof_parts(roof, settings, notes)  # what the build repaired or left out is recorded, not silent
+                    issues += [Issue(code=c, severity="warning", message=f"{pl.id}: {m}", sources=pl.outline.refs)
+                               for c, m in dict(notes).items()]
             if plans and style_label:
                 issues.append(Issue(
                     code="roof_style_assumed", severity="warning",
@@ -1345,9 +1354,9 @@ def read_dxf(
                     code="roof_type_defaulted", severity="warning",
                     message=f"Roof type {req_t} assumed for the project ({building_type} default)"
                     + (f" at {pitch_v:g} deg pitch"
-                       if any(p.kind not in ("flat", "shed") for p in plans) and p_src == "defaulted" else "")
+                       if any(p.kind not in ("flat", "shed", "terrace") for p in plans) and p_src == "defaulted" else "")
                     + "; not in the DXF"))
-            elif p_src == "defaulted" and any(p.kind not in ("flat", "shed") for p in plans):
+            elif p_src == "defaulted" and any(p.kind not in ("flat", "shed", "terrace") for p in plans):
                 issues.append(Issue(
                     code="roof_pitch_defaulted", severity="warning",
                     message=f"Roof pitch assumed {pitch_v:g} deg ({building_type} default); "
@@ -1380,6 +1389,30 @@ def read_dxf(
                     value=settings.railing_thickness_mm, source="defaulted"),
                 railings=p.railings if railing_h is not None else [],
                 sources=[p.ref]))
+    if any(r.kind == "terrace" for r in roofs):  # needs the balconies, stairs and openings of this floor
+        solids = ([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
+                  + [Polygon(b.polygon) for b in boundaries] + [Polygon(b.polygon) for b in balconies]
+                  + [Polygon(r.polygon) for r in ramps] + [Polygon(c.polygon) if c.shape == "rect"
+                                                               else Point(c.centre).buffer(c.radius.value) for c in columns])
+        z_floor = elevation.value + floor_t
+        t_rise, t_run = given.get("stair_rise", preset.stair_rise if preset else None), given.get("stair_run", preset.stair_run if preset else None)
+        for i, rf in enumerate(roofs):
+            if rf.kind != "terrace":
+                continue
+            tp = plan_terrace(
+                rf, stairs, solids + [Polygon(s.polygon) for s in stairs] + [Polygon(o.polygon) for o in roofs if o is not rf],
+                openings, walls, z_floor, elevation.value <= 0,
+                None if t_rise is None else Measured(value=t_rise, source="user_provided" if "stair_rise" in given else "defaulted"),
+                None if t_run is None else Measured(value=t_run, source="user_provided" if "stair_run" in given else "defaulted"),
+                settings)
+            issues += tp.issues
+            if tp.kind == "inferred":
+                stairs.append(tp.access)
+            rf = roofs[i] = rf.model_copy(update={"access": tp.access, "access_kind": tp.kind,
+                                                  "deck_opening": tp.opening, "gap": tp.gap})
+            notes = []
+            build_roof_parts(rf, settings, notes)
+            issues += [Issue(code=c, severity="warning", message=f"{rf.id}: {m}", sources=rf.sources) for c, m in dict(notes).items()]
     slabs = []
     if boundaries and slab_param:
         slab_src = "user_provided" if "slab_thickness" in given else "defaulted"

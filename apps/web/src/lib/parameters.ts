@@ -12,12 +12,13 @@ export const PARAM_LABEL: Record<string, string> = {
   lintel_height: "Lintel (opening head) height (mm)",
   railing_height: "Railing height (mm)",
 };
-/** The four roof styles of the control: value, name (tooltip and accessible name) and its Icon glyph. */
+/** The five roof styles of the control: value, name (tooltip and accessible name) and its Icon glyph. */
 export const ROOF_STYLES = [
   { value: "gable", name: "Gable", icon: "roof-gable" },
   { value: "hip", name: "Hip", icon: "roof-hip" },
   { value: "shed", name: "Shed", icon: "roof-shed" },
   { value: "flat", name: "Flat with parapet", icon: "roof-flat" },
+  { value: "terrace", name: "Terrace", icon: "roof-terrace" },
 ] as const;
 
 const ZERO_OK = ["roof_pitch", "window_sill"]; // every other parameter must be > 0

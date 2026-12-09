@@ -19,6 +19,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: string; onClose
     const d = ref.current;
     const opener = document.activeElement as HTMLElement | null;
     d?.showModal();
+    d?.focus(); // not the ? hint in the heading: its text would open over the buttons
     return () => {
       d?.close();
       leaveDialog(d);
@@ -52,7 +53,7 @@ export function ShareDialog({ projectId, onClose }: { projectId: string; onClose
   };
   const link = token ? shareLink(window.location.origin, projectId, token) : null;
   return (
-    <dialog ref={ref} aria-label="Share" onClose={() => !ref.current?.open && onClose()}>
+    <dialog ref={ref} aria-label="Share" tabIndex={-1} onClose={() => !ref.current?.open && onClose()}>
       <h2>Share<Hint text={HELP.link} /></h2>
       {token === undefined && !error && <p role="status">Loading…</p>}
       {link ? (
