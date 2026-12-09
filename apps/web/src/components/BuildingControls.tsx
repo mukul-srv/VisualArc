@@ -11,9 +11,9 @@ const MODES: { id: ViewMode; label: string }[] = [
  *  or the floors lifted apart. The floor switcher below picks the active floor. */
 export function BuildingControls({ view, disabled, onChange }: { view: View; disabled: boolean; onChange: (v: View, reframe: boolean) => void }) {
   return (
-    <div role="group" aria-label="Building view" style={{ marginTop: 6 }}>
+    <div role="group" aria-label="Building view">
       {MODES.map((m) => (
-        <button key={m.id} disabled={disabled} aria-pressed={view.mode === m.id} onClick={() => view.mode !== m.id && onChange({ ...view, mode: m.id }, true)}>
+        <button key={m.id} className="vm-item" data-variant="ghost" disabled={disabled} aria-pressed={view.mode === m.id} onClick={() => view.mode !== m.id && onChange({ ...view, mode: m.id }, true)}>
           {m.label}
         </button>
       ))}

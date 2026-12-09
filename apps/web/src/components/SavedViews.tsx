@@ -18,7 +18,7 @@ export function SavedViews({ views, floorName, walking, canEdit, onGo, onSave, o
   const [saving, setSaving] = useState(false);
   if (!canEdit && !views.length) return null;
   return (
-    <details className="glass viewer-tour" aria-label="Saved views">
+    <details className="vm-sub viewer-tour" aria-label="Saved views">
       <summary>Saved views ({views.length})</summary>
       {canEdit && walking && (
         <form

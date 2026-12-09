@@ -9,7 +9,7 @@ export function FurnishAs({ floorName, rooms, onChoose }: { floorName: string; r
   if (!rooms.length) return null;
   const twice = new Set(rooms.map((r) => r.name).filter((n, i, all) => all.indexOf(n) !== i));
   return (
-    <details className="glass furnish-as">
+    <details className="vm-sub furnish-as">
       <summary>Furnish as… ({rooms.length} on {floorName})</summary>
       <ul>
         {rooms.map((r) => {

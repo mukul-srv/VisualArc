@@ -13,7 +13,7 @@ import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { applyTheme, nextTheme, storedTheme } from "../../lib/theme";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
-import { emitEditCommand, emitProjectsChanged, onProjectsChanged, onShare } from "../../lib/shell-events";
+import { emitEditCommand, emitProjectsChanged, onOpenInspector, onProjectsChanged, onShare } from "../../lib/shell-events";
 import { applyOverrides, cleanOverrides, keysKey, mergeOverrides, type Overrides } from "../../lib/keys";
 import { freshLayouts, loadLayouts, layoutsKey, pruneWorkspace, putLayout, type SavedLayout } from "../../lib/layouts";
 import { listProjects } from "../../lib/projects";
@@ -187,6 +187,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   };
   const [sharing, setSharing] = useState<string | null>(null); // project whose share dialog is open
   useEffect(() => onShare(setSharing), []);
+  useEffect(() => onOpenInspector(() => setLayout((l) => ({ ...l, inspectorOpen: true }))), []);
   const [owned, setOwned] = useState<Set<string>>(new Set()); // ids of the user's own projects (they alone share)
   useEffect(() => {
     const load = () => void listProjects().then((r) => r.ok && setOwned(new Set(r.items.filter((p) => (p.role ?? "owner") === "owner").map((p) => p.id))));

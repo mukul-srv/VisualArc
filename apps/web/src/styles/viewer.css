@@ -1,54 +1,121 @@
 .viewer-stage { background: linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(var(--stage-a), var(--stage-b)); }
-.viewer-hud { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); font-size: 13px; color: var(--ink); text-shadow: 0 0 3px var(--stage-a); }
-.viewer-title { display: block; font: 600 14px/20px var(--ui); }
-.viewer-hud > [role="heading"] { display: block; font: 400 12px/16px var(--ui); color: var(--ink-2); }
-/* glass tool bar floats top right, the title keeps the top left; in a narrow pane (or beside the standalone side panel) they stack */
-.viewer-root { container-type: inline-size; }
-.viewer-top { position: absolute; inset: 12px 12px auto; display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; }
-.viewer-top > * { min-width: 0; pointer-events: auto; }
-.viewer-top .viewer-hud { position: static; margin-right: auto; }
-.viewer-bar { z-index: 2; display: flex; font-size: 12px; color: var(--ink-2); text-align: right; }
-.viewer-top-stacked { flex-direction: column-reverse; justify-content: flex-end; }
-.viewer-top-stacked .viewer-bar > div { align-items: flex-start; text-align: left; }
-@container (max-width: 700px) { .viewer-top { flex-direction: column; } .viewer-bar { align-self: flex-end; } }
-.viewer-bar > div { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.viewer-bar small, .viewer-bar p { max-width: 240px; }
-.viewer-bar .viewer-tools button { text-shadow: none; }
-.viewer-bar .viewer-tools button::before, .viewer-bar .viewer-tools button:not([aria-pressed="true"])::after { opacity: 0; }
 .viewer-pin { position: absolute; left: 0; top: 0; z-index: 1; margin: 0; padding: 4px 10px; white-space: nowrap; pointer-events: none; border-radius: 2px; background: var(--glass-fill); box-shadow: var(--glass-edge), var(--shadow-2); backdrop-filter: var(--glass-blur); font: 600 11px/16px var(--ui); letter-spacing: .06em; text-transform: uppercase; animation: pin-in 150ms var(--ease-out); }
 .viewer-pin[hidden] { display: none; }
 .viewer-pin span { margin-left: 8px; font: 400 10px var(--mono); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
 @keyframes pin-in { from { opacity: 0; } }
-.viewer-tools { --glass-blur: blur(12px); display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px 8px 6px; text-shadow: none; }
-.viewer-tools details > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.viewer-tools summary { padding: 0 8px; }
-.viewer-note { display: table; max-width: min(100%, 420px); margin: 4px 0 0; padding: 4px 8px; font: 12px/16px var(--ui); text-shadow: none; }
-.furnish-as { max-width: min(320px, 100%); padding: 4px 8px; font: 12px/16px var(--ui); text-align: left; text-shadow: none; }
-.furnish-as ul { max-height: 30vh; overflow: auto; margin: 4px 0; padding: 0; list-style: none; }
-.furnish-as li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 2px 0; }
-.furnish-as li > span { min-width: 0; overflow-wrap: anywhere; }
-.viewer-card { max-width: 420px; padding: 24px; text-shadow: none; }
-.viewer-card h1 { margin-bottom: 12px; font-size: 20px; line-height: 28px; }
 .viewer-loading { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; pointer-events: none; color: var(--ink); font: 12px var(--mono); }
 
-/* the standalone page's side panel: a light sheet, like the workspace inspector */
-.viewer-panel { --glass-fill: color-mix(in srgb, var(--raised) 92%, transparent); position: absolute; top: 12px; right: 12px; box-sizing: border-box; max-width: 380px; max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px; font: 13px/18px var(--ui); }
+/* ---- viewer chrome: three quiet surfaces (top-left name, top-right actions, bottom dock). Spacing 4 / 8 / 12 / 16. ---- */
+.viewer-root { container-type: inline-size; --edge: 12px; color: var(--ink); }
+.viewer-top { position: absolute; z-index: 3; top: max(var(--edge), env(safe-area-inset-top)); left: max(var(--edge), env(safe-area-inset-left)); right: max(var(--edge), env(safe-area-inset-right)); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; pointer-events: none; }
+.viewer-top > * { min-width: 0; pointer-events: auto; }
+.viewer-id { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.viewer-id-row, .viewer-actions { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 4px; border-radius: 12px; background: var(--glass-fill); box-shadow: var(--glass-edge), var(--shadow-2); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.viewer-id-row { padding-left: 12px; }
+.viewer-actions { position: relative; }
+.viewer-actions:empty { display: none; }
+.viewer-actions .vp { position: static; }
+.viewer-theme::before, .viewer-theme::after { display: none; }
+.viewer-brand { display: flex; align-items: center; margin-right: 8px; padding-right: 12px; border-right: 1px solid var(--hair-strong); }
+.viewer-name { max-width: min(36ch, 38vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px/20px var(--ui); letter-spacing: .01em; }
+.viewer-id-row .vp:last-child { margin-left: 2px; }
+.viewer-id-row:not(:has(.viewer-name)) .vp { margin-left: 0; }
+.viewer-sub { font: 12px/16px var(--ui); color: var(--ink-2); text-shadow: 0 0 3px var(--stage-a); }
+.viewer-sub:empty { display: none; }
+.viewer-sub > * { display: inline-flex; align-items: center; gap: 8px; }
+.viewer-icon { width: 36px; min-width: 36px; min-height: 36px; padding: 0; border-radius: 8px; color: var(--ink-2); }
+.viewer-icon:hover { color: var(--ink); }
+.viewer-share, .viewer-actions > .vp > button { min-height: 36px; gap: 8px; padding: 0 12px; border-radius: 8px; font: 500 13px/1 var(--ui); }
+.viewer-actions > .vp > button.viewer-icon { padding: 0; }
+.viewer-actions .viewer-theme { display: grid; place-items: center; }
+.viewer-top [aria-expanded="true"], .viewer-bar [aria-expanded="true"] { background: var(--hover); }
+.viewer-top .icon, .viewer-bar .icon { width: 18px; height: 18px; }
 
-/* standalone page: the title sits on its own drawing sheet */
-.viewer-top-stacked .viewer-hud:not(:empty) { max-width: 320px; padding: 12px 16px; background: color-mix(in srgb, var(--raised) 94%, transparent); border: 1px solid var(--ink-2); box-shadow: var(--shadow-2); text-shadow: none; }
-.viewer-brand { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--ink-2); font: 11px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
-.viewer-brand a { display: flex; align-items: center; min-height: var(--row); }
-.viewer-top-stacked .viewer-hud > [role="heading"] { font: 400 18px/24px var(--serif); color: var(--ink); overflow-wrap: anywhere; }
-.viewer-panel { border: 1px solid var(--ink-2); }
-.viewer-panel-head { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--ink-2); font: 400 20px/26px var(--serif); }
-@media (min-width: 901px) { .viewer-panel { width: 300px; } }
+/* popover: a small panel that grows from its button */
+.vp { position: relative; display: flex; }
+.vp-panel { position: absolute; z-index: 5; box-sizing: border-box; min-width: 220px; max-width: min(340px, calc(100vw - 24px)); max-height: min(62vh, 520px); overflow: auto; padding: 6px; border-radius: 14px; background: color-mix(in srgb, var(--raised) 94%, transparent); box-shadow: var(--glass-edge), var(--shadow-2); color: var(--ink); font: 13px/18px var(--ui); animation: vp-in 150ms var(--ease-out); }
+.vp-panel[hidden] { display: none; }
+.vp-up .vp-panel { bottom: calc(100% + 16px); }
+.vp-down .vp-panel { top: calc(100% + 8px); animation-name: vp-in-down; }
+.vp-start .vp-panel { left: 0; }
+.vp-end .vp-panel { right: 0; }
+.vp-center .vp-panel { left: 50%; transform: translateX(-50%); }
+@keyframes vp-in { from { opacity: 0; translate: 0 4px; } }
+@keyframes vp-in-down { from { opacity: 0; translate: 0 -4px; } }
+.vp-panel:has(.share-link, .model-info) { width: 320px; padding: 12px; }
 
-/* narrow screens: the side panel becomes a bottom sheet so the model stays visible */
-@media (max-width: 900px) {
-  .viewer-hud { max-height: 40vh; overflow: auto; }
-  .viewer-bar small, .viewer-bar > div > p { display: none; }
-  .viewer-panel { top: auto; right: 0; bottom: 0; left: 0; max-width: none; max-height: 35vh; border-radius: 12px 12px 0 0; }
-}
+/* menu rows: icon, short label, a dot when on */
+.viewer-bar .vm-item { display: flex; width: 100%; min-height: 40px; justify-content: flex-start; gap: 12px; padding: 0 12px; border-radius: 8px; font: 400 13px/1.2 var(--ui); text-align: left; color: var(--ink); }
+.viewer-bar .vm-item::before { display: none; }
+.viewer-bar .vm-item::after { position: static; inset: auto; flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--accent); box-shadow: none; opacity: 0; transition: opacity 150ms var(--ease-out); }
+.viewer-bar .vm-item[aria-pressed="true"]::after { opacity: 1; }
+.viewer-bar .vm-item:disabled { opacity: .45; }
+.viewer-bar .vm-item:disabled::after { display: none; }
+.viewer-bar .vm-item[aria-pressed="true"] { color: var(--ink); }
+.vm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 0 12px; font-size: 13px; }
+.vm-row select { min-height: 32px; padding: 4px 28px 4px 8px; font-size: 13px; border-radius: 6px; }
+.vm-head { margin: 8px 12px 0; font: 11px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.vm-section { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hair); }
+.vm-section [role="group"] { display: block; }
+.vm-note { margin: 0; padding: 4px 12px 8px; font: 12px/16px var(--ui); color: var(--ink-2); }
+.vm-sub { border-radius: 8px; }
+.vm-sub > summary { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 12px; font: 400 13px/1.2 var(--ui); }
+.vm-sub > summary::before { display: none; }
+.vm-sub > summary::after { content: ""; width: 6px; height: 6px; margin-right: 2px; border-right: 1.5px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2); rotate: 45deg; transition: rotate 150ms var(--ease-out); }
+.vm-sub[open] > summary::after { rotate: 225deg; }
+.vm-sub > :not(summary) { margin: 0 12px 8px; }
+.vm-sub ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.vm-sub li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 2px 0; }
+.vm-sub li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.vm-sub .furnish-as-list, .furnish-as ul { max-height: 30vh; overflow: auto; }
+.vm-sub form { display: flex; gap: 4px; }
+.vm-sub form input { flex: 1; min-width: 0; }
+.vm-sub p, .vm-sub > span { font: 12px/16px var(--ui); color: var(--ink-2); }
+.vm-sub button { min-height: 32px; padding: 0 10px; font-size: 12px; }
+
+/* bottom dock */
+.viewer-dock { position: absolute; z-index: 3; left: 50%; translate: -50% 0; bottom: max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: calc(100% - 24px); pointer-events: none; }
+.viewer-dock > * { pointer-events: auto; max-width: 100%; }
+.viewer-bar { position: relative; display: flex; align-items: stretch; gap: 4px; padding: 6px; border-radius: 16px; }
+.viewer-bar > button, .viewer-bar > .vp > button { min-height: 44px; gap: 8px; padding: 0 14px; border-radius: 10px; font: 500 13px/1 var(--ui); white-space: nowrap; }
+.viewer-bar .walk-go, .viewer-bar .walk-exit { background: var(--accent); color: var(--on-accent); }
+.viewer-bar .walk-go::after, .viewer-bar .walk-exit::after { display: none; }
+.viewer-bar .walk-go:hover:not(:disabled), .viewer-bar .walk-exit:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.viewer-bar .walk-go:disabled { background: var(--hover); color: var(--ink-2); opacity: .7; }
+.viewer-note { box-sizing: border-box; margin: 0; padding: 6px 12px; border-radius: 12px; font: 12px/16px var(--ui); text-align: center; text-shadow: none; max-width: min(420px, 100%); }
+.viewer-stack > .viewer-tour { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 8px; padding: 6px 12px; border-radius: 12px; font: 12px/16px var(--ui); max-width: min(420px, 100%); }
+.viewer-stack > .viewer-tour p { flex-basis: 100%; margin: 0; text-align: center; }
+.viewer-stack > .viewer-tour button { min-height: 36px; padding: 0 12px; font-size: 12px; }
+.viewer-stack { position: absolute; z-index: 3; top: max(var(--edge), env(safe-area-inset-top)); left: 50%; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: min(640px, calc(100% - 520px)); pointer-events: none; }
+.viewer-stack > .viewer-tour { pointer-events: auto; }
+.viewer-walkhint { box-sizing: border-box; margin: 0; padding: 10px 16px; border-radius: 999px; font: 12px/16px var(--ui); text-align: center; }
+
+/* share and info bodies */
+.share-quiet { margin: 0; font: 12px/16px var(--ui); color: var(--ink-2); }
+.share-link > * + * { margin-top: 8px; }
+.share-field { display: flex; align-items: center; gap: 4px; padding-left: 12px; border-radius: 10px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--hair); }
+.share-field input { flex: 1; min-width: 0; min-height: 36px; padding: 0; border-radius: 0; background: none; box-shadow: none; font: 12px/16px var(--mono); text-overflow: ellipsis; }
+.share-field input:focus-visible { outline-offset: 2px; background: none; }
+.share-field button { flex: none; min-height: 36px; gap: 6px; padding: 0 10px; border-radius: 8px; font-size: 12px; }
+.share-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; }
+.share-row button { min-height: 32px; }
+dialog.share-dialog { width: min(360px, calc(100vw - 32px)); padding: 16px; }
+.model-info > * + * { margin-top: 8px; }
+.model-info > button { margin-left: -10px; }
+.model-dims { margin: 0; font: 600 13px/18px var(--ui); }
+.model-info ul { margin: 0; padding: 0; list-style: none; }
+.model-info li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--hair); font-size: 13px; }
+.model-info small { color: var(--ink-2); }
+
+.viewer-card { position: absolute; left: 50%; top: 50%; translate: -50% -50%; box-sizing: border-box; width: min(420px, calc(100% - 32px)); padding: 24px; text-shadow: none; }
+.viewer-card h1 { margin-bottom: 12px; font-size: 20px; line-height: 28px; }
+
+/* the standalone page's model sheet: right side, only when asked for or a selection is made */
+.viewer-panel { --glass-fill: color-mix(in srgb, var(--raised) 94%, transparent); position: absolute; z-index: 4; top: calc(max(var(--edge), env(safe-area-inset-top)) + 56px); right: max(var(--edge), env(safe-area-inset-right)); box-sizing: border-box; width: 320px; max-height: calc(100% - 180px); overflow-y: auto; padding: 12px; font: 13px/18px var(--ui); animation: vp-in-down 150ms var(--ease-out); }
+.viewer-panel[hidden] { display: none; }
+.viewer-panel-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
+.viewer-panel-head { font: 400 20px/26px var(--serif); }
+.viewer-panel-bar button { width: 36px; min-width: 36px; min-height: 36px; padding: 0; }
 
 /* room schedule: name left, area right, the provenance note under both */
 .rooms { margin: 12px 0; }
@@ -57,45 +124,54 @@
 .rooms li button { flex: 1; min-width: 0; justify-content: flex-start; padding: 0 4px; text-align: left; overflow-wrap: anywhere; }
 .rooms li > span { font: 12px/16px var(--mono); }
 .rooms li small { flex-basis: 100%; padding: 0 4px 4px; color: var(--ink-2); }
-/* floor switch and export links stay quiet inside the HUD */
-.viewer-tools [data-button] { min-height: var(--row); padding: 0 10px; }
-.viewer-tools [data-button]::before, .viewer-tools [data-button]::after { display: none; }
-.viewer-tools [data-button]:hover { background: var(--hover); }
-.viewer-hud [role="group"] button { justify-content: flex-start; min-height: var(--row); font-size: 12px; text-align: left; }
 
 /* plan editor tool strip: the action row stands clear of the canvas */
 [aria-label="Plan editing tools"] { margin-bottom: 14px; }
 [aria-label="Plan editing tools"] p { margin: 8px 0; color: var(--ink-2); }
 
+
 /* walk mode: the stick (touch screens only) and the way out; neither may scroll or zoom the page */
 .viewer-root[data-walking] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .walk-stick { display: none; position: absolute; z-index: 3; left: calc(20px + env(safe-area-inset-left)); bottom: calc(20px + env(safe-area-inset-bottom)); width: 112px; height: 112px; border-radius: 50%; border: 2px solid var(--ink-2); background: color-mix(in srgb, var(--raised) 70%, transparent); touch-action: none; }
 .walk-stick i { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; background: var(--accent); }
-.walk-exit { position: absolute; z-index: 3; left: 50%; translate: -50% 0; bottom: calc(20px + env(safe-area-inset-bottom)); min-height: 44px; padding: 0 16px; touch-action: manipulation; white-space: nowrap; }
 .coarse-only { display: none; }
 @media (pointer: coarse) {
   .walk-stick { display: block; }
   .fine-only { display: none; }
   .coarse-only { display: inline; }
 }
-/* walking on a phone (either way up): only the tools and the hint stay over the view (!important: the help line is styled inline) */
-@media (max-width: 900px), (max-height: 500px) {
-  .viewer-root[data-walking] :is(.viewer-panel, .viewer-bar small, .furnish-as, .viewer-hud > :not([role="heading"], [role="status"], :has(> [role="heading"])), .viewer-hud > div > :not([role="heading"])) { display: none !important; }
-  .viewer-root[data-walking] .viewer-hud [role="heading"] { font: 400 13px/18px var(--ui); }
-}
-/* tour and saved views, under the tools: scrolls rather than reaching the stick and Exit */
-.viewer-tour { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 4px; max-width: min(300px, 100%); max-height: 30vh; overflow-y: auto; padding: 4px 8px; font: 12px/16px var(--ui); text-shadow: none; }
-.viewer-tour p { flex-basis: 100%; margin: 0; text-align: left; }
-.viewer-bar .viewer-tour p { display: block; max-width: none; }
-.viewer-bar .viewer-tour button { padding-inline: 8px; font-size: 12px; }
-details.viewer-tour { display: block; text-align: left; }
-.viewer-tour ul { margin: 4px 0 0; padding: 0; list-style: none; }
-.viewer-tour li { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
-.viewer-tour li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .walk-fps { position: absolute; z-index: 3; right: calc(8px + env(safe-area-inset-right)); bottom: calc(80px + env(safe-area-inset-bottom)); padding: 2px 6px; background: var(--raised); color: var(--ink); font: 12px/16px var(--mono); pointer-events: none; }
-/* standalone viewer page: the theme switch sits bottom left, clear of the tools (top right) and the sheet (right, or the bottom on phones) */
-.viewer-theme { position: fixed; left: 12px; bottom: 12px; z-index: 3; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; color: var(--ink-2); }
-@media (max-width: 900px) { .viewer-theme { bottom: 96px; } }
-details.viewer-panel:not([open]) { overflow: hidden; }
-details.viewer-panel:not([open]) > summary > .viewer-panel-head { margin: 0; padding: 0; border: 0; }
-details.viewer-panel > summary { cursor: pointer; }
+
+/* phone or touch: one bottom bar (Walk, View, Scene, More), big targets, safe-area padding, no stacked rows */
+@media (max-width: 640px), (pointer: coarse) {
+  .viewer-top { left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); }
+  .viewer-name { max-width: 30vw; }
+  .viewer-icon, .viewer-share, .viewer-actions > .vp > button { min-height: 44px; }
+  .viewer-icon { width: 44px; min-width: 44px; }
+  .viewer-id .vp, .viewer-actions .vp { position: static; }
+  .viewer-panel.glass, .vp-panel:has(.share-link, .model-info) { width: auto; }
+  .vp-info .vp-panel { left: 0; width: min(340px, calc(100vw - 16px)); }
+  .viewer-actions .vp-panel { right: 0; width: min(340px, calc(100vw - 16px)); }
+  .viewer-dock { left: 0; right: 0; translate: none; bottom: 0; width: 100%; max-width: none; padding: 0 8px calc(8px + env(safe-area-inset-bottom)); box-sizing: border-box; }
+  .viewer-bar { width: 100%; justify-content: space-between; gap: 2px; }
+  .viewer-bar > button, .viewer-bar > .vp { flex: 1 1 0; min-width: 0; }
+  .viewer-bar > button, .viewer-bar > .vp > button { width: 100%; min-height: 56px; flex-direction: column; justify-content: center; gap: 4px; padding: 0 4px; font-size: 11px; }
+  .viewer-bar .icon { width: 22px; height: 22px; }
+  .viewer-bar .vp { position: static; }
+  .viewer-bar .vp .vp-panel { left: 0; right: 0; bottom: calc(100% + 8px); width: auto; max-width: none; transform: none; max-height: 55vh; }
+  .viewer-bar .vm-item { min-height: 48px; }
+  .vm-row { min-height: 48px; }
+  .vm-row select { min-height: 44px; }
+  .viewer-panel { top: auto; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: calc(88px + env(safe-area-inset-bottom)); width: auto; max-height: 45%; }
+  .viewer-top[data-walking] .viewer-id { display: none; }
+  .viewer-stack { top: calc(max(8px, env(safe-area-inset-top)) + 60px); max-width: calc(100% - 16px); }
+  .viewer-stack[data-walking] { top: max(8px, env(safe-area-inset-top)); }
+  .viewer-dock[data-walking] { left: auto; width: auto; }
+  .viewer-dock[data-walking] .viewer-bar { width: auto; }
+  .viewer-dock[data-walking] .viewer-bar > button, .viewer-dock[data-walking] .viewer-bar > .vp { flex: none; }
+  .viewer-dock[data-walking] .viewer-bar > button { width: auto; min-width: 96px; flex-direction: row; font-size: 13px; }
+  .viewer-dock[data-walking] .viewer-bar > .vp > button { width: 56px; }
+  .viewer-dock[data-walking] .vp > button span { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .vp-panel, .viewer-panel { animation: none; } }
+@media (max-height: 500px) { .viewer-panel { display: none; } }

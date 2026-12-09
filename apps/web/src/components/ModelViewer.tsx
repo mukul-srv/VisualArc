@@ -18,7 +18,7 @@ import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { floorAtHeight, floorState, GAP, manifestBuilding, placements, type View } from "@/lib/building-view";
 import { setGhost } from "@/lib/ghost";
 import { BuildingControls, BuildingStats } from "@/components/BuildingControls";
-import { emitShare, onProjectsChanged } from "@/lib/shell-events";
+import { emitOpenInspector, onProjectsChanged } from "@/lib/shell-events";
 import { hrefs } from "@/lib/tabs";
 import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manifest } from "@/lib/project";
 import { resolveStem } from "@/lib/model-stem";
@@ -28,7 +28,10 @@ import { ProvenancePanel, useCanonical } from "@/components/ProvenancePanel";
 import { MaterialPicker } from "@/components/MaterialPicker";
 import { applyMaterials, LIBRARY, materialKey, putMaterials, textureCache, type MaterialMap } from "@/lib/materials";
 import { RoomList } from "@/components/RoomList";
-import { ViewerToolbar } from "@/components/ViewerToolbar";
+import { Dock } from "@/components/viewer/Dock";
+import { ModelInfo, viewerNotes } from "@/components/viewer/ModelInfo";
+import { TopBar } from "@/components/viewer/TopBar";
+import Icon from "@/components/Icon";
 import { orbitLimits, planFrustum } from "@/lib/camera";
 import { openingFrame, pickElement } from "@/lib/pick";
 import { createFpsMeter, createWalker, walkFov } from "@/lib/walk-controller";
@@ -46,7 +49,6 @@ import { addViewpoint, createViews, deleteViewpoint, type Viewpoint } from "@/li
 import { WALK } from "@/lib/walk";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
-import Wordmark from "@/components/Wordmark";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
 import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
@@ -117,6 +119,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const tourApi = useRef({ start() {}, pause() {}, resume() {}, stop() {}, jump(stop: number) { void stop; } });
   const [top, setTopState] = useState(false);
   const [status, setStatus] = useState("loading…");
+  const [dims, setDims] = useState<string | null>(null); // "w x d, h tall" once the model has loaded (the status line adds the name)
   const [noGl, setNoGl] = useState(false);
   const [attempt, setAttempt] = useState(0); // "Try again" after a WebGL failure rebuilds the scene
   const [progress, setProgress] = useState<number | null>(null);
@@ -220,8 +223,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const applyView = useRef<(v: View, reframe: boolean) => void>(() => {});
   const floorId = view.activeId;
   const share = useRef<string | null>(null); // read-only link token
-  const [sheetOpen, setSheetOpen] = useState(true); // the standalone sheet starts closed on touch and narrow screens
-  useEffect(() => queueMicrotask(() => setSheetOpen(!window.matchMedia("(pointer: coarse), (max-width: 900px)").matches)), []);
+  const [sheetOpen, setSheetOpen] = useState(false); // the standalone model sheet: closed until something is selected or Info asks for it
+  const [lightingOpen, setLightingOpen] = useState(false);
   const [shared, setShared] = useState<boolean | null>(null); // null until the URL is read; true: opened through a share link (no account pages)
   const projectTarget = (m: Manifest) => ({
     stem: m.name,
@@ -1143,7 +1146,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const s = frame(true).getSize(new THREE.Vector3());
         // a standalone model has no name here: its stem is "generation <id>", which says nothing to a person
         setWalkable([...roots.values()].some((r) => spawnPoint(r) !== null));
-        setStatus(`${stem.startsWith("generation ") ? "Unsaved model" : stem}: ${s.x.toFixed(2)} m x ${s.z.toFixed(2)} m, ${s.y.toFixed(2)} m tall`);
+        const line = `${stem.startsWith("generation ") ? "Unsaved model" : stem}: ${s.x.toFixed(2)} m x ${s.z.toFixed(2)} m, ${s.y.toFixed(2)} m tall`;
+        setDims(line.slice(line.indexOf(": ") + 2)); // the name is on the page already
+        setStatus(line);
       })
       .catch(() => {
         console.warn(`could not load ${loads.map((l) => l.url).join(", ")}: missing, unreachable or not a valid GLB (API models: is the backend running and on the same data dir? ?model=: copy it to apps/web/public/models/)`);
@@ -1433,14 +1438,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           }}
         />
         <ProvenanceNote />
-        <button disabled={walking || !target} onClick={() => setRenderOpen(true)}>
-          Render / screenshot…
-        </button>
-        <details style={{ marginBottom: 8 }}>
+        {inShell && (
+          <button disabled={walking || !target} onClick={() => setRenderOpen(true)}>
+            Render / screenshot…
+          </button>
+        )}
+        <details style={{ marginBottom: 8 }} open={lightingOpen} onToggle={(e) => setLightingOpen(e.currentTarget.open)}>
           <summary>Lighting and sun</summary>
         <LightingPanel
-          quality={quality}
-          onQuality={setQuality}
           site={site}
           onSite={setSite}
           droppedLights={droppedLights}
@@ -1483,10 +1488,40 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         )}
     </>
   );
+  // a selection opens the standalone model sheet (the shell shows its own inspector)
+  useEffect(() => {
+    if (panel && !inShell) queueMicrotask(() => setSheetOpen(true));
+  }, [panel, inShell]);
+  const openSheet = () => (inShell ? emitOpenInspector() : setSheetOpen(true));
+  const name = manifest?.name ?? (target ? (target.stem.startsWith("generation ") ? "Unsaved model" : target.stem) : null);
+  const tourLive = !!tour && tour.status !== "done";
+  const hasTour = !!target?.loads.some((l) => l.url.includes("/artifacts/glb"));
+  const live = !failed && !noGl;
+  const transient = !(dims !== null && status.endsWith(dims)) && !status.startsWith("loading") && !status.startsWith("error") ? status : null;
+  const notes = [
+    transient,
+    hint,
+    bake.busy ?? bake.note,
+    recNote,
+    walkable === false ? "Walking needs a floor outline; this model has none." : null,
+  ].filter((n): n is string => !!n);
+  const floorsUi =
+    floors.length > 1 ? (
+      <div className="vm-section">
+        {building && building.floors.length > 1 && <BuildingControls view={view} disabled={walking} onChange={changeView} />}
+        <div role="group" aria-label="Floors">
+          {floors.map((f) => (
+            <button key={f.id} type="button" className="vm-item" data-variant="ghost" disabled={walking} aria-pressed={f.id === floorId} onClick={() => selectFloor(f)}>
+              <span>{f.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    ) : null;
   return (
     <div className="viewer-root" data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
       <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
-      {!failed && !noGl && status.startsWith("loading") && (
+      {live && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">
           <svg viewBox="0 0 32 32" width="72" height="72">
             <use href="#edifeye-mark" />
@@ -1501,106 +1536,122 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         {pinned?.name}
         {pinned && <span>{m2(pinned.area)}</span>}
       </p>
+      {live && (
+        <TopBar
+          standalone={!inShell}
+          name={name}
+          walking={walking}
+          info={dims !== null ? <ModelInfo dims={dims} floors={floors} notes={viewerNotes({ surroundings: true, staged, skipped: stagedSkipped, limited: stagedLimited, untrimmed: trimSkipped })} onSheet={openSheet} /> : null}
+          sub={<ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} onSave={saveModel && generationId ? () => saveModel(generationId) : undefined} />}
+          shareProject={manifest?.role === "owner" && shared === false && viewing === null ? manifest.id : null}
+        />
+      )}
+      {live && (
+        <div className="viewer-stack" data-walking={walking || undefined}>
+          {walking && (
+            <p role="status" className="glass viewer-walkhint">
+              <span className="fine-only">WASD or arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
+              <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
+            </p>
+          )}
+          {hasTour && tour && (
+            <TourControls
+              tour={tour}
+              floorName={floors.length > 1 ? (current?.name ?? null) : null}
+              onStart={() => tourApi.current.start()}
+              onPause={() => tourApi.current.pause()}
+              onResume={() => tourApi.current.resume()}
+              onStop={() => tourApi.current.stop()}
+              onJump={(n) => tourApi.current.jump(n)}
+            />
+          )}
+          {notes.map((n) => <p key={n} role="status" className="glass viewer-note">{n}</p>)}
+        </div>
+      )}
       {walking && (
         <>
           {focused && <WalkStick onMove={moveStick} />}
           {showFps && <output ref={fpsEl} className="walk-fps" data-testid="fps" aria-live="off">-- fps</output>}
-          <button type="button" className="glass walk-exit" onClick={() => toggleWalk.current()}>Exit walk</button>
         </>
       )}
-      {/* tools and title share one flow, so neither can ever cover the other */}
-      <div className={inShell ? "viewer-top" : "viewer-top viewer-top-stacked"}>
-      {!failed && !noGl && (
-        <div className="viewer-bar">
-          <ViewerToolbar
-            walking={walking}
-            walkBlocked={walkable === false ? "Walking needs a floor outline; this model has none." : null}
-            walkWait={walkable === null}
-            top={top}
-            measuring={measuring}
-            roofPresent={roofPresent}
-            roofOn={roofOn && !(cutOn && !walking)}
-            onWalk={() => toggleWalk.current()}
-            recording={recLeft}
-            recordNote={recNote}
-            onRecord={record}
-            staged={staged}
-            skipped={stagedSkipped}
-            limited={stagedLimited}
-            untrimmed={trimSkipped}
-            stagedOn={stagedOn}
-            style={QUALITY[quality].textures ? style : null}
-            onStyle={(v) => {
-              setStyle(v);
-              styleRef.current = v;
-              restyle.current();
-            }}
-            bake={bake}
-            onBake={bake.canBake && viewing === null && shared === false ? () => void baker.current?.bake() : undefined}
-            onLight={(l: Light) => {
-              if (l !== "live" && roofPresent && roofOn) {
-                setRoofOn(false);
-                setRoof.current(false);
-              }
-              baker.current?.setLight(l);
-            }}
-            surroundingsOn={surroundOn}
-            onSurroundings={() => {
-              setSurroundOn(!surroundOn);
-              surroundRef.current = !surroundOn;
-              setSurround.current(!surroundOn);
-            }}
-            facadeOn={facadeOn}
-            onFacade={facadePresent ? () => {
-              setFacadeOn(!facadeOn);
-              setFacade.current(!facadeOn);
-            } : undefined}
-            cutOn={cutOn}
-            onCut={() => {
-              setCutOn(!cutOn);
-              setCut.current(!cutOn);
-            }}
-            onStaged={() => {
-              setStagedOn(!stagedOn);
-              setStagedVisible.current(!stagedOn);
-            }}
-            ceilingPresent={ceilingPresent}
-            ceilingOn={ceilingOn}
-            onCeiling={() => {
-              setCeilingOn(!ceilingOn);
-              setCeiling.current(!ceilingOn);
-            }}
-            onRoof={() => {
-              const cut = cutOn && !walking; // the roof is hidden by Cutaway: asking for it ends the cut
-              if (cut) {
-                setCutOn(false);
-                setCut.current(false);
-              }
-              setRoofOn(cut || !roofOn);
-              setRoof.current(cut || !roofOn);
-            }}
-            onTop={() => {
-              setTopState(!top);
-              setTop.current(!top);
-            }}
-            onMeasure={() => toggleMeasure.current()}
-            exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
-          >
-            {target?.loads.some((l) => l.url.includes("/artifacts/glb")) && (
-              <TourControls
-                tour={tour}
-                floorName={floors.length > 1 ? (current?.name ?? null) : null}
-                onStart={() => tourApi.current.start()}
-                onPause={() => tourApi.current.pause()}
-                onResume={() => tourApi.current.resume()}
-                onStop={() => tourApi.current.stop()}
-                onJump={(n) => tourApi.current.jump(n)}
-              />
-            )}
-            {inShell && manifest?.role === "owner" && shared === false && viewing === null && (
-              <button type="button" data-size="s" onClick={() => emitShare(manifest.id)}>Share</button>
-            )}
-            {manifest && (
+      {live && (
+        <Dock
+          walking={walking}
+          walkBlocked={walkable === false ? "Walking needs a floor outline; this model has none." : null}
+          walkWait={walkable === null}
+          onWalk={() => toggleWalk.current()}
+          top={top}
+          roofPresent={roofPresent}
+          roofOn={roofOn && !(cutOn && !walking)}
+          ceilingPresent={ceilingPresent}
+          ceilingOn={ceilingOn}
+          onCeiling={() => {
+            setCeilingOn(!ceilingOn);
+            setCeiling.current(!ceilingOn);
+          }}
+          onRoof={() => {
+            const cut = cutOn && !walking; // the roof is hidden by Cutaway: asking for it ends the cut
+            if (cut) {
+              setCutOn(false);
+              setCut.current(false);
+            }
+            setRoofOn(cut || !roofOn);
+            setRoof.current(cut || !roofOn);
+          }}
+          onTop={() => {
+            setTopState(!top);
+            setTop.current(!top);
+          }}
+          cutOn={cutOn}
+          onCut={() => {
+            setCutOn(!cutOn);
+            setCut.current(!cutOn);
+          }}
+          floorsUi={floorsUi}
+          staged={staged}
+          stagedOn={stagedOn}
+          onStaged={() => {
+            setStagedOn(!stagedOn);
+            setStagedVisible.current(!stagedOn);
+          }}
+          style={QUALITY[quality].textures ? style : null}
+          onStyle={(v) => {
+            setStyle(v);
+            styleRef.current = v;
+            restyle.current();
+          }}
+          furnishAs={current && (emptyRooms[current.id]?.length ?? 0) > 0 ? <FurnishAs key={current.id} floorName={current.name} rooms={emptyRooms[current.id] ?? []} onChoose={canEdit ? chooseRoom : undefined} /> : null}
+          surroundingsOn={surroundOn}
+          onSurroundings={() => {
+            setSurroundOn(!surroundOn);
+            surroundRef.current = !surroundOn;
+            setSurround.current(!surroundOn);
+          }}
+          facadeOn={facadeOn}
+          onFacade={facadePresent ? () => {
+            setFacadeOn(!facadeOn);
+            setFacade.current(!facadeOn);
+          } : undefined}
+          bake={bake}
+          onBake={bake.canBake && viewing === null && shared === false ? () => void baker.current?.bake() : undefined}
+          onLight={(l: Light) => {
+            if (l !== "live" && roofPresent && roofOn) {
+              setRoofOn(false);
+              setRoof.current(false);
+            }
+            baker.current?.setLight(l);
+          }}
+          onLighting={() => {
+            setLightingOpen(true);
+            openSheet();
+          }}
+          quality={quality}
+          onQuality={setQuality}
+          measuring={measuring}
+          onMeasure={() => toggleMeasure.current()}
+          onTour={hasTour && !tourLive ? () => tourApi.current.start() : undefined}
+          savedViews={
+            manifest ? (
               <SavedViews
                 views={saved}
                 floorName={(id) => (floors.length > 1 ? (floors.find((f) => f.id === id)?.name ?? null) : null)}
@@ -1613,63 +1664,27 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                 }}
                 onDelete={(v) => void views.run(manifest.id, () => deleteViewpoint(manifest.id, v.id), v.id)}
               />
-            )}
-            {current && <FurnishAs key={current.id} floorName={current.name} rooms={emptyRooms[current.id] ?? []} onChoose={canEdit ? chooseRoom : undefined} />}
-          </ViewerToolbar>
-        </div>
+            ) : null
+          }
+          recording={recLeft}
+          onRecord={record}
+          onRender={target ? () => setRenderOpen(true) : undefined}
+          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
+        />
       )}
-      <div className="viewer-hud">
-        {noGl ? (
-          <main role="alert" className="glass viewer-card">
-            <h1>3D could not start in this browser (WebGL is unavailable). Try another browser or turn on hardware acceleration.</h1>
-            <button type="button" data-variant="primary" onClick={() => { setNoGl(false); setAttempt((n) => n + 1); }}>Try again</button>{" "}
-            <Link href="/app">Back to projects</Link>
-          </main>
-        ) : failed ? (
-          <main role="alert" className="glass viewer-card">
-            <h1>{missing ? "This model could not be found." : `This model could not be shown: ${status.replace(/^error:\s*/, "")}`}</h1>
-            {!missing && <button type="button" data-variant="primary" onClick={() => { setMissing(false); setStatus("loading…"); setRetry((n) => n + 1); }}>Retry</button>}{" "}
-            {onClose ? <button type="button" onClick={onClose}>Close</button> : <Link href="/app">Back to projects</Link>}
-          </main>
-        ) : (
-          <>
-        {!inShell && (
-          <p className="viewer-brand">
-            <Link href="/" aria-label="Edifeye home"><Wordmark size="menu" /></Link>
-            <span>3D viewer</span>
-          </p>
-        )}
-        {current && <b className="viewer-title">{current.name}</b>}
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span role="heading" aria-level={1}>
-            {walking ? (
-              <>
-                <span className="fine-only">WASD/arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
-                <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
-              </>
-            ) : status}
-          </span>
-          <ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} onSave={saveModel && generationId ? () => saveModel(generationId) : undefined} />
-        </div>
-        {hint && <div role="status" style={{ color: "var(--warn)" }}>{hint}</div>}
-        {building && building.floors.length > 1 && (
-          <BuildingControls view={view} disabled={walking} onChange={changeView} />
-        )}
-        {floors.length > 0 && (
-          <div role="group" aria-label="Floors" style={{ marginTop: 6 }}>
-            {floors.map((f) => (
-              <div key={f.id}>
-                <button disabled={walking} aria-pressed={f.id === floorId} onClick={() => selectFloor(f)}>
-                  {f.id === floorId ? "▶ " : ""}
-                  {f.name}: {Number(f.elevation.value.toFixed(3))} mm [{PROVENANCE_LABEL[f.elevation.source]}]
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </>)}
-      </div>
-      </div>
+      {noGl ? (
+        <main role="alert" className="glass viewer-card">
+          <h1>3D could not start in this browser (WebGL is unavailable). Try another browser or turn on hardware acceleration.</h1>
+          <button type="button" data-variant="primary" onClick={() => { setNoGl(false); setAttempt((n) => n + 1); }}>Try again</button>{" "}
+          <Link href="/app">Back to projects</Link>
+        </main>
+      ) : failed ? (
+        <main role="alert" className="glass viewer-card">
+          <h1>{missing ? "This model could not be found." : `This model could not be shown: ${status.replace(/^error:\s*/, "")}`}</h1>
+          {!missing && <button type="button" data-variant="primary" onClick={() => { setMissing(false); setStatus("loading…"); setRetry((n) => n + 1); }}>Retry</button>}{" "}
+          {onClose ? <button type="button" onClick={onClose}>Close</button> : <Link href="/app">Back to projects</Link>}
+        </main>
+      ) : null}
       {inShell ? (
         !failed && (
           <>
@@ -1680,10 +1695,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           </>
         )
       ) : (
-        <details className="viewer-panel glass" hidden={failed} open={sheetOpen} onToggle={(e) => setSheetOpen(e.currentTarget.open)}>
-          <summary><h2 className="viewer-panel-head">Model sheet</h2></summary>
+        <aside className="viewer-panel glass" aria-label="Model sheet" hidden={failed || !sheetOpen}>
+          <div className="viewer-panel-bar">
+            <h2 className="viewer-panel-head">Model sheet</h2>
+            <button type="button" data-variant="ghost" data-size="s" aria-label="Close model sheet" onClick={() => setSheetOpen(false)}><Icon name="close" /></button>
+          </div>
           {panelBody}
-        </details>
+        </aside>
       )}
       {renderOpen && (
         <ActiveOnly>
