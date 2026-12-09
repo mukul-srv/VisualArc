@@ -350,6 +350,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       accent = themeColor("accent", "#a3442a");
       around.theme();
       for (const o of mObjs) ((o as THREE.Mesh | THREE.Line).material as THREE.MeshBasicMaterial).color.set(o instanceof THREE.Line ? themeColor("ink", "#191a1c") : accent); // measure markers and line
+      if (selected) (selected.mesh.material as THREE.MeshStandardMaterial).emissive.set(accent); // the picked element's highlight
+      if (overlay) (overlay.material as THREE.MeshBasicMaterial).color.set(accent); // the picked opening's box
     };
     document.addEventListener("theme", regrid);
     // catches the building's shadow so it sits on the drafting paper
