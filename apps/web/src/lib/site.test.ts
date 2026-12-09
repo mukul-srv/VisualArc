@@ -6,15 +6,15 @@ const inRect = (r: Rect, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >=
 
 test("plot is the footprint plus a clamped setback", () => {
   const p = plotOf(foot);
-  expect(setbackFor(foot)).toBe(3);
-  expect(p).toEqual({ x0: -3, z0: -11, x1: 15, z1: 3 });
+  expect(setbackFor(foot)).toBe(4);
+  expect(p).toEqual({ x0: -4, z0: -12, x1: 16, z1: 4 });
   expect(setbackFor({ x0: 0, z0: 0, x1: 100, z1: 10 })).toBe(SITE.maxSetback);
 });
 
 test("entrance is the door nearest a plot edge; none without doors", () => {
   const plot = plotOf(foot);
   const e = pickEntrance([{ x: 6, z: -4 }, { x: 12, z: -2 }], plot);
-  expect(e).toMatchObject({ x: 12, z: -2, side: "x1" }); // 3 m from the east edge
+  expect(e).toMatchObject({ x: 12, z: -2, side: "x1" }); // 4 m from the east edge
   expect(pickEntrance([], plot)).toBeNull();
   const l = layoutOf(foot, []);
   expect(l.path).toBeNull();
@@ -23,7 +23,7 @@ test("entrance is the door nearest a plot edge; none without doors", () => {
 
 test("path runs from the door to the plot edge", () => {
   const l = layoutOf(foot, [{ x: 12, z: -2 }]);
-  expect(l.path).toEqual({ x0: 12, x1: 15, z0: -2 - SITE.pathWidth / 2, z1: -2 + SITE.pathWidth / 2 });
+  expect(l.path).toEqual({ x0: 12, x1: 16, z0: -2 - SITE.pathWidth / 2, z1: -2 + SITE.pathWidth / 2 });
 });
 
 test("boundary leaves a gate gap at the path and stays on the plot edge", () => {
@@ -36,7 +36,7 @@ test("boundary leaves a gate gap at the path and stays on the plot edge", () => 
   expect(east).toHaveLength(2);
   const gap = Math.max(...east.map((w) => w.z0)) - Math.min(...east.map((w) => w.z1));
   expect(gap).toBeCloseTo(gate);
-  expect(walls.some((w) => inRect(w, 15, -2))).toBe(false); // the path point is open
+  expect(walls.some((w) => inRect(w, 16, -2))).toBe(false); // the path point is open
 });
 
 test("planting stays in the plot, off the footprint and off the path", () => {

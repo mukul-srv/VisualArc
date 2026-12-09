@@ -21,12 +21,12 @@ function room() {
   return { root, wall };
 }
 
-function start() {
+function start(extra: () => THREE.Mesh[] = () => []) {
   const { root, wall } = room();
   const camera = new THREE.PerspectiveCamera();
   camera.position.set(5, 5, 5);
   const view: View = { mode: "whole", activeId: null, gap: 0, ghost: false };
-  const walker = createWalker({ camera, doors: [], building: () => null, view: () => view, notify: () => {} });
+  const walker = createWalker({ camera, doors: [], building: () => null, view: () => view, notify: () => {}, extraColliders: extra });
   const target = new THREE.Vector3(1, 0, 1);
   expect(walker.enter(new Map([[null, root]]), target, () => {})).toBe(true);
   const run = (seconds: number) => {
@@ -265,4 +265,19 @@ test("manual input pauses a tour; resume goes back to the tour's own spot", () =
     walker.exit();
     expect(states.at(-1)).toBeNull();
   }
+});
+
+test("extra colliders (the surroundings wall) stop the walker, and only while they are listed", () => {
+  const fence = new THREE.Mesh(new THREE.BoxGeometry(6, 0.8, 0.2), new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }));
+  fence.position.set(0, 0.4, -1);
+  fence.updateMatrixWorld(true);
+  let on = true;
+  const { walker, run } = start(() => (on ? [fence] : []));
+  walker.keyDown("w");
+  run(2);
+  expect(walker.pos!.z).toBeGreaterThanOrEqual(-0.9 + WALK.radius - 1e-6); // held at the fence (z -1.1 to -0.9)
+  on = false;
+  run(1);
+  expect(walker.pos!.z).toBeLessThan(-1.2); // the switch went off mid-walk: free to pass
+  walker.keyUp("w");
 });
