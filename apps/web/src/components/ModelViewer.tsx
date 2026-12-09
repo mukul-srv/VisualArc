@@ -336,6 +336,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const fill = new THREE.AmbientLight(WALK_FILL.color, WALK_FILL.intensity);
     let grid = new THREE.GridHelper(20, 20); // 1 cell = 1 m; resized to the model once loaded
     scene.add(grid);
+    // the grid follows the theme (the stage behind the canvas is CSS)
+    const regrid = () => (grid.material as THREE.LineBasicMaterial).color.set(themeColor("ink-2", "#55575c"));
+    document.addEventListener("theme", regrid);
     // catches the building's shadow so it sits on the drafting paper
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.3 }));
     ground.rotation.x = -Math.PI / 2;
@@ -1183,6 +1186,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setLoop.current = () => {};
       renderer.setAnimationLoop(null);
       controls.dispose();
+      document.removeEventListener("theme", regrid);
       renderer.domElement.removeEventListener("webglcontextlost", onLost);
       renderer.dispose();
       el.removeChild(renderer.domElement);

@@ -134,6 +134,13 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     im.src = `${API_BASE}${underUrl}`;
   }, [underUrl]);
 
+  const [themeRev, setThemeRev] = useState(0); // a theme switch repaints the canvas in the new tokens
+  useEffect(() => {
+    const bump = () => setThemeRev((n) => n + 1);
+    document.addEventListener("theme", bump);
+    return () => document.removeEventListener("theme", bump);
+  }, []);
+
   // draw
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d");
@@ -207,7 +214,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed]);
+  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev]);
 
   const point = (e: RPointerEvent<HTMLCanvasElement>): { s: [number, number]; p: Pt } | null => {
     const c = canvas.current;
