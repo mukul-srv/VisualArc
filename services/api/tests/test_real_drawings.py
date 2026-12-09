@@ -80,3 +80,19 @@ def test_house_wrong_units_header_is_flagged_and_overridable():
 def test_title_sheet_is_not_a_plan():
     codes = [i.code for i in read_dxf(SHEET, **KW).issues]
     assert codes[:1] == ["no_plan_geometry"] and "units_missing" in codes
+
+
+@pytest.mark.skipif(not (LOCAL / "villa-gf.dxf").is_file(), reason="villa-gf.dxf not present")
+def test_villa_outer_corners_are_filled_and_the_roof_base_is_the_wall_top():
+    """The villa's face lines stop at each corner's centre point: the four 100 mm outer squares are
+    inferred junctions, the wall outline is one rectangle, and the roof sits exactly on the wall tops."""
+    from api.engine.geometry3d.extrude import build_meshes
+
+    p = read_dxf(LOCAL / "villa-gf.dxf", building_type="residential", **KW)
+    f = p.buildings[0].floors[0]
+    assert len(f.junctions) == 4
+    meshes = build_meshes(f)
+    top = max(meshes[w.id].bounds[1][2] for w in f.walls)
+    assert top == pytest.approx(f.finished_level_mm + KW["wall_height"])
+    assert f.roofs and all(r.base_elevation.value == pytest.approx(top) for r in f.roofs)
+    assert all(meshes[r.id].bounds[0][2] == pytest.approx(top) for r in f.roofs)

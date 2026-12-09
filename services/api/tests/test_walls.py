@@ -1,7 +1,9 @@
 from dataclasses import replace
 
 import pytest
+from shapely.geometry import Polygon
 
+from api.engine.geometry2d.roofs import wall_outlines
 from api.engine.geometry2d.walls import Segment, find_junctions, pair_walls
 from api.engine.settings import DEFAULTS
 
@@ -279,3 +281,50 @@ def test_loose_line_that_is_not_a_wall_end_cap_stays_unpaired():
     assert len(walls) == 1
     assert [i.code for i in issues] == ["unpaired_segment", "unpaired_segment", "wall_end_caps_consumed"]
     assert [s.entity_handle for s in next(i for i in issues if i.code == "wall_end_caps_consumed").sources] == ["H2"]
+
+
+def test_open_outer_corner_where_face_lines_stop_at_the_centre_is_filled():
+    # two 200 mm walls whose faces stop at the corner's centre point: the 100x100 outer square is drawn nowhere
+    walls, junctions, issues = run([
+        ((0, -100), (1000, -100)), ((0, 100), (1000, 100)),
+        ((-100, 0), (-100, 1000)), ((100, 0), (100, 1000)),
+    ])
+    assert len(walls) == 2 and codes(issues) == ["corner_square_inferred"]
+    assert len(junctions) == 1 and sorted(junctions[0].wall_ids) == sorted(w.id for w in walls)
+    xs, ys = [p[0] for p in junctions[0].polygon], [p[1] for p in junctions[0].polygon]
+    assert (min(xs), min(ys), max(xs), max(ys)) == (-100, -100, 0, 0)
+    for w in walls:
+        assert not Polygon(junctions[0].polygon).intersection(w.rect()).area > 1e-6
+
+
+def test_closed_rectangle_of_walls_gets_four_corner_junctions_and_a_rectangular_outline():
+    # CI-runnable stand-in for the villa: faces stop at each corner's centre, 200 mm walls, 4000 x 3000 centrelines
+    walls, junctions, issues = run([
+        ((0, -100), (4000, -100)), ((0, 100), (4000, 100)),
+        ((0, 2900), (4000, 2900)), ((0, 3100), (4000, 3100)),
+        ((-100, 0), (-100, 3000)), ((100, 0), (100, 3000)),
+        ((3900, 0), (3900, 3000)), ((4100, 0), (4100, 3000)),
+    ])
+    assert len(walls) == 4 and len(junctions) == 4
+    assert codes(issues) == ["corner_square_inferred"] * 4
+    outline = wall_outlines([w.rect() for w in walls] + [Polygon(j.polygon) for j in junctions])
+    assert len(outline) == 1 and len(outline[0].polygon) == 4
+    assert Polygon(outline[0].polygon).bounds == (-100, -100, 4100, 3100)
+
+
+def test_t_junction_whose_stem_ends_mid_wall_adds_no_corner_square():
+    walls, junctions, issues = run([
+        ((0, -100), (1000, -100)), ((0, 100), (1000, 100)),
+        ((400, 100), (400, 1000)), ((600, 100), (600, 1000)),
+    ])
+    assert "corner_square_inferred" not in codes(issues)
+    assert not any(Polygon(j.polygon).intersection(w.rect()).area > 1e-6 for j in junctions for w in walls)
+
+
+def test_diagonal_wall_meeting_an_orthogonal_one_is_left_to_the_enclosed_region_rule():
+    # corner squares are inferred for axis-aligned walls only: a diagonal joint is unchanged by that rule
+    _, _, issues = run([
+        ((0, -100), (1000, -100)), ((0, 100), (1000, 100)),
+        ((70.71068, 70.71068), (-629.28932, 770.71068)), ((-70.71068, -70.71068), (-770.71068, 629.28932)),
+    ])
+    assert "corner_square_inferred" not in codes(issues)
