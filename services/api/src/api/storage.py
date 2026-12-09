@@ -13,12 +13,26 @@ import re
 import uuid
 from pathlib import Path
 
-_DEFAULT_DIR = Path(__file__).resolve().parents[4] / "var" / "data"  # <repo>/var/data
+_ROOT = Path(__file__).resolve().parents[4]
+
+
+def default_dir(root: Path = _ROOT) -> Path:
+    """<repo>/var/data; in a linked git worktree (`.git` is a file) the MAIN checkout's, so all worktrees share one."""
+    git = root / ".git"
+    if git.is_file():
+        for line in git.read_text(encoding="utf-8").splitlines():
+            if line.startswith("gitdir:"):
+                gitdir = (root / line.split(":", 1)[1].strip()).resolve()  # <main>/.git/worktrees/<name>
+                if gitdir.parent.name == "worktrees":
+                    return gitdir.parent.parent.parent / "var" / "data"
+    return root / "var" / "data"
+
+
 _ID = re.compile(r"[0-9a-f]{32}")
 
 
 def data_dir() -> Path:
-    d = Path(os.environ.get("API_DATA_DIR") or _DEFAULT_DIR)
+    d = Path(os.environ.get("API_DATA_DIR") or default_dir())
     d.mkdir(parents=True, exist_ok=True)
     return d
 
