@@ -418,6 +418,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
             emitProjectsChanged();
             setSaving(null);
             if (wasActive) router.replace(hrefs.model(pid));
+            setTimeout(() => document.getElementById(`tab-model:${pid}::`)?.focus()); // the opener is gone: focus the tab it became
           }} />
       )}
       {layoutDialog && (
