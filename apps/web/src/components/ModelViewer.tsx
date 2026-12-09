@@ -580,7 +580,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
 
     // --- walk mode (T23): WASD/arrows move, drag looks around, Esc or the button exits
     const walker = createWalker({
-      camera: persp, doors, building: () => buildingRef.current, view: () => viewRef.current, notify, extraColliders: around.colliders,
+      camera: persp, doors, building: () => buildingRef.current, view: () => viewRef.current, notify, extraColliders: around.colliders, furniture: () => staging,
       tour: (status) => setTour((t) => (t && status ? { ...t, status } : null)),
     });
     // one pointer owns looking; a second finger on the canvas is ignored (the stick has its own)

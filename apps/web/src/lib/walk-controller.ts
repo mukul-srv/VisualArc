@@ -5,6 +5,7 @@ import { blockedHint, blockedStairAt, blockedStairs, floorAtHeight, walkableFloo
 import type { Building } from "./building";
 import { blocking, doorFor, type Door } from "./doors";
 import { collectSupports, dampTo, fall, stepOnto, stepUpLimit } from "./ground";
+import { resolve, solidsOfGroups, type Solid } from "./furniture-collide";
 import { pickElement } from "./pick";
 import type { OpeningData } from "./selection";
 import { collectColliders, makeDoubleSided, moveWithCollision, spawnPoint, WALK } from "./walk";
@@ -32,6 +33,7 @@ type Host = {
   view: () => View;
   notify: (message: string) => void;
   tour?: (state: TourState) => void;
+  furniture?: () => ReadonlySet<THREE.Object3D>; // staged furniture groups; a hidden group (furniture off) is not solid, a re-staged one is read again
   extraColliders?: () => THREE.Mesh[]; // solids outside the model that also stop the walker (the surroundings wall), read every step so a switch made while walking counts at once
 };
 
@@ -71,12 +73,31 @@ export function createFpsMeter(windowMs = 500) {
   };
 }
 
-export function createWalker({ camera, doors, building, view, notify, tour: report, extraColliders }: Host) {
+export function createWalker({ camera, doors, building, view, notify, tour: report, extraColliders, furniture }: Host) {
   let walk: State | null = null;
   let lastBlocked: string | null = null;
   const keys = new Set<string>();
   let goal: THREE.Vector3 | null = null; // tap-to-walk: the floor spot being walked to
   const caster = new THREE.Raycaster();
+  // footprints of the shown furniture groups, rebuilt only when that set changes (or a walk starts: floors may have moved)
+  let solids: Solid[] = [];
+  let seen: THREE.Object3D[] = [];
+  const shown: THREE.Object3D[] = [];
+  const shownSolids = (fresh = false): Solid[] => {
+    let n = 0;
+    let same = !fresh;
+    for (const g of furniture?.() ?? []) {
+      if (!g.visible) continue;
+      same &&= seen[n] === g;
+      shown[n++] = g;
+    }
+    shown.length = n;
+    if (!same || n !== seen.length) {
+      seen = shown.slice();
+      solids = solidsOfGroups(seen);
+    }
+    return solids;
+  };
   const stick = { x: 0, y: 0 }; // the on-screen stick: x right, y forward, -1..1
   // the tour keeps its own spot (`at`): resuming jumps back to it, wherever a paused walker went
   let tour: { path: Waypoint[]; next: number; at: THREE.Vector3; yaw: number; paused: boolean } | null = null;
@@ -236,6 +257,8 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
         restore: makeDoubleSided([...colliders, ...doors.map((d) => d.leaf)]),
         saved: { position: camera.position.clone(), target: target.clone() },
       };
+      const here = shownSolids(true);
+      resolve(walk.pos, here, walk.floorY); // a spawn inside a table steps out of it
       aim();
       return true;
     },
@@ -333,7 +356,9 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
       } else return;
       const from = walk.pos.clone();
       // walls and every door that is closed; an open door is passable at once
-      moveWithCollision(walk.pos, d, walk.floorY, [...walk.colliders, ...(extraColliders?.() ?? []), ...blocking(doors)]);
+      const solid = shownSolids();
+      const floorY = walk.floorY;
+      moveWithCollision(walk.pos, d, floorY, [...walk.colliders, ...(extraColliders?.() ?? []), ...blocking(doors)], solid.length ? (p) => resolve(p, solid, floorY) : undefined);
       const step = stepOnto(walk.pos.x, walk.pos.z, walk.floorY, from.distanceTo(walk.pos), walk.supports, walk.baseY, walk.stepUp);
       if (!step.ok) walk.pos.copy(from); // a stair's side or riser, a ramp's side or underside, a too steep ramp
       else {

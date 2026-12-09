@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { createFpsMeter, createWalker, walkFov } from "./walk-controller";
 import { animate, buildDoors, DOOR } from "./doors";
 import { WALK } from "./walk";
+import { buildPiece } from "./furniture";
 import type { View } from "./building-view";
 
 // a synthetic room: a 6 x 6 m floor centred on the origin and a wall across it at z = -2
@@ -21,12 +22,12 @@ function room() {
   return { root, wall };
 }
 
-function start(extra: () => THREE.Mesh[] = () => []) {
+function start(extra: () => THREE.Mesh[] = () => [], furniture?: () => ReadonlySet<THREE.Object3D>) {
   const { root, wall } = room();
   const camera = new THREE.PerspectiveCamera();
   camera.position.set(5, 5, 5);
   const view: View = { mode: "whole", activeId: null, gap: 0, ghost: false };
-  const walker = createWalker({ camera, doors: [], building: () => null, view: () => view, notify: () => {}, extraColliders: extra });
+  const walker = createWalker({ camera, doors: [], building: () => null, view: () => view, notify: () => {}, extraColliders: extra, furniture });
   const target = new THREE.Vector3(1, 0, 1);
   expect(walker.enter(new Map([[null, root]]), target, () => {})).toBe(true);
   const run = (seconds: number) => {
@@ -279,5 +280,29 @@ test("extra colliders (the surroundings wall) stop the walker, and only while th
   on = false;
   run(1);
   expect(walker.pos!.z).toBeLessThan(-1.2); // the switch went off mid-walk: free to pass
+  walker.keyUp("w");
+});
+
+test("staged furniture stops the walker and is slid along; hidden, it is not solid; re-staged, it is again", () => {
+  const group = new THREE.Group();
+  // a 1.0 x 0.6 m sideboard 1.2 m ahead (plan y 1200 = z -1.2), in front of the wall at z -2
+  group.add(buildPiece({ id: "s", room: "r", kind: "sideboard", x: 0, y: 1200, rot: 0, w: 1000, d: 600, h: 850, source: "defaulted" }, 0));
+  group.updateMatrixWorld(true);
+  const set = new Set<THREE.Object3D>([group]);
+  const { walker, run } = start(() => [], () => set);
+  walker.keyDown("w");
+  run(2);
+  expect(walker.pos!.z).toBeGreaterThanOrEqual(-0.9 + WALK.radius - 1e-6); // its near face is at z -0.9
+  walker.keyUp("w");
+  walker.keyDown("d"); // sideways along its face: not stuck
+  run(0.5);
+  expect(walker.pos!.x).toBeGreaterThan(0.5);
+  walker.keyUp("d");
+  group.visible = false; // Furniture (staged) off
+  walker.keyDown("a");
+  walker.keyDown("w");
+  run(1);
+  expect(walker.pos!.z).toBeLessThan(-1.2);
+  walker.keyUp("a");
   walker.keyUp("w");
 });
