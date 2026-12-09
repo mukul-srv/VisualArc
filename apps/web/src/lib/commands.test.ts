@@ -13,7 +13,7 @@ test("ids are unique and every menu action has a command", () => {
 
 test("filter: every word must match group or title, case-insensitive; empty lists all enabled", () => {
   const c = ctx({ activeKind: "plan" });
-  expect(filterCommands(COMMANDS, c, "").length).toBe(COMMANDS.filter((x) => !/Tab|openToSide|moveToGroup|closeSplit|project\.star/.test(x.id)).length); // no tabs open
+  expect(filterCommands(COMMANDS, c, "").length).toBe(COMMANDS.filter((x) => !/Tab|openToSide|moveToGroup|closeSplit|project.star|file.share/.test(x.id)).length); // no tabs open
   expect(filterCommands(COMMANDS, c, "TOGGLE pan").map((x) => x.id)).toEqual(["view.panel"]);
   expect(filterCommands(COMMANDS, c, "edit undo").map((x) => x.id)).toEqual(["edit.undo"]);
   expect(filterCommands(COMMANDS, c, "zzz")).toEqual([]);
