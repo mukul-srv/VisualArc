@@ -95,6 +95,7 @@ export function moveWithCollision(
   delta: THREE.Vector2,
   floorY: number,
   colliders: THREE.Mesh[],
+  settle?: (pos: THREE.Vector3) => boolean, // pushes pos out of solids that are not meshes (furniture: lib/furniture-collide.ts); true when it moved
 ): THREE.Vector3 {
   // m: small sub-steps so sliding along a wall is resolved in fine increments (a single
   // long step cannot tunnel anyway: each probe ray covers the whole step)
@@ -103,8 +104,19 @@ export function moveWithCollision(
   const sx = delta.x / n;
   const sz = delta.y / n;
   for (let i = 0; i < n; i++) {
+    const [x0, z0] = [pos.x, pos.z];
     if (sx !== 0 && !blocked(pos, new THREE.Vector3(Math.sign(sx), 0, 0), Math.abs(sx), floorY, colliders)) pos.x += sx;
     if (sz !== 0 && !blocked(pos, new THREE.Vector3(0, 0, Math.sign(sz)), Math.abs(sz), floorY, colliders)) pos.z += sz;
+    if (!settle) continue;
+    // slide: the push out of a solid runs along its surface; it is dropped (the sub-step undone) if a wall is in the way
+    const [x1, z1] = [pos.x, pos.z];
+    if (!settle(pos)) continue;
+    const [mx, mz] = [pos.x - x1, pos.z - z1];
+    const len = Math.hypot(mx, mz);
+    pos.x = x1;
+    pos.z = z1;
+    if (blocked(pos, new THREE.Vector3(mx / len, 0, mz / len), len, floorY, colliders)) [pos.x, pos.z] = [x0, z0];
+    else [pos.x, pos.z] = [x1 + mx, z1 + mz];
   }
   return pos;
 }

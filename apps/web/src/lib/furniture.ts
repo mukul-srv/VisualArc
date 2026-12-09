@@ -399,7 +399,7 @@ export function buildPiece(p: Piece, y0: number): G {
   tabletop(g, p, p.h / 1000);
   g.position.set(p.x / 1000, y0, -p.y / 1000);
   g.rotation.y = p.rot + Math.PI / 2; // local +z (the front) to the plan direction `rot`
-  g.userData = { decor: true, furniture: true, pieceId: p.id, kind: p.kind, source: p.source, room: p.room };
+  g.userData = { decor: true, furniture: true, pieceId: p.id, kind: p.kind, source: p.source, room: p.room, piece: p }; // piece: the footprint walk mode collides with
   g.traverse((o) => {
     o.userData.decor = true;
     if (cutOwn) o.userData.cut = true;
