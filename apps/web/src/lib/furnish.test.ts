@@ -448,3 +448,31 @@ test("low walls lower or drop the tall pieces; nothing rises above them and the 
   expect(furnish(floor(0))).toEqual(free); // a non-positive wall height is unknown, not a zero-height room
   expect(limitedNote(2)).toMatch(/^2 pieces were lowered or left out/);
 });
+
+test("on every fixture, with the walls set low, no piece (or its scanned model) rises above the wall top", async () => {
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const dir = new URL("../../../../fixtures/expected/", import.meta.url);
+  const files = readdirSync(dir).filter((f) => f.endsWith(".canonical.json"));
+  expect(files.length).toBeGreaterThan(0);
+  const names = ["Kitchen", "Living Room", "Bedroom", "Bathroom"];
+  let placed = 0;
+  for (const f of files) {
+    const model = JSON.parse(readFileSync(new URL(f, dir), "utf8"));
+    for (const fl of model.buildings.flatMap((b: { floors: FloorIn[] }) => b.floors)) {
+      for (const wallTop of [1800, 2400]) {
+        const floor: FloorIn = {
+          ...fl,
+          rooms: fl.rooms.map((r: RoomIn, i: number) => ({ ...r, name: names[i % names.length] })),
+          walls: ((fl.walls ?? []) as NonNullable<FloorIn["walls"]>).map((w) => ({ ...w, height: { value: wallTop } })),
+          ceiling_height: { value: 2700 },
+        };
+        for (const p of furnish(floor).pieces) {
+          if (["pendant", "art", "curtain"].includes(p.kind)) continue; // hang from the room top by construction
+          placed++;
+          expect(top(p), `${f} ${p.kind} @${wallTop}`).toBeLessThanOrEqual(wallTop);
+        }
+      }
+    }
+  }
+  expect(placed).toBeGreaterThan(0);
+});

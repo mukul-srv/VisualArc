@@ -93,3 +93,15 @@ test("clones own their materials so ghosting one floor leaves the others", () =>
   expect((a.children[0].children[0] as THREE.Mesh).material).not.toBe((b.children[0].children[0] as THREE.Mesh).material);
   expect((a.children[0].children[0] as THREE.Mesh).geometry).toBe((t.children[0] as THREE.Mesh).geometry);
 });
+
+test("a fitted model is never taller than its slot (the slot is cut to the walls)", () => {
+  for (const [e, p] of [[{ w: 1, d: 1, h: 1 }, { w: 1, d: 1, h: 0.7 }], [{ w: 0.6, d: 0.6, h: 0.9 }, { w: 0.9, d: 0.9, h: 0.75 }]] as const) {
+    const f = fitModel("counter", e, p)!;
+    expect(f).not.toBeNull();
+    expect(e.h * f.sy).toBeLessThanOrEqual(p.h + 1e-9);
+  }
+  for (const e of IDX) for (const hh of [0.4, 0.8, 1.2, 2.4]) {
+    const f = fitModel(e.kind, e, { w: e.w * 1.1, d: e.d * 0.95, h: hh });
+    if (f) expect(e.h * f.sy, `${e.file} ${hh}`).toBeLessThanOrEqual(hh + 1e-9);
+  }
+});

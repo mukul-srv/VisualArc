@@ -31,7 +31,7 @@ export function fitModel(kind: string, e: Size, p: Size): Fit | null {
   const [fx, fz] = ratio > 0.85 && ratio < 1.18 ? [Math.min(sx, sz), Math.min(sx, sz)] : [sx, sz];
   const mid = Math.sqrt(fx * fz);
   if (sh / mid < 0.5 || sh / mid > 2) return null;
-  return { sx: fx, sy: clamp(sh, 0.8 * mid, 1.25 * mid), sz: fz };
+  return { sx: fx, sy: Math.min(sh, clamp(sh, 0.8 * mid, 1.25 * mid)), sz: fz }; // never taller than the slot: the slot is already cut to the walls
 }
 
 /** The variant for a piece: deterministic from its id, among the models of its kind that fit its slot. */
