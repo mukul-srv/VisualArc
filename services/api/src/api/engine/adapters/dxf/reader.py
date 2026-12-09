@@ -1,6 +1,6 @@
 """DXF -> canonical Project, MVP-0 convention.
 
-Walls = paired parallel LINE/LWPOLYLINE segments on A-WALL; floors = closed
+Walls = paired parallel LINE/LWPOLYLINE/ARC/CIRCLE lines on A-WALL (curves cut into chords, arcs.py); floors = closed
 LWPOLYLINE on A-FLOR; openings = closed rectangular LWPOLYLINE markers on
 A-DOOR/A-GLAZ filling wall gaps (ADR-002). Everything is converted to mm via
 $INSUNITS.
@@ -19,6 +19,7 @@ from ezdxf import units
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from api.engine.adapters.dxf.arcs import Arc, arc_from_bulge, snap_markers, tessellate
 from api.engine.adapters.dxf.interpret import classify_block, dimension_check
 from api.engine.adapters.dxf.split import FloorScope, detect_floors, strip_floor_prefix
 from api.engine.canonical.model import (
@@ -282,6 +283,43 @@ def _arc_issue(e) -> Issue:
     )
 
 
+def _bulged_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: Settings) -> Issue | None:
+    """A wall LWPOLYLINE with bulges: straight pieces stay wall lines, bulged ones become arcs. None when read."""
+    pts = [mm(p) for p in _wcs_xy(e)]
+    flip = -1 if e.dxf.extrusion[2] < 0 else 1  # a bulge turns the other way seen from the plan
+    bulges = [flip * b for *_, b in e.get_points("xyb")]
+    n = len(pts) if e.closed else len(pts) - 1
+    parts: list[Arc | Segment] = []
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % len(pts)]
+        if not bulges[i]:
+            parts.append(Segment(e.dxf.handle, e.dxf.layer, a, b))
+        elif arc := arc_from_bulge(_ref(e), a, b, bulges[i], settings.tolerance_mm):
+            parts.append(arc)
+        else:
+            return _arc_issue(e)  # a bulge on a zero-length piece: not guessed
+    segments += [p for p in parts if isinstance(p, Segment)]
+    curves += [p for p in parts if isinstance(p, Arc)]
+    return None
+
+
+def _wall_arc(e, k: float, mm, curves: list[Arc], settings: Settings) -> Issue | None:
+    """A wall ARC or CIRCLE as an Arc in plan coordinates (mm). None when read."""
+    r = e.dxf.radius * k
+    if r <= settings.tolerance_mm:
+        return _arc_issue(e)
+    c = mm(e.ocs().to_wcs(e.dxf.center))
+    if e.dxftype() == "CIRCLE":
+        curves.append(Arc(_ref(e), c, r, 0.0, math.tau))
+        return None
+    a0, a1 = math.radians(e.dxf.start_angle), math.radians(e.dxf.end_angle)
+    sweep = (a1 - a0) % math.tau or math.tau
+    if e.dxf.extrusion[2] < 0:  # mirrored about the y axis: the arc runs from the mirrored end angle
+        a0 = math.pi - a0 - sweep
+    curves.append(Arc(_ref(e), c, r, a0 % math.tau, sweep))
+    return None
+
+
 def _unit_label(code: int) -> str:
     # ezdxf's unit_name maps every unlisted code to "unitless", which misleads
     try:
@@ -467,6 +505,7 @@ def read_dxf(
             )
 
     segments: list[Segment] = []
+    curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
     floor_layer_seen = False  # anything on a floor-outline layer: the user's own outline rules, no autofill
     unmapped: dict[str, list] = {}  # layer -> entities, in drawing order
@@ -576,8 +615,14 @@ def read_dxf(
             )
         elif kind == "LWPOLYLINE" and (bad := _extrusion_issue(e, settings)):
             issues.append(bad)
+        elif layer in wall_layers and kind == "LWPOLYLINE" and any(b for *_, b in e.get_points("xyb")):
+            if bad := _bulged_wall(e, mm, curves, segments, settings):
+                issues.append(bad)
         elif kind == "LWPOLYLINE" and any(b for *_, b in e.get_points("xyb")):
             issues.append(_arc_issue(e))
+        elif layer in wall_layers and kind in ("ARC", "CIRCLE"):
+            if bad := _extrusion_issue(e, settings) or _wall_arc(e, k, mm, curves, settings):
+                issues.append(bad)
         elif layer in wall_layers and kind == "LWPOLYLINE":
             pts = [mm(p) for p in _wcs_xy(e)]
             ring = pts + pts[:1] if e.closed else pts
@@ -702,6 +747,11 @@ def read_dxf(
                 )
             )
 
+    chords, chord_issues = tessellate(curves, settings, markers)
+    segments += chords
+    issues += chord_issues
+    markers, snap_issues = snap_markers(markers, chords, settings)
+    issues += snap_issues
     issues += dimension_check(
         (e for e in doc.modelspace() if not scope or e.dxf.handle in scope.handles), k, settings)
     for (bname, blayer, rec), ents in symbols.items():

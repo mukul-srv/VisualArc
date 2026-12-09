@@ -1,0 +1,233 @@
+"""Curved wall lines (ARC, CIRCLE, bulged LWPOLYLINE segment) cut into straight chords.
+
+Each chord is a normal wall `Segment` whose provenance is the source entity, so pairing, junctions, rooms and
+openings need no curve rules. The two faces of a curved wall are concentric arcs with the same start and sweep;
+they get the same chord count so their chords are parallel and pair. Nothing is dropped: the chord count, the
+radius and the largest sagitta are reported, and a count held back by a limit says so.
+"""
+
+import math
+from dataclasses import dataclass
+from itertools import pairwise
+
+from api.engine.canonical.model import Issue, Point2, SourceRef
+from api.engine.geometry2d.openings import Marker
+from api.engine.geometry2d.walls import Segment
+from api.engine.settings import Settings
+
+
+@dataclass(frozen=True)
+class Arc:
+    ref: SourceRef
+    centre: Point2  # mm
+    radius: float  # mm
+    start: float  # radians, counter-clockwise from +x
+    sweep: float  # radians, > 0 (2 pi = a full circle)
+    p0: Point2 | None = None  # the drawn end points (polyline vertices), kept exactly; None = computed
+    p1: Point2 | None = None
+
+
+def arc_from_bulge(ref: SourceRef, a: Point2, b: Point2, bulge: float, tol: float) -> Arc | None:
+    """The arc a polyline segment a->b with this bulge (tan of a quarter of the sweep) draws; None if degenerate."""
+    if bulge < 0:  # clockwise a->b is the counter-clockwise arc b->a
+        a, b, bulge = b, a, -bulge
+    d, sweep = math.dist(a, b), 4 * math.atan(bulge)
+    if d <= tol or sweep <= 0:
+        return None
+    r = d / (2 * math.sin(sweep / 2))
+    off = r * math.cos(sweep / 2)  # centre lies left of a->b (right when the sweep is over half a turn: off < 0)
+    c = ((a[0] + b[0]) / 2 - (b[1] - a[1]) / d * off, (a[1] + b[1]) / 2 + (b[0] - a[0]) / d * off)
+    return Arc(ref, c, r, math.atan2(a[1] - c[1], a[0] - c[0]), sweep, a, b)
+
+
+def _same(a: Arc, b: Arc, settings: Settings) -> bool:
+    near = math.radians(settings.diagonal_angle_tol_deg)
+    turn = (a.start - b.start + math.pi) % math.tau - math.pi
+    return (math.dist(a.centre, b.centre) <= settings.diagonal_tol_mm and abs(turn) <= near
+            and abs(a.sweep - b.sweep) <= near)
+
+
+def _chords(a: Arc, cuts: list[float]) -> list[Point2]:
+    """Points of arc `a` at the angles `cuts` (0 = its start, `sweep` = its end)."""
+    pts = []
+    for k, off in enumerate(cuts):
+        if k == 0 and a.p0:
+            pts.append(a.p0)
+        elif k == len(cuts) - 1 and a.p1:
+            pts.append(a.p1)
+        elif k == len(cuts) - 1 and a.sweep >= math.tau:
+            pts.append(pts[0])  # a full circle closes on its first point
+        else:
+            t = a.start + off
+            pts.append((a.centre[0] + a.radius * math.cos(t), a.centre[1] + a.radius * math.sin(t)))
+    return pts
+
+
+def marker_span(m) -> tuple[Point2, float, Point2]:
+    """Centre, length (its longer edge) and unit direction of an opening marker (rectangle or turned quad)."""
+    pts = m.quad or ((m.rect[0], m.rect[1]), (m.rect[2], m.rect[1]), (m.rect[2], m.rect[3]), (m.rect[0], m.rect[3]))
+    length, i = max((math.dist(pts[i], pts[(i + 1) % 4]), i) for i in (0, 1))
+    a, b = pts[i], pts[i + 1]
+    return ((sum(p[0] for p in pts) / 4, sum(p[1] for p in pts) / 4), length,
+            ((b[0] - a[0]) / length, (b[1] - a[1]) / length))
+
+
+def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Segment], list[Issue]]:
+    """Chord segments (in input order) and the issues for a list of arcs. An opening marker on a curved wall
+    gets one chord of its own: the cuts of the wall's arcs are put at the marker's ends, so the opening lies on
+    one straight chord (a flat door leaf in a curved wall), a wall thickness longer than it each side."""
+    groups: list[list[Arc]] = []
+    for a in arcs:
+        for g in groups:
+            if _same(g[0], a, settings):
+                g.append(a)
+                break
+        else:
+            groups.append([a])
+    sag, tol = settings.arc_chord_sagitta_mm, settings.diagonal_tol_mm
+    cuts: dict[int, list[float]] = {}  # id(arc) -> its cut angles from its start (0 .. sweep)
+    held: dict[str, set[str]] = {}  # entity handle -> why a count is coarser than the sagitta limit
+
+    def hold(g: list[Arc], why: str) -> None:
+        for a in g:
+            held.setdefault(a.ref.entity_handle, set()).add(why)
+
+    for g in groups:
+        sweep, rmax, rmin = g[0].sweep, max(a.radius for a in g), min(a.radius for a in g)
+        radii = sorted({round(a.radius / tol) * tol for a in g})
+        n = max(1, math.ceil(sweep / (2 * math.acos(1 - min(1.0, sag / rmax))) - 1e-9))
+        if n > settings.arc_max_chords:
+            n = settings.arc_max_chords
+            hold(g, f"limit of {settings.arc_max_chords} chords per arc")
+        guard, pier = 0.0, settings.wall_thickness_min_mm
+        if len(radii) > 1:  # a chord shorter than the wall is thick would read as the end cap of its neighbours
+            gap = min(b - a for a, b in pairwise(radii))
+            guard, pier = 2 * math.asin(min(1.0, gap / (2 * rmin))), gap
+            if (fit := max(1, math.floor(sweep / guard))) < n:
+                n = fit
+                hold(g, f"chords kept at least {gap:g} mm (the wall thickness) long")
+        grid = [sweep * k / n for k in range(n + 1)]
+        for c, length, _ in map(marker_span, markers):
+            dx, dy = c[0] - g[0].centre[0], c[1] - g[0].centre[1]
+            if not rmin - settings.wall_thickness_max_mm <= math.hypot(dx, dy) <= rmax + settings.wall_thickness_max_mm:
+                continue
+            # the inner (shorter) face chord must run past the marker by a wall thickness each side: the marker cuts
+            # the wall there and a shorter stub than the wall is thick would read as the end cap of its neighbour
+            half = math.asin(min(1.0, (length / 2 + pier) / rmin))
+            mid = (math.atan2(dy, dx) - g[0].start + math.pi) % math.tau - math.pi  # -pi .. pi from the start
+            for m in (mid, mid + math.tau):  # the arc may run past +pi
+                lo, hi = max(0.0, m - half), min(sweep, m + half)
+                if hi - lo > tol / rmax:
+                    grid = [x for x in grid if x in (0.0, sweep) or x <= lo - guard or x >= hi + guard]
+                    grid = sorted({*grid, lo, hi})
+        for a in g:
+            cuts[id(a)] = grid
+
+    segs: list[Segment] = []
+    by_entity: dict[str, list[Arc]] = {}
+    for a in arcs:
+        pts = _chords(a, cuts[id(a)])
+        segs += [Segment(a.ref.entity_handle, a.ref.layer, p, q) for p, q in pairwise(pts)]
+        by_entity.setdefault(a.ref.entity_handle, []).append(a)
+
+    issues: list[Issue] = []
+    for handle, ents in by_entity.items():
+        ref = ents[0].ref
+        lo, hi = min(a.radius for a in ents), max(a.radius for a in ents)
+        chords = sum(len(cuts[id(a)]) - 1 for a in ents)
+        worst = max(a.radius * (1 - math.cos(max(b - c for c, b in pairwise(cuts[id(a)]) ) / 2)) for a in ents)
+        radius = f"{lo:.1f}" if hi - lo <= tol else f"{lo:.1f} to {hi:.1f}"
+        issues.append(Issue(
+            code="arc_tessellated", severity="warning",
+            message=f"curved wall line {handle}: radius {radius} mm, sweep "
+            f"{math.degrees(sum(a.sweep for a in ents)):.1f} deg, cut into {chords} straight chords (largest "
+            f"sagitta {worst:.2f} mm); each chord is a wall line sourced to {handle}",
+            sources=[ref]))
+        if handle in held:
+            issues.append(Issue(
+                code="arc_chords_coarse", severity="warning",
+                message=f"curved wall line {handle}: chords are coarser than the {sag:g} mm sagitta limit "
+                f"(largest {worst:.2f} mm) because of the " + " and the ".join(sorted(held[handle])),
+                sources=[ref]))
+    for g in groups:
+        if len(g) == 1:
+            issues.append(Issue(
+                code="arc_unpaired", severity="warning",
+                message=f"curved wall line {g[0].ref.entity_handle} has no concentric partner with the same "
+                "start and sweep, so its chords cannot pair into a wall; draw both faces of a curved wall "
+                "as arcs about one centre over the same angles",
+                sources=[g[0].ref]))
+    return segs, issues
+
+
+def snap_markers(markers: list, chords: list[Segment], settings: Settings) -> tuple[list, list[Issue]]:
+    """Opening markers drawn on a curved wall, resolved against the chord under them.
+
+    A marker whose centre lies on a chord pair (the wall's two faces) and whose long edge is within the turn
+    to the neighbouring chord of that chord's direction is replaced by the rectangle it would be on that chord:
+    same centre and length, turned onto the chord, its width the wall's thickness. A marker whose length runs
+    past the chord pair's ends straddles two chords: reported, left as drawn. Every snap is reported."""
+    tol, near = settings.diagonal_tol_mm, math.radians(settings.diagonal_angle_tol_deg)
+    thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
+    out, issues = [], []
+
+    def frame(s: Segment):
+        d = math.dist(s.start, s.end)
+        return ((s.end[0] - s.start[0]) / d, (s.end[1] - s.start[1]) / d), d
+
+    for m in markers:
+        c, length, mu = marker_span(m)
+        hit = None
+        for s in chords:
+            u, d = frame(s)
+            n = (-u[1], u[0])
+            along = (c[0] - s.start[0]) * u[0] + (c[1] - s.start[1]) * u[1]
+            across = (c[0] - s.start[0]) * n[0] + (c[1] - s.start[1]) * n[1]
+            if -tol <= along <= d + tol and abs(across) <= thk_max and (hit is None or abs(across) < hit[0]):
+                hit = (abs(across), s, u, n)
+        if hit is None:
+            out.append(m)
+            continue
+        _, s0, u, n = hit
+        mates = [s for s in chords if abs(frame(s)[0][0] * u[1] - frame(s)[0][1] * u[0]) <= math.sin(near)
+                 and thk_min - tol <= abs((s.start[0] - s0.start[0]) * n[0] + (s.start[1] - s0.start[1]) * n[1]) <= thk_max + tol]
+        if not mates:
+            out.append(m)
+            continue
+        faces = [s0, min(mates, key=lambda s: abs((s.start[0] - c[0]) * n[0] + (s.start[1] - c[1]) * n[1]))]
+        off = [(s.start[0] - c[0]) * n[0] + (s.start[1] - c[1]) * n[1] for s in faces]
+        if off[0] * off[1] >= 0:  # both on one side of the centre: not a wall under the marker
+            out.append(m)
+            continue
+        nxt = [math.acos(min(1.0, abs(frame(t)[0][0] * u[0] + frame(t)[0][1] * u[1])))
+               for t in chords if t is not s0 and t.handle == s0.handle
+               and (math.dist(t.start, s0.end) <= tol or math.dist(t.end, s0.start) <= tol
+                    or math.dist(t.start, s0.start) <= tol or math.dist(t.end, s0.end) <= tol)]
+        turn = math.acos(min(1.0, abs(mu[0] * u[0] + mu[1] * u[1])))
+        if not nxt or turn > max(nxt) + near:  # not along this curve
+            out.append(m)
+            continue
+        spans = [sorted((q[0] - c[0]) * u[0] + (q[1] - c[1]) * u[1] for q in (s.start, s.end)) for s in faces]
+        lo, hi = max(sp[0] for sp in spans), min(sp[1] for sp in spans)
+        if -length / 2 < lo - tol or length / 2 > hi + tol:
+            issues.append(Issue(
+                code="opening_straddles_chords", severity="warning",
+                message=f"{m.kind} marker {m.ref.entity_handle} on curved wall {s0.handle} is {length:g} mm long "
+                f"but the chord pair under its centre spans {hi - lo:g} mm, so it runs onto another chord or past "
+                "the wall's end; it was not moved. Move the marker onto the wall",
+                sources=[m.ref, s0.ref]))
+            out.append(m)
+            continue
+        lo_v, hi_v = sorted(off)
+        corners = tuple((c[0] + u[0] * t + n[0] * v, c[1] + u[1] * t + n[1] * v)
+                        for t, v in ((-length / 2, lo_v), (length / 2, lo_v), (length / 2, hi_v), (-length / 2, hi_v)))
+        xs, ys = [p[0] for p in corners], [p[1] for p in corners]
+        axial = min(abs(u[0]), abs(u[1])) <= math.sin(near)
+        out.append(Marker(m.kind, m.ref, (min(xs), min(ys), max(xs), max(ys)), m.inferred, None if axial else corners))
+        issues.append(Issue(
+            code="opening_snapped_to_chord", severity="warning",
+            message=f"{m.kind} marker {m.ref.entity_handle} lies on curved wall {s0.handle}: turned "
+            f"{math.degrees(turn):.2f} deg onto the chord under its centre and widened to the wall's "
+            f"{hi_v - lo_v:.1f} mm, length {length:g} mm kept",
+            sources=[m.ref, s0.ref]))
+    return out, issues
