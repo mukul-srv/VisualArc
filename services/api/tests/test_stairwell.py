@@ -15,10 +15,10 @@ S = DEFAULTS
 STAIR = ((1000, 1000, 1900, 3500), ((1450, 1000), (1450, 3500)))
 
 
-def read(tmp_path, stairs=(STAIR,), elevation=0.0, roof=False, pts=RECT):
+def read(tmp_path, stairs=(STAIR,), elevation=0.0, roof=False, pts=RECT, below=()):
     path = make(tmp_path, pts, stairs=stairs)
     p = read_dxf(path, 3000, ceiling_height=3000, building_type="residential", floor_elevation=elevation,
-                 params={"roof_type": "flat"}, roof=roof)
+                 params={"roof_type": "flat"}, roof=roof, stairs_below=below)
     return p, p.buildings[0].floors[0]
 
 
@@ -33,7 +33,7 @@ def test_ceiling_is_open_over_the_stair_of_a_floor_with_one_above(tmp_path):
     hole = hole_polygon(c.holes)
     foot = Polygon(st.polygon)
     assert hole.contains(foot) and hole.area == pytest.approx(foot.buffer(S.stairwell_clearance_mm, join_style="mitre").area)
-    assert not f.slabs[0].holes and not f.boundaries[0].holes  # ground floor: nothing below it
+    assert not f.slabs[0].holes and not f.boundaries[0].holes  # ground floor: no stair arrives
     assert "stairwell_clipped" not in [i.code for i in p.issues]
 
 
@@ -42,8 +42,13 @@ def test_top_floor_ceiling_stays_closed_and_ground_floor_over_its_stair_is_open(
     assert not f.ceilings[0].holes
 
 
-def test_upper_floor_slab_and_floor_surface_are_open_where_the_stair_arrives(tmp_path):
-    _, f = read(tmp_path, elevation=3300.0, roof=True)
+def test_upper_floor_slab_and_floor_surface_open_over_the_stair_of_the_floor_below(tmp_path):
+    _, lo = read(tmp_path)  # the stair is drawn on the lower floor only
+    below = [(s.id, s.polygon) for s in lo.stairs]
+    _, f = read(tmp_path, stairs=(), elevation=3300.0, roof=True, below=below)
+    assert f.stairs == []
+    hole = hole_polygon(f.slabs[0].holes)
+    assert hole.contains(Polygon(lo.stairs[0].polygon)) and hole_polygon(f.boundaries[0].holes).equals(hole)
     (sl,), (b,) = f.slabs, f.boundaries
     assert len(sl.holes) == len(b.holes) == 1
     meshes = build_meshes(f)
@@ -71,6 +76,9 @@ def test_exports_agree(tmp_path):
     data, issues = build_ifc([(p, (0.0, 0.0))])
     assert data.startswith(b"ISO-10303-21")
     assert any(i["element"] == c.id and "stairwell opening" in i["message"] for i in issues)
+    _, up = read(tmp_path, stairs=(), elevation=3300.0, roof=True, below=[(s.id, s.polygon) for s in f.stairs])
+    _, issues = build_ifc([(p.model_copy(update={"buildings": [p.buildings[0].model_copy(update={"floors": [up]})]}), (0.0, 0.0))])
+    assert any(i["element"] == up.boundaries[0].id and "stairwell opening" in i["message"] for i in issues)
     text, _ = build_obj([(p, (0.0, 0.0))])
     assert c.id in text
 
@@ -78,10 +86,11 @@ def test_exports_agree(tmp_path):
 def storeys(tmp_path, pts=RECT):
     """Two floors of one plan with no stair drawn, terrace on top: (lower, top, issues)."""
     path = make(tmp_path, pts)
-    one = lambda el, roof: read_dxf(path, 3000, ceiling_height=3000, building_type="residential", floor_elevation=el,
-                                    params={"roof_type": "terrace"}, roof=roof, floor_id=f"floor-{int(el)}", floor_name=f"L{int(el)}")
-    lo, up = one(0.0, False), one(3300.0, True)
-    return lo, up
+    one = lambda el, roof, below=(): read_dxf(path, 3000, ceiling_height=3000, building_type="residential", floor_elevation=el,
+                                    params={"roof_type": "terrace"}, roof=roof, floor_id=f"floor-{int(el)}", floor_name=f"L{int(el)}", stairs_below=below)
+    lo = one(0.0, False)
+    below = [(s.id, s.polygon) for s in lo.buildings[0].floors[0].stairs]
+    return lo, one(3300.0, True, below)
 
 
 def test_two_floor_terrace_gets_a_stair_on_each_floor_stacked(tmp_path):

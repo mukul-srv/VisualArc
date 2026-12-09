@@ -190,6 +190,7 @@ def add_floor(
         gid, issues = run_generation(
             req, owner_id, db=db, floor_id=fid, floor_name=name, floor_elevation=elevation,
             elevation_assumed=assumed, scope=scope, progress=progress, roof=roof,
+            stairs_below=_stairs_below(db, manifest["floors"], {"elevation": {"value": elevation}}),
         )
         if gid is None:
             return blocked_response(issues)
@@ -197,7 +198,7 @@ def add_floor(
         if auto and roof and floors:
             prev = max(floors, key=lambda f: f["elevation"]["value"])
             if prev.get("roof"):  # the old top floor gives its roof up
-                moved = _replay(db, pid, prev, {}, False, owner_id)[0]
+                moved = _replay(db, pid, prev, {}, False, owner_id, floors=manifest["floors"])[0]
                 if moved is None:
                     issues = [*issues, {
                         "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
@@ -392,7 +393,7 @@ def remove_floor(pid: str, floor_id: str, user: CurrentUser):
             new_top = max(left, key=lambda f: f["elevation"]["value"])
             moved = None
             if "request" in new_top and not new_top.get("roof"):
-                moved = _replay(db, pid, new_top, {}, True, user.id)[0]
+                moved = _replay(db, pid, new_top, {}, True, user.id, floors=left)[0]
             if moved is not None:
                 left = [moved if f["id"] == new_top["id"] else f for f in left]
             elif not new_top.get("roof"):  # legacy floor without a stored request, or blocked
@@ -651,7 +652,25 @@ def check_regenerable(db: Session, pid: str, user_id: str) -> None:
                                  "then remove the old ones.")
 
 
-def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id: str, progress=None):
+def _stairs_below(db: Session, floors: list[dict], f: dict) -> list[tuple[str, list]]:
+    """(id, polygon) of the stairs of the floor just below `f`, in `f`'s drawing frame: they arrive on `f`, so its
+    slab is opened over them. Unreadable or missing floors give none (no opening, nothing guessed)."""
+    z = f["elevation"]["value"]
+    below = max((g for g in floors if g["elevation"]["value"] < z), key=lambda g: g["elevation"]["value"], default=None)
+    row = db.get(GenerationRow, below["generation_id"]) if below and below.get("generation_id") else None
+    if row is None:
+        return []
+    off = lambda m: (m.get("offset", {}).get("x", 0.0), m.get("offset", {}).get("y", 0.0))
+    dx, dy = off(below)[0] - off(f)[0], off(below)[1] - off(f)[1]
+    try:
+        canon = json.loads(blob_path(f"{row.blob_prefix}/model.canonical.json").read_text("utf-8"))
+        stairs = canon["buildings"][0]["floors"][0]["stairs"]
+    except (OSError, ValueError, KeyError, IndexError):
+        return []
+    return [(s["id"], [(x + dx, y + dy) for x, y in s["polygon"]]) for s in stairs if not s.get("roof_id")]
+
+
+def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id: str, progress=None, floors=()):
     """Regenerate one floor from its stored request (+ overrides). (new floor dict, issues), or
     None when blocking issues stopped it. 422 when the floor predates stored requests."""
     if "request" not in f:
@@ -669,7 +688,7 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
         req, user_id, db=db, floor_id=f["id"], floor_name=f["name"],
         floor_elevation=f["elevation"]["value"], elevation_assumed=f.get("elevation_assumed"),
         scope=scope, progress=progress, roof=roof, edits=EditsRequest(edits=f.get("edits", [])).edits,
-        check_upload=False)  # editor access to the project covers its stored uploads
+        stairs_below=_stairs_below(db, list(floors), f), check_upload=False)  # editor access to the project covers its stored uploads
     if gid is None:
         return None, found
     return {**f, "generation_id": gid, "roof": roof, "request": {**f["request"], **overrides}}, found
@@ -690,12 +709,15 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
                       if v is not None}
             floors, issues = [], []
             top = max(f["elevation"]["value"] for f in manifest["floors"]) if manifest["floors"] else None
-            for f in manifest["floors"]:
+            current = list(manifest["floors"])  # lowest first, so each floor sees the fresh stairs below it
+            for f in sorted(manifest["floors"], key=lambda g: g["elevation"]["value"]):
                 moved, found = _replay(db, pid, f, overrides, f["elevation"]["value"] == top,
-                                       user_id, progress)
+                                       user_id, progress, floors=current)
                 issues += found
                 if moved is not None:
                     floors.append(moved)
+                    current = [moved if g["id"] == f["id"] else g for g in current]
+            floors.sort(key=lambda g: [h["id"] for h in manifest["floors"]].index(g["id"]))  # manifest order
             if len(floors) < len(manifest["floors"]):
                 raise _Blocked
             row.data = {**manifest, "floors": floors, "parameters": params,
@@ -721,7 +743,7 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
             f = _floor(row, floor_id)
             top = max(g["elevation"]["value"] for g in manifest["floors"])
             moved, issues = _replay(db, pid, {**f, "edits": edits}, {}, f["elevation"]["value"] == top,
-                                    user_id, progress)
+                                    user_id, progress, floors=manifest["floors"])
             if moved is None:
                 raise _Blocked  # leaving the transaction by exception rolls it back
             row.data = {**manifest, "floors": [moved if g["id"] == floor_id else g for g in manifest["floors"]]}

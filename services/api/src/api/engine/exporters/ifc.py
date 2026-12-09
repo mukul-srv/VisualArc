@@ -184,7 +184,8 @@ class _Builder:
             self.new(storey, "IfcSlab", s.id, [self.extrude(Polygon(s.polygon, s.holes), z0 - t, t)], dump(s), "FLOOR")
         for b in floor.boundaries:  # a zero-thickness surface: the slab is the solid
             self.proxy(storey, b.id, b.id, b.polygon, dump(b), "ifc_surface_proxy",
-                       "floor boundary is a zero-thickness surface; kept as a footprint")
+                       "floor boundary is a zero-thickness surface; kept as a footprint"
+                       + (f" (its {len(b.holes)} stairwell opening(s) are not in the footprint)" if b.holes else ""))
         for c in floor.ceilings:
             self.proxy(storey, c.id, c.id, c.polygon, dump(c), "ifc_surface_proxy",
                        "ceiling is a zero-thickness surface; kept as a footprint"

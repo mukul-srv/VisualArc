@@ -1,4 +1,4 @@
-"""Openings in a floor's ceiling and slab over its stairs: the stair footprint plus a clearance, cut
+"""Openings in a floor's ceiling and slab over stairs ((id, polygon) pairs): the stair footprint plus a clearance, cut
 out so the stair can be climbed through. Pure 2D (mm)."""
 
 from shapely.geometry import Polygon
@@ -13,12 +13,12 @@ def stairwell_holes(ring, stairs, settings: Settings) -> tuple[list[list[tuple[f
     outline = Polygon(ring)
     inner = outline.buffer(-settings.stairwell_edge_mm, join_style="mitre")
     cut, clipped = [], []
-    for s in stairs:
-        foot = Polygon(s.polygon)
+    for sid, ring_s in stairs:
+        foot = Polygon(ring_s)
         if not foot.intersects(outline):
             continue
         if not outline.buffer(settings.stairwell_edge_mm).contains(foot):
-            clipped.append(s.id)
+            clipped.append(sid)
         cut.append(foot.buffer(settings.stairwell_clearance_mm, join_style="mitre"))
     opening = unary_union(cut).intersection(inner) if cut else Polygon()
     parts = list(opening.geoms) if hasattr(opening, "geoms") else [opening]

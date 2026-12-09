@@ -413,6 +413,7 @@ def read_dxf(
     elevation_assumed: str | None = None,  # why floor_elevation is an assumption, if it is
     params: dict[str, float | str] | None = None,  # user-given project parameters (parameters.py)
     roof: bool = True,  # False: not the top floor of its project, so no roof
+    stairs_below: Sequence[tuple[str, Sequence]] = (),  # (id, polygon) of the stairs of the floor below, in this frame
     edits: Sequence = (),  # the user's edits of this floor, in order (engine/edits.py)
 ) -> Project:
     if building_type is not None and building_type not in dict(settings.building_presets):
@@ -1465,27 +1466,27 @@ def read_dxf(
                 message=f"{len(bare)} enclosed space(s) have no closed polyline on {settings.floor_label}, so "
                 "they get no floor slab and no walking surface (a courtyard is fine; a room needs its outline)",
                 sources=[s for b in boundaries for s in b.sources[:1]][: settings.unmapped_ref_cap]))
-    # Stairwell openings: a floor over its own stairs is open above them (the ceiling, when a floor
-    # follows) and where they arrive (the slab and floor surface, when a floor lies below). shortcut:
-    # one floor is read alone, so "arrives" means this floor draws the stair too, as plans do for a pair.
-    inside = [s for s in stairs if not s.roof_id]
-    if inside and (not roof or elevation.value > 0):
-        clipped = set()
-        def opened(items):
-            out = []
-            for it in items:
-                holes, bad = stairwell_holes(it.polygon, inside, settings)
-                clipped.update(bad)
-                out.append(it.model_copy(update={"holes": holes}) if holes else it)
-            return out
-        if not roof:
-            ceilings = opened(ceilings or [])
-        if elevation.value > 0:
-            slabs, boundaries = opened(slabs), opened(boundaries)
-        issues += [Issue(
-            code="stairwell_clipped", severity="warning",
-            message=f"{s}: the stair reaches past the floor outline, so the opening over it stops at the "
-            "edge; check the headroom there", sources=[]) for s in sorted(clipped)]
+    # Stairwell openings. The ceiling is open over this floor's own stairs (they climb to the floor above,
+    # when there is one); the slab and floor surface are open over the stairs of the floor below
+    # (`stairs_below`, in this floor's frame), which arrive here whether or not this floor draws them.
+    clipped = set()
+
+    def opened(items, over):
+        out = []
+        for it in items:
+            holes, bad = stairwell_holes(it.polygon, over, settings)
+            clipped.update(bad)
+            out.append(it.model_copy(update={"holes": holes}) if holes else it)
+        return out
+
+    if not roof and ceilings:
+        ceilings = opened(ceilings, [(s.id, s.polygon) for s in stairs if not s.roof_id])
+    if stairs_below:
+        slabs, boundaries = opened(slabs, list(stairs_below)), opened(boundaries, list(stairs_below))
+    issues += [Issue(
+        code="stairwell_clipped", severity="warning",
+        message=f"{s}: the stair reaches past the floor outline, so the opening over it stops at the "
+        "edge; check the headroom there", sources=[]) for s in sorted(clipped)]
     # one report for the default, whichever of slabs, balconies, stairs or ramps use it
     slab_default = given.get("slab_thickness") is None and preset is not None
     if slab_default and (
