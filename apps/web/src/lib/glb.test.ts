@@ -30,7 +30,9 @@ beforeAll(async () => {
 /** Box of the building itself: the facade parts (plinth, sills, canopy) stand outside it. */
 const buildingBox = (root: THREE.Object3D) => {
   const box = new THREE.Box3();
-  root.traverse((o) => o instanceof THREE.Mesh && o.userData.type !== "facade_part" && box.expandByObject(o));
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh && o.userData.type !== "facade_part") box.expandByObject(o);
+  });
   return box;
 };
 
