@@ -3,6 +3,10 @@ const RAYS = Array.from({ length: 8 }, (_, i) => `<path d="M12 5V3" transform="r
 const GLYPH = `<svg viewBox="0 0 24 24" aria-hidden="true"><mask id="bite" maskUnits="userSpaceOnUse" x="-6" y="-6" width="36" height="36"><rect x="-6" y="-6" width="36" height="36" fill="#fff"/><circle class="bite" r="6.2" fill="#000"/></mask>
 <g class="glyph"><g mask="url(#bite)"><circle class="core" cx="12" cy="12" r="4.4"/></g><g class="rays">${RAYS}</g></g></svg>`;
 
+// Evening = the app's dark tokens: an explicit click shares the choice with the app (lib/theme.ts reads this key).
+export const THEME_KEY = 'edifeye-theme';
+export const themeChoice = (eve) => (eve ? 'dark' : 'light');
+
 export function lightToggle(host, pick) {
   host.innerHTML = `<button type="button" class="toggle" role="switch" aria-checked="false" aria-label="Evening light">${GLYPH}</button>`;
   const button = host.firstChild;
@@ -10,6 +14,7 @@ export function lightToggle(host, pick) {
     const eve = button.getAttribute('aria-checked') !== 'true';
     if ((await pick(eve)) === false) return;
     button.setAttribute('aria-checked', eve);
+    try { localStorage.setItem(THEME_KEY, themeChoice(eve)); } catch { /* storage blocked: the landing still works */ }
   };
 }
 
