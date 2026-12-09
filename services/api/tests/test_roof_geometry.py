@@ -216,9 +216,11 @@ def test_invalid_geometry_falls_back_to_a_flat_roof_with_a_recorded_issue(monkey
     assert r.kind == "flat" and [i.code for i in issues] == ["roof_skeleton_failed"] and "boom" in issues[0].message
 
 
-def test_terrace_is_reserved_not_built():
-    (pl,), issues = plan_roofs([Outline(RECT, "walls", [])], "terrace", 30.0)
-    assert pl.kind == "flat" and pl.requested == "terrace" and issues[0].code == "roof_type_unsupported"
+def test_terrace_is_planned_as_a_flat_deck_and_an_unknown_type_falls_back():
+    (pl,), issues = plan_roofs([Outline(RECT, "walls", [])], "terrace", None)
+    assert pl.kind == "terrace" and pl.eave == 0 and not issues  # no pitch needed
+    (pl,), issues = plan_roofs([Outline(RECT, "walls", [])], "dome", 30.0)
+    assert pl.kind == "flat" and pl.requested == "dome" and issues[0].code == "roof_type_unsupported"
 
 
 def test_hip_roof_exports_to_ifc_with_its_parts():

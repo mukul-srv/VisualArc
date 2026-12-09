@@ -38,7 +38,11 @@ from api.engine.settings import DEFAULTS
 # ridge direction (any angle) or shed rise direction, and a flat roof its parapet height. `overhang` is the eave
 # beyond the wall line and `ridge_height` the rise of the underside at the highest point above the wall tops.
 # Older files read unchanged.
-SCHEMA_VERSION = "0.14.0"
+# 0.15.0: terrace roofs. Roof.kind/requested gain "terrace" (a flat deck, kerb and railing); a terrace records its
+# railing height, the stair that reaches it (`access`, drawn or inferred), the stairwell opening in the deck and the
+# doorway gap in the kerb and railing. Stair.roof_id marks an inferred outside stair that only serves a roof.
+# Older files read unchanged.
+SCHEMA_VERSION = "0.15.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -244,6 +248,7 @@ class Stair(_Model):
     riser_height: Measured | None = None  # total_rise / riser_count (inferred)
     tread_depth: Measured | None = None  # drawn length / (riser_count - 1) (inferred)
     sources: list[SourceRef] = Field(min_length=1)  # outline first, then the arrow
+    roof_id: str | None = None  # an inferred outside stair that only serves this terrace roof
 
     @model_validator(mode="after")
     def _check(self) -> "Stair":
@@ -280,8 +285,8 @@ class Roof(_Model):
 
     id: str
     type: Literal["roof"] = "roof"
-    kind: Literal["flat", "gable", "hip", "shed"]
-    requested: Literal["flat", "gable", "hip", "shed"]
+    kind: Literal["flat", "gable", "hip", "shed", "terrace"]
+    requested: Literal["flat", "gable", "hip", "shed", "terrace"]
     polygon: list[Point2]
     outline_source: Literal["roof_layer", "walls"]
     base_elevation: Measured | None = None  # floor elevation + wall height (inferred); None: no walls
@@ -297,6 +302,15 @@ class Roof(_Model):
     ridge_height: Measured | None = None  # pitched roofs (inferred)
     type_param: Param | None = None  # the roof_type parameter with its provenance
     sources: list[SourceRef] = []  # roof-plan outline; empty when taken from the walls
+    # terrace only: a flat deck whose kerb carries a railing on every open edge
+    railing_height: Measured | None = None  # railing top above the deck
+    access: Stair | None = None  # the stair that reaches the deck (drawn, or inferred outside the walls); None = none fits
+    access_kind: Literal["drawn", "inferred"] | None = None
+    deck_opening: list[Point2] | None = None  # stairwell cut from the deck over a drawn stair
+    gap: list[Point2] | None = None  # doorway: the kerb and railing are open inside this rectangle
+
+
+FLAT_ROOFS = ("flat", "terrace")  # roof kinds built as a deck on the wall tops
 
 
 class Ceiling(_Model):

@@ -6,7 +6,7 @@ PARAMS: dict[str, str] = {
     "wall_height": "mm",
     "ceiling_height": "mm",
     "slab_thickness": "mm",
-    "roof_type": "none",  # "flat" | "gable" | "hip" | "shed" ("terrace" is reserved, not built yet)
+    "roof_type": "none",  # "flat" | "gable" | "hip" | "shed" | "terrace"
     "roof_pitch": "deg",
     "stair_rise": "mm",
     "stair_run": "mm",
@@ -14,4 +14,4 @@ PARAMS: dict[str, str] = {
     "lintel_height": "mm",
     "railing_height": "mm",
 }
-ROOF_TYPES = ("flat", "gable", "hip", "shed")
+ROOF_TYPES = ("flat", "gable", "hip", "shed", "terrace")

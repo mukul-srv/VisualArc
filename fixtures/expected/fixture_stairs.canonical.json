@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.14.0",
+  "schema_version": "0.15.0",
   "id": "fixture_stairs",
   "units": "mm",
   "source_file": "fixture_stairs.dxf",
@@ -498,7 +498,8 @@
                   "layer": "A-FLOR-STRS",
                   "entity_handle": "3D"
                 }
-              ]
+              ],
+              "roof_id": null
             }
           ],
           "roofs": [
@@ -566,7 +567,12 @@
                 "unit": "none",
                 "source": "defaulted"
               },
-              "sources": []
+              "sources": [],
+              "railing_height": null,
+              "access": null,
+              "access_kind": null,
+              "deck_opening": null,
+              "gap": null
             }
           ],
           "ramps": [

@@ -4,7 +4,7 @@ Outlines are the closed polygons on the roof-plan layer when there are any, else
 the union of walls, junctions and floor boundaries (one per detached part). Gable needs an outline
 that is a rectangle (any rotation) with a clear long axis, otherwise it is built as a hip roof
 (straight skeleton, any simple polygon: L, T, U, slanted edges, polylines for arcs). Shed rises to
-one side of any outline. A pitch that is missing or not above 0, or an outline that is not a valid
+one side of any outline. A terrace is a flat deck (see `terrace.py`). A pitch that is missing or not above 0, or an outline that is not a valid
 polygon, falls back to a flat roof with a parapet and an issue, never silently.
 """
 
@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 
 from shapely.geometry import Polygon
 
-from api.engine.canonical.model import Issue, Point2, SourceRef
+from api.engine.canonical.model import FLAT_ROOFS, Issue, Point2, SourceRef
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
 from api.engine.settings import DEFAULTS, Settings
 
@@ -174,7 +174,7 @@ def plan_roofs(
         rid, kind, why, extra = f"roof-{n:03d}", requested, None, {}
         eave, verge = ((settings.roof_overhang_mm, settings.roof_verge_mm) if o.overhang is None
                        else (o.overhang, o.overhang))
-        if requested != "flat":
+        if requested not in FLAT_ROOFS:
             poly = Polygon(o.polygon)
             f = oriented_frame(o.polygon) if poly.is_valid and poly.area > tol else None
             if requested not in ("gable", "hip", "shed"):
@@ -229,8 +229,8 @@ def plan_roofs(
                     code=why[0], severity="warning", sources=o.refs,
                     message=f"{rid}: {why[1]}; built as a flat roof instead"))
                 kind, extra = "flat", {}
-        if kind == "flat" and o.edge:  # a flat roof is the drawn slab itself
+        if kind in FLAT_ROOFS and o.edge:  # a flat roof is the drawn slab itself
             o = replace(o, polygon=list(o.edge), overhang=0.0, edge=())
-        plans.append(RoofPlan(rid, kind, requested, o, eave if kind != "flat" else 0.0,
-                              verge if kind != "flat" else 0.0, **extra))
+        plans.append(RoofPlan(rid, kind, requested, o, eave if kind not in FLAT_ROOFS else 0.0,
+                              verge if kind not in FLAT_ROOFS else 0.0, **extra))
     return plans, issues
