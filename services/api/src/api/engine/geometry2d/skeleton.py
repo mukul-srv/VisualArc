@@ -11,7 +11,7 @@ raises `SkeletonError` and the caller reports it instead of guessing.
 
 import heapq
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from api.engine.canonical.model import Point2
 from api.engine.settings import DEFAULTS
@@ -38,6 +38,7 @@ class Skeleton:
     nodes: list[tuple[float, float, float]]  # x, y, t; the first len(ring) are the ring vertices
     faces: list[list[int]]  # per edge: node cycle (CCW), the edge itself first
     arcs: list[tuple[int, int, int, int]]  # (node a, node b, edge on one side, edge on the other)
+    pushed: int = 0  # events queued while building it (a cost measure)
 
 
 class _V:
@@ -78,7 +79,10 @@ def clean_ring(points: list[Point2], tol: float) -> list[Point2]:
 
 
 def straight_skeleton(
-    points: list[Point2], tol: float = DEFAULTS.tolerance_mm, max_events: int = DEFAULTS.roof_skeleton_max_events
+    points: list[Point2],
+    tol: float = DEFAULTS.tolerance_mm,
+    max_events: int = DEFAULTS.roof_skeleton_max_events,
+    max_queue: int = DEFAULTS.roof_skeleton_max_queue,
 ) -> Skeleton:
     ring = clean_ring(points, tol)
     n = len(ring)
@@ -100,12 +104,14 @@ def straight_skeleton(
     alive: set[_V] = set(verts)
     heap: list = []
     seq = 0
+    pushed = 0
 
     def push(t, kind, *data):
-        nonlocal seq
+        nonlocal seq, pushed
         seq += 1
-        if len(heap) >= max_events:
-            raise SkeletonError("too many wavefront events (outline too complex)")
+        pushed += 1
+        if len(heap) >= max_queue:
+            raise SkeletonError("too many queued wavefront events (outline too complex)")
         heapq.heappush(heap, (t, kind, seq, data))
 
     def reflex(v):
@@ -128,13 +134,15 @@ def straight_skeleton(
         edge_event(v, v.next)
         if v.frozen or not reflex(v):
             return
+        # No bisector-wedge filter here: the edge pieces change before the event is due, so filtering now
+        # drops real events (3400 random polygons caught it). pop() checks the live piece instead.
         for e in {u.eout for u in alive}:
             if e in (v.ein, v.eout):
                 continue
             k = nm[e][0] * v.vx + nm[e][1] * v.vy - 1
             if k < -SPEED:
                 t = (c[e] - nm[e][0] * v.x - nm[e][1] * v.y + (k + 1) * v.t) / k
-                if t >= v.t - eps:
+                if t > v.t + eps:  # a vertex already on the edge is settled by settle()/edge events; splitting again livelocks
                     push(t, 1, v, e)
 
     def kill(v):
@@ -290,7 +298,7 @@ def straight_skeleton(
             finish(v2)
     if alive:
         raise SkeletonError("the wavefront did not collapse (degenerate polygon)")
-    return _faces(ring, nodes, arcs, tol)
+    return replace(_faces(ring, nodes, arcs, tol), pushed=pushed)
 
 
 def _faces(ring, nodes, arcs, tol) -> Skeleton:
