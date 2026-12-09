@@ -10,7 +10,8 @@ Exact matching only (`tolerance_mm`, no snapping). Every mismatch is an Issue.
 import math
 from dataclasses import dataclass, field, replace
 
-from shapely.geometry import Point, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
 
 from api.engine.canonical.model import (
     Issue,
@@ -468,9 +469,12 @@ def resolve_openings(
     for angle, group in groups:
         lm_list: list[Marker] = []
         lm: dict[int, Marker] = {}  # id(marker in the turned frame) -> the drawn one
+        reach = unary_union([LineString([g.start, g.end]) for g in group])
         for m in turned:
             rect = marker_rect([rotate(p, -angle) for p in m.quad], local.tolerance_mm)
-            if rect is not None:
+            # a marker turned a quarter off this group's direction also fits its frame, but belongs to this group
+            # only where it touches the group's walls (curved walls hold many directions side by side)
+            if rect is not None and Polygon(m.quad).distance(reach) <= settings.wall_thickness_max_mm:
                 lm[id(mine := Marker(m.kind, m.ref, rect, m.inferred))] = m
                 lm_list.append(mine)
                 used.add(id(m))
