@@ -25,11 +25,13 @@ test("past version: read-only banner", () => {
   expect(html(false, m, 3)).toContain("Viewing version 3 (read-only)");
 });
 
-test("standalone model: not-saved note links to the dashboard, never on share links", () => {
+test("standalone model: one Save as project action, a button in the shell else a dashboard link, never on share links", () => {
   const h = renderToStaticMarkup(<ViewerNav shared={false} manifest={null} viewing={null} standalone />);
   expect(h).toContain('role="note"');
-  expect(h).toContain("This model is not saved to a project yet.");
   expect(h).toContain('href="/app#unsaved"');
   expect(h).not.toContain("Profile");
+  const b = renderToStaticMarkup(<ViewerNav shared={false} manifest={null} viewing={null} standalone onSave={() => {}} />);
+  expect(b).toMatch(/<button[^>]*>Save as project<\/button>/);
+  expect(b).not.toContain("href=");
   expect(renderToStaticMarkup(<ViewerNav shared manifest={null} viewing={null} standalone />)).toBe("");
 });

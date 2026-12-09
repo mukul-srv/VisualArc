@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { change, closeInGroup, dropTab, openToSide, restoreSplit, sideHref, type Workspace } from "../../lib/panes";
-import { activateTab, closeKeepingWelcome, keysOfProject, openTab, projectOfTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
+import { SaveModelDialog } from "./SaveModelDialog";
+import { change, closeInGroup, dropTab, openToSide, promoteGeneration, restoreSplit, sideHref, type Workspace } from "../../lib/panes";
+import { activateTab, closeKeepingWelcome, hrefs, keysOfProject, openTab, projectOfTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
 import type { Issue } from "../../lib/api";
 import type { Crumb } from "../../lib/crumbs";
 import type { Anchor } from "../../lib/comments";
@@ -11,7 +12,7 @@ import type { Panel } from "../../lib/selection";
 import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { commandForKey, type CmdCtx } from "../../lib/commands";
-import { emitEditCommand, onProjectsChanged } from "../../lib/shell-events";
+import { emitEditCommand, emitProjectsChanged, onProjectsChanged } from "../../lib/shell-events";
 import { applyOverrides, cleanOverrides, keysKey, mergeOverrides, type Overrides } from "../../lib/keys";
 import { freshLayouts, loadLayouts, layoutsKey, pruneWorkspace, putLayout, type SavedLayout } from "../../lib/layouts";
 import { listProjects } from "../../lib/projects";
@@ -114,7 +115,8 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   const setCrumbs = useCallback((key: string, crumbs: Crumb[] | null) => setCrumbsByTab((m) => (crumbs ? { ...m, [key]: crumbs } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setAnchor = useCallback((key: string, anchor: Anchor | null) => setAnchorByTab((m) => (anchor ? { ...m, [key]: anchor } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setElement = useCallback((key: string, element: Panel | null) => setElementByTab((m) => (element ? { ...m, [key]: element } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
-  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement }), [inspectorEl, provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement]);
+  const [saving, setSaving] = useState<string | null>(null); // generation being saved as a project
+  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement, saveModel: setSaving }), [inspectorEl, provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement]);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
@@ -369,6 +371,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
             stars={stars}
             visits={visits}
             onToggleStar={star}
+            onSaveModel={setSaving}
             unsavedPlans={actions.unsavedPlans}
             onProjectDeleted={(id) => {
               actions.closeProject(id);
@@ -407,6 +410,16 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
       </footer>
       {paletteOpen && <CommandPalette key={paletteKey} ctx={ctx} search={paletteMode === "search" ? searchIndex : null} onClose={() => setPaletteOpen(false)} />}
       <Mascot ctx={ctx} issues={activeIssues} element={(tabs.active && elementByTab[tabs.active]) || null} />
+      {saving && (
+        <SaveModelDialog generationId={saving} onClose={() => setSaving(null)}
+          onSaved={(pid, name) => {
+            const wasActive = latest.current.ws.tabs.active === `model:gen:${saving}`;
+            setWs((w) => promoteGeneration(w, saving, pid, name));
+            emitProjectsChanged();
+            setSaving(null);
+            if (wasActive) router.replace(hrefs.model(pid));
+          }} />
+      )}
       {layoutDialog && (
         <LayoutDialog
           mode={layoutDialog}

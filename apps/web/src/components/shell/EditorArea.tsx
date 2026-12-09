@@ -70,7 +70,7 @@ function Body({ tab, active, focused, welcomeKey, actions, focusTabOf }: { tab: 
     case "model": {
       const gen = parts[2] === "models";
       const params = { project: gen ? null : id, floor: u.searchParams.get("floor"), version: u.searchParams.get("version"), generation: gen ? parts[3] : null, model: null, share: null };
-      return <ModelViewer embedded active={active} focused={focused} params={params} />;
+      return <ModelViewer embedded active={active} focused={focused} params={params} onClose={() => actions.close(tab.key)} />;
     }
     case "new":
       return (

@@ -14,6 +14,7 @@ export type Row = {
   expanded: boolean;
   href?: string; // what activating the row opens
   project?: string; // the project the row belongs to (row actions follow it)
+  generation?: string; // an unsaved model's generation id (it can be saved as a project)
   posinset: number;
   setsize: number;
 };
@@ -52,7 +53,7 @@ function tree(d: ExplorerData): Draft[] {
   if (d.projects === null) projects.push({ id: "loading:projects", label: "Loading…", level: 2, parent: PROJECTS, expandable: false });
   else if (projects.length === 0) projects.push({ id: "none:projects", label: "No projects yet", level: 2, parent: PROJECTS, expandable: false });
   const unsaved: Draft[] = d.unsaved.filter((g) => !g.project_id).map((g) => ({
-    id: `u:${g.generation_id}`, label: g.name ?? `Model ${g.generation_id.slice(0, 8)}`, level: 2, parent: UNSAVED, expandable: false, href: hrefs.generation(g.generation_id),
+    id: `u:${g.generation_id}`, label: g.name ?? `Model ${g.generation_id.slice(0, 8)}`, level: 2, parent: UNSAVED, expandable: false, href: hrefs.generation(g.generation_id), generation: g.generation_id,
   }));
   if (unsaved.length === 0) unsaved.push({ id: "none:unsaved", label: "None", level: 2, parent: UNSAVED, expandable: false });
   return [
