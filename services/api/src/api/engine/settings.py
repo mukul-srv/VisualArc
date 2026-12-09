@@ -77,6 +77,9 @@ class Settings:
     roof_rect_fill: float = 0.995
     roof_gable_aspect: float = 1.1
     roof_mitre_limit: float = 10.0  # offset corners sharper than this are bevelled
+    roof_skeleton_max_vertices: int = 120  # a hip outline with more vertices is simplified, then refused (flat roof + issue)
+    roof_simplify_mm: float = 50.0  # simplification tolerance for that
+    roof_skeleton_max_events: int = 100_000  # skeleton events or queued events beyond this abort it (flat roof + issue)
 
     # Stair/ramp layers: AIA A-FLOR-STRS for stairs; the ramp layer is a project extension.
     # Each holds closed axis-aligned rectangles (the flight outline) and one axis-aligned LINE per

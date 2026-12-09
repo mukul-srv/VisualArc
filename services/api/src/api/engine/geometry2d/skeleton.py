@@ -14,10 +14,22 @@ import math
 from dataclasses import dataclass
 
 from api.engine.canonical.model import Point2
+from api.engine.settings import DEFAULTS
+
+# Tolerances. "Relative" ones scale with the polygon's largest extent (`size`), so they hold from a
+# 2 m shed to a 200 m hall; the polygon is in mm.
+ANTIPARALLEL = 1e-9  # 1 + n1.n2 below this: two edges fold onto each other (zero-width wavefront)
+REL_EVENT = 1e-9  # relative: events closer than this in time or distance count as simultaneous
+REL_COINCIDENT = 1e-6  # relative: points this close are one point (zero-length edge, vertex meets vertex)
+REL_PLANE = 1e-6  # relative: a face node may sit this far off its edge's plane, and faces may mis-tile by this much area
+COLLINEAR = 1e-12  # cross product of unit edge directions below this: parallel / not a turn
+SPEED = 1e-9  # closing speed of a vertex against an edge below this: they never meet
 
 
 class SkeletonError(ValueError):
-    pass
+    def __init__(self, message: str, code: str = "roof_skeleton_failed"):
+        super().__init__(message)
+        self.code = code  # the Issue code a caller records
 
 
 @dataclass(frozen=True)
@@ -34,7 +46,7 @@ class _V:
     def __init__(self, node, x, y, t, ein, eout, n_in, n_out):
         self.node, self.x, self.y, self.t, self.ein, self.eout = node, x, y, t, ein, eout
         den = 1 + n_in[0] * n_out[0] + n_in[1] * n_out[1]
-        self.frozen = den < 1e-9  # antiparallel edges: a zero-width wavefront, closed by the caller
+        self.frozen = den < ANTIPARALLEL  # antiparallel edges: a zero-width wavefront, closed by the caller
         self.vx, self.vy = (0.0, 0.0) if self.frozen else ((n_in[0] + n_out[0]) / den, (n_in[1] + n_out[1]) / den)
         self.alive, self.prev, self.next = True, None, None
 
@@ -65,11 +77,13 @@ def clean_ring(points: list[Point2], tol: float) -> list[Point2]:
     return pts if area > 0 else pts[::-1]
 
 
-def straight_skeleton(points: list[Point2], tol: float = 0.01) -> Skeleton:
+def straight_skeleton(
+    points: list[Point2], tol: float = DEFAULTS.tolerance_mm, max_events: int = DEFAULTS.roof_skeleton_max_events
+) -> Skeleton:
     ring = clean_ring(points, tol)
     n = len(ring)
     size = max(max(p[0] for p in ring) - min(p[0] for p in ring), max(p[1] for p in ring) - min(p[1] for p in ring))
-    eps = 1e-9 * size + 1e-9  # event tolerance (time and distance)
+    eps = REL_EVENT * size + REL_EVENT  # event tolerance (time and distance)
     d, nm, c = [], [], []
     for i, (a, b) in enumerate(zip(ring, ring[1:] + ring[:1], strict=True)):
         ln = math.dist(a, b)
@@ -90,11 +104,13 @@ def straight_skeleton(points: list[Point2], tol: float = 0.01) -> Skeleton:
     def push(t, kind, *data):
         nonlocal seq
         seq += 1
+        if len(heap) >= max_events:
+            raise SkeletonError("too many wavefront events (outline too complex)")
         heapq.heappush(heap, (t, kind, seq, data))
 
     def reflex(v):
         a, b = d[v.ein], d[v.eout]
-        return a[0] * b[1] - a[1] * b[0] < -1e-12
+        return a[0] * b[1] - a[1] * b[0] < -COLLINEAR
 
     def edge_event(v, w):
         if v.frozen or w.frozen:
@@ -102,7 +118,7 @@ def straight_skeleton(points: list[Point2], tol: float = 0.01) -> Skeleton:
         e = d[v.eout]
         l0 = e[0] * (w.x - v.x - w.vx * w.t + v.vx * v.t) + e[1] * (w.y - v.y - w.vy * w.t + v.vy * v.t)
         slope = e[0] * (w.vx - v.vx) + e[1] * (w.vy - v.vy)
-        if slope < -1e-12:
+        if slope < -COLLINEAR:
             t = -l0 / slope
             if t >= max(v.t, w.t) - eps:
                 push(t, 0, v, w)
@@ -116,7 +132,7 @@ def straight_skeleton(points: list[Point2], tol: float = 0.01) -> Skeleton:
             if e in (v.ein, v.eout):
                 continue
             k = nm[e][0] * v.vx + nm[e][1] * v.vy - 1
-            if k < -1e-9:
+            if k < -SPEED:
                 t = (c[e] - nm[e][0] * v.x - nm[e][1] * v.y + (k + 1) * v.t) / k
                 if t >= v.t - eps:
                     push(t, 1, v, e)
@@ -143,7 +159,7 @@ def straight_skeleton(points: list[Point2], tol: float = 0.01) -> Skeleton:
                 kill(u)
             kill(v)
 
-    ztol = 1e-6 * size + 1e-6
+    ztol = REL_COINCIDENT * size + REL_COINCIDENT
 
     def settle(x):
         """Merge a new vertex with a neighbour at the same point (a zero-length edge, e.g. two reflex
@@ -215,7 +231,11 @@ def straight_skeleton(points: list[Point2], tol: float = 0.01) -> Skeleton:
 
     for v in verts:
         schedule(v)
+    budget = max_events  # events processed; more means a runaway
     while heap:
+        budget -= 1
+        if budget < 0:
+            raise SkeletonError("the wavefront simulation did not settle (degenerate polygon)")
         t, kind, _, data = heapq.heappop(heap)
         if kind == 0:
             v, w = data
@@ -226,7 +246,7 @@ def straight_skeleton(points: list[Point2], tol: float = 0.01) -> Skeleton:
             third = w.next
             if third.next is v and third is not v:  # a triangle: is the third vertex at the same point?
                 q = third.at(t)
-                if math.dist(q, p) <= 1e-6 * size + 10 * eps:
+                if math.dist(q, p) <= REL_COINCIDENT * size + 10 * eps:
                     for x in (v, w, third):
                         arcs.append((x.node, m_node, x.ein, x.eout))
                         kill(x)
@@ -249,7 +269,7 @@ def straight_skeleton(points: list[Point2], tol: float = 0.01) -> Skeleton:
             for a in alive:  # the fragment of edge e that holds the point (e may have been split)
                 if a.eout == e and a.next.ein == e:
                     s0, s1 = (d[e][0] * q[0] + d[e][1] * q[1] for q in (a.at(t), a.next.at(t)))
-                    if s0 - 1e-6 * size - eps <= d[e][0] * p[0] + d[e][1] * p[1] <= s1 + 1e-6 * size + eps:
+                    if s0 - REL_COINCIDENT * size - eps <= d[e][0] * p[0] + d[e][1] * p[1] <= s1 + REL_COINCIDENT * size + eps:
                         hit = a
                         break
             if hit is None or hit is v or hit.next is v:
@@ -340,7 +360,7 @@ def _check(sk: Skeleton, tol: float) -> None:
         area = 0.0
         for k, i in enumerate(cyc):
             x, y, t = sk.nodes[i]
-            if abs((x - a[0]) * nx + (y - a[1]) * ny - t) > 1e-6 * max(1.0, ln) + tol:
+            if abs((x - a[0]) * nx + (y - a[1]) * ny - t) > REL_PLANE * max(1.0, ln) + tol:
                 raise SkeletonError(f"face {e} is not on its plane")
             x2, y2, _ = sk.nodes[cyc[(k + 1) % len(cyc)]]
             area += x * y2 - x2 * y
@@ -348,5 +368,5 @@ def _check(sk: Skeleton, tol: float) -> None:
             raise SkeletonError(f"face {e} is inverted")
         total += area / 2
     poly_area = sum(p[0] * ring[(i + 1) % n][1] - ring[(i + 1) % n][0] * p[1] for i, p in enumerate(ring)) / 2
-    if abs(total - poly_area) > 1e-6 * poly_area:
+    if abs(total - poly_area) > REL_PLANE * poly_area:
         raise SkeletonError("the roof faces do not cover the polygon")
