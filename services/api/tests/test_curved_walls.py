@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import ezdxf
 import ifcopenshell
+import numpy as np
 import pytest
 
 from api.engine.adapters.dxf.reader import read_dxf
@@ -165,11 +166,30 @@ def test_door_on_a_curved_wall_lands_on_one_chord(tmp_path):
     assert any(s.entity_handle for s in wall.sources)
     assert not {"unsupported_arc", "unsupported_entity", "invalid_opening_marker"} & set(_codes(p))
     # the wall and the opening export: GLB scene and IFC walls (one per chord piece) build without error
-    assert len(export_glb(build_scene(p))) > 1000
+    scene = build_scene(p)
+    assert len(export_glb(scene)) > 1000
+    assert all(np.isfinite(g.vertex_normals).all() for g in scene.geometry.values())  # no degenerate sliver faces
     data, ifc_issues = build_ifc([(p, (0.0, 0.0))])
     names = {w.Name for w in ifcopenshell.file.from_string(data.decode()).by_type("IfcWall")}
     assert {w.id for w in f.walls} <= names  # every chord wall is an IfcWall
     assert not [i for i in ifc_issues if i["code"] != "ifc_facade_proxy"]  # facade parts are proxies by design
+
+
+def test_several_openings_on_one_ring_each_get_a_chord(tmp_path):
+    doc = _doc()
+    msp = doc.modelspace()
+    _ring(msp, 3100)
+    _ring(msp, 2900)
+    for deg, layer in ((270, "A-DOOR"), (330, "A-GLAZ"), (30, "A-GLAZ"), (90, "A-GLAZ"), (150, "A-GLAZ"), (210, "A-GLAZ")):
+        a = math.radians(deg)
+        c, u, n = (3000 * math.cos(a), 3000 * math.sin(a)), (-math.sin(a), math.cos(a)), (math.cos(a), math.sin(a))
+        msp.add_lwpolyline([(c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t)
+                            for s, t in ((-500, -T / 2), (500, -T / 2), (500, T / 2), (-500, T / 2))],
+                           close=True, dxfattribs={"layer": layer})
+    p = _read(tmp_path, doc)
+    assert len(_floor(p).openings) == 6
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    assert "opening_straddles_chords" not in _codes(p)
 
 
 def test_door_running_past_the_wall_end_is_reported_not_moved(tmp_path):
