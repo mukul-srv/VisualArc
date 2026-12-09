@@ -41,4 +41,6 @@ test("daylight: sun off below the horizon, full high up, sky never black", () =>
   expect(daylight(45).sun).toBe(1);
   expect(daylight(-30).sky).toBeCloseTo(0.45);
   expect(daylight(30).sky).toBe(1);
+  expect(daylight(5).sky).toBeCloseTo(0.15 + 0.85 * (11 / 16)); // daytime: as before the floor
+  expect(daylight(30).sky).toBe(1);
 });

@@ -38,5 +38,5 @@ const NIGHT_SKY = 0.45;
  *  the sky never goes below NIGHT_SKY. */
 export function daylight(elevation: number): { sun: number; sky: number } {
   const t = Math.max(0, Math.min(1, elevation / 10));
-  return { sun: t * t * (3 - 2 * t), sky: NIGHT_SKY + (1 - NIGHT_SKY) * Math.max(0, Math.min(1, (elevation + 6) / 16)) };
+  return { sun: t * t * (3 - 2 * t), sky: Math.max(NIGHT_SKY, 0.15 + 0.85 * Math.max(0, Math.min(1, (elevation + 6) / 16))) }; // the floor only bites below ~0 deg: daytime values are unchanged
 }

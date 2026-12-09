@@ -1619,7 +1619,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         )
       ) : (
         <details className="viewer-panel glass" hidden={failed} open={sheetOpen} onToggle={(e) => setSheetOpen(e.currentTarget.open)}>
-          <summary className="viewer-panel-head">Model sheet</summary>
+          <summary><h2 className="viewer-panel-head">Model sheet</h2></summary>
           {panelBody}
         </details>
       )}

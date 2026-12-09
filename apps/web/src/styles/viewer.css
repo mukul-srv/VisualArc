@@ -97,5 +97,5 @@ details.viewer-tour { display: block; text-align: left; }
 .viewer-theme { position: fixed; left: 12px; bottom: 12px; z-index: 3; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; color: var(--ink-2); }
 @media (max-width: 900px) { .viewer-theme { bottom: 64px; } }
 details.viewer-panel:not([open]) { overflow: hidden; }
-details.viewer-panel:not([open]) > summary { margin: 0; padding: 0; border: 0; }
+details.viewer-panel:not([open]) > summary > .viewer-panel-head { margin: 0; padding: 0; border: 0; }
 details.viewer-panel > summary { cursor: pointer; }

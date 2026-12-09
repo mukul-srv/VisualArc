@@ -187,6 +187,12 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   };
   const [sharing, setSharing] = useState<string | null>(null); // project whose share dialog is open
   useEffect(() => onShare(setSharing), []);
+  const [owned, setOwned] = useState<Set<string>>(new Set()); // ids of the user's own projects (they alone share)
+  useEffect(() => {
+    const load = () => void listProjects().then((r) => r.ok && setOwned(new Set(r.items.filter((p) => (p.role ?? "owner") === "owner").map((p) => p.id))));
+    load();
+    return onProjectsChanged(load);
+  }, []);
   const [layoutDialog, setLayoutDialog] = useState<"save" | "load" | null>(null);
   const layoutRun = useRef(0); // closing the dialog drops a load still waiting for the project list
   const [pending, setPending] = useState<{ view: unknown; workspace: Workspace; note: string | null } | null>(null); // a load that would lose unsaved edits
@@ -299,6 +305,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     projectId: activeProject,
     toggleStar: star,
     edit: emitEditCommand,
+    canShare: !!activeProject && owned.has(activeProject),
     share: () => activeProject && setSharing(activeProject),
     cycleTheme: () => applyTheme(nextTheme(storedTheme())),
     logout: async () => {

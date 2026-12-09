@@ -38,12 +38,17 @@ export function ShareDialog({ projectId, onClose }: { projectId: string; onClose
   }, [projectId]);
   const run = async (call: () => ReturnType<typeof createLink>, next: (r: Record<string, unknown>) => string | null) => {
     setBusy(true);
-    const r = await call();
-    setBusy(false);
-    if (r.ok) {
-      setError(null);
-      setToken(next(r));
-    } else setError(r.message);
+    try {
+      const r = await call();
+      if (r.ok) {
+        setError(null);
+        setToken(next(r));
+      } else setError(r.message);
+    } catch {
+      setError("Could not reach the server.");
+    } finally {
+      setBusy(false);
+    }
   };
   const link = token ? shareLink(window.location.origin, projectId, token) : null;
   return (
