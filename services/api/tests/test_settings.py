@@ -84,6 +84,7 @@ def test_defaults_match_document_08():
         "facade_skin_mm": 10.0,
         "facade_edge_tol_mm": 1.0,
         "facade_min_piece_mm": 20.0,
+        "facade_bend_piece_mm": 2.0,
         "facade_cover_ratio": 0.5,
         "facade_plinth_height_mm": 450.0,
         "facade_plinth_proud_mm": 25.0,

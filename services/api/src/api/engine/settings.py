@@ -93,6 +93,7 @@ class Settings:
     facade_skin_mm: float = 10.0
     facade_edge_tol_mm: float = 1.0  # a wall face this close to the outline counts as on it
     facade_min_piece_mm: float = 20.0  # shorter face pieces are noise
+    facade_bend_piece_mm: float = 2.0  # ... except a junction's, which closes the bend between two wall panels
     facade_cover_ratio: float = 0.5  # an enclosed void is a courtyard (outside) when under this share has a floor
     facade_plinth_height_mm: float = 450.0  # 300-600 typical
     facade_plinth_proud_mm: float = 25.0  # 20-30 typical
