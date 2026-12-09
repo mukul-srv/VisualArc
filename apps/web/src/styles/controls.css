@@ -20,7 +20,7 @@
 :where(button, [data-button]):where([data-variant="primary"], [data-variant="danger"], [type="submit"]:not([data-variant]))::before { border-color: var(--ink); translate: 4px 4px; }
 :where(button, [data-button]):where([data-variant="primary"], [data-variant="danger"], [type="submit"]:not([data-variant]))::after { background: var(--accent); box-shadow: none; }
 :where(button, [data-button]):where([data-variant="danger"]) { color: #fff; }
-.eve :where(button, [data-button]):where([data-variant="danger"]) { color: #1A0E08; }
+.eve :where(button, [data-button]):where([data-variant="danger"]), html[data-theme="dark"]:not(:has([data-landing])) :where(button, [data-button]):where([data-variant="danger"]) { color: #1A0E08; }
 :where(button, [data-button]):where([data-variant="danger"])::after { background: var(--danger); }
 
 /* ghost (tree, menu, toolbar, tabs, list items): quiet. A flat plate when reached or selected, never the offset trace. */

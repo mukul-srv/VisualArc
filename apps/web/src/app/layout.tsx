@@ -1,7 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Gloock, IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
 import PlanLoader from "@/components/PlanLoader";
 import Effects from "@/components/Effects";
+import { THEME_COLORS, themeInitScript } from "@/lib/theme";
 import Sprite from "@/components/Sprite";
 import "@/styles/tokens.css";
 import "@/styles/glass.css";
@@ -20,9 +21,12 @@ export const metadata: Metadata = {
   description: "Floor plans to 3D building models in the browser.",
 };
 
+export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: light)", color: THEME_COLORS.light }, { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark }] };
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${gloock.variable} ${schibsted.variable} ${plexMono.variable} type-b theme-graphite cards-glass btn-5`}>
+    <html lang="en" className={`${gloock.variable} ${schibsted.variable} ${plexMono.variable} type-b theme-graphite cards-glass btn-5`} suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: themeInitScript }} /></head>
       <body>
         <Sprite />
         {children}

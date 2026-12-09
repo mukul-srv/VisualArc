@@ -12,7 +12,7 @@
 }
 .menu { grid-area: menu; display: flex; gap: 12px; align-items: center; min-width: 0; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--hair); }
 .activity { grid-area: activity; width: 52px; background: var(--panel); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0; border-right: 1px solid var(--hair); }
-.side { grid-area: side; --panel: #F9F8F6; overflow: auto; padding: 8px 0; border-right: 1px solid var(--hair); position: relative; }
+.side { grid-area: side; overflow: auto; padding: 8px 0; border-right: 1px solid var(--hair); position: relative; }
 /* rows: tab strips, breadcrumb, panels; columns: one group, or two with the divider between */
 .editor { grid-area: editor; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; }
 .inspector { grid-area: inspector; overflow: auto; width: 340px; background: var(--panel); border-left: 1px solid var(--hair); }
