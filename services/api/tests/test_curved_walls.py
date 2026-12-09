@@ -276,7 +276,8 @@ def test_curved_plans_build_with_every_roof_type_and_the_facade(tmp_path, kind, 
     p = _room_with_openings(tmp_path, kind, roof_type)
     scene = build_scene(p)
     assert len(export_glb(scene)) > 1000
-    assert all(np.isfinite(g.vertex_normals).all() for g in scene.geometry.values())
+    nan = [n for n, g in scene.geometry.items() if not np.isfinite(g.vertex_normals).all()]
+    assert not nan, nan
     names = " ".join(scene.geometry)
     assert "plinth" in names and "lintel" in names  # facade parts follow the chords
     assert any(i.code.startswith("roof") for i in p.issues) or roof_type == "flat"  # never silent: choices are recorded
