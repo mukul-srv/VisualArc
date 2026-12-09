@@ -9,6 +9,7 @@ test("theme: View menu cycles system, light, dark; the choice survives a reload 
   await page.goto("/app");
   const html = page.locator("html");
   await expect(html).toHaveAttribute("data-theme", "light", EXPECT);
+  await expectNoA11yViolations(page); // light
 
   await menuItem(page, "View", "Change theme (system, light, dark)"); // system -> light
   await menuItem(page, "View", "Change theme (system, light, dark)"); // light -> dark

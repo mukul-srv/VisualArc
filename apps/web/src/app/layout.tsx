@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Gloock, IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
 import PlanLoader from "@/components/PlanLoader";
 import Effects from "@/components/Effects";
-import { themeInitScript } from "@/lib/theme";
+import { THEME_COLORS, themeInitScript } from "@/lib/theme";
 import Sprite from "@/components/Sprite";
 import "@/styles/tokens.css";
 import "@/styles/glass.css";
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   description: "Floor plans to 3D building models in the browser.",
 };
 
-export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: light)", color: "#F2F1EE" }, { media: "(prefers-color-scheme: dark)", color: "#17181A" }] };
+export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: light)", color: THEME_COLORS.light }, { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark }] };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
