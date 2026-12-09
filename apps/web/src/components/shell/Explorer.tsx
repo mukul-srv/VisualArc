@@ -128,6 +128,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
           <div
             key={r.id}
             id={rowId(r.id)}
+            data-testid={rowId(r.id)}
             role="treeitem"
             tabIndex={r.id === tabStop ? 0 : -1}
             aria-selected={current === r.id}

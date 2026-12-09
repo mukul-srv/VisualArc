@@ -177,9 +177,8 @@ test("Explorer: an unsaved model can be saved from its row", async ({ page }) =>
   const gid = await generateFixture(page);
   await page.goto("/app");
   const tree = page.getByRole("tree", { name: "Projects and models" });
-  const label = (await unsavedItem(page, gid).getByRole("link").innerText()).trim();
-  await tree.getByRole("treeitem", { name: label, exact: true }).click();
-  await page.getByRole("button", { name: "Save as project" }).click();
+  await tree.getByTestId(`explorer-u:${gid}`).click();
+  await page.getByRole("complementary", { name: "Explorer" }).getByRole("button", { name: "Save as project" }).click();
   await page.getByLabel("Project name").fill(name);
   await page.keyboard.press("Enter");
   await expect(tree.getByRole("treeitem", { name })).toBeVisible(EXPECT);
