@@ -1129,6 +1129,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       .catch(() => {
         console.warn(`could not load ${loads.map((l) => l.url).join(", ")}: missing, unreachable or not a valid GLB (API models: is the backend running and on the same data dir? ?model=: copy it to apps/web/public/models/)`);
         setStatus("error: the file is missing or unreachable");
+        setWalkable(false); // nothing to walk in: Walk must not stay in its loading state
       });
 
     // the selected room's name and area ride on its label point
