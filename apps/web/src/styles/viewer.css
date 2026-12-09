@@ -17,13 +17,13 @@
 .viewer-actions .vp { position: static; }
 .viewer-theme::before, .viewer-theme::after { display: none; }
 .viewer-brand { display: flex; align-items: center; margin-right: 8px; padding-right: 12px; border-right: 1px solid var(--hair-strong); }
-.viewer-name { max-width: min(36ch, 38vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px/20px var(--ui); letter-spacing: .01em; }
+.viewer-name { max-width: min(36ch, 40cqw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px/20px var(--ui); letter-spacing: .01em; }
 .viewer-id-row .vp:last-child { margin-left: 2px; }
 .viewer-id-row:not(:has(.viewer-name)) .vp { margin-left: 0; }
 .viewer-sub { font: 12px/16px var(--ui); color: var(--ink-2); text-shadow: 0 0 3px var(--stage-a); }
 .viewer-sub:empty { display: none; }
 .viewer-sub > * { display: inline-flex; align-items: center; gap: 8px; }
-.viewer-icon { width: 36px; min-width: 36px; min-height: 36px; padding: 0; border-radius: 8px; color: var(--ink-2); }
+.viewer-icon { flex: none; width: 36px; min-width: 36px; min-height: 36px; padding: 0; border-radius: 8px; color: var(--ink-2); }
 .viewer-icon:hover { color: var(--ink); }
 .viewer-share, .viewer-actions > .vp > button { min-height: 36px; gap: 8px; padding: 0 12px; border-radius: 8px; font: 500 13px/1 var(--ui); }
 .viewer-actions > .vp > button.viewer-icon { padding: 0; }
@@ -145,7 +145,7 @@ dialog.share-dialog { width: min(360px, calc(100vw - 32px)); padding: 16px; }
 /* phone or touch: one bottom bar (Walk, View, Scene, More), big targets, safe-area padding, no stacked rows */
 @media (max-width: 640px), (pointer: coarse) {
   .viewer-top { left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); }
-  .viewer-name { max-width: 30vw; }
+  .viewer-name { max-width: 30cqw; }
   .viewer-icon, .viewer-share, .viewer-actions > .vp > button { min-height: 44px; }
   .viewer-icon { width: 44px; min-width: 44px; }
   .viewer-id .vp, .viewer-actions .vp { position: static; }

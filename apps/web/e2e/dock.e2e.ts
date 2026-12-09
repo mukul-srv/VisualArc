@@ -47,15 +47,15 @@ test.describe("desktop", () => {
   test("a switch keeps its menu open and shows its state; the info popover and sheet open on request", async ({ page }) => {
     await page.goto("/viewer?model=demo_villa");
     await expect(viewerReady(page)).toBeVisible(SLOW);
-    await openDock(page, "Scene");
-    const sw = page.getByRole("button", { name: "Surroundings", exact: true });
+    await openDock(page, "View");
+    const sw = page.getByRole("button", { name: "Cutaway", exact: true });
     await sw.click();
     await expect(sw).toHaveAttribute("aria-pressed", "true");
     await expect(sw).toBeVisible();
     await viewerReady(page).click();
     const info = page.getByRole("dialog", { name: "Model info" });
     await expect(info).toContainText("m tall");
-    await expect(page.getByRole("group", { name: "Scene", exact: true })).toBeHidden();
+    await expect(page.getByRole("group", { name: "View", exact: true })).toBeHidden();
     await info.getByRole("button", { name: "Open model sheet" }).click();
     await expect(page.getByRole("complementary", { name: "Model sheet" })).toBeVisible();
     await page.getByRole("button", { name: "Close model sheet" }).click();

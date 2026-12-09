@@ -61,21 +61,25 @@ export function Pop({ label, trigger, triggerProps, placement = "down", align = 
     focusFirst.current = false;
     const other = (e: Event) => (e as CustomEvent).detail !== id && setOpen(false);
     const outside = (e: PointerEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
+    // anywhere, not only inside: the focused control may be gone (Create link is replaced by the field)
+    const esc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation(); // not also "leave walk mode"
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("keydown", esc, true);
     document.addEventListener(EVENT, other);
     document.addEventListener("pointerdown", outside);
     return () => {
       document.removeEventListener(EVENT, other);
       document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", esc, true);
     };
   }, [open, id]);
 
   const items = () => [...(panel.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape" && open) {
-      e.stopPropagation(); // not also "leave walk mode"
-      hide(true);
-      return;
-    }
     const t = e.target as HTMLElement;
     if (t === button.current && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       e.preventDefault();
