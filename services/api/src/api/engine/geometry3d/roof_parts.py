@@ -10,6 +10,7 @@ fascia close one shell; every other part is a closed solid of its own.
 """
 
 import math
+from functools import lru_cache
 
 import numpy as np
 import trimesh
@@ -29,6 +30,8 @@ from api.engine.geometry2d.roofs import (
 )
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
 from api.engine.settings import DEFAULTS, Settings
+
+_CONTAIN_TOL = 1e-6  # mm: a point this close outside a face still counts as on it
 
 
 def _solid(vertices, tris) -> trimesh.Trimesh:
@@ -136,18 +139,18 @@ def _caps(faces: list[np.ndarray], arcs: list, s: Settings, notes: list) -> trim
         n = np.array([-d[1], d[0]]) / length  # left, horizontal
         left, right = (fa, fb) if (fa[:, :2].mean(axis=0) - p[:2]) @ n > 0 else (fb, fa)
         zl, zr = _plane_z(left), _plane_z(right)
-        pl, pr = Polygon(left[:, :2]).buffer(1e-6), Polygon(right[:, :2]).buffer(1e-6)
+        pl, pr = Polygon(left[:, :2]).buffer(_CONTAIN_TOL), Polygon(right[:, :2]).buffer(_CONTAIN_TOL)
         # an end on the roof edge (a hip's foot) is pulled in until the cap's sides lie on the roof
         ends, k = [], 0
         for e, sign in ((p, 1), (q, -1)):
             k = 0
-            while k < 16 and not (pl.contains(Point(e[:2] + n * w / 2)) and pr.contains(Point(e[:2] - n * w / 2))):
+            while k < s.roof_cap_fit_steps and not (pl.contains(Point(e[:2] + n * w / 2)) and pr.contains(Point(e[:2] - n * w / 2))):
                 k += 1
-                e = e + (q - p) / length * sign * w / 4
+                e = e + (q - p) / length * sign * w * s.roof_cap_step_ratio
             ends.append(e)
-            if k >= 16:
+            if k >= s.roof_cap_fit_steps:
                 break
-        if k >= 16 or (ends[1] - ends[0]) @ (q - p) <= 0:  # no place where the cap fits: left out, said so
+        if k >= s.roof_cap_fit_steps or (ends[1] - ends[0]) @ (q - p) <= 0:  # no place where the cap fits: left out, said so
             notes.append(("roof_ridge_cap_omitted", "a ridge or hip is too short or narrow for its cap; the cap was left out"))
             continue
         ring = []
@@ -208,7 +211,7 @@ def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Tri
 
 
 def _hip(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings, notes: list):
-    sk = straight_skeleton(skeleton_ring(r.polygon, o, s), s.tolerance_mm, s.roof_skeleton_max_events)  # SkeletonError: the caller builds a flat roof
+    sk = straight_skeleton(skeleton_ring(r.polygon, o, s), s.tolerance_mm, s.roof_skeleton_max_events, s.roof_skeleton_max_queue)  # SkeletonError: the caller builds a flat roof
     zq = z0 + et - o * tan  # sheet top at the eave edge
     xyz = np.array([(x, y, zq + t * tan) for x, y, t in sk.nodes])
     faces = [xyz[c] for c in sk.faces]
@@ -277,8 +280,21 @@ def _shed(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Sett
 def build_roof_parts(r: Roof, s: Settings = DEFAULTS, notes: list | None = None) -> dict[str, trimesh.Trimesh]:
     """Part name -> mesh (see module doc); empty without a base elevation (no wall height). Anything that
     had to be repaired or left out is appended to `notes` as (issue code, message); a pitched roof whose
-    skeleton cannot be built becomes a flat roof with a parapet, never an error."""
-    notes = [] if notes is None else notes
+    skeleton cannot be built becomes a flat roof with a parapet, never an error. Built once per roof and
+    settings (the reader, GLB and IFC share it); callers get their own copies of the meshes."""
+    parts, found = _build_cached(r.model_dump_json(), s)
+    if notes is not None:
+        notes.extend(found)
+    return {k: m.copy() for k, m in parts.items()}
+
+
+@lru_cache(maxsize=32)
+def _build_cached(roof_json: str, s: Settings) -> tuple[dict[str, trimesh.Trimesh], list]:
+    r, notes = Roof.model_validate_json(roof_json), []
+    return _build(r, s, notes), notes
+
+
+def _build(r: Roof, s: Settings, notes: list) -> dict[str, trimesh.Trimesh]:
     if r.base_elevation is None:
         return {}
     z0 = r.base_elevation.value

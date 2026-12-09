@@ -319,3 +319,31 @@ def test_build_notes_reach_the_project_issues():
                  params={"roof_type": "hip"}, settings=replace(DEFAULTS, roof_ridge_cap_w_mm=20000.0))
     assert "roof_ridge_cap_omitted" in [i.code for i in p.issues]
     build_ifc([(p, (0, 0))])  # and the export still works
+
+
+def test_near_the_vertex_cap_the_queue_stays_small():
+    import time
+
+    t = time.perf_counter()
+    sk = straight_skeleton(_wavy(110))
+    assert time.perf_counter() - t < 10.0
+    assert sk.pushed < 5000 and sk.pushed < DEFAULTS.roof_skeleton_max_queue  # counted pushes, no tracemalloc
+
+
+def test_queue_cap_aborts_with_a_skeleton_error_and_the_roof_falls_back():
+    with pytest.raises(SkeletonError, match="queued"):
+        straight_skeleton(_wavy(110), max_queue=30)
+    s = replace(DEFAULTS, roof_skeleton_max_queue=30, roof_overhang_mm=0.0)
+    r, issues = _roof(_wavy(110), "hip", settings=s)
+    assert r.kind == "flat" and [i.code for i in issues] == ["roof_skeleton_failed"] and "queued" in issues[0].message
+
+
+def test_roof_parts_are_built_once_and_callers_get_copies():
+    from api.engine.geometry3d import roof_parts
+
+    r, _ = _roof(L, "hip")
+    roof_parts._build_cached.cache_clear()
+    a, b = build_roof_parts(r), build_roof_parts(r)
+    assert roof_parts._build_cached.cache_info().hits == 1
+    a["surface"].apply_translation((0, 0, 1000))  # the GLB exporter moves its meshes
+    assert b["surface"].bounds[0][2] == pytest.approx(build_roof_parts(r)["surface"].bounds[0][2])

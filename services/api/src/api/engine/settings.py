@@ -79,7 +79,11 @@ class Settings:
     roof_mitre_limit: float = 10.0  # offset corners sharper than this are bevelled
     roof_skeleton_max_vertices: int = 120  # a hip outline with more vertices is simplified, then refused (flat roof + issue)
     roof_simplify_mm: float = 50.0  # simplification tolerance for that
-    roof_skeleton_max_events: int = 100_000  # skeleton events or queued events beyond this abort it (flat roof + issue)
+    roof_skeleton_max_events: int = 100_000  # events processed beyond this abort the skeleton (flat roof + issue)
+    roof_skeleton_max_queue: int = 20_000  # queued events beyond this abort it too: bounds memory
+    roof_offset_area_tol: float = 0.01  # an overhang that changes the outline's area by more closed a notch
+    roof_cap_fit_steps: int = 16  # a ridge cap end is pulled in at most this many steps to fit on the roof
+    roof_cap_step_ratio: float = 0.25  # of the cap width per step
 
     # Stair/ramp layers: AIA A-FLOR-STRS for stairs; the ramp layer is a project extension.
     # Each holds closed axis-aligned rectangles (the flight outline) and one axis-aligned LINE per

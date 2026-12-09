@@ -109,7 +109,7 @@ def eave_ring(points: list[Point2], eave: float, settings: Settings = DEFAULTS) 
     if not isinstance(g, Polygon) or g.interiors:
         return None
     back = g.buffer(-eave, join_style="mitre", mitre_limit=settings.roof_mitre_limit)
-    if abs(back.area - Polygon(points).area) > 0.01 * Polygon(points).area:  # a notch or slot closed up
+    if abs(back.area - Polygon(points).area) > settings.roof_offset_area_tol * Polygon(points).area:  # a notch or slot closed up
         return None
     return list(g.exterior.coords)[:-1]
 
@@ -194,7 +194,7 @@ def plan_roofs(
                 else:
                     kind = "hip"
                     try:
-                        peak = max(t for _, _, t in straight_skeleton(skeleton_ring(o.polygon, eave, settings), tol, settings.roof_skeleton_max_events).nodes)
+                        peak = max(t for _, _, t in straight_skeleton(skeleton_ring(o.polygon, eave, settings), tol, settings.roof_skeleton_max_events, settings.roof_skeleton_max_queue).nodes)
                         extra = {"ridge_height": (peak - eave) * tan}
                     except SkeletonError as e:
                         why = (e.code, f"no hip roof could be built over the outline ({e})")
