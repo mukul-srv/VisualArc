@@ -77,3 +77,7 @@ dialog.palette li small { margin-left: auto; color: var(--ink-2); font-family: v
 
 /* a row's header names a value: it reads as a label, not a column caption */
 th[scope="row"]:not([data-landing] *) { font: 400 13px/18px var(--ui); letter-spacing: 0; text-transform: none; color: var(--ink); }
+
+/* theme switch with the View Transitions API: the new look is revealed by a circle (lib/theme-transition.ts animates the clip) */
+html[data-theming="vt"]::view-transition-old(root), html[data-theming="vt"]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html[data-theming="vt"]::view-transition-new(root) { z-index: 2; }

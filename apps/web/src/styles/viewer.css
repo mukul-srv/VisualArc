@@ -6,7 +6,7 @@
 .viewer-loading { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; pointer-events: none; color: var(--ink); font: 12px var(--mono); }
 
 /* ---- viewer chrome: three quiet surfaces (top-left name, top-right actions, bottom dock). Spacing 4 / 8 / 12 / 16. ---- */
-.viewer-root { container-type: inline-size; --edge: 12px; color: var(--ink); }
+.viewer-root { container-type: size; /* cqh = the room the viewer really has, whatever a phone's URL bar does to vh */ --edge: 12px; color: var(--ink); }
 .viewer-top { position: absolute; z-index: 3; top: max(var(--edge), env(safe-area-inset-top)); left: max(var(--edge), env(safe-area-inset-left)); right: max(var(--edge), env(safe-area-inset-right)); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; pointer-events: none; }
 .viewer-top > * { min-width: 0; pointer-events: auto; }
 .viewer-id { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
@@ -33,7 +33,7 @@
 
 /* popover: a small panel that grows from its button */
 .vp { position: relative; display: flex; }
-.vp-panel { position: absolute; z-index: 5; box-sizing: border-box; min-width: 220px; max-width: min(340px, calc(100vw - 24px)); max-height: min(62vh, 520px); overflow: auto; padding: 6px; border-radius: 14px; background: color-mix(in srgb, var(--raised) 94%, transparent); box-shadow: var(--glass-edge), var(--shadow-2); color: var(--ink); font: 13px/18px var(--ui); animation: vp-in 150ms var(--ease-out); }
+.vp-panel { position: absolute; z-index: 5; box-sizing: border-box; min-width: 220px; max-width: min(340px, calc(100vw - 24px)); max-height: min(62cqh, 520px); overflow: auto; padding: 6px; border-radius: 14px; background: color-mix(in srgb, var(--raised) 94%, transparent); box-shadow: var(--glass-edge), var(--shadow-2); color: var(--ink); font: 13px/18px var(--ui); animation: vp-in 150ms var(--ease-out); }
 .vp-panel[hidden] { display: none; }
 .vp-up .vp-panel { bottom: calc(100% + 16px); }
 .vp-down .vp-panel { top: calc(100% + 8px); animation-name: vp-in-down; }
@@ -67,7 +67,7 @@
 .vm-sub ul { margin: 4px 0 0; padding: 0; list-style: none; }
 .vm-sub li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 2px 0; }
 .vm-sub li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.vm-sub .furnish-as-list, .furnish-as ul { max-height: 30vh; overflow: auto; }
+.vm-sub .furnish-as-list, .furnish-as ul { max-height: 30cqh; overflow: auto; }
 .vm-sub form { display: flex; gap: 4px; }
 .vm-sub form input { flex: 1; min-width: 0; }
 .vm-sub p, .vm-sub > span { font: 12px/16px var(--ui); color: var(--ink-2); }
@@ -158,7 +158,7 @@ dialog.share-dialog { width: min(360px, calc(100vw - 32px)); padding: 16px; }
   .viewer-bar > button, .viewer-bar > .vp > button { width: 100%; min-height: 56px; flex-direction: column; justify-content: center; gap: 4px; padding: 0 4px; font-size: 11px; }
   .viewer-bar .icon { width: 22px; height: 22px; }
   .viewer-bar .vp { position: static; }
-  .viewer-bar .vp .vp-panel { left: 0; right: 0; bottom: calc(100% + 8px); width: auto; max-width: none; transform: none; max-height: min(66vh, calc(100% - 140px)); }
+  .viewer-bar .vp .vp-panel { left: 0; right: 0; bottom: calc(100% + 8px); width: auto; max-width: none; transform: none; max-height: calc(100cqh - 160px - env(safe-area-inset-bottom)); } /* bar + gaps + the top row: a tall menu scrolls inside */
   .viewer-bar .vm-item { min-height: 48px; }
   .vm-row { min-height: 48px; }
   .vm-row select { min-height: 44px; }
@@ -166,6 +166,8 @@ dialog.share-dialog { width: min(360px, calc(100vw - 32px)); padding: 16px; }
   .viewer-top[data-walking] .viewer-id { display: none; }
   .viewer-stack { top: calc(max(8px, env(safe-area-inset-top)) + 60px); max-width: calc(100% - 16px); }
   .viewer-stack[data-walking] { top: max(8px, env(safe-area-inset-top)); }
+  .walk-stick { left: calc(12px + env(safe-area-inset-left)); } /* clear of the walking bar's menus */
+  .walk-fps { right: auto; left: calc(8px + env(safe-area-inset-left)); bottom: calc(144px + env(safe-area-inset-bottom)); } /* above the stick: the bottom right belongs to the bar and its menus */
   .viewer-dock[data-walking] { left: auto; width: auto; }
   .viewer-dock[data-walking] .viewer-bar { width: auto; }
   .viewer-dock[data-walking] .viewer-bar > button, .viewer-dock[data-walking] .viewer-bar > .vp { flex: none; }

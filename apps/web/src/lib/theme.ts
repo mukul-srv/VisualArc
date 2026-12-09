@@ -1,6 +1,8 @@
 // Light / dark theme. The choice is stored under THEME_KEY; <html data-theme> holds the look.
 // First visit (nothing stored) follows the OS once; a stored legacy "system" is replaced by the look it resolved to.
 // themeInitScript runs in <head> before first paint, so a reload never flashes the wrong theme.
+import { transitionTheme, type Point } from "./theme-transition";
+
 export type ThemePref = "light" | "dark";
 export const THEME_KEY = "edifeye-theme";
 
@@ -29,12 +31,14 @@ export function storedTheme(): ThemePref {
   }
 }
 
-/** Save the choice, set the look and tell canvases (they cannot read CSS variables) to re-read the tokens. */
-export function applyTheme(pref: ThemePref): void {
+/** Save the choice, set the look (eased, from `at`: see theme-transition.ts) and tell canvases (they cannot read CSS variables) to re-read the tokens. */
+export function applyTheme(pref: ThemePref, at?: Point): void {
   try {
     localStorage.setItem(THEME_KEY, pref);
   } catch {}
-  document.documentElement.dataset.theme = pref;
-  paintChrome(pref);
-  document.dispatchEvent(new Event("theme"));
+  transitionTheme(() => {
+    document.documentElement.dataset.theme = pref;
+    paintChrome(pref);
+    document.dispatchEvent(new Event("theme"));
+  }, at);
 }
