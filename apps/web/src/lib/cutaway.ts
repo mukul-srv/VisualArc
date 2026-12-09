@@ -52,7 +52,10 @@ export function applyCutaway(root: THREE.Object3D, plane: THREE.Plane | null, ca
     const line = (o as THREE.Line).isLine && (o.parent === root || CLIPPED.has(o.parent?.userData?.type));
     const solid = mesh.isMesh && (CLIPPED.has(mesh.userData?.type) || !!mesh.userData?.cut); // cut: staged trim
     if (!solid && !line) return;
-    if (solid && CAPPED.has(mesh.userData.type)) {
+    // the skin runs the wall's height, so it is cut and lidded like the wall; plinth, sills and the rest lie wholly
+    // below or above the cut and get no lid (it would float at the cut height)
+    const skin = mesh.userData?.type === "facade_part" && mesh.userData.part === "skin";
+    if (solid && (CAPPED.has(mesh.userData.type) || skin)) {
       let cap = mesh.userData.cap as THREE.Mesh | null | undefined;
       if (plane && (cap === undefined || (cap && cap.userData.y !== capY - CAP_LOWER))) {
         cap?.geometry.dispose();

@@ -27,7 +27,7 @@ export type RoomData = { id: string; name: string; name_source: Provenance; area
 
 export type ElementData = {
   id: string;
-  type: "wall" | "junction" | "floor_boundary" | "slab" | "column" | "balcony" | "balcony_railing" | "stair" | "ramp" | "roof" | "ceiling" | "opening_part";
+  type: "wall" | "junction" | "floor_boundary" | "slab" | "column" | "balcony" | "balcony_railing" | "stair" | "ramp" | "roof" | "ceiling" | "opening_part" | "facade_part";
   floor_id?: string;
   thickness?: Measured;
   height?: Measured | null; // wall height; for a ceiling, the ceiling-height parameter
@@ -65,7 +65,8 @@ export type ElementData = {
   sources?: SourceRef[];
   openings?: OpeningData[];
   opening?: OpeningData; // opening_part: the opening this frame/leaf/glass belongs to
-  part?: "frame" | "leaf" | "glass";
+  part?: string; // opening_part: frame, leaf or glass; facade_part: skin, plinth, sill, lintel, reveal, step, canopy, post
+  host_id?: string; // facade_part: the wall or opening it belongs to
 };
 
 // Display wording only: the machine tags (source_extracted, defaulted, inferred ...) stay in the data and exports.
@@ -154,6 +155,8 @@ export function describeRoom(r: RoomData, floorId?: string): Panel {
     sources: refs(r.label_sources),
   };
 }
+
+const FACADE_LABEL: Record<string, string> = { skin: "Wall finish", plinth: "Plinth", sill: "Window sill", lintel: "Lintel", reveal: "Window reveal", step: "Door step", canopy: "Entrance canopy", post: "Canopy post" };
 
 export function describeElement(ud: ElementData): Panel {
   const where: Row[] = ud.floor_id ? [{ label: "Floor", value: ud.floor_id }] : [];
@@ -247,6 +250,15 @@ export function describeElement(ud: ElementData): Panel {
     };
   }
   if (ud.type === "opening_part" && ud.opening) return describeOpening(ud.opening);
+  if (ud.type === "facade_part") {
+    return {
+      title: FACADE_LABEL[ud.part ?? ""] ?? "Facade detail",
+      id: ud.id,
+      rows: [...where, ...(ud.host_id ? [{ label: "On", value: ud.host_id }] : []), { label: "Origin", value: "built from the walls and openings", provenance: "inferred" as const }],
+      sourcesLabel: "Not drawn",
+      sources: [],
+    };
+  }
   const floor: Row[] = ud.floor_id ? [{ label: "Floor", value: ud.floor_id }] : [];
   if (ud.type === "wall") {
     const n = ud.openings?.length ?? 0;

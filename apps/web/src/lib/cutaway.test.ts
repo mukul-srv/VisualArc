@@ -54,3 +54,19 @@ test("a clipped wall gets a lid at the cut, shown only while the cut is on; outl
   applyCutaway(g, null, 1.2);
   expect(cap.visible).toBe(false);
 });
+
+test("the facade skin is clipped and lidded with its wall; a plinth is clipped but gets no lid", () => {
+  const g = new THREE.Group();
+  const skin = mesh("facade_part");
+  skin.userData.part = "skin";
+  skin.geometry = new THREE.BoxGeometry(2, 2.7, 0.01).translate(0, 1.35, 0);
+  const plinth = mesh("facade_part");
+  plinth.userData.part = "plinth";
+  plinth.geometry = new THREE.BoxGeometry(2, 0.45, 0.025).translate(0, 0.225, 0);
+  g.add(skin, plinth);
+  applyCutaway(g, cutPlane(1.2), 1.2);
+  expect((skin.material as THREE.Material).clippingPlanes).toHaveLength(1);
+  expect((plinth.material as THREE.Material).clippingPlanes).toHaveLength(1);
+  expect(skin.children.some((c) => c.userData.cap)).toBe(true);
+  expect(plinth.children.some((c) => c.userData.cap)).toBe(false);
+});

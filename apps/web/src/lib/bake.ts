@@ -11,6 +11,9 @@ import { bakeJob, STAGE_LABEL } from "./jobs";
 
 /** Part of the scene key: bump when the bake script or the export below changes what a bake looks like. */
 export const BAKE_VERSION = 2;
+// Facade parts (`facade_part`: skin, plinth, sills ...) are closed solids and are baked like walls (not open-top). They add
+// meshes to the signature of every model with walls, so a bake made before them has another key and is never reused:
+// no version bump was needed.
 const OPEN_TOP = new Set(["roof", "roof_part", "ceiling"]);
 
 export type Light = "day" | "eve" | "live";

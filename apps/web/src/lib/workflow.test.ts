@@ -13,6 +13,13 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
+/** Box of the building itself: the facade parts (plinth, sills, canopy) stand outside it. */
+const buildingBox = (root: THREE.Object3D) => {
+  const box = new THREE.Box3();
+  root.traverse((o) => o instanceof THREE.Mesh && o.userData.type !== "facade_part" && box.expandByObject(o));
+  return box;
+};
+
 const root = path.resolve(__dirname, "../../../..");
 const ORIGIN = "http://localhost:3000";
 let server: ChildProcess;
@@ -108,7 +115,7 @@ test("success path: openings fixture -> viewer-loadable GLB with metadata", asyn
   expect(api.isGenerationId(gen.generation_id)).toBe(true);
 
   const gltf = await loadGlb(api.glbUrl(gen.generation_id));
-  const size = new THREE.Box3().setFromObject(gltf.scene).getSize(new THREE.Vector3());
+  const size = buildingBox(gltf.scene).getSize(new THREE.Vector3()); // without the facade parts (plinth, sills, canopy)
   // the default gable roof (30 deg): 300 mm verge along the ridge, 500 mm eaves across it, a ridge of 4.0 / 2 x tan 30 deg
   // above the eaves plane, 120 mm of roof edge under it and an 80 mm ridge cap (settings.py roof_*)
   expect(size.x).toBeCloseTo(9.6 + 0.6, 3);
@@ -212,7 +219,7 @@ test("2-floor project: create, add floors, manifest, each floor GLB sits at its 
   expect(m.floors).toHaveLength(2); // the rejected add left nothing behind
   for (const f of m.floors) {
     expect(f.elevation.source).toBe("user_provided");
-    const box = new THREE.Box3().setFromObject((await loadGlb(api.glbUrl(f.generation_id))).scene);
+    const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3); // the elevation is the base: slab and walls start there
   }
 });
@@ -238,7 +245,7 @@ test("consolidated DXF: preflight lists floors, generation blocks, confirm creat
   const m = parseManifest(got.manifest)!;
   expect(sortFloors(m.floors).map((f) => f.name)).toEqual(["Ground", "First"]);
   for (const f of m.floors) {
-    const box = new THREE.Box3().setFromObject((await loadGlb(api.glbUrl(f.generation_id))).scene);
+    const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3);
   }
 });
@@ -271,7 +278,7 @@ test("changing a parameter regenerates the floor and the served GLB changes (rea
   const before = await api.getProject(pid);
   if (!before.ok) throw new Error(before.message);
   const gid0 = (before.manifest as { floors: { generation_id: string }[] }).floors[0].generation_id;
-  const box0 = new THREE.Box3().setFromObject((await loadGlb(api.glbUrl(gid0))).scene);
+  const box0 = buildingBox((await loadGlb(api.glbUrl(gid0))).scene);
 
   const changed = await jobs.changeParametersJob(pid, { slab_thickness: 400 });
   if (!changed.ok) throw new Error(changed.message);
@@ -279,7 +286,7 @@ test("changing a parameter regenerates the floor and the served GLB changes (rea
   if (!after.ok) throw new Error(after.message);
   const gid1 = (after.manifest as { floors: { generation_id: string }[] }).floors[0].generation_id;
   expect(gid1).not.toBe(gid0); // a new generation, so a new GLB url
-  const box1 = new THREE.Box3().setFromObject((await loadGlb(api.glbUrl(gid1))).scene);
+  const box1 = buildingBox((await loadGlb(api.glbUrl(gid1))).scene);
   expect(box0.min.y).toBeCloseTo(0, 3);
   expect(box1.min.y).toBeCloseTo(0, 3); // the base (grid) does not move...
   const surface = (scene: THREE.Object3D) => {
