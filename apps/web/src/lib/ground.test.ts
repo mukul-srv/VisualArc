@@ -285,3 +285,20 @@ test("a hidden roof is not a floor, and neither is its stair", () => {
   g.traverse((o) => { if (o.userData.type === "roof" || o.userData.roof_id) o.visible = false; });
   expect(collectSupports(g)).toHaveLength(0);
 });
+
+test("the walker climbs the terrace stair, crosses the railing gap at its head onto the deck and walks on, never off the edge", () => {
+  const supports = collectSupports(terrace());
+  let x = 11.5;
+  let feet = 0;
+  for (; x > 3; x -= 0.05) {
+    const r = stepOnto(x - 0.05, 3, feet, 0.05, supports, 0, 0.17);
+    expect(r.ok, `blocked at x=${x.toFixed(2)}`).toBe(true);
+    if (r.ok) feet = r.ground;
+  }
+  expect(feet).toBeCloseTo(3); // on the deck, past the stair head at x = 6
+  // the same line carried on reaches the far edge's margin and stops there
+  let stopped = x;
+  for (; stopped > 0; stopped -= 0.05) if (!stepOnto(stopped - 0.05, 3, 3, 0.05, supports, 0, 0.17).ok) break;
+  expect(stopped).toBeGreaterThan(0.2);
+  expect(stopped).toBeLessThan(0.4);
+});

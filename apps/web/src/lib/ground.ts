@@ -8,6 +8,7 @@
 // meshes that carry one (floor boundaries, balconies, stair steps, ramps). Walk mode uses it to
 // climb stairs and ramps; Section C (whole-building roaming) can reuse it per floor unchanged.
 import * as THREE from "three";
+import { WALK } from "./walk";
 
 /** Types whose top surface can be walked on. */
 export const SUPPORT_TYPES = ["floor_boundary", "balcony", "stair", "ramp", "roof"];
@@ -75,7 +76,6 @@ export function supportAt(x: number, z: number, fromY: number, supports: THREE.M
 }
 
 const DECK_EDGE = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-export const DECK_MARGIN = 0.25; // m: the walker's radius (lib/walk.ts WALK.radius)
 
 export type Step = { ok: true; ground: number } | { ok: false };
 
@@ -104,7 +104,7 @@ export function stepOnto(
   const s = supportAt(x, z, feetY, supports, stepUp);
   // a terrace deck has a railing round its edge: stay a body radius inside it (the stair head is deck-free
   // but has the stair under it, so it still counts as ground); four rays, only while standing on a deck
-  if (s && s.type === "roof" && DECK_EDGE.some(([dx, dz]) => !supportAt(x + dx * DECK_MARGIN, z + dz * DECK_MARGIN, feetY, supports, stepUp))) return { ok: false };
+  if (s && s.type === "roof" && DECK_EDGE.some(([dx, dz]) => !supportAt(x + dx * WALK.deckEdge, z + dz * WALK.deckEdge, feetY, supports, stepUp))) return { ok: false };
   if (s && s.type === "ramp" && s.y > feetY && travel > 0 && (s.y - feetY) / travel > STEP.maxSlope) return { ok: false };
   return { ok: true, ground: s ? s.y : baseY };
 }
