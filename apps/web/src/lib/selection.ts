@@ -273,7 +273,7 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
         ...(ud.host_id ? [{ label: "On", value: hostName(ud.host_id) }] : []),
         ...(size ? [{ label: "Height", value: metres(size.height) }] : []),
         ...(size?.projection ? [{ label: ud.part === "canopy" ? "Overhang" : "Projection", value: metres(size.projection) }] : []),
-        { label: "Origin", value: "built by rule", provenance: "inferred" as const, help: FACADE_WHY[ud.part ?? ""] ?? "Built from the walls and openings by rule. It is not in your drawing." },
+        { label: "Origin", value: "inferred", provenance: "inferred" as const, help: FACADE_WHY[ud.part ?? ""] ?? "Built from the walls and openings by rule. It is not in your drawing." },
       ],
       sourcesLabel: "Not drawn",
       sources: [],
