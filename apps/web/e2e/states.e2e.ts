@@ -19,9 +19,9 @@ test("project page: owner Share button opens the Sharing tab", async ({ page }) 
   await expectNoA11yViolations(page, KNOWN_SUMMARY_SIZE);
 });
 
-test("viewer: standalone generation shows the not-saved note", async ({ page }) => {
+test("viewer: standalone generation offers Save as project in place", async ({ page }) => {
   await generateFixture(page);
-  await expect(page.getByRole("note").filter({ hasText: "This model is not saved to a project yet." })).toBeVisible();
+  await expect(page.getByRole("note").getByRole("button", { name: "Save as project" })).toBeVisible();
 });
 
 test("dashboard: project list failure shows an alert and Try again recovers", async ({ page }) => {
@@ -127,9 +127,10 @@ test("dashboard: an unsaved model is listed under Unsaved models", async ({ page
 test("viewer: plain title and hint, lighting folded away", async ({ page }) => {
   await generateFixture(page);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Unsaved model: \d+\.\d\d m x \d+\.\d\d m, \d+\.\d\d m tall/, { timeout: 60_000 });
-  await expect(page.getByText("Drag to look around. Walk: use W A S D to move.")).toBeVisible();
+  await expect(page.getByText("Drag to look around. Walk: use W A S D to move.")).toBeHidden(); // behind the ? hint
+  await expect(page.getByRole("note", { name: "Help" }).first()).toBeVisible();
   await expect(page.getByText("Lighting and sun")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Save as project" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save as project" })).toBeVisible();
 });
 
 test("review opens as a dialog; Esc returns to the form with the values kept", async ({ page }) => {
