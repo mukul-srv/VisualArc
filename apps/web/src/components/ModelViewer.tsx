@@ -433,6 +433,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const keep = selected?.mesh; // the highlight sits on a clone of the old material: redo it
       if (keep) clearSelection();
       bk.stale(); // the live materials are about to change
+      around.style(styleRef.current);
       // staged finishes (walls plaster, room floors by name) only where the user chose nothing; never saved
       const stagedLooks = stagedShown && QUALITY[lightState.current.quality].textures; // Accuracy shows nothing staged
       staging.forEach((g) => (g.visible = stagedLooks));
@@ -871,7 +872,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         day = daylight(p.elevation);
       }
       lastSky = day.sky;
-      around.light(day.sky, bk.on());
+      around.light(day.sky, bk.on(), ql);
       setSurround.current(true); // Accuracy hides the surroundings
       setWalkFill(scene, fill, !!walker.pos && !bk.on()); // inside, down-facing surfaces get no sun or sky
       const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
