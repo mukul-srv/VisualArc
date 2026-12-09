@@ -52,3 +52,15 @@ test("roof parts hide and show with the roof, and walls are untouched", () => {
   setRoofVisible(g, true);
   expect(g.children.every((c) => c.visible)).toBe(true);
 });
+
+test("a terrace's own outside stair hides with the roof; a drawn stair stays", () => {
+  const g = new THREE.Group();
+  const own = slab("stair", 0);
+  own.userData.roof_id = "roof-001";
+  const drawn = slab("stair", 0);
+  g.add(slab("roof", 2.7), own, drawn);
+  setRoofVisible(g, false);
+  expect([own.visible, drawn.visible]).toEqual([false, true]);
+  setRoofVisible(g, true);
+  expect(own.visible).toBe(true);
+});
