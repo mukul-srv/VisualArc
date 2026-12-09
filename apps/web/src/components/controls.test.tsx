@@ -87,6 +87,12 @@ test("walk is disabled with a plain reason when the model has no floor outline",
   expect(html).toContain("Walking needs a floor outline; this model has none.");
 });
 
+test("walk is disabled without any text while the model loads", () => {
+  const html = renderToStaticMarkup(<ViewerToolbar walking={false} walkWait top={false} measuring={false} roofPresent={false} roofOn={false} onWalk={() => {}} onRoof={() => {}} onTop={() => {}} onMeasure={() => {}} />);
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Walk/);
+  expect(html).not.toContain("Walking needs");
+});
+
 test("the long walk and furnishing notes sit behind a ? hint, not in the default view", () => {
   const html = renderToStaticMarkup(<ViewerToolbar walking={false} staged={3} top={false} measuring={false} roofPresent={false} roofOn={false} onWalk={() => {}} onRoof={() => {}} onTop={() => {}} onMeasure={() => {}} />);
   expect(html).not.toMatch(/<small[^>]*>[^<]*(Drag to look|staged by rule)/);

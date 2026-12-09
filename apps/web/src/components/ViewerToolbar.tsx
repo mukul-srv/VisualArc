@@ -8,6 +8,7 @@ import { Hint } from "./Hint";
 
 type Props = {
   walking: boolean;
+  walkWait?: boolean; // model not loaded yet: Walk is disabled without text
   walkBlocked?: string | null; // why Walk cannot work for this model (it is then disabled)
   top: boolean;
   measuring: boolean;
@@ -50,7 +51,7 @@ export function ViewerToolbar(p: Props) {
   return (
     <div>
       <div role="toolbar" aria-label="Viewer tools" className="glass viewer-tools">
-        <button onClick={p.onWalk} aria-pressed={p.walking} disabled={!!p.walkBlocked} {...about(HELP.walk)}>Walk</button>
+        <button onClick={p.onWalk} aria-pressed={p.walking} disabled={!!p.walkBlocked || !!p.walkWait} {...about(HELP.walk)}>Walk</button>
         {p.onRecord && (
           <button onClick={p.onRecord} aria-pressed={p.recording != null} {...about(HELP.record)}>
             Record 20 s{p.recording != null && <span aria-hidden> · {p.recording} s</span>}

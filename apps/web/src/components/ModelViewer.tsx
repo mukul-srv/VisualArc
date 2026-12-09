@@ -119,7 +119,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [noGl, setNoGl] = useState(false);
   const [attempt, setAttempt] = useState(0); // "Try again" after a WebGL failure rebuilds the scene
   const [progress, setProgress] = useState<number | null>(null);
-  const [walkable, setWalkable] = useState(true); // false: no floor outline to walk on, so Walk is disabled with a reason
+  const [walkable, setWalkable] = useState<boolean | null>(null); // null: model still loading (Walk calmly disabled, no text); false: no floor outline, disabled with a reason
   const [missing, setMissing] = useState(false); // the id is malformed or the API says 404: "not found", other errors show their reason
   const [panel, setPanel] = useState<Panel | null>(null);
   const [rooms, setRooms] = useState<RoomData[]>([]);
@@ -1493,7 +1493,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         <div className="viewer-bar">
           <ViewerToolbar
             walking={walking}
-            walkBlocked={walkable ? null : "Walking needs a floor outline; this model has none."}
+            walkBlocked={walkable === false ? "Walking needs a floor outline; this model has none." : null}
+            walkWait={walkable === null}
             top={top}
             measuring={measuring}
             roofPresent={roofPresent}
