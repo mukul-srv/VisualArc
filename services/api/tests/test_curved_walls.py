@@ -348,3 +348,40 @@ def test_3d_polyline_is_reported_not_read(tmp_path):
     p = _read(tmp_path, doc)
     issue = next(i for i in p.issues if i.code == "unsupported_entity" and "3D polyline" in i.message)
     assert issue.sources[0].layer == "A-WALL"
+
+
+def _quarter_arc_with_two(tmp_path, window_len=800.0):
+    doc = _doc()
+    msp = doc.modelspace()
+    for r in (3000 + T / 2, 3000 - T / 2):
+        msp.add_arc((0, 0), r, 0, 90, dxfattribs={"layer": "A-WALL"})
+    for deg, length, layer in ((25, 900.0, "A-DOOR"), (65, window_len, "A-GLAZ")):
+        a = math.radians(deg)
+        c, u, n = (3000 * math.cos(a), 3000 * math.sin(a)), (-math.sin(a), math.cos(a)), (math.cos(a), math.sin(a))
+        msp.add_lwpolyline([(c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t)
+                            for s, t in ((-length / 2, -T / 2), (length / 2, -T / 2), (length / 2, T / 2), (-length / 2, T / 2))],
+                           close=True, dxfattribs={"layer": layer})
+    return _read(tmp_path, doc)
+
+
+def test_opening_chord_deviates_from_the_arc_by_the_sagitta_of_the_opening_width_only(tmp_path):
+    p = _quarter_arc_with_two(tmp_path)
+    f = _floor(p)
+    m, ri = DEFAULTS.arc_opening_margin_mm, 3000 - T / 2
+    assert "opening_straddles_chords" not in _codes(p) and "opening_chord_deviates" not in _codes(p)
+    assert len(f.openings) == 2
+    for o in f.openings:
+        w = next(w for w in f.walls if w.id == o.wall_id)
+        a, b = w.centreline.start, w.centreline.end
+        theta = math.asin((o.width.value / 2 + m) / ri)  # the chord spans the opening plus the margin on the inner face
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        assert 3000 - math.hypot(*mid) == pytest.approx(3000 * (1 - math.cos(theta)), abs=0.05)  # the centre line's sagitta
+        assert math.dist(a, b) / 2 == pytest.approx(o.width.value / 2 + m, abs=0.1 * T)  # not the old 100 mm margin
+    assert _floor(_quarter_arc_with_two(tmp_path)).model_dump() == f.model_dump()  # deterministic
+
+
+def test_a_wide_window_on_a_curve_reports_its_deviation(tmp_path):
+    p = _quarter_arc_with_two(tmp_path, window_len=2000.0)
+    (issue,) = [i for i in p.issues if i.code == "opening_chord_deviates"]
+    assert "2000 mm wide" in issue.message and "limit 40 mm" in issue.message
+    assert "opening_straddles_chords" not in _codes(p)
