@@ -133,6 +133,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [ceilingOn, setCeilingOn] = useState(true);
   const setCeiling = useRef<(on: boolean) => void>(() => {});
   const [staged, setStaged] = useState(0); // pieces of staged furniture (inferred by rule, never from the drawing)
+  const [stagedLimited, setStagedLimited] = useState(0); // pieces lowered or left out under low walls
   const [stagedSkipped, setStagedSkipped] = useState(0); // rooms left empty: their name is not one the rules know
   const [stagedOn, setStagedOn] = useState(true);
   const [trimSkipped, setTrimSkipped] = useState(0); // openings left without trim: their wall has no known thickness
@@ -1030,11 +1031,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           dressers.forEach((dress) => dress());
           refresh();
         };
-        const counts = new Map<string | null, { pieces: number; skipped: number; untrimmed: number; empty: EmptyRoom[] }>();
+        const counts = new Map<string | null, { pieces: number; skipped: number; limited: number; untrimmed: number; empty: EmptyRoom[] }>();
         const report = () => {
           const all = [...counts.values()];
           setStaged(all.reduce((n, c) => n + c.pieces, 0));
           setStagedSkipped(all.reduce((n, c) => n + c.skipped, 0));
+          setStagedLimited(all.reduce((n, c) => n + c.limited, 0));
           setTrimSkipped(all.reduce((n, c) => n + c.untrimmed, 0));
           setEmptyRooms(Object.fromEntries([...counts].map(([id, c]) => [id ?? "", c.empty])));
         };
@@ -1124,7 +1126,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   dressers.delete(root);
                 }
                 const empty = [...f.skipped.map((x) => ({ room: x.room, name: x.name, type: null, fitted: false })), ...f.chosen];
-                counts.set(l.id, { pieces: f.count, skipped: f.skipped.length, untrimmed, empty: empty.sort((x, y) => x.room.localeCompare(y.room)) });
+                counts.set(l.id, { pieces: f.count, skipped: f.skipped.length, limited: f.limited, untrimmed, empty: empty.sort((x, y) => x.room.localeCompare(y.room)) });
                 report();
                 refresh(); // finishes, then ghosting reaches the new meshes
                 f.ready.then(() => mine === round && settled(l.id));
@@ -1206,6 +1208,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       restyle.current = () => {};
       setStaged(0);
       setStagedSkipped(0);
+      setStagedLimited(0);
       setStagedOn(true);
       setCutOn(false);
       applyView.current = () => {};
@@ -1522,6 +1525,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             onRecord={record}
             staged={staged}
             skipped={stagedSkipped}
+            limited={stagedLimited}
             untrimmed={trimSkipped}
             stagedOn={stagedOn}
             style={QUALITY[quality].textures ? style : null}

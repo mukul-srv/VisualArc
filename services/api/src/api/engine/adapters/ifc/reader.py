@@ -269,6 +269,10 @@ def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_m
                  height=_m(z1 - finished), sources=[_ref(e)])
         wall_models.append(w)
         wall_of[e.id()] = w
+    low = min((w.height.value for w in wall_models), default=None)
+    if low is not None and low < ctx.s.min_standard_wall_height_mm:
+        ctx.issue("wall_height_below_standard", f"lowest wall height {low:g} mm is below the standard "
+                  f"{ctx.s.min_standard_wall_height_mm:g} mm; kept as in the file, so tall furniture is lowered or left out")
     openings = _openings(ctx, els, wall_of, finished, walls, wall_models)
 
     rooms, heights = [], []

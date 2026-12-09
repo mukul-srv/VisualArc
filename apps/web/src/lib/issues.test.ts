@@ -36,3 +36,9 @@ test("every terrace issue code the engine can emit has a catalog entry", () => {
   expect(codes.size).toBeGreaterThanOrEqual(6);
   for (const c of codes) expect(catalogEntry(c), c).toBeDefined();
 });
+
+test("the low-wall warning the engine emits has a calm catalog entry", () => {
+  const src = readFileSync(path.resolve(import.meta.dirname, "../../../../services/api/src/api/engine/adapters/dxf/reader.py"), "utf8");
+  expect(src).toContain('"wall_height_below_standard"');
+  expect(catalogEntry("wall_height_below_standard")?.help).toContain("2700");
+});

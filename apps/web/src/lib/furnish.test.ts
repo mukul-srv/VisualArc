@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { arriving, furnish, inside, roomType, roomTypes, skippedNote, type FloorIn, type Piece, type Pt, type RoomIn } from "./furnish";
+import { arriving, furnish, inside, limitedNote, roomType, roomTypes, skippedNote, type FloorIn, type Piece, type Pt, type RoomIn } from "./furnish";
 import { buildFurniture, disposeFurniture } from "./furniture";
 import { bakeItems } from "./bake";
 import { collectColliders } from "./walk";
@@ -408,4 +408,43 @@ test("pieces made to stand against a wall sit 5 mm from its face and never insid
     expect(cs.every((q) => inside(q, ring)), `${p.id} inside`).toBe(true);
     expect(Math.min(...cs.map(gap)), `${p.id} gap`).toBeCloseTo(5, 0);
   }
+});
+
+// walls around a room (centrelines on the room's edges), each `h` tall
+const wallsAround = (x: number, y: number, w: number, d: number, h: number | null): NonNullable<FloorIn["walls"]> =>
+  rect(x, y, w, d).map((a, i, all) => ({ centreline: { start: a, end: all[(i + 1) % 4] }, thickness: { value: 200 }, height: h === null ? null : { value: h } }));
+const top = (p: Piece) => (p.kind === "wall-cabinet" ? 1400 : 0) + p.h; // where the piece ends above the floor
+
+test("low walls lower or drop the tall pieces; nothing rises above them and the cut is counted", () => {
+  const rooms = [room("Kitchen", rect(0, 0, 4000, 3500)), room("Bedroom", rect(5000, 0, 4000, 4000))];
+  const floor = (h: number | null, walls = [...wallsAround(0, 0, 4000, 3500, h), ...wallsAround(5000, 0, 4000, 4000, h)]): FloorIn =>
+    ({ rooms, openings: [door([1000, 0], [1900, 0]), door([5000, 1000], [5000, 1900])], walls, ceiling_height: { value: 2700 } });
+  const free = furnish(floor(2700));
+  expect(free.limited).toBe(0);
+  expect(free.pieces.some((p) => top(p) > 2000)).toBe(true); // the control: tall pieces exist
+  expect(furnish(floor(null))).toEqual(free); // unknown wall heights limit nothing
+  for (const h of [1600, 2000, 2400]) {
+    const r = furnish(floor(h));
+    if (h < 2100) expect(r.limited, `${h}`).toBeGreaterThan(0);
+    else {
+      expect(r.limited).toBe(0); // 2400 already clears every piece; only the ceiling decor (pendant, curtain) follows the walls
+      const same = (x: Piece) => x.kind !== "pendant" && x.kind !== "curtain";
+      expect(r.pieces.filter(same)).toEqual(free.pieces.filter(same));
+    }
+    for (const p of r.pieces) expect(top(p), `${h} ${p.kind}`).toBeLessThanOrEqual(h);
+  }
+  expect(furnish(floor(2000)).pieces.find((p) => p.kind === "wardrobe")?.h).toBe(2000); // lowered, not lost
+  expect(furnish(floor(2000)).pieces.find((p) => p.kind === "wall-cabinet")?.h).toBe(600);
+  expect(furnish(floor(1600)).pieces.some((p) => p.kind === "wall-cabinet")).toBe(false); // 200 mm above the hanging height is too little
+  // only the room's own walls count: low walls elsewhere do not touch this room
+  const far = furnish(floor(2700, [...wallsAround(0, 0, 4000, 3500, 2700), ...wallsAround(5000, 0, 4000, 4000, 2000)]));
+  expect(far.pieces.filter((p) => p.room === "Kitchen")).toEqual(free.pieces.filter((p) => p.room === "Kitchen"));
+  const two = furnish(floor(2000));
+  const nominal = new Map(free.pieces.map((p) => [p.kind, p.h]));
+  const cut = two.pieces.filter((p) => p.kind !== "pendant" && p.h < nominal.get(p.kind)!); // placed lower than the catalogue height (the pendant just hangs from the lower top)
+  const gone = [...nominal.keys()].filter((k) => k === "wall-cabinet" && !two.pieces.some((p) => p.kind === k)).length; // dropped outright
+  expect(cut.map((p) => p.kind).sort()).toEqual(["wall-cabinet", "wardrobe"]); // the known room: kitchen cabinet, bedroom wardrobe
+  expect(two.limited).toBe(cut.length + gone); // each cut piece once, none for attempts that placed nothing
+  expect(furnish(floor(0))).toEqual(free); // a non-positive wall height is unknown, not a zero-height room
+  expect(limitedNote(2)).toMatch(/^2 pieces were lowered or left out/);
 });

@@ -186,6 +186,11 @@ class Settings:
         ("commercial", BuildingPreset(3000.0, 2700.0, 2100.0, 1500.0, 900.0, 3600.0, 250.0, "flat", 0.0, railing_height=1100.0)),
     )
 
+    # A wall height below this is reported (`wall_height_below_standard`), never changed: it is the user's
+    # or the file's measurement. Typical minimum habitable room height; the preset wall (2700) is the
+    # standard fill-in. PROVISIONAL: unverified against any local code.
+    min_standard_wall_height_mm: float = 2400.0
+
     # Two parallel wall lines pair into a wall only if their distance is within
     # [min, max]. 50 mm admits thin partitions/linings; 600 mm admits thick
     # masonry/external walls. Outside this, parallel lines are more likely to be

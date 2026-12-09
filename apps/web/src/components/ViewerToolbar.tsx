@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { BakeState, Light } from "../lib/bake";
 import { STYLES, type StyleId } from "../lib/finishes";
-import { skippedNote } from "../lib/furnish";
+import { limitedNote, skippedNote } from "../lib/furnish";
 import { HELP } from "../lib/help";
 import { HelpLine, useHelp } from "./HelpLine";
 import { Hint } from "./Hint";
@@ -20,6 +20,7 @@ type Props = {
   staged?: number; // staged furniture pieces (0 = none to show)
   stagedOn?: boolean;
   skipped?: number; // rooms the furniture rules left empty (name not recognised)
+  limited?: number; // staged pieces lowered or left out because the walls are low
   onStaged?: () => void;
   untrimmed?: number; // openings the staged trim left out (wall thickness unknown)
   style?: StyleId | null; // the staged look's palette; null: this quality preset shows none
@@ -115,6 +116,7 @@ export function ViewerToolbar(p: Props) {
         ...(p.staged ? [
           "Furniture, skirting, door and window casings and default finishes (floor by room name, wall and ceiling colour by style) are staged by rule, not from your drawing; your own material choices win.",
           ...(p.skipped ? [skippedNote(p.skipped)] : []),
+          ...(p.limited ? [limitedNote(p.limited)] : []),
           ...(p.untrimmed ? [`Openings without trim (wall thickness unknown): ${p.untrimmed}.`] : []),
         ] : []),
       ].join(" ")} />
