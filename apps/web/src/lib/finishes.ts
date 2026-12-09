@@ -82,9 +82,28 @@ export function paintStaged(root: THREE.Object3D, floorId: string, user: Materia
   });
 }
 
+/** Library sets under the roof and its parts (the colour above tints them): tile, zinc sheet or slate per style. */
+export const ROOF_FINISH: Record<StyleId, Partial<Record<RoofMaterial, string>>> = {
+  warm: { roof: "roof-tile", roof_flat: "concrete", roof_gable_wall: "plaster", roof_parapet: "plaster", roof_coping: "stone" },
+  light: { roof: "metal", roof_flat: "concrete", roof_gable_wall: "plaster", roof_parapet: "plaster", roof_coping: "stone" },
+  dark: { roof: "roof-tile", roof_flat: "concrete", roof_gable_wall: "plaster", roof_parapet: "plaster", roof_coping: "stone" },
+};
+
+type TextureSet = Pick<THREE.MeshStandardMaterialParameters, "map" | "normalMap" | "roughnessMap">;
+/** Put a library set on a shared GLB material (UVs are metres, the set carries its own repeat); null takes it off. */
+export function setLook(m: THREE.MeshStandardMaterial, id: string | null | undefined, tex?: (def: MaterialDef) => TextureSet): void {
+  const def = tex && id ? LIBRARY.find((d) => d.id === id) : undefined;
+  const t = def && tex ? tex(def) : undefined;
+  if (m.map === (t?.map ?? null)) return;
+  m.map = t?.map ?? null;
+  m.normalMap = t?.normalMap ?? null;
+  m.roughnessMap = t?.roughnessMap ?? null;
+  m.needsUpdate = true;
+}
+
 /** The style's roof colours on the roof and its parts (shared GLB materials, found by name); `style` null puts the
- *  engine colours back. Independent of the UI theme. */
-export function paintRoof(root: THREE.Object3D, style: StyleId | null): void {
+ *  engine colours back. Independent of the UI theme. With `tex`, the style's tile, sheet or render shows on them. */
+export function paintRoof(root: THREE.Object3D, style: StyleId | null, tex?: (def: MaterialDef) => TextureSet): void {
   const seen = new Set<THREE.Material>();
   root.traverse((o) => {
     const c = o as THREE.Mesh;
@@ -96,6 +115,9 @@ export function paintRoof(root: THREE.Object3D, style: StyleId | null): void {
     const engineMetal = (m.userData.engineMetal ??= m.metalness) as number;
     m.color.set(style ? STYLES[style].roof[m.name as RoofMaterial] : engine);
     m.metalness = style && m.name === "roof_gutter" ? GUTTER_METAL : engineMetal;
+    const id = style ? ROOF_FINISH[style][m.name as RoofMaterial] : null;
+    setLook(m, id, tex);
+    if (id === "metal" && m.map) m.metalness = GUTTER_METAL; // the library's 0.8 goes black without reflections (Low)
   });
 }
 

@@ -93,3 +93,20 @@ test("every style colours every roof material; paintRoof sets, restores, and lea
   expect(hex(surface)).toBe("#123456");
   expect((gutter.material as THREE.MeshStandardMaterial).metalness).toBe(0);
 });
+
+test("paintRoof lays the style's roof finish (tile, sheet) on the surface only when textures are given, and removes it", () => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ name: "roof" }));
+  m.userData = { type: "roof" };
+  const g = new THREE.Group();
+  g.add(m);
+  const ids: string[] = [];
+  const tex = (d: { id: string }) => (ids.push(d.id), { map: new THREE.Texture() });
+  paintRoof(g, "warm", tex);
+  paintRoof(g, "light", tex);
+  expect(ids).toEqual(["roof-tile", "metal"]);
+  const mat = m.material as THREE.MeshStandardMaterial;
+  expect(mat.map).not.toBeNull();
+  expect(mat.metalness).toBeLessThan(0.5);
+  paintRoof(g, null, tex);
+  expect(mat.map).toBeNull();
+});

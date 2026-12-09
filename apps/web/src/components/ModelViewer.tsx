@@ -435,6 +435,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const keep = selected?.mesh; // the highlight sits on a clone of the old material: redo it
       if (keep) clearSelection();
       bk.stale(); // the live materials are about to change
+      around.style(styleRef.current);
       // staged finishes (walls plaster, room floors by name) only where the user chose nothing; never saved
       const stagedLooks = stagedShown && QUALITY[lightState.current.quality].textures; // Accuracy shows nothing staged
       staging.forEach((g) => (g.visible = stagedLooks));
@@ -443,8 +444,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const fid = id ?? "unsaved"; // a standalone model has no floor id: it still shows the defaults, it cannot hold choices
         applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map, styleRef.current) : map, cache);
         paintStaged(r, fid, map, useDefaults ? styleRef.current : null);
-        paintRoof(r, useDefaults ? styleRef.current : null);
-        paintFacade(r, useDefaults ? styleRef.current : null);
+        paintRoof(r, useDefaults ? styleRef.current : null, cache.get);
+        paintFacade(r, useDefaults ? styleRef.current : null, cache.get);
         setFacadeVisible(r, facadeRef.current);
         setCeilingVisible(r, ceilingShown); // a swapped ceiling material needs the depth offset again
         const fin = finishes.get(r);
@@ -873,7 +874,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         day = daylight(p.elevation);
       }
       lastSky = day.sky;
-      around.light(day.sky, bk.on());
+      around.light(day.sky, bk.on(), ql);
       setSurround.current(true); // Accuracy hides the surroundings
       setWalkFill(scene, fill, !!walker.pos && !bk.on()); // inside, down-facing surfaces get no sun or sky
       const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
