@@ -57,7 +57,8 @@ def test_ifc_reopens_and_counts_match_model(name):
     assert n("IfcBuildingElementProxy") == len(issues)
     assert {i["code"] for i in issues} <= {
         "ifc_surface_proxy", "ifc_balcony_flat", "ifc_no_height", "ifc_stair_no_steps", "ifc_ramp_incomplete",
-        "ifc_roof_no_base", "ifc_railing_no_size", "ifc_room_no_height"}
+        "ifc_roof_no_base", "ifc_railing_no_size", "ifc_room_no_height",
+        "ifc_facade_proxy"}  # facade parts have no IFC class: proxies, each with its issue
     w = m.by_type("IfcWall")[0]
     assert w.Name and any(ps.Name == "Edifeye_Provenance" for r in w.IsDefinedBy for ps in [r.RelatingPropertyDefinition])
     # every solid is valid geometry a viewer can triangulate

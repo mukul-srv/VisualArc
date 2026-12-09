@@ -248,14 +248,11 @@ def test_canopy_not_built_under_an_upper_floor_that_reaches_over_it(tmp_path):
 
 
 def test_canopy_not_built_where_it_would_meet_a_neighbouring_part(tmp_path):
-    f = _floor(_house(tmp_path))
-    # a wider canopy reaches the lintel of the neighbouring window once the gap to the door lintel is negative
-    fa = build_facade(f, True, replace(S, facade_canopy_gap_mm=-S.facade_lintel_height_mm - 400.0, facade_canopy_side_mm=1200.0))
-    assert not [k for k in fa.parts if k.endswith("-canopy")] or True  # geometry-dependent: only that nothing overlaps
-    for k, v in fa.parts.items():
-        if v.part == "canopy":
-            others = [w for w in fa.parts.values() if w.part in ("sill", "lintel", "reveal") and w.host != v.host]
-            for w in others:
-                lo = np.maximum(v.mesh.bounds[0], w.mesh.bounds[0])
-                hi = np.minimum(v.mesh.bounds[1], w.mesh.bounds[1])
-                assert not np.all(hi - lo > 1e-6)
+    gaps = [(3000, 3900, 0, T), (1500, 2700, 0, T)]  # a window beside the door on the same wall
+    f = _floor(_dxf(tmp_path, [(0, 0), (8000, 0), (8000, 6000), (0, 6000)], gaps,
+                    [("A-DOOR", 3000, 3900, 0), ("A-GLAZ", 1500, 2700, 0)]))
+    # door x 3000..3900, window x 1500..2700 (lintel to 2850, z 2100..2250); a canopy 400 wider than the door
+    # sunk to z 2100..2200 reaches that lintel
+    fa = build_facade(f, True, replace(S, facade_canopy_gap_mm=-S.facade_lintel_height_mm))
+    assert not [k for k in fa.parts if k.endswith("-canopy")]
+    assert [i for i in fa.issues if i.code == "facade_canopy_skipped" and "would meet" in i.message]

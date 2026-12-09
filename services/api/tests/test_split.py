@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import ezdxf
+import numpy as np
 import pytest
 import trimesh
 from fastapi.testclient import TestClient
@@ -214,7 +215,8 @@ def test_split_creates_project_with_one_generation_per_floor(client):
         assert cf["plan_offset"] == {"x": c["offset_x"], "y": c["offset_y"], "unit": "mm", "source": "user_provided"}
         assert "content_not_reconstructed" in [i["code"] for i in canon["issues"]]  # carried into the floor
         scene = trimesh.load(trimesh.util.wrap_as_stream(client.get(fl["artifacts"]["glb"]).content), file_type="glb")
-        ext = scene.bounds[1] - scene.bounds[0]
+        own = [g.bounds for g in scene.geometry.values() if g.metadata.get("type") != "facade_part"]  # the building; facade parts stand outside it
+        ext = np.max([b[1] for b in own], axis=0) - np.min([b[0] for b in own], axis=0)
         top = max(x["elevation"]["value"] for x in m["floors"])
         roofed = fl["floor"]["elevation"]["value"] == top  # only the top floor has a roof: the gable ridge runs along
         # the long side x, so 300 mm verges at both ends and 500 mm eaves along both sides
