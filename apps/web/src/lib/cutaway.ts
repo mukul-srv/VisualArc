@@ -3,7 +3,7 @@
 import * as THREE from "three";
 
 export const CUT_M = 1.2;
-const CLIPPED = new Set(["wall", "junction", "opening", "opening_part", "column"]);
+const CLIPPED = new Set(["wall", "junction", "opening", "opening_part", "facade_part", "column"]);
 const CAPPED = new Set(["wall", "junction", "column"]);
 const CAP_LOWER = 0.002; // the cap sits just under the plane so the clip never eats it
 

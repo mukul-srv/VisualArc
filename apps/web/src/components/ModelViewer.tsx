@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { paintFacade } from "@/lib/facade-paint";
 import { buildFloorFinishes, defaultMaterials, paintRoof, paintStaged, STYLES, userChoseFloor, type StyleId } from "@/lib/finishes";
 import { buildTrim } from "@/lib/trim";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
@@ -437,6 +438,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map, styleRef.current) : map, cache);
         paintStaged(r, fid, map, useDefaults ? styleRef.current : null);
         paintRoof(r, useDefaults ? styleRef.current : null);
+        paintFacade(r, useDefaults ? styleRef.current : null);
         setCeilingVisible(r, ceilingShown); // a swapped ceiling material needs the depth offset again
         const fin = finishes.get(r);
         if (fin) fin.visible = useDefaults && !userChoseFloor(r, fid, map);
