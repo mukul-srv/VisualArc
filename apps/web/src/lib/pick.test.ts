@@ -67,13 +67,21 @@ test("a click may select a visible facade part (not the wall finish); a hidden o
 });
 
 test("a facade part panel is short: kind, where, size, and why it was inferred behind a help text", () => {
-  const sill = describeElement({ id: "opening-002-sill", type: "facade_part", part: "sill", host_id: "opening-002", floor_id: "f1" } as ElementData, { height: 0.04, projection: 0.08 });
+  const sill = describeElement({ id: "opening-002-sill", type: "facade_part", part: "sill", host_id: "opening-002", floor_id: "floor-0" } as ElementData, { height: 0.04, projection: 0.08 });
   expect(sill.title).toBe("Window sill");
-  expect(sill.rows.map((r) => [r.label, r.value])).toEqual([["Floor", "f1"], ["On", "Opening 2"], ["Height", "0.04 m"], ["Projection", "0.08 m"], ["Origin", "inferred"]]);
+  expect(sill.rows.map((r) => [r.label, r.value])).toEqual([["Floor", "Ground floor"], ["On", "Window 2"], ["Height", "0.04 m"], ["Projection", "0.08 m"], ["Origin", "inferred"]]);
   const canopy = describeElement({ id: "opening-003-canopy", type: "facade_part", part: "canopy", host_id: "opening-003" } as ElementData, { height: 0.1, projection: 1.2 });
   expect(canopy.rows.find((r) => r.label === "Overhang")?.value).toBe("1.2 m");
   expect(canopy.rows.find((r) => r.label === "Origin")?.help).toMatch(/longest outside wall/);
   const plinth = describeElement({ id: "plinth-001", type: "facade_part", part: "plinth" } as ElementData, { height: 0.45 });
   expect(plinth.rows.map((r) => r.label)).toEqual(["Height", "Origin"]);
   expect(describeElement({ id: "wall-003-skin", type: "facade_part", part: "skin", host_id: "wall-003" } as ElementData).rows[0]).toEqual({ label: "On", value: "Wall 3" });
+});
+
+test("facade panel: no raw id, floors and doors in plain words, a floor's own name wins", () => {
+  const d = describeElement({ id: "opening-001-canopy", type: "facade_part", part: "canopy", host_id: "opening-001", floor_id: "floor-2" } as ElementData, { height: 0.1 }, "Terrace");
+  expect(d.quietId).toBe(true);
+  expect(d.rows.slice(0, 2).map((r) => r.value)).toEqual(["Terrace", "Door 1"]);
+  expect(describeElement({ id: "x", type: "facade_part", part: "plinth", floor_id: "floor-2" } as ElementData).rows[0].value).toBe("Floor 2");
+  expect(describeElement({ id: "o", type: "facade_part", part: "lintel", host_id: "opening-004" } as ElementData).rows[0].value).toBe("Opening 4");
 });

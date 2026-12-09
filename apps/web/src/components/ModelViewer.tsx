@@ -555,7 +555,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       }
       highlight(pick.mesh);
       setPicked({ floor: (rootOf(pick.mesh)?.userData.floorId as string | null) ?? null, id: ud.id, type: ud.type });
-      setPanel(describeElement(ud, ud.type === "facade_part" ? facadeSize(pick.mesh) : undefined));
+      setPanel(describeElement(ud, ud.type === "facade_part" ? facadeSize(pick.mesh) : undefined, buildingRef.current?.floors.find((f) => f.id === rootOf(pick.mesh)?.userData.floorId)?.name));
     };
     const onUp = (e: PointerEvent) => {
       // walking has its own taps (onLookUp)

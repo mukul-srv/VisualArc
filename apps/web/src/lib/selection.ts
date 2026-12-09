@@ -79,7 +79,7 @@ export const PROVENANCE_LABEL: Record<Provenance, string> = {
 };
 
 export type Row = { label: string; value: string; provenance?: Provenance; help?: string }; // help: shown behind a "?"
-export type Panel = { title: string; id: string; rows: Row[]; sourcesLabel: string; sources: string[] };
+export type Panel = { title: string; id: string; quietId?: true; rows: Row[]; sourcesLabel: string; sources: string[] };
 
 const mm = (v: number) => `${Number(v.toFixed(3))} mm`;
 const measured = (label: string, m: Measured | null | undefined): Row =>
@@ -158,21 +158,24 @@ export function describeRoom(r: RoomData, floorId?: string): Panel {
 
 const FACADE_LABEL: Record<string, string> = { skin: "Wall finish", plinth: "Plinth", sill: "Window sill", lintel: "Lintel", reveal: "Window reveal", step: "Door step", canopy: "Entrance canopy", post: "Canopy post" };
 
-/** "wall-003" -> "Wall 3": the host's name in plain words. */
-const hostName = (id: string) => {
+/** "wall-003" -> "Wall 3": the host's name in plain words; an opening is a Door or Window when its part says which. */
+const hostName = (id: string, part?: string) => {
   const m = /^([a-z]+)-0*(\d+)/.exec(id);
-  const kind = ({ wall: "Wall", junction: "Corner", opening: "Opening" } as Record<string, string>)[m?.[1] ?? ""];
+  const opening = part === "sill" ? "Window" : part && ["step", "canopy", "post"].includes(part) ? "Door" : "Opening";
+  const kind = ({ wall: "Wall", junction: "Corner", opening } as Record<string, string>)[m?.[1] ?? ""];
   return kind && m ? `${kind} ${m[2]}` : id;
 };
-const metres = (v: number) => `${Number(v.toFixed(3))} m`;
-const FACADE_WHY: Record<string, string> = {
-  step: "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.",
-  canopy: "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.",
-  post: "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.",
+/** "floor-0" -> "Ground floor", "floor-2" -> "Floor 2"; the floor's own name wins. */
+export const floorLabel = (id: string, name?: string) => {
+  const m = /^floor-(\d+)$/.exec(id);
+  return name || (m ? (m[1] === "0" ? "Ground floor" : `Floor ${m[1]}`) : id);
 };
+const metres = (v: number) => `${Number(v.toFixed(3))} m`;
+const ENTRANCE_WHY = "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.";
+const FACADE_WHY: Record<string, string> = { step: ENTRANCE_WHY, canopy: ENTRANCE_WHY, post: ENTRANCE_WHY };
 
 /** `size` (metres, measured from the part's mesh by the viewer): height, and how far it sticks out of the wall. */
-export function describeElement(ud: ElementData, size?: { height: number; projection?: number }): Panel {
+export function describeElement(ud: ElementData, size?: { height: number; projection?: number }, floorName?: string): Panel {
   const where: Row[] = ud.floor_id ? [{ label: "Floor", value: ud.floor_id }] : [];
   if (ud.type === "column") {
     return {
@@ -268,9 +271,10 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
     return {
       title: FACADE_LABEL[ud.part ?? ""] ?? "Facade detail",
       id: ud.id,
+      quietId: true,
       rows: [
-        ...where,
-        ...(ud.host_id ? [{ label: "On", value: hostName(ud.host_id) }] : []),
+        ...(ud.floor_id ? [{ label: "Floor", value: floorLabel(ud.floor_id, floorName) }] : []),
+        ...(ud.host_id ? [{ label: "On", value: hostName(ud.host_id, ud.part) }] : []),
         ...(size ? [{ label: "Height", value: metres(size.height) }] : []),
         ...(size?.projection ? [{ label: ud.part === "canopy" ? "Overhang" : "Projection", value: metres(size.projection) }] : []),
         { label: "Origin", value: "inferred", provenance: "inferred" as const, help: FACADE_WHY[ud.part ?? ""] ?? "Built from the walls and openings by rule. It is not in your drawing." },

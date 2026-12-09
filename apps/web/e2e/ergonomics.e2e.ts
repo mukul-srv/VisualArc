@@ -90,6 +90,13 @@ test("split: walk keys need focus, a plan save reloads the 3D side keeping unsav
 
   // Walk is enabled before the model arrives, and a click then does nothing: wait for the loaded size
   await expect(page.getByRole("heading", { level: 1, name: /m tall$/ })).toBeVisible(SLOW);
+  await page.getByRole("toolbar", { name: "Viewer tools" }).getByText("More", { exact: true }).click();
+  const facade = page.getByRole("button", { name: "Facade", exact: true }); // the exterior finish: on by default, off shows plain walls
+  await expect(facade).toHaveAttribute("aria-pressed", "true", SLOW);
+  await facade.click();
+  await expect(facade).toHaveAttribute("aria-pressed", "false");
+  await facade.click();
+  await expect(facade).toHaveAttribute("aria-pressed", "true");
   await walk.click();
   await expect(walking).toBeVisible();
   await planTitle.click();

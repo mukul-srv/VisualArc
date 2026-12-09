@@ -6,7 +6,7 @@ export function MetadataPanel({ panel }: { panel: Panel | null }) {
   return (
     <aside aria-label="Selection">
       <h2 style={{ margin: "0 0 4px", fontSize: 16 }}>
-        {panel.title} <code>{panel.id}</code>
+        {panel.title} {!panel.quietId && <code>{panel.id}</code>}
       </h2>
       <table>
         <tbody>
