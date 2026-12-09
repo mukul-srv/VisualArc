@@ -154,7 +154,8 @@ def test_gable_needs_a_clear_axis_otherwise_hip_with_an_issue():
 @pytest.mark.parametrize("pts", [RECT, SLANTED, L])
 def test_shed_rises_to_one_side_and_its_high_wall_reaches_the_underside(pts):
     r, issues = _roof(pts, "shed")
-    assert r.kind == "shed" and not issues and r.rise_deg is not None
+    assert r.kind == "shed" and r.rise_deg is not None
+    assert {i.code for i in issues} <= {"roof_shed_rise_high"}  # the 30 deg pitch here is explicit, so it is kept and reported
     parts = build_roof_parts(r)
     s = sheet(parts)
     assert s.is_watertight
@@ -347,3 +348,15 @@ def test_roof_parts_are_built_once_and_callers_get_copies():
     assert roof_parts._build_cached.cache_info().hits == 1
     a["surface"].apply_translation((0, 0, 1000))  # the GLB exporter moves its meshes
     assert b["surface"].bounds[0][2] == pytest.approx(build_roof_parts(r)["surface"].bounds[0][2])
+
+
+def test_default_shed_is_low_and_capped_but_a_users_pitch_wins():
+    span = [(0, 0), (12000, 0), (12000, 10000), (0, 10000)]  # a 10 m span across the rise
+    (pl,), issues = plan_roofs([Outline(span, "walls", [])], "shed", 30.0, pitch_given=False)
+    assert pl.ridge_height <= DEFAULTS.roof_shed_max_rise_mm + 1e-6 and pl.pitch < DEFAULTS.roof_shed_pitch_deg
+    assert [i.code for i in issues] == ["roof_shed_pitch_lowered"]
+    (pl,), issues = plan_roofs([Outline(span, "walls", [])], "shed", 30.0, pitch_given=True)
+    assert pl.pitch is None and abs(pl.ridge_height - 10000 * math.tan(math.radians(30))) < 1
+    assert [i.code for i in issues] == ["roof_shed_rise_high"]
+    (pl,), issues = plan_roofs([Outline([(0, 0), (6000, 0), (6000, 3000), (0, 3000)], "walls", [])], "shed", 30.0, pitch_given=False)
+    assert abs(pl.pitch - DEFAULTS.roof_shed_pitch_deg) < 1e-6 and not issues  # a small span keeps the default

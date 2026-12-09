@@ -1208,7 +1208,8 @@ def read_dxf(
                       + [Polygon(b.polygon) for b in boundaries])
             outs = ([drawn_outline(pts, ref, shapes, settings) for ref, pts in roof_polys] if roof_polys
                     else wall_outlines(shapes, settings))
-            plans, roof_issues = plan_roofs(outs, req_t, pitch_v, settings, assumed=t_src == "defaulted")
+            plans, roof_issues = plan_roofs(outs, req_t, pitch_v, settings, assumed=t_src == "defaulted",
+                                            pitch_given=p_src == "user_provided")
             issues += roof_issues
             base = None if height is None else Measured(
                 value=elevation.value + floor_t + height.value, source="inferred")
@@ -1230,7 +1231,7 @@ def read_dxf(
                         overhang=Measured(value=pl.eave, source=src),
                         verge_overhang=Measured(value=pl.verge, source=src),
                         edge_thickness=Measured(value=settings.roof_edge_mm, source="defaulted"),
-                        pitch=Param(value=pitch_v, unit="deg", source=p_src),
+                        pitch=Param(value=pl.pitch or pitch_v, unit="deg", source=p_src),
                         ridge_axis=pl.ridge_axis, ridge_deg=pl.ridge_deg, rise_deg=pl.rise_deg,
                         ridge_height=Measured(value=pl.ridge_height, source="inferred"),
                     )
@@ -1255,9 +1256,9 @@ def read_dxf(
                     code="roof_type_defaulted", severity="warning",
                     message=f"Roof type {req_t} assumed for the project ({building_type} default)"
                     + (f" at {pitch_v:g} deg pitch"
-                       if any(p.kind != "flat" for p in plans) and p_src == "defaulted" else "")
+                       if any(p.kind not in ("flat", "shed") for p in plans) and p_src == "defaulted" else "")
                     + "; not in the DXF"))
-            elif p_src == "defaulted" and any(p.kind != "flat" for p in plans):
+            elif p_src == "defaulted" and any(p.kind not in ("flat", "shed") for p in plans):
                 issues.append(Issue(
                     code="roof_pitch_defaulted", severity="warning",
                     message=f"Roof pitch assumed {pitch_v:g} deg ({building_type} default); "

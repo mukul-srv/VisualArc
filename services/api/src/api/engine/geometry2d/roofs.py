@@ -61,6 +61,7 @@ class RoofPlan:
     ridge_deg: float | None = None  # gable
     rise_deg: float | None = None  # shed
     ridge_height: float | None = None  # underside rise above the wall tops at the highest point
+    pitch: float | None = None  # a shed's own pitch when it differs from the project's (see plan_roofs)
 
 
 def oriented_frame(points: list[Point2]) -> Frame:
@@ -152,9 +153,13 @@ def plan_roofs(
     pitch: float | None,
     settings: Settings = DEFAULTS,
     assumed: bool = False,
+    pitch_given: bool = True,
 ) -> tuple[list[RoofPlan], list[Issue]]:
     """`assumed`: the type is the preset's, not the user's, so a gable that has to be built as a hip
-    (not a rectangle with a clear long axis) is recorded with the info-level `roof_shape_fallback`."""
+    (not a rectangle with a clear long axis) is recorded with the info-level `roof_shape_fallback`.
+    `pitch_given`: the pitch is the user's. A shed otherwise uses `roof_shed_pitch_deg`, lowered so its high
+    side stays under `roof_shed_max_rise_mm` (`roof_shed_pitch_lowered`); a user's pitch is kept but
+    a rise over the maximum is still reported (`roof_shed_rise_high`)."""
     tol, issues, plans = settings.tolerance_mm, [], []
     ordered = sorted(outlines, key=lambda o: (min(y for _, y in o.polygon), min(x for x, _ in o.polygon)))
     for a, b in ((a, b) for i, a in enumerate(ordered) for b in ordered[i + 1 :]):
@@ -184,7 +189,21 @@ def plan_roofs(
                 kind = "shed"
                 dx, dy = rise_direction(f)
                 depth = max(dx * x + dy * y for x, y in o.polygon) - min(dx * x + dy * y for x, y in o.polygon)
-                extra = {"rise_deg": math.degrees(math.atan2(dy, dx)), "ridge_height": depth * tan}
+                st = tan
+                if not pitch_given:
+                    st = min(math.tan(math.radians(settings.roof_shed_pitch_deg)), settings.roof_shed_max_rise_mm / depth)
+                    extra["pitch"] = math.degrees(math.atan(st))
+                    if st < math.tan(math.radians(settings.roof_shed_pitch_deg)):
+                        issues.append(Issue(
+                            code="roof_shed_pitch_lowered", severity="warning", sources=o.refs,
+                            message=f"{rid}: shed pitch lowered to {extra['pitch']:.1f} deg so the high side rises "
+                            f"{settings.roof_shed_max_rise_mm:g} mm over {depth:.0f} mm"))
+                elif depth * st > settings.roof_shed_max_rise_mm:
+                    issues.append(Issue(
+                        code="roof_shed_rise_high", severity="warning", sources=o.refs,
+                        message=f"{rid}: the shed's high side rises {depth * st:.0f} mm (over {settings.roof_shed_max_rise_mm:g} mm); "
+                        "your pitch is kept"))
+                extra = {**extra, "rise_deg": math.degrees(math.atan2(dy, dx)), "ridge_height": depth * st}
             else:
                 clear = rect_like(f, settings) and f.hl >= f.hw * settings.roof_gable_aspect
                 if requested == "gable" and clear:
