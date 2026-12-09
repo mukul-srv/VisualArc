@@ -439,5 +439,12 @@ test("low walls lower or drop the tall pieces; nothing rises above them and the 
   // only the room's own walls count: low walls elsewhere do not touch this room
   const far = furnish(floor(2700, [...wallsAround(0, 0, 4000, 3500, 2700), ...wallsAround(5000, 0, 4000, 4000, 2000)]));
   expect(far.pieces.filter((p) => p.room === "Kitchen")).toEqual(free.pieces.filter((p) => p.room === "Kitchen"));
+  const two = furnish(floor(2000));
+  const nominal = new Map(free.pieces.map((p) => [p.kind, p.h]));
+  const cut = two.pieces.filter((p) => p.kind !== "pendant" && p.h < nominal.get(p.kind)!); // placed lower than the catalogue height (the pendant just hangs from the lower top)
+  const gone = [...nominal.keys()].filter((k) => k === "wall-cabinet" && !two.pieces.some((p) => p.kind === k)).length; // dropped outright
+  expect(cut.map((p) => p.kind).sort()).toEqual(["wall-cabinet", "wardrobe"]); // the known room: kitchen cabinet, bedroom wardrobe
+  expect(two.limited).toBe(cut.length + gone); // each cut piece once, none for attempts that placed nothing
+  expect(furnish(floor(0))).toEqual(free); // a non-positive wall height is unknown, not a zero-height room
   expect(limitedNote(2)).toMatch(/^2 pieces were lowered or left out/);
 });

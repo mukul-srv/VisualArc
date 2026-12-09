@@ -233,13 +233,16 @@ function limit(ctx: Ctx, kind: Kind, h: number): number | null {
 function put(ctx: Ctx, kind: Kind, b: Box, grow: number, size?: [number, number, number], defaulted = false): Piece | null {
   const [w, d, full] = size ?? SIZES[kind];
   const h = limit(ctx, kind, full);
-  if (h === null || h < full) ctx.limited++;
-  if (h === null) return null;
+  if (h === null) {
+    ctx.limited++; // dropped for height: its callers try no other spot for it
+    return null;
+  }
   if (ctx.walk && !PASSABLE.includes(kind)) {
     const next = walkWith(ctx.walk, b, kind);
     if (!next) return null;
     ctx.walk = next;
   }
+  if (h < full) ctx.limited++; // counted once the piece is really placed
   const p: Piece = { id: `${ctx.room.id}-${kind}-${ctx.n++}`, room: ctx.room.id, kind, x: Math.round(b.x), y: Math.round(b.y), rot: b.rot, w, d, h, source: defaulted ? "defaulted" : "inferred" };
   ctx.placed.push({ ...b, kind, grow, h });
   ctx.out.push(p);
@@ -558,7 +561,7 @@ function roomHeight(floor: FloorIn, poly: Pt[]): number {
     return Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n] as Pt)
       .some((q) => edges.some(([e, f]) => distToSeg(q, e, f) <= thickness.value));
   };
-  const heights = (floor.walls ?? []).filter((w) => w.height && bounds(w)).map((w) => w.height!.value);
+  const heights = (floor.walls ?? []).filter((w) => w.height && w.height.value > 0 && bounds(w)).map((w) => w.height!.value);
   return Math.min(floor.ceiling_height?.value ?? 2700, ...heights);
 }
 
