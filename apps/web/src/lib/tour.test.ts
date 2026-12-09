@@ -145,4 +145,17 @@ describe("nearest", () => {
     const oracle = sorted.find(([, i]) => sight(g, p, centre(i), TIGHT))?.[1];
     expect(got).toBe(oracle);
   });
+
+  it("finds the same cell as a full scan from points inside, on an edge and outside the grid", () => {
+    const g = gridOf({ poly: rect(0, 0, 9000, 6000), rings: [rect(2000, 1000, 2600, 5000)] });
+    const ok = (i: number) => g.clear[i] >= TIGHT && i % 7 !== 0; // sparse, so some searches run several rings out
+    const centre = (i: number): Pt => [g.x0 + ((i % g.nx) + 0.5) * g.cell, g.y0 + (Math.floor(i / g.nx) + 0.5) * g.cell];
+    const points: Pt[] = [[1000, 3000], [2300, 3000], [0, 0], [9000, 6000], [-500, 3000], [4500, 7000], [8990, 10]];
+    for (const p of points) {
+      const sorted: [number, number][] = [];
+      for (let i = 0; i < g.clear.length; i++) if (ok(i)) sorted.push([Math.hypot(centre(i)[0] - p[0], centre(i)[1] - p[1]), i]);
+      sorted.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      expect(nearest(g, p, ok)).toBe(sorted.find(([, i]) => sight(g, p, centre(i), TIGHT))?.[1] ?? -1);
+    }
+  });
 });

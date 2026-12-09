@@ -65,10 +65,26 @@ export function nearest(g: Grid, p: Pt, ok: (i: number) => boolean): number {
   // linear min scan: the closest cell is usually in sight; only when it is not, a min-heap gives the next ones
   const dist = (i: number) => Math.hypot(g.x0 + ((i % g.nx) + 0.5) * g.cell - p[0], g.y0 + (Math.floor(i / g.nx) + 0.5) * g.cell - p[1]);
   let best = -1, bd = Infinity;
-  for (let i = 0; i < g.clear.length; i++) {
-    if (!ok(i)) continue;
+  const take = (i: number) => {
+    if (!ok(i)) return;
     const di = dist(i);
-    if (di < bd) [best, bd] = [i, di];
+    if (di < bd || (di === bd && i < best)) [best, bd] = [i, di];
+  };
+  const cx = Math.floor((p[0] - g.x0) / g.cell), cy = Math.floor((p[1] - g.y0) / g.cell);
+  if (cx < 0 || cy < 0 || cx >= g.nx || cy >= g.ny) {
+    for (let i = 0; i < g.clear.length; i++) take(i);
+  } else {
+    // square rings of cells around p's own, outwards: ring r is at least r - 0.5 cells away, so stop once the best is nearer
+    for (let r = 0, last = Math.max(g.nx, g.ny); r <= last && bd >= (r - 0.5) * g.cell; r++) {
+      for (let y = Math.max(0, cy - r); y <= Math.min(g.ny - 1, cy + r); y++) {
+        if (Math.abs(y - cy) === r) {
+          for (let x = Math.max(0, cx - r); x <= Math.min(g.nx - 1, cx + r); x++) take(y * g.nx + x);
+        } else {
+          if (cx - r >= 0) take(y * g.nx + cx - r);
+          if (cx + r < g.nx) take(y * g.nx + cx + r);
+        }
+      }
+    }
   }
   if (best < 0 || sight(g, p, centreOf(g, best), TIGHT)) return best;
   const d: number[] = [], id: number[] = [];
