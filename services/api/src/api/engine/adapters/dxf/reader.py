@@ -1193,7 +1193,7 @@ def read_dxf(
         req_t = given.get("roof_type", preset.roof_type if preset else None)
         t_src = "user_provided" if "roof_type" in given else "defaulted"
         style_label = None
-        if t_src == "defaulted" and req_t is not None:
+        if t_src == "defaulted" and req_t not in (None, "flat"):  # only a roof that would flip is explained
             style_label = flat_roof_label(rooms, settings)
             if style_label:
                 req_t = "flat"
@@ -1231,7 +1231,8 @@ def read_dxf(
                         overhang=Measured(value=pl.eave, source=src),
                         verge_overhang=Measured(value=pl.verge, source=src),
                         edge_thickness=Measured(value=settings.roof_edge_mm, source="defaulted"),
-                        pitch=Param(value=pl.pitch or pitch_v, unit="deg", source=p_src),
+                        pitch=Param(value=pl.pitch or pitch_v, unit="deg",
+                                    source="inferred" if pl.pitch else p_src),  # a shed's own default is computed
                         ridge_axis=pl.ridge_axis, ridge_deg=pl.ridge_deg, rise_deg=pl.rise_deg,
                         ridge_height=Measured(value=pl.ridge_height, source="inferred"),
                     )

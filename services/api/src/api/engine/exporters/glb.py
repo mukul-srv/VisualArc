@@ -33,6 +33,8 @@ def _elements(floor):
 def material_key(el) -> str:
     if el.type == "wall":
         return f"wall_{el.role}" if el.role else "wall_neutral"
+    if el.type == "roof" and el.kind == "flat":
+        return "roof_flat"
     return "wall_neutral" if el.type == "junction" else el.type
 
 
@@ -108,14 +110,17 @@ def build_scene(project: Project) -> trimesh.Scene:
                 box_uv(mesh)
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
             for pid, (part, roof, mesh) in build_roof_extras(floor).items():
-                mesh.update_faces(mesh.area_faces > 1.0)  # sliver faces (< 1 mm2, no visible area) give NaN normals, which GLTFLoader rejects
-                mesh.remove_unreferenced_vertices()
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)
                 mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"roof_{part}"])
                 mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "roof_part", "part": part,
                                  "roof_id": roof.id, "kind": roof.kind,
                                  "sources": [x.model_dump(mode="json") for x in roof.sources]}
                 box_uv(mesh)
+                # a zero-area face has no normal; NaN normals make GLTFLoader reject the file. The face stays.
+                vn = mesh.vertex_normals.copy()
+                if not np.isfinite(vn).all():
+                    vn[~np.isfinite(vn).all(axis=1)] = (0.0, 1.0, 0.0)
+                    mesh.vertex_normals = vn
                 scene.add_geometry(mesh, node_name=pid, geom_name=pid)
             for pid, (part, o, mesh) in build_opening_parts(floor).items():
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)
