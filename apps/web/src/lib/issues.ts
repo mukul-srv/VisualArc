@@ -52,6 +52,7 @@ const CATALOG: Record<string, Entry> = {
   ceiling_height_defaulted: { title: "Ceiling height assumed", help: "The drawing gives none, so the preset value was used. Enter your own to replace it.", info: true },
   ceiling_height_missing: { title: "Ceiling height needed", help: "Enter the ceiling height in the form before generating." },
   ceiling_not_built: { title: "No ceiling built", help: "A ceiling height was given but there is no floor boundary to build it from." },
+  corner_square_inferred: { title: "Corner filled in", help: "The face lines stop at the corner's centre, so the outer square was filled from the two wall thicknesses. Worked out by us, not drawn.", info: true },
   content_not_reconstructed: { title: "Content not modelled", help: "Parts of the drawing (for example roofs, title blocks or floors you excluded) are outside what is reconstructed. Nothing was lost from the file." },
   degenerate_segment: { title: "Zero-length lines", help: "Some lines have no length and were skipped. Clean them up in the drawing." },
   door_swing_ambiguous: { title: "Door with several swing arcs", help: "More than one swing arc is centred on this door's corners, so the swing was not guessed. Keep one arc per door." },
@@ -121,8 +122,8 @@ const CATALOG: Record<string, Entry> = {
   roof_pitch_defaulted: { title: "Roof pitch assumed", help: "No pitch was given, so the preset value was used. Set it under Parameters.", info: true },
   roof_pitch_invalid: { title: "Roof pitch not usable", help: "A gable or hip roof needs a pitch above 0 and below 90 degrees. A flat roof was built instead." },
   roof_pitch_unknown: { title: "Roof pitch needed", help: "A gable or hip roof needs a pitch. Choose a building type or set it under Parameters. A flat roof was built instead." },
-  roof_ridge_ambiguous: { title: "Square gable roof", help: "On a square outline the ridge direction is unknown, so a flat roof was built. Use a hip roof or a rectangular outline." },
-  roof_shape_unsupported: { title: "Roof shape not supported", help: "Gable and hip roofs need an axis-aligned rectangular outline. A flat roof was built instead." },
+  roof_ridge_ambiguous: { title: "Square gable roof", help: "On a square outline the ridge direction is unknown, so a flat roof was built. Use a hip roof or a rectangular outline.", info: true },
+  roof_shape_unsupported: { title: "Roof shape not supported", help: "Gable and hip roofs need an axis-aligned rectangular outline. A flat roof was built instead.", info: true },
   roof_shed_pitch_lowered: { title: "Shed pitch lowered", help: "A shed roof rises to one side, so the default pitch was lowered to keep its high side low. Set a pitch under Parameters to choose your own.", info: true },
   roof_shed_rise_high: { title: "Tall shed roof", help: "With this pitch the high side of the shed roof rises very far. Your pitch was kept; lower it under Parameters for a flatter roof." },
   roof_style_assumed: { title: "Flat roof assumed", help: "A room label (such as majlis or maid room) suggests a flat roof with a parapet, so that was built. Pick another roof under Parameters to change it.", info: true },
@@ -221,6 +222,9 @@ export function summarize(issues: Issue[]): Summary {
   for (const i of issues) s[levelOf(i)]++;
   return s;
 }
+
+/** What a badge counts: errors and warnings; info is quiet. */
+export const problemCount = (issues: Issue[]) => issues.filter((i) => levelOf(i) !== "info").length;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** "2 errors, 14 warnings, 5 info"; zero counts are left out. */

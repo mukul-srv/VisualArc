@@ -3,6 +3,7 @@
 import type { Issue } from "../../lib/api";
 import { clearFinishedJobs, useJobs, type JobEntry } from "../../lib/job-store";
 import { STAGE_LABEL } from "../../lib/jobs";
+import { problemCount } from "../../lib/issues";
 import { IssueList } from "../IssueList";
 
 /** Status text for the job in flight (the newest running one), or null. */
@@ -22,7 +23,7 @@ export function BottomPanel({ issues, tab, onTab: setTab }: { issues: Issue[]; t
         {TABS.map((t) => (
           <button key={t} type="button" role="tab" id={`bottom-tab-${t}`} aria-selected={tab === t} aria-controls="bottom-panel-body" onClick={() => setTab(t)}>
             {t}
-            {t === "Issues" && issues.length > 0 ? ` (${issues.length})` : ""}
+            {t === "Issues" && problemCount(issues) > 0 ? ` (${problemCount(issues)})` : ""}
           </button>
         ))}
       </div>
