@@ -145,6 +145,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [cutOn, setCutOn] = useState(false); // walls cut low so rooms read from above (on once staged furniture arrives; walking shows full height)
   const setCut = useRef<(on: boolean) => void>(() => {});
   const [surroundOn, setSurroundOn] = useState(false); // lawn, path, wall and trees around the building; off = the clean grid
+  const surroundRef = useRef(false); // survives a reload of the scene
   const setSurround = useRef<(on: boolean) => void>(() => {});
   const [bake, setBake] = useState<BakeState>(NO_BAKE);
   const baker = useRef<Baker | null>(null);
@@ -357,6 +358,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     ground.receiveShadow = true;
     scene.add(ground);
     const around = createSurroundings(scene); // nothing is built until the switch is on
+    around.set(surroundRef.current && QUALITY[lightState.current.quality].textures);
 
     // --- selection: click (not drag) picks a mesh; a hit inside a wall's aperture picks the opening
     let model: THREE.Object3D | null = null;
@@ -770,14 +772,17 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     setTop.current = place;
 
     // the surroundings follow the building's footprint; they replace the grid while on
+    const lawnY = (b: THREE.Box3) => Math.min(groundLevel(model!, lowestMm.current), b.max.y) - 0.0015;
     const siteSync = () => {
       grid.visible = !around.isOn();
       if (!around.isOn() || !planBox) return;
       const b = planBox;
       around.update({ foot: { x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z }, y: Math.min(groundLevel(model!, lowestMm.current), b.max.y), doors: exteriorDoors([...roots.values()], doors) });
     };
-    setSurround.current = (on) => {
-      around.set(on);
+    setSurround.current = () => {
+      const want = surroundRef.current && lightState.current.quality !== "accuracy"; // the flat measured look shows no surroundings
+      if (want === around.isOn()) return;
+      around.set(want);
       siteSync();
     };
     // every floor's model is loaded once; applyView places, shows and ghosts them without reloading
@@ -857,6 +862,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       }
       lastSky = day.sky;
       around.light(day.sky, bk.on());
+      setSurround.current(true); // Accuracy hides the surroundings
       setWalkFill(scene, fill, !!walker.pos && !bk.on()); // inside, down-facing surfaces get no sun or sky
       const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
       roots.forEach((r) => {
@@ -1516,6 +1522,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             surroundingsOn={surroundOn}
             onSurroundings={() => {
               setSurroundOn(!surroundOn);
+              surroundRef.current = !surroundOn;
               setSurround.current(!surroundOn);
             }}
             cutOn={cutOn}

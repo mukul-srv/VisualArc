@@ -94,7 +94,7 @@ export function ViewerToolbar(p: Props) {
           <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
             <button disabled={p.walking} onClick={p.onTop} aria-pressed={p.top} {...about(HELP.topdown)}>Top-down</button>
             <button disabled={p.walking} onClick={p.onMeasure} aria-pressed={p.measuring} {...about(HELP.measure)}>Measure</button>
-            {p.onSurroundings && <button disabled={p.walking} onClick={p.onSurroundings} aria-pressed={p.surroundingsOn} {...about(HELP.surroundings)}>Surroundings</button>}
+            {p.onSurroundings && <button onClick={p.onSurroundings} aria-pressed={p.surroundingsOn}>Surroundings</button>}
             {p.exports && <a data-button href={p.exports.obj} download {...about(HELP.exportObj)}>Export OBJ</a>}
             {p.exports && <a data-button href={p.exports.ifc} download {...about(HELP.exportIfc)}>Export IFC</a>}
           </div>
@@ -107,7 +107,7 @@ export function ViewerToolbar(p: Props) {
       {p.walkBlocked && <small role="note">{p.walkBlocked}</small>}
       <Hint text={[
         "Drag to look around. Walk: use W A S D to move. On a touch screen, use the on-screen stick. While walking, tap or click the floor to go there.",
-        ...(p.onSurroundings ? ["Surroundings (lawn, path, garden wall, trees) are an illustration by rule around the building, not from your drawing."] : []),
+        ...(p.onSurroundings ? ["Surroundings (lawn, path, garden wall, trees) are an illustration by rule around the building, not from your drawing. The Accuracy look hides them."] : []),
         ...(p.staged ? [
           "Furniture, skirting, door and window casings and default finishes (floor by room name, wall and ceiling colour by style) are staged by rule, not from your drawing; your own material choices win.",
           ...(p.skipped ? [skippedNote(p.skipped)] : []),

@@ -12,8 +12,8 @@ export const SITE = {
   pathWidth: 1.2,
   gateWidth: 1.6,
   wallThickness: 0.25,
-  minSetback: 3,
-  maxSetback: 6,
+  minSetback: 4,
+  maxSetback: 7,
   inset: 1.3, // planting centre from the boundary
   clear: 1.1, // planting centre from the footprint
   pathClear: 0.9, // planting centre from the path edge
@@ -21,7 +21,7 @@ export const SITE = {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-/** Setback (m) from the larger footprint side: a quarter of it, within 3 to 6 m. */
+/** Setback (m) from the larger footprint side: a quarter of it, within 4 to 7 m. */
 export const setbackFor = (foot: Rect) => clamp(Math.max(foot.x1 - foot.x0, foot.z1 - foot.z0) * 0.25, SITE.minSetback, SITE.maxSetback);
 
 export const plotOf = (foot: Rect, setback = setbackFor(foot)): Rect => ({ x0: foot.x0 - setback, z0: foot.z0 - setback, x1: foot.x1 + setback, z1: foot.z1 + setback });

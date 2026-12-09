@@ -62,8 +62,7 @@ const plane = (r: Rect, y: number, mat: THREE.Material) => {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(r.x1 - r.x0, r.z1 - r.z0), mat);
   m.rotation.x = -Math.PI / 2;
   m.position.set((r.x0 + r.x1) / 2, y, (r.z0 + r.z1) / 2);
-  m.receiveShadow = true;
-  return m;
+  return m; // no receiveShadow: the viewer's soft ground-shadow plane sits just above and takes the shadows
 };
 
 function dispose(o: THREE.Object3D) {
@@ -137,7 +136,7 @@ export function createSurroundings(scene: THREE.Scene) {
     // soft contact shadow under the building
     const blob = new THREE.Mesh(
       new THREE.PlaneGeometry(((foot.x1 - foot.x0) + 2.4) * (128 / 72), ((foot.z1 - foot.z0) + 2.4) * (128 / 72)),
-      new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false, toneMapped: false, opacity: 0.8 }),
+      new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false, toneMapped: false, opacity: 0.18 }),
     );
     blob.rotation.x = -Math.PI / 2;
     blob.position.set((foot.x0 + foot.x1) / 2, y - 0.0025, (foot.z0 + foot.z1) / 2);
@@ -225,6 +224,12 @@ export function createSurroundings(scene: THREE.Scene) {
     return { key: JSON.stringify([layout, y, foot]), group, walls, recolour, shade, sky };
   };
 
+  const lit = () => {
+    if (!built) return;
+    built.shade(baked);
+    (built.sky.material as THREE.MeshBasicMaterial).color.setScalar(0.55 + 0.45 * skyStrength);
+  };
+  // the layout and its key are worked out only when the switch or the footprint changes, never per lighting update
   const sync = () => {
     if (!on || !input) return drop();
     const layout = layoutOf(input.foot, input.doors);
@@ -235,8 +240,7 @@ export function createSurroundings(scene: THREE.Scene) {
       scene.add(built.group);
       built.recolour();
     }
-    built.shade(baked);
-    (built.sky.material as THREE.MeshBasicMaterial).color.setScalar(0.55 + 0.45 * skyStrength);
+    lit();
   };
 
   return {
@@ -259,7 +263,7 @@ export function createSurroundings(scene: THREE.Scene) {
     light(sky: number, bakedOn: boolean) {
       skyStrength = sky;
       baked = bakedOn;
-      if (built) sync();
+      lit();
     },
     /** Walk colliders: the boundary wall only (empty while off). */
     colliders: (): THREE.Mesh[] => built?.walls ?? [],
