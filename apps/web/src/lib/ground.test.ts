@@ -253,3 +253,35 @@ test("a stale ground height cannot leave the walker floating: looking the ground
   // with no surface at all, the baseline is the ground
   expect(stepOnto(2, 2, 1.0, 0, collectSupports(new THREE.Group()), 0, 0.18)).toEqual({ ok: true, ground: 0 });
 });
+
+/** A 6 x 6 m terrace deck at y = 3 with a 1 m wide stair of 0.15 m risers leaving its +x side. */
+function terrace(kind = "terrace") {
+  const g = new THREE.Group();
+  g.add(box("roof", 0, 6, 2.8, 3, 0, 6, { kind }));
+  for (let k = 1; k <= 19; k++) g.add(box("stair", 6 + (19 - k) * 0.28, 6 + (20 - k) * 0.28, 0, k * 0.15, 2.5, 3.5, k === 1 ? { riser_height: { value: 150 }, roof_id: "roof-001" } : { roof_id: "roof-001" }));
+  g.updateMatrixWorld(true);
+  return g;
+}
+
+test("a terrace deck is walked on, a pitched or flat roof is not", () => {
+  expect(resolveHeight(3, 3, 3, 0.05, collectSupports(terrace()), 0, 0.17)).toBeCloseTo(3);
+  expect(collectSupports(terrace("flat")).some((m) => m.userData.type === "roof")).toBe(false);
+});
+
+test("the deck is left from the stair head one riser up, never off its edge", () => {
+  const supports = collectSupports(terrace());
+  // top step (k = 19) top is 2.85: the deck 0.15 above is a step up
+  expect(resolveHeight(6.1, 3, 2.85, 0.05, supports, 0, 0.17)).toBeCloseTo(2.85);
+  expect(resolveHeight(5.9, 3, 2.85, 0.05, supports, 0, 0.17)).toBeCloseTo(3);
+  // a radius inside the edge is fine, closer is blocked; the stair side of the deck stays open
+  expect(resolveHeight(5.5, 3, 3, 0.05, supports, 0, 0.17)).toBeCloseTo(3);
+  expect(resolveHeight(3, 0.1, 3, 0.05, supports, 0, 0.17)).toBeNull();
+  expect(resolveHeight(0.1, 3, 3, 0.05, supports, 0, 0.17)).toBeNull();
+  expect(resolveHeight(5.85, 3, 3, 0.05, supports, 0, 0.17)).toBeCloseTo(3); // over the stair head: ground below within the stair
+});
+
+test("a hidden roof is not a floor, and neither is its stair", () => {
+  const g = terrace();
+  g.traverse((o) => { if (o.userData.type === "roof" || o.userData.roof_id) o.visible = false; });
+  expect(collectSupports(g)).toHaveLength(0);
+});
