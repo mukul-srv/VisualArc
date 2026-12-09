@@ -4,7 +4,7 @@ import Icon from "./Icon";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { changeParametersJob, STAGE_LABEL } from "../lib/jobs";
-import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_TYPES } from "../lib/parameters";
+import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_CHOICES } from "../lib/parameters";
 import { HELP, PARAM_HELP } from "../lib/help";
 import { Hint } from "./Hint";
 import { getParameters, type ProjectParam } from "../lib/projects";
@@ -15,11 +15,12 @@ import styles from "./dashboard.module.css";
 const ESSENTIAL = ["wall_height", "ceiling_height", "roof_type", "roof_pitch"]; // what most people change
 const OTHER = (loaded: Record<string, ProjectParam>) => Object.keys(loaded).filter((k) => !ESSENTIAL.includes(k));
 
-function ParamTable({ names, loaded, text, setText, disabled }: {
+function ParamTable({ names, loaded, text, setText, onPick, disabled }: {
   names: string[];
   loaded: Record<string, ProjectParam>;
   text: Record<string, string>;
   setText: (t: Record<string, string>) => void;
+  onPick: (k: string) => void;
   disabled: boolean;
 }) {
   return (
@@ -33,9 +34,14 @@ function ParamTable({ names, loaded, text, setText, disabled }: {
             </th>
             <td>
               {k === "roof_type" ? (
-                <select id={`param-${k}`} value={text[k] ?? ""} disabled={disabled} onChange={(e) => setText({ ...text, [k]: e.target.value })}>
-                  {ROOF_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
+                <div role="radiogroup" aria-label={PARAM_LABEL[k]} className={styles.seg}>
+                  {(ROOF_CHOICES.includes(text[k]) ? ROOF_CHOICES : [...ROOF_CHOICES, text[k]]).map((t) => (
+                    <label key={t}>
+                      <input type="radio" name="roof_type" value={t} checked={text[k] === t} disabled={disabled} onChange={() => { setText({ ...text, [k]: t }); onPick(k); }} />
+                      <span>{t[0].toUpperCase() + t.slice(1)}</span>
+                    </label>
+                  ))}
+                </div>
               ) : (
                 <input id={`param-${k}`} inputMode="decimal" value={text[k] ?? ""} disabled={disabled} onChange={(e) => setText({ ...text, [k]: e.target.value })} />
               )}
@@ -53,6 +59,7 @@ function ParamTable({ names, loaded, text, setText, disabled }: {
 export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId: string; readOnly: boolean; onChanged: () => void }) {
   const [loaded, setLoaded] = useState<Record<string, ProjectParam> | null>(null);
   const [text, setText] = useState<Record<string, string>>({});
+  const [picked, setPicked] = useState<string[]>([]); // explicit choices (segmented control)
   const [status, setStatus] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -67,6 +74,7 @@ export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId:
     for (const [k, v] of Object.entries(r)) if (k !== "ok" && !k.startsWith("_")) params[k] = v as ProjectParam;
     setLegacy(((r as Record<string, unknown>)._legacy_floors as string[] | undefined) ?? []);
     setLoaded(params);
+    setPicked([]);
     setText(Object.fromEntries(Object.entries(params).map(([k, p]) => [k, String(p.value)])));
   }, [projectId]);
   useEffect(() => {
@@ -75,7 +83,7 @@ export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId:
 
   async function save() {
     if (!loaded) return;
-    const d = diffParameters(loaded, text);
+    const d = diffParameters(loaded, text, picked);
     if (!d.ok) return setErrors(d.errors);
     if (!Object.keys(d.values).length) return setErrors(["Nothing changed."]);
     setErrors([]);
@@ -103,11 +111,11 @@ export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId:
       )}
       <p><small>Values you have not set are defaults for the building type. Change a value and save: every floor is rebuilt as a new version. Clear a field to go back to the default.</small></p>
       {errors.map((e) => <p key={e} role="alert" className={styles.error}>{e}</p>)}
-      <ParamTable names={ESSENTIAL} loaded={loaded} text={text} setText={setText} disabled={readOnly || busy} />
+      <ParamTable names={ESSENTIAL} loaded={loaded} text={text} setText={setText} onPick={(k) => setPicked((p) => [...p, k])} disabled={readOnly || busy} />
       {OTHER(loaded).length > 0 && (
         <details>
           <summary title="Slab, stairs, windows, lintel and railings">More parameters ({OTHER(loaded).length})</summary>
-          <ParamTable names={OTHER(loaded)} loaded={loaded} text={text} setText={setText} disabled={readOnly || busy} />
+          <ParamTable names={OTHER(loaded)} loaded={loaded} text={text} setText={setText} onPick={(k) => setPicked((p) => [...p, k])} disabled={readOnly || busy} />
         </details>
       )}
       {readOnly ? <p>Only editors and the owner can change parameters.</p> : <button type="button" disabled={busy || legacy.length > 0} title={legacy.length > 0 ? "Add the older floors again first (see the note above)" : undefined} onClick={save}>Save and regenerate</button>}

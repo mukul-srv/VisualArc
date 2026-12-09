@@ -12,7 +12,7 @@ export const PARAM_LABEL: Record<string, string> = {
   lintel_height: "Lintel (opening head) height (mm)",
   railing_height: "Railing height (mm)",
 };
-export const ROOF_TYPES = ["flat", "gable", "hip"];
+export const ROOF_CHOICES = ["flat", "gable"]; // hip stays valid for the engine; shown only when a project already has it
 
 const ZERO_OK = ["roof_pitch", "window_sill"]; // every other parameter must be > 0
 
@@ -22,12 +22,13 @@ const ZERO_OK = ["roof_pitch", "window_sill"]; // every other parameter must be 
 export function diffParameters(
   loaded: Record<string, ProjectParam>,
   text: Record<string, string>,
+  picked: string[] = [], // keys chosen explicitly: saved as user_provided even when equal to the assumed default
 ): { ok: true; values: Record<string, number | string | null> } | { ok: false; errors: string[] } {
   const values: Record<string, number | string | null> = {};
   const errors: string[] = [];
   for (const [k, p] of Object.entries(loaded)) {
     const t = (text[k] ?? "").trim();
-    if (t === String(p.value)) continue;
+    if (t === String(p.value) && !(picked.includes(k) && p.source !== "user_provided")) continue;
     if (t === "") {
       if (p.source === "user_provided") values[k] = null;
       continue;

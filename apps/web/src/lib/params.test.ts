@@ -87,3 +87,14 @@ test("a doubtful size offers the units override and unlocks the form", () => {
   const plain = buildRequest({ ...pre, issues: [] }, f);
   expect(plain.ok && "units_override" in plain.params).toBe(false); // no override unless the size was doubtful
 });
+
+test("diffParameters sends a changed roof type as text", () => {
+  const loaded = { roof_type: { value: "gable", unit: "none", source: "defaulted" } } as const;
+  expect(diffParameters({ ...loaded }, { roof_type: "flat" })).toEqual({ ok: true, values: { roof_type: "flat" } });
+  expect(diffParameters({ ...loaded }, { roof_type: "gable" })).toEqual({ ok: true, values: {} });
+});
+
+test("diffParameters persists an explicit pick equal to the assumed default", () => {
+  const loaded = { roof_type: { value: "gable", unit: "none", source: "defaulted" } } as const;
+  expect(diffParameters({ ...loaded }, { roof_type: "gable" }, ["roof_type"])).toEqual({ ok: true, values: { roof_type: "gable" } });
+});
