@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { buildFloorFinishes, defaultMaterials, floorFinish, paintStaged, STYLES, userChoseFloor } from "./finishes";
+import { buildFloorFinishes, defaultMaterials, floorFinish, paintRoof, paintStaged, ROOF_MATERIALS, STYLES, userChoseFloor } from "./finishes";
 import { LIBRARY } from "./material-library";
 
 const mesh = (type: string, id: string) => {
@@ -71,4 +71,25 @@ test("staged exterior walls get the warmer tint; the user's own material keeps i
   expect(hex(out)).toBe(STYLES.warm.wall.exterior);
   expect(hex(inner)).toBe(STYLES.warm.wall.tint);
   expect(hex(own)).toBe("#ffffff");
+});
+
+test("every style colours every roof material; paintRoof sets, restores, and leaves other meshes alone", () => {
+  for (const s of Object.values(STYLES)) expect(Object.keys(s.roof).sort()).toEqual([...ROOF_MATERIALS].sort());
+  const mk = (type: string, name: string) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ name, color: "#123456" }));
+    m.userData = { type };
+    return m;
+  };
+  const g = new THREE.Group();
+  const [surface, fascia, gutter, wall] = [mk("roof", "roof"), mk("roof_part", "roof_fascia"), mk("roof_part", "roof_gutter"), mk("wall", "wall_exterior")];
+  g.add(surface, fascia, gutter, wall);
+  paintRoof(g, "dark");
+  const hex = (m: THREE.Mesh) => "#" + (m.material as THREE.MeshStandardMaterial).color.getHexString();
+  expect(hex(surface)).toBe(STYLES.dark.roof.roof);
+  expect(hex(fascia)).toBe(STYLES.dark.roof.roof_fascia);
+  expect((gutter.material as THREE.MeshStandardMaterial).metalness).toBeGreaterThan(0);
+  expect(hex(wall)).toBe("#123456");
+  paintRoof(g, null);
+  expect(hex(surface)).toBe("#123456");
+  expect((gutter.material as THREE.MeshStandardMaterial).metalness).toBe(0);
 });

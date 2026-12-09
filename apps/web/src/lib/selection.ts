@@ -45,8 +45,8 @@ export type ElementData = {
   railing_thickness?: Measured | null;
   balcony_id?: string; // balcony_railing
   direction?: string | null; // stair, ramp: towards the top
-  kind?: "flat" | "gable" | "hip"; // roof: what was built
-  requested?: "flat" | "gable" | "hip"; // roof: what the parameters asked for
+  kind?: "flat" | "gable" | "hip" | "shed"; // roof: what was built
+  requested?: "flat" | "gable" | "hip" | "shed"; // roof: what the parameters asked for
   outline_source?: "roof_layer" | "walls";
   base_elevation?: Measured | null;
   overhang?: Measured | null;
