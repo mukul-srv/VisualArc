@@ -297,7 +297,8 @@ def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS, above: tupl
             solids.append(m)
         if solids:
             plinth = trimesh.util.concatenate(solids)
-            plinth.process(validate=True)  # near-collinear outline points (curved walls) give degenerate faces: NaN normals
+            plinth.update_faces(plinth.nondegenerate_faces())  # near-collinear outline points (curved walls) give
+            plinth.remove_unreferenced_vertices()  # degenerate faces, whose normals are NaN
             out.parts["plinth-001"] = FacadePart("plinth", "", plinth)
     out.parts = dict(sorted(out.parts.items()))
     out.issues.sort(key=lambda i: (i.code, i.message))
