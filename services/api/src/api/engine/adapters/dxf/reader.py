@@ -277,8 +277,8 @@ def _arc_issue(e) -> Issue:
     return Issue(
         code="unsupported_arc",
         severity="warning",
-        message=f"{e.dxftype()} {e.dxf.handle} has arc segments; "
-        "unsupported in MVP-0, ignored",
+        message=f"{e.dxftype()} {e.dxf.handle} has arc segments that are not read (not on a wall layer, or a "
+        "zero-length chord or a sweep of nearly a full turn); ignored",
         sources=[_ref(e)],
     )
 
@@ -294,7 +294,7 @@ def _bulged_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: Se
         a, b = pts[i], pts[(i + 1) % len(pts)]
         if not bulges[i]:
             parts.append(Segment(e.dxf.handle, e.dxf.layer, a, b))
-        elif arc := arc_from_bulge(_ref(e), a, b, bulges[i], settings.tolerance_mm):
+        elif arc := arc_from_bulge(_ref(e), a, b, bulges[i], settings):
             parts.append(arc)
         else:
             return _arc_issue(e)  # a bulge on a zero-length piece: not guessed
@@ -882,7 +882,11 @@ def read_dxf(
                 sources=refs[:ref_cap],
             )
         )
-    for i in res.issues:  # a block that does not fit its wall gap is not placed: reported, not blocking
+    curved = {a.ref.entity_handle for a in curves}
+    for i in res.issues:
+        if i.code == "short_cross_pair_unexplained" and i.sources and all(r.entity_handle in curved for r in i.sources):
+            continue  # the short pier an opening on a curve leaves beside its chord: said by opening_snapped_to_chord
+        # a block that does not fit its wall gap is not placed: reported, not blocking
         if i.severity == "blocking" and i.sources and i.sources[0].entity_handle in from_block:
             i = i.model_copy(update={
                 "severity": "warning",

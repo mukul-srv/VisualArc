@@ -27,12 +27,14 @@ class Arc:
     p1: Point2 | None = None
 
 
-def arc_from_bulge(ref: SourceRef, a: Point2, b: Point2, bulge: float, tol: float) -> Arc | None:
-    """The arc a polyline segment a->b with this bulge (tan of a quarter of the sweep) draws; None if degenerate."""
+def arc_from_bulge(ref: SourceRef, a: Point2, b: Point2, bulge: float, settings: Settings) -> Arc | None:
+    """The arc a polyline segment a->b with this bulge (tan of a quarter of the sweep) draws; None if degenerate:
+    a zero-length chord or a sweep within the angle tolerance of a full turn (its radius is then numerically
+    meaningless), both reported by the caller."""
     if bulge < 0:  # clockwise a->b is the counter-clockwise arc b->a
         a, b, bulge = b, a, -bulge
     d, sweep = math.dist(a, b), 4 * math.atan(bulge)
-    if d <= tol or sweep <= 0:
+    if d <= settings.tolerance_mm or sweep <= 0 or sweep >= math.tau - math.radians(settings.diagonal_angle_tol_deg):
         return None
     r = d / (2 * math.sin(sweep / 2))
     off = r * math.cos(sweep / 2)  # centre lies left of a->b (right when the sweep is over half a turn: off < 0)
@@ -114,7 +116,7 @@ def _cuts(sweep: float, step: float, guard: float, forced: list[list[float]]) ->
 def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Segment], list[Issue]]:
     """Chord segments (in input order) and the issues for a list of arcs. An opening marker on a curved wall
     gets one chord of its own: the cuts of the wall's arcs are put at the marker's ends, so the opening lies on
-    one straight chord (a flat door leaf in a curved wall), a wall thickness longer than it each side."""
+    one straight chord (a flat door leaf in a curved wall), a small margin (arc_opening_margin_mm) longer than it each side."""
     arcs = merge_runs(arcs, settings)
     groups: list[list[Arc]] = []
     for a in arcs:
@@ -139,10 +141,10 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
         if n > settings.arc_max_chords:
             n = settings.arc_max_chords
             hold(g, f"limit of {settings.arc_max_chords} chords per arc")
-        guard, pier = 0.0, settings.wall_thickness_min_mm
+        guard, pier = 0.0, settings.arc_opening_margin_mm
         if len(radii) > 1:  # a chord shorter than the wall is thick would read as the end cap of its neighbours
             gap = min(b - a for a, b in pairwise(radii))
-            guard, pier = 2 * math.asin(min(1.0, gap / (2 * rmin))), gap
+            guard = 2 * math.asin(min(1.0, gap / (2 * rmin)))
             if (fit := max(1, math.floor(sweep / guard))) < n:
                 n = fit
                 hold(g, f"chords kept at least {gap:g} mm (the wall thickness) long")
@@ -150,8 +152,8 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
         for c, length, _ in map(marker_span, markers):
             dx, dy = c[0] - g[0].centre[0], c[1] - g[0].centre[1]
             if rmin - settings.wall_thickness_max_mm <= math.hypot(dx, dy) <= rmax + settings.wall_thickness_max_mm:
-                # the inner (shorter) face chord runs past the marker by a wall thickness each side: the marker
-                # cuts the wall there, and a stub shorter than the wall is thick reads as the end cap of its neighbour
+                # the inner (shorter) face chord runs past the marker by a small margin each side: the marker cuts
+                # the wall there (it needs wall to cut), leaving a short pier
                 spans.append(((math.atan2(dy, dx) - g[0].start) % math.tau,
                               math.asin(min(1.0, (length / 2 + pier) / rmin))))
         origin = 0.0

@@ -223,6 +223,9 @@ class Settings:
     # PROVISIONAL: 5 mm is invisible at plan and 3D scale; 128 keeps a 10 m radius circle under 3 deg a chord.
     arc_chord_sagitta_mm: float = 5.0
     arc_max_chords: int = 128
+    # An opening marker on a curve gets one straight chord, this much longer than it on each side (a pier the cut
+    # leaves); the chord's gap to the true arc grows with its length, so this stays small. PROVISIONAL.
+    arc_opening_margin_mm: float = 100.0
 
     # Gap healing: a gap up to this wide between two collinear wall lines on the same layer is closed
     # (the lines are joined), ALWAYS reported as `wall_gap_healed` with its size. Never applied at or above

@@ -192,6 +192,17 @@ def test_several_openings_on_one_ring_each_get_a_chord(tmp_path):
     assert "opening_straddles_chords" not in _codes(p)
 
 
+def test_opening_chord_is_the_opening_plus_the_margin_and_the_gap_is_reported(tmp_path):
+    p = _quarter_arc_with_door(tmp_path)
+    m = DEFAULTS.arc_opening_margin_mm
+    half = (900 / 2 + m) / (3000 - T / 2)  # sin of the half angle on the inner face
+    expected = (3000 + T / 2) * (1 - math.cos(math.asin(half)))  # outer face, the larger gap
+    note = next(i for i in p.issues if i.code == "arc_tessellated" and "radius 3100.0" in i.message)
+    got = float(note.message.split("largest sagitta ")[1].split(" mm")[0])
+    assert got == pytest.approx(expected, rel=0.05) and got < DEFAULTS.arc_chord_sagitta_mm * 20
+    assert not [i for i in p.issues if i.code.startswith("short_cross_pair")]
+
+
 def test_door_running_past_the_wall_end_is_reported_not_moved(tmp_path):
     p = _quarter_arc_with_door(tmp_path, at_deg=3.0)  # 157 mm from the arc end, 450 mm half length
     assert "opening_straddles_chords" in _codes(p) and "opening_snapped_to_chord" not in _codes(p)
@@ -209,6 +220,14 @@ def test_arcs_off_the_wall_layers_and_unsupported_curves_stay_as_before(tmp_path
     assert codes.count("unsupported_arc") == 1  # the floor-layer polyline only
     assert codes.count("unsupported_entity") == 2  # ELLIPSE and SPLINE walls
     assert "arc_tessellated" not in codes
+
+
+def test_a_bulge_of_nearly_a_full_turn_is_reported_not_read(tmp_path):
+    doc = _doc()
+    doc.modelspace().add_lwpolyline([(0, 0, 1e6), (1000, 0, 0), (1000, 800, 0)], format="xyb",
+                                    dxfattribs={"layer": "A-WALL"})
+    p = _read(tmp_path, doc)
+    assert "unsupported_arc" in _codes(p) and "arc_tessellated" not in _codes(p)
 
 
 def test_a_lone_arc_face_is_reported_unpaired(tmp_path):
