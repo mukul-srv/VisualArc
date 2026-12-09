@@ -5,8 +5,8 @@
 // Walking: the plinth is 25 mm proud, a step not a wall, so it is not an obstruction (walk.ts OBSTRUCTIONS).
 import * as THREE from "three";
 import { setLook, type StyleId } from "./finishes";
-import type { MaterialDef } from "./material-library";
 
+const WHITE = new THREE.Color(1, 1, 1);
 export type FacadePart = "skin" | "plinth" | "sill" | "lintel" | "reveal" | "step" | "canopy" | "post";
 
 /** Render walls, stone base and dressings, painted canopy and posts, per style. */
@@ -16,8 +16,9 @@ export const FACADE: Record<StyleId, Record<FacadePart, string>> = {
   dark: { skin: "#8d857b", plinth: "#4f4a44", sill: "#6c655d", lintel: "#6c655d", reveal: "#8d857b", step: "#5d5750", canopy: "#3b332d", post: "#3b332d" },
 };
 
-/** Library set under a part's colour: render on the walls, stone on the base, concrete on the step. */
-export const FACADE_FINISH: Partial<Record<FacadePart, string>> = { skin: "plaster", reveal: "plaster", plinth: "stone", step: "concrete" };
+/** Library set under a part's colour (render on the walls, stone on the base, concrete on the step) and how far the
+ *  colour is lifted toward white once the set is on: the set is itself grey, so the full tint would go near black. */
+export const FACADE_FINISH: Partial<Record<FacadePart, [string, number]>> = { skin: ["plaster", 0], reveal: ["plaster", 0], plinth: ["stone", 0.7], step: ["concrete", 0.4] };
 
 /** Colour every facade part for `style`; null restores the engine's own colours. With `tex`, the finish shows too. */
 export function paintFacade(root: THREE.Object3D, style: StyleId | null, tex?: Parameters<typeof setLook>[2]): void {
@@ -28,7 +29,9 @@ export function paintFacade(root: THREE.Object3D, style: StyleId | null, tex?: P
     const engine = (mat.userData.engineColor ??= mat.color.getHex()) as number;
     const colour = style ? FACADE[style][m.userData.part as FacadePart] : undefined;
     mat.color.set(colour ?? engine);
-    setLook(mat, style ? FACADE_FINISH[m.userData.part as FacadePart] : null, tex);
+    const [set, lift] = (style && FACADE_FINISH[m.userData.part as FacadePart]) || [null, 0];
+    setLook(mat, set, tex);
+    if (mat.map) mat.color.lerp(WHITE, lift);
   });
 }
 
