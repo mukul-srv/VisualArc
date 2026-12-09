@@ -79,12 +79,12 @@ def plan_roofs(
             elif requested == "gable" and abs((rect[2] - rect[0]) - (rect[3] - rect[1])) <= tol:
                 why = ("roof_ridge_ambiguous", "the outline is square, so the gable ridge direction is unknown")
             if why:
-                if not (assumed and why[0] in ("roof_shape_unsupported", "roof_ridge_ambiguous")):
-                    issues.append(Issue(
-                        code=why[0], severity="warning",
-                        message=f"{rid}: {why[1]}; built as a flat roof instead",
-                        sources=o.refs,
-                    ))
+                quiet = assumed and why[0] in ("roof_shape_unsupported", "roof_ridge_ambiguous")
+                issues.append(Issue(  # an assumed type is recorded (info level in the web), never dropped
+                    code="roof_shape_fallback" if quiet else why[0], severity="warning",
+                    message=f"{rid}: {why[1]}; built as a flat roof instead",
+                    sources=o.refs,
+                ))
                 kind, rect = "flat", None
             else:
                 axis = "x" if rect[2] - rect[0] >= rect[3] - rect[1] else "y"

@@ -119,6 +119,7 @@ const CATALOG: Record<string, Entry> = {
   roof_ridge_ambiguous: { title: "Square gable roof", help: "On a square outline the ridge direction is unknown, so a flat roof was built. Use a hip roof or a rectangular outline." },
   roof_shape_unsupported: { title: "Roof shape not supported", help: "Gable and hip roofs need an axis-aligned rectangular outline. A flat roof was built instead." },
   roof_type_defaulted: { title: "Roof type assumed", help: "No roof type was given, so the building-type preset was used (flat for commercial, gable for residential). Set it under Parameters.", info: true },
+  roof_shape_fallback: { title: "Roof built flat", help: "The roof type was assumed (gable) but the outline is not a plain rectangle, or is square, so the roof is flat. Choose a roof type under Parameters to change it.", info: true },
   roof_type_unknown: { title: "No roof type", help: "Choose a building type or set the roof type under Parameters to get a roof." },
   roof_without_walls: { title: "Roof outline without walls", help: "There are no walls, so no roof was built (its height comes from the walls)." },
   room_has_obstruction: { title: "Free-standing wall inside a room", help: "A wall piece not joined to the room's walls stands inside it; its area is excluded from the room." },

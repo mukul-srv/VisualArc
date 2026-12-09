@@ -711,7 +711,7 @@
     {
       "code": "roof_type_defaulted",
       "severity": "warning",
-      "message": "Roof type gable assumed (residential default) at 30 deg pitch; not in the DXF",
+      "message": "Roof type gable assumed for the project (residential default) at 30 deg pitch; not in the DXF",
       "sources": [],
       "suggestions": []
     },

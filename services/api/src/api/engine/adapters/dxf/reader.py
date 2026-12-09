@@ -1236,7 +1236,7 @@ def read_dxf(
             if plans and t_src == "defaulted":
                 issues.append(Issue(
                     code="roof_type_defaulted", severity="warning",
-                    message=f"Roof type {plans[0].kind} assumed ({building_type} default)"
+                    message=f"Roof type {req_t} assumed for the project ({building_type} default)"
                     + (f" at {pitch_v:g} deg pitch"
                        if any(p.kind != "flat" for p in plans) and p_src == "defaulted" else "")
                     + "; not in the DXF"))

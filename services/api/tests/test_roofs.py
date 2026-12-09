@@ -145,9 +145,12 @@ def test_unsupported_outlines_fall_back_to_flat_with_an_issue(tmp_path):
     b = FIXTURES / "input" / "fixture_b.dxf"  # L-shaped building
     p = _read(b)  # the type is the preset's: flat for a non-rectangle, no warning
     (r,) = _floor(p).roofs
-    assert (r.kind, r.requested, r.type_param.source) == ("flat", "gable", "defaulted") and "roof_shape_unsupported" not in _codes(p)
+    assert (r.kind, r.requested, r.type_param.source) == ("flat", "gable", "defaulted")
+    assert "roof_shape_unsupported" not in _codes(p) and "roof_shape_fallback" in _codes(p)  # recorded, not silent
     p = _read(b, params={"roof_type": "gable"})  # the user asked for it: told
     assert _floor(p).roofs[0].kind == "flat" and "roof_shape_unsupported" in _codes(p)
+    d = _read(_walls_only(tmp_path, outer=(4400, 4400)))  # no roof_type given: flat, recorded as info-level fallback
+    assert _floor(d).roofs[0].kind == "flat" and "roof_shape_fallback" in _codes(d) and "roof_ridge_ambiguous" not in _codes(d)
     sq = _read(_walls_only(tmp_path, outer=(4400, 4400)), params={"roof_type": "gable"})  # square gable: ridge direction unknown
     assert _floor(sq).roofs[0].kind == "flat" and "roof_ridge_ambiguous" in _codes(sq)
 

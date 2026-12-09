@@ -93,3 +93,8 @@ test("diffParameters sends a changed roof type as text", () => {
   expect(diffParameters({ ...loaded }, { roof_type: "flat" })).toEqual({ ok: true, values: { roof_type: "flat" } });
   expect(diffParameters({ ...loaded }, { roof_type: "gable" })).toEqual({ ok: true, values: {} });
 });
+
+test("diffParameters persists an explicit pick equal to the assumed default", () => {
+  const loaded = { roof_type: { value: "gable", unit: "none", source: "defaulted" } } as const;
+  expect(diffParameters({ ...loaded }, { roof_type: "gable" }, ["roof_type"])).toEqual({ ok: true, values: { roof_type: "gable" } });
+});
