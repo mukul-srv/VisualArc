@@ -10,6 +10,8 @@ offsets and regenerated floors. Nothing is guessed silently: mismatches become e
 
 import itertools
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
@@ -19,7 +21,7 @@ from shapely.geometry import Polygon, box
 from api.access import owned, project_role
 from api.auth import CurrentUser
 from api.db import GenerationRow, ProjectRow, session
-from api.engine.canonical.model import Floor, load_project
+from api.engine.canonical.model import Floor, Project, load_project
 from api.projects import NO_LIGHTING, _floor, _latest, _version, public_router, router
 from api.sharing import Principal
 from api.storage import blob_path, new_id
@@ -68,6 +70,12 @@ def _shift(pt, off):
     return (pt[0] + off[0], pt[1] + off[1])
 
 
+@lru_cache(maxsize=32)
+def _canon(path: str) -> Project:
+    """Stored canonical model; generations are immutable (Project is frozen)."""
+    return load_project(Path(path).read_text("utf-8"))
+
+
 def _load(db, mf: dict) -> FloorData:
     o = mf.get("offset") or {}
     off = (o.get("x", 0.0), o.get("y", 0.0))
@@ -76,7 +84,7 @@ def _load(db, mf: dict) -> FloorData:
                 "offset_source": o.get("source", "defaulted")}
     g = db.get(GenerationRow, mf["generation_id"])
     try:
-        canon = load_project(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
+        canon = _canon(str(blob_path(f"{g.blob_prefix}/model.canonical.json")))
         f = canon.buildings[0].floors[0]
     except (AttributeError, OSError, ValueError, IndexError):
         return FloorData(**base, finished=base["elevation"], top=base["elevation"], bbox=None,
@@ -408,7 +416,7 @@ def put_furnish_as(pid: str, floor_id: str, room_id: str, req: FurnishAsRequest,
         if req.type is not None:
             g = db.get(GenerationRow, f["generation_id"])
             try:
-                canon = load_project(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
+                canon = _canon(str(blob_path(f"{g.blob_prefix}/model.canonical.json")))
                 room = next((r for r in canon.buildings[0].floors[0].rooms if r.id == room_id), None)
             except (AttributeError, OSError, ValueError, IndexError):
                 room = None

@@ -76,6 +76,19 @@ def test_draft_split_rows():
     assert [f["name"] for f in j["result"]["floors"]] == ["G", "F1"]
 
 
+def test_draft_split_parses_the_drawing_once_for_all_overlays(monkeypatch):
+    import api.plan_overlay as po
+
+    calls = []
+    real = po.load_doc
+    monkeypatch.setattr(po, "load_doc", lambda *a, **k: calls.append(1) or real(*a, **k))
+    c = TestClient(app)
+    rows = [{"key": "cluster-1", "name": "G", "offset_x": 0, "offset_y": 0},
+            {"key": "cluster-2", "name": "F1", "offset_x": 0, "offset_y": 0, "elevation": 3000}]
+    assert _draft(c, _upload(c, "fixture_f.dxf"), floors=rows, **H)["status"] == "succeeded"
+    assert len(calls) == 1
+
+
 def test_draft_owner_only():
     owner, other = TestClient(app), TestClient(app)  # each client is a fresh user
     up = _upload(owner)

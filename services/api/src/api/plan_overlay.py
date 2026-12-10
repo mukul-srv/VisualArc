@@ -7,6 +7,9 @@ layers first); when it is cut, the response says so (`source.truncated`), never 
 
 import itertools
 import json
+from functools import lru_cache
+from pathlib import Path
+from types import SimpleNamespace
 
 import ezdxf
 from fastapi import HTTPException
@@ -20,6 +23,36 @@ from api.engine.settings import DEFAULTS
 from api.projects import _floor, public_router
 from api.sharing import Principal
 from api.storage import blob_path, upload_path
+
+
+@lru_cache(maxsize=2)
+def _doc(path: str, mtime: float):  # mtime in the key: a replaced file is never served stale
+    return load_doc(Path(path))
+
+
+@lru_cache(maxsize=64)
+def _segments(path: str, mtime: float, units, override: bool, handles, offset):
+    """Source segments of one floor of an upload (immutable input), or None when its units cannot be
+    resolved. Errors are not cached."""
+    doc = _doc(path, mtime)
+    k = resolve_scale(doc, units, override)
+    if k is None:
+        return None
+    return tuple(segments_of(doc, None if handles is None else set(handles), k, offset, DEFAULTS))
+
+
+def source_segments(upload_id: str, units, override: bool, scope) -> tuple | None:
+    """Cached `segments_of` for a floor (scope = FloorScope or None). InputError/DXFError when unreadable."""
+    p = upload_path(upload_id)
+    return _segments(str(p), p.stat().st_mtime if p.is_file() else 0.0, units, bool(override),
+                     None if scope is None else tuple(sorted(scope.handles)),
+                     (0.0, 0.0) if scope is None else tuple(scope.offset))
+
+
+@lru_cache(maxsize=32)
+def _canonical_floor(path: str) -> dict:
+    """First floor of a stored canonical model; generations are immutable. Callers must not mutate it."""
+    return json.loads(Path(path).read_text("utf-8"))["buildings"][0]["floors"][0]
 
 
 def segments_of(doc, handles: set[str] | None, k: float, off: tuple[float, float], settings) -> list[tuple]:
@@ -78,19 +111,16 @@ def get_plan_overlay(pid: str, floor_id: str, who: Principal):
     req = f["request"]
     conv = req.get("conventions") or ({"preset": saved.preset, "mapping": saved.mapping} if saved else None)
     settings = DEFAULTS if conv is None else resolve(conv["preset"], conv["mapping"])
-    path = upload_path(req["upload_id"])
+    sc = f.get("scope")
     try:
-        doc = load_doc(path)
-        k = resolve_scale(doc, req.get("units"), bool(req.get("units_override")))
+        segs = source_segments(req["upload_id"], req.get("units"), bool(req.get("units_override")),
+                               None if sc is None else SimpleNamespace(handles=sc["handles"], offset=sc["offset"]))
     except (InputError, ezdxf.DXFError) as e:
         raise HTTPException(409, "the source drawing of this floor is missing or unreadable") from e
-    if k is None:
+    if segs is None:
         raise HTTPException(409, "the source drawing's units could not be resolved")
-    sc = f.get("scope")
-    segs = segments_of(doc, None if sc is None else set(sc["handles"]), k, (0.0, 0.0) if sc is None else tuple(sc["offset"]), settings)
     try:
-        canon = json.loads(blob_path(f"{prefix}/model.canonical.json").read_text("utf-8"))
-        fl = canon["buildings"][0]["floors"][0]
+        fl = _canonical_floor(str(blob_path(f"{prefix}/model.canonical.json")))
     except (OSError, ValueError, KeyError, IndexError) as e:
         raise HTTPException(409, "this floor's model data is missing or unreadable") from e
     u = f.get("underlay")

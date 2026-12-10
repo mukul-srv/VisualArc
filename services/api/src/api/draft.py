@@ -2,10 +2,9 @@
 {issues, stats, overlay}. Stores nothing (no GenerationRow, no artifacts); accepting runs the normal
 generate/split/add-floor calls, so there is one commit path."""
 
-from api.engine.adapters.dxf.reader import InputError, load_doc, resolve_scale
+from api.engine.adapters.dxf.reader import InputError
 from api.generations import GenerationRequest, read_project, request_settings
-from api.plan_overlay import overlay_of, segments_of
-from api.storage import upload_path
+from api.plan_overlay import overlay_of, source_segments
 from api.uploads import FloorConfirm, split_plan
 
 
@@ -25,14 +24,10 @@ def _entry(project, req, name: str | None, key: str | None, scope) -> dict:
                     "rooms": len(fl["rooms"]),
                     "area": sum(r["area"]["value"] for r in fl["rooms"])}  # mm2
     try:
-        doc = load_doc(upload_path(req.upload_id))
-        k = resolve_scale(doc, req.units, req.units_override)
+        segs = source_segments(req.upload_id, req.units, req.units_override, scope)  # parsed once per upload
     except InputError:
-        k = None
-    if k is not None:
-        segs = segments_of(doc, None if scope is None else set(scope.handles), k,
-                         (0.0, 0.0) if scope is None else tuple(scope.offset),
-                         request_settings(req))
+        segs = None
+    if segs is not None:
         out["overlay"] = {"unit": "mm", **overlay_of(fl, segs, request_settings(req))}
     return out
 
