@@ -165,6 +165,15 @@ def test_limits_are_enforced_and_reported(monkeypatch, tmp_path):
         convert_pdf(PLAN, tmp_path / "x.dxf", 1, 1.0)
 
 
+def test_total_points_are_capped_too(monkeypatch, tmp_path):
+    from api.engine.adapters.pdf import reader
+
+    monkeypatch.setattr(reader, "MAX_POINTS", 10)
+    assert inspect_pdf(PLAN)["pages"][0]["too_complex"]
+    with pytest.raises(InputError, match="path points, limit 10"):
+        convert_pdf(PLAN, tmp_path / "x.dxf", 1, 1.0)
+
+
 def test_dimension_matching_is_bounded(monkeypatch):
     from api.engine.adapters.pdf import scale
 
