@@ -790,7 +790,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     setTop.current = place;
 
     // the surroundings follow the building's footprint; they replace the grid while on
-    const lawnY = (b: THREE.Box3) => Math.min(groundLevel(model!, lowestMm.current), b.max.y) - 0.0015;
     const siteSync = () => {
       grid.visible = !around.isOn();
       if (!around.isOn() || !planBox) return;

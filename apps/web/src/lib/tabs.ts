@@ -16,23 +16,22 @@ export const tabsStorageKey = (userId: string) => `va.tabs.${userId}`;
 const short = (id: string) => id.slice(0, 8);
 const enc = encodeURIComponent;
 
-const enc0 = encodeURIComponent;
 /** URL builders for opening tabs; `tabFromUrl` reads them back. */
 export const hrefs = {
   welcome: WELCOME_HREF,
   newProject: "/app/new",
   profile: "/app/profile",
   keys: "/app/keys",
-  project: (id: string, section?: Section) => `/app/projects/${enc0(id)}${section && section !== "floors" ? `?section=${section}` : ""}`,
-  plan: (id: string, floor: string) => `/app/projects/${enc0(id)}/plan/${enc0(floor)}`,
+  project: (id: string, section?: Section) => `/app/projects/${enc(id)}${section && section !== "floors" ? `?section=${section}` : ""}`,
+  plan: (id: string, floor: string) => `/app/projects/${enc(id)}/plan/${enc(floor)}`,
   model: (id: string, floor?: string, version?: number) => {
     const sp = new URLSearchParams();
     if (floor) sp.set("floor", floor);
     if (version) sp.set("version", String(version));
-    return `/app/projects/${enc0(id)}/model${sp.size ? `?${sp}` : ""}`;
+    return `/app/projects/${enc(id)}/model${sp.size ? `?${sp}` : ""}`;
   },
-  generation: (gid: string) => `/app/models/${enc0(gid)}`,
-  newFloor: (id: string) => `/app/new?project=${enc0(id)}`,
+  generation: (gid: string) => `/app/models/${enc(gid)}`,
+  newFloor: (id: string) => `/app/new?project=${enc(id)}`,
 };
 
 /** Tab for an app URL, or null when the URL is not a tab (unknown path, malformed). */
@@ -167,15 +166,6 @@ export function closeTab(s: TabState, key: string): TabState {
 export function closeKeepingWelcome(s: TabState, key: string): TabState {
   const next = closeTab(s, key);
   return next.tabs.length > 0 ? next : openTab(EMPTY, tabFromUrl(WELCOME_HREF) as Tab);
-}
-
-/** Close every tab except `key` and the pinned ones. The active tab stays if it survives, else `key` takes over.
- *  Unsaved-changes confirmation is the caller's job. */
-export function closeOthers(s: TabState, key: string): TabState {
-  if (!s.tabs.some((t) => t.key === key)) return s;
-  const tabs = s.tabs.filter((t) => t.key === key || t.pinned);
-  if (tabs.length === s.tabs.length) return s;
-  return { tabs, active: tabs.some((t) => t.key === s.active) ? s.active : key };
 }
 
 export const serialize = (s: TabState): string => JSON.stringify(s);

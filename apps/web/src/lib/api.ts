@@ -165,11 +165,6 @@ export const createProject = (name: string, f: Fetch = fetch) =>
   send<{ project_id: string }>(() => post("/projects", { name }, f));
 
 export type FloorParams = GenerationParams & { floor_name: string; elevation?: number }; // empty: assumed
-export const addFloor = (projectId: string, params: FloorParams, f: Fetch = fetch) =>
-  send<{ floor: Floor; generation_id: string; issues: Issue[] }>(() =>
-    post(`/projects/${projectId}/floors`, params, f),
-  );
-
 export const splitUpload = (uploadId: string, body: SplitBody, f: Fetch = fetch) =>
   send<{ project_id: string; floors: { key: string; floor: Floor; generation_id: string; issues: Issue[] }[]; issues: Issue[] }>(() =>
     post(`/uploads/${uploadId}/split`, body, f),

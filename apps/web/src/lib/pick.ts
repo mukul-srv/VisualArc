@@ -29,17 +29,6 @@ export function openingFrame(o: OpeningData, thicknessMm: number, baseY: number,
   return { box: new THREE.Box3().setFromCenterAndSize(centre, size), yaw: diagonal ? Math.atan2(ey - sy, ex - sx) : 0 };
 }
 
-/** The aperture's box; on a diagonal wall the bounding box of the turned one. */
-export function openingBox(o: OpeningData, thicknessMm: number, baseY: number, shift = new THREE.Vector2()): THREE.Box3 {
-  const { box, yaw } = openingFrame(o, thicknessMm, baseY, shift);
-  if (!yaw) return box;
-  const c = box.getCenter(new THREE.Vector3());
-  const s = box.getSize(new THREE.Vector3());
-  const ex = Math.abs(Math.cos(yaw)) * s.x + Math.abs(Math.sin(yaw)) * s.z;
-  const ez = Math.abs(Math.sin(yaw)) * s.x + Math.abs(Math.cos(yaw)) * s.z;
-  return new THREE.Box3().setFromCenterAndSize(c, new THREE.Vector3(ex, s.y, ez));
-}
-
 /** Where the ray enters the aperture box (turned boxes are hit in their own frame), or null. */
 export function rayOpening(ray: THREE.Ray, o: OpeningData, thicknessMm: number, baseY: number, shift = new THREE.Vector2()): THREE.Vector3 | null {
   const { box, yaw } = openingFrame(o, thicknessMm, baseY, shift);

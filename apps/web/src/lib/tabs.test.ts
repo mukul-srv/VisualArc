@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activateTab, closeKeepingWelcome, closeOthers, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, reorder, restore, retitle, serialize, setPinned, tabFromUrl, type Tab, type TabState } from "./tabs";
+import { activateTab, closeKeepingWelcome, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, reorder, restore, retitle, serialize, setPinned, tabFromUrl, type Tab, type TabState } from "./tabs";
 
 const t = (path: string, search = "") => tabFromUrl(path, search) as Tab;
 
@@ -156,15 +156,6 @@ test("reorder moves a tab but never across the pinned boundary", () => {
   expect(reorder(s, "welcome", 0)).toBe(s);
   expect(reorder(s, "nope", 0)).toBe(s);
   expect(reorder(s, "new", 3).active).toBe(s.active);
-});
-
-test("closeOthers keeps the given tab and pinned ones", () => {
-  const s = setPinned(four(), "welcome", true);
-  expect(closeOthers(s, "new")).toMatchObject({ tabs: [{ key: "welcome" }, { key: "new" }], active: "new" });
-  expect(closeOthers(activateTab(s, "welcome"), "new").active).toBe("welcome");
-  expect(closeOthers(s, "nope")).toBe(s);
-  const done = closeOthers(s, "new");
-  expect(closeOthers(done, "new")).toBe(done);
 });
 
 test("pins survive serialize and restore; old or bad saved state is tolerated", () => {

@@ -28,7 +28,6 @@ export function MenuBar({ ctx, project, userName }: { ctx: CmdCtx; project?: str
       label: g,
       items: ctx.commands.filter((c) => c.group === g).map((c) => ({ id: c.id, title: c.title, hint: c.keybinding && keyHint(c.keybinding), enabled: isEnabled(c, ctx), run: () => c.run(ctx) })),
     })),
-    { label: "Help", items: [{ id: "help.none", title: "No help topics yet.", enabled: false }] },
   ];
   const title = (i: number) => bar.current?.querySelector<HTMLElement>(`[data-title="${i}"]`);
   const items = (i: number) => [...(bar.current?.querySelectorAll<HTMLElement>(`[data-menu="${i}"] [role=menuitem]:not([aria-disabled=true])`) ?? [])];

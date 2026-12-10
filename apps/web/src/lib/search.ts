@@ -1,6 +1,6 @@
 // Search over projects, floors and room names (no React). Floors come from each project's manifest and rooms from
 // the canonical JSON of each floor; both are read only when a search needs them and kept per project.
-import { API_BASE, canonicalUrl, getProject, glbUrl, send, wrapJson, type Result } from "./api";
+import { canonicalUrl, getProject, glbUrl, send, wrapJson, type Result } from "./api";
 import { limiter } from "./preview";
 import { parseManifest, sortFloors } from "./project";
 import type { ProjectSummary } from "./projects";
@@ -43,7 +43,7 @@ async function load(id: string, f: Fetch): Promise<Loaded> {
       const got = await read(
         (g) =>
           send<{ canonical: { buildings?: { floors?: { rooms?: { id: string; name: string }[] }[] }[] } }>(async () => {
-            const res = await g(`${API_BASE}${canonicalUrl(glbUrl(floor.generation_id))}`, { credentials: "include" });
+            const res = await g(canonicalUrl(glbUrl(floor.generation_id)), { credentials: "include" });
             return wrapJson(res, "canonical");
           }),
         f,
