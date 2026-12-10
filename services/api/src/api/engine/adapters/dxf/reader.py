@@ -218,6 +218,26 @@ def _check_blocks(doc, settings: Settings) -> None:
                              f"{settings.max_block_expansion} (provisional; see the T21 benchmark report)")
 
 
+_NUMERIC = ("start", "end", "center", "insert", "location", "radius", "start_angle", "end_angle",
+            "xscale", "yscale", "rotation", "extrusion")
+
+
+def _check_finite(doc) -> None:
+    """NaN and inf coordinates would reach shapely and the JSON output; ezdxf's bbox skips NaN, so read them."""
+    def bad(v) -> bool:
+        return not all(math.isfinite(x) for x in (v if isinstance(v, (tuple, list)) else tuple(v) if hasattr(v, "__iter__") else (v,)))
+
+    for e in doc.modelspace():
+        kind, dxf = e.dxftype(), e.dxf
+        vals = [dxf.get(a) for a in _NUMERIC if dxf.hasattr(a)]
+        if kind == "LWPOLYLINE":
+            vals += list(e.get_points("xyb"))
+        elif kind == "POLYLINE":
+            vals += [(v.dxf.location.x, v.dxf.location.y, v.dxf.bulge) for v in e.vertices]
+        if any(bad(v) for v in vals):
+            raise InputError(f"{kind} {dxf.handle} has coordinates that are not finite numbers (nan or inf)")
+
+
 def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, settings: Settings = DEFAULTS):
     if not path.is_file():
         raise InputError(f"not a readable file: {path}")
@@ -229,9 +249,7 @@ def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, settings: Sett
     try:
         doc = ezdxf.readfile(path)
         _check_blocks(doc, settings)
-        ext = ezbbox.extents(doc.modelspace())
-        if ext.has_data and not all(map(math.isfinite, (*ext.extmin, *ext.extmax))):
-            raise InputError("the drawing has coordinates that are not finite numbers (nan or inf)")
+        _check_finite(doc)
         return doc
     except InputError:
         raise

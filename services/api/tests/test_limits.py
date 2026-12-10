@@ -220,10 +220,19 @@ def test_a_one_point_closed_marker_is_reported_not_a_crash(tmp_path):
     assert "invalid_opening_marker" in [i.code for i in _read(tmp_path, doc).issues]
 
 
-def test_non_finite_coordinates_are_refused_with_422(tmp_path, monkeypatch):
+@pytest.mark.parametrize("make", [
+    lambda m: m.add_line((0, 0), (float("nan"), 5), dxfattribs={"layer": "A-WALL"}),
+    lambda m: m.add_line((0, 0), (float("inf"), 5), dxfattribs={"layer": "A-WALL"}),
+    lambda m: m.add_lwpolyline([(0, 0), (float("nan"), 3)], dxfattribs={"layer": "A-WALL"}),
+    lambda m: m.add_circle((float("nan"), 0), 100, dxfattribs={"layer": "A-WALL"}),
+    lambda m: m.add_circle((0, 0), float("nan"), dxfattribs={"layer": "A-WALL"}),
+    lambda m: m.add_blockref("B", (float("nan"), 0), dxfattribs={"layer": "A-DOOR"}),
+])
+def test_non_finite_values_are_refused_with_422(tmp_path, monkeypatch, make):
     monkeypatch.setenv("API_DATA_DIR", str(tmp_path / "data"))
     doc = _doc(walls=2)
-    doc.modelspace().add_line((0, 0), (float("inf"), 5), dxfattribs={"layer": "A-WALL"})
+    doc.blocks.new("B").add_line((0, 0), (1, 0))
+    make(doc.modelspace())
     p = _save(tmp_path, doc)
     r = TestClient(app).post("/api/v1/uploads", content=p.read_bytes())
     assert r.status_code == 422 and "finite" in r.json()["detail"]
