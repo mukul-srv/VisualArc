@@ -6,6 +6,12 @@ CELL_M = 3.5  # one lamp lights about this much floor in each direction
 MAX_CELLS = 4  # per direction: a huge room must not blow up the bake time
 
 
+def lamp_height(ceiling_mm: float | None, elevation_m: float) -> float:
+    """World height (m) of the room's ceiling, which the lamps hang just under: the floor's own ceiling height,
+    or 2.7 m above its elevation when the model has none."""
+    return elevation_m + (ceiling_mm / 1000 if ceiling_mm else 2.7)
+
+
 def grid_spots(polygon):
     """Lamp positions for a room too big for one lamp: the cell centres of a grid over its bounds that lie
     on its floor (even-odd, so a wall slit through the outline counts as outside). Empty for a small room.
