@@ -94,6 +94,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const activeRef = useRef(active);
   const setLoop = useRef<(on: boolean) => void>(() => {});
   const wasHidden = useRef(false);
+  const rebuilds = useRef<number[]>([]); // times of automatic rebuilds after a lost context
   const lost = useRef(false); // the WebGL context was lost while hidden: rebuild when shown
   const onActive = useRef<() => void>(() => {});
   useEffect(() => {
@@ -346,10 +347,16 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     }
     renderer.setClearAlpha(0);
     renderer.localClippingEnabled = true; // the cutaway clips per material
+    // a still model drops to ~10 fps after 2 s without input; any input, animation, walk or render returns to full rate
+    let lastInput = performance.now();
+    const wake = () => (lastInput = performance.now());
     // a lost context (phone app switch, too many contexts) is rebuilt once the page and tab are visible again
     const rebuild = () => {
       if (!lost.current || document.visibilityState !== "visible" || !activeRef.current) return;
       lost.current = false;
+      const now = Date.now();
+      rebuilds.current = rebuilds.current.filter((x) => now - x < 30_000).concat(now);
+      if (rebuilds.current.length > 3) return setNoGl(true); // a context that keeps dying: "Try again" is the user's call
       setAttempt((a) => a + 1);
     };
     const onLost = (e: Event) => {
@@ -374,6 +381,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     scene.add(grid);
     // the grid follows the theme (the stage behind the canvas is CSS)
     const regrid = () => {
+      wake();
       (grid.material as THREE.LineBasicMaterial).color.set(themeColor("ink-2", "#55575c"));
       accent = themeColor("accent", "#a3442a");
       around.theme();
@@ -429,6 +437,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       doorPivots: () => new Set(doors.map((d) => d.pivot)),
       allowed: () => !view3d.rendering && !measureOn && !(view3d.roof && [...roots.values()].some(hasRoof)) && QUALITY[lightState.current.quality].textures,
       around: (swap) => {
+        wake(); // a finished bake changes what is drawn
         const keep = selected?.mesh;
         if (keep) clearSelection();
         swap();
@@ -453,6 +462,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       mesh.material = mat;
     };
     applyMats.current = (map) => {
+      wake();
       const keep = selected?.mesh; // the highlight sits on a clone of the old material: redo it
       if (keep) clearSelection();
       bk.stale(); // the live materials are about to change
@@ -866,6 +876,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       bk.sync(); // the roof comes or goes with the cut
     };
     applyView.current = (v, reframe) => {
+      wake();
       if (!model) return;
       const b = buildingRef.current;
       const lift = b ? placements(b, v) : null;
@@ -1185,17 +1196,15 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
     };
     const fps = createFpsMeter();
-    // a still model drops to ~10 fps after 2 s without input; any input, animation, walk or render returns to full rate
-    let lastInput = performance.now();
-    const wake = () => (lastInput = performance.now());
     const wakeEvents = ["pointerdown", "pointermove", "wheel", "keydown"] as const;
     wakeEvents.forEach((n) => window.addEventListener(n, wake, { passive: true }));
     controls.addEventListener("change", wake);
     const loop = () => {
       const t = performance.now();
-      const dt = Math.min(0.05, (t - lastFrame) / 1000);
+      const gap = t - lastFrame;
+      const dt = Math.min(0.05, gap / 1000);
       const idle = t - lastInput > 2000 && !walker.pos && !view3d.rendering && !doors.some((d) => d.angle !== (d.open ? DOOR.open : 0));
-      if (idle && dt < 0.095) return; // lastFrame is kept, so the next drawn frame sees the whole gap
+      if (idle && gap < 95) return; // lastFrame is kept, so the next drawn frame sees the whole gap
       const rate = fps(t);
       if (rate !== null && fpsEl.current) fpsEl.current.textContent = `${rate} fps`;
       lastFrame = t;
@@ -1205,6 +1214,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       placePin();
     };
     setLoop.current = (on) => {
+      if (on) wake();
       if (on) lastFrame = performance.now(); // no huge door-animation step after a pause
       renderer.setAnimationLoop(on ? loop : null);
     };

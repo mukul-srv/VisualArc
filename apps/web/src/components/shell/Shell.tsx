@@ -76,11 +76,11 @@ function parseLayout(raw: unknown): Layout {
   };
 }
 
-// The URL names the focused group's active tab (back button, refresh and deep links work); the open-tab list, the layout and
-// the second group live in localStorage per user.
 /** The set with `key` added or removed; the same set when nothing changes (no re-render). */
 const withKey = (s: ReadonlySet<string>, key: string, on: boolean) => (s.has(key) === on ? s : new Set(on ? [...s, key] : [...s].filter((k) => k !== key)));
 
+// The URL names the focused group's active tab (back button, refresh and deep links work); the open-tab list, the layout and
+// the second group live in localStorage per user.
 export function Shell({ userId, userName }: { userId: string; userName: string }) {
   const router = useRouter();
   const pathname = usePathname();

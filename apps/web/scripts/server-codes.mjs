@@ -2,8 +2,9 @@
 // issues.test.ts calls serverCodes(); `node scripts/server-codes.mjs` prints the list.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../../../services/api/src", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const root = fileURLToPath(new URL("../../../services/api/src", import.meta.url));
 export function serverCodes() {
 const codes = new Set();
 const walk = (dir) => {
