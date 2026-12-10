@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from api.access import owned, project_role
@@ -25,10 +26,12 @@ from api.db import (
     CommentRow,
     GenerationRow,
     ProjectConventionsRow,
+    ProjectGenerationRow,
     ProjectGrantRow,
     ProjectRow,
     ProjectVersionRow,
     UserRow,
+    link_generations,
     session,
 )
 from api.engine.adapters.dxf.split import FloorScope
@@ -94,6 +97,7 @@ def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) ->
     )
     db.add(v)
     db.flush()
+    link_generations(db, v)
     db.refresh(v)  # loads the server-side created_at
     return v
 
@@ -280,8 +284,8 @@ def project_from_generation(req: FromGeneration, user: CurrentUser):
     model's own canonical data, so nothing is restated; the model itself is not regenerated."""
     with session() as db, db.begin():
         g = owned(db, GenerationRow, req.generation_id, user.id, "unknown generation", lock=True)  # serialises concurrent saves of one model
-        used = db.scalar(select(ProjectVersionRow.id).where(
-            ProjectVersionRow.snapshot["generation_ids"].contains([g.id])).limit(1))
+        used = db.scalar(select(ProjectGenerationRow.project_id).where(
+            ProjectGenerationRow.generation_id == g.id).limit(1))
         if used is not None:
             raise HTTPException(409, "this model already belongs to a project")
         try:
@@ -316,11 +320,18 @@ def list_projects(user: CurrentUser):
             ProjectRow.owner_id == user.id,
             ProjectRow.id.in_(select(ProjectGrantRow.project_id).where(
                 ProjectGrantRow.user_id == user.id))))).all()
+        ids = [r.id for r in rows]
+        latest = {v.project_id: v for v in db.scalars(
+            select(ProjectVersionRow).where(ProjectVersionRow.project_id.in_(ids))
+            .ext(distinct_on(ProjectVersionRow.project_id))
+            .order_by(ProjectVersionRow.project_id, ProjectVersionRow.number.desc()))}
+        roles = dict(db.execute(select(ProjectGrantRow.project_id, ProjectGrantRow.role).where(
+            ProjectGrantRow.user_id == user.id, ProjectGrantRow.project_id.in_(ids))).all())
         out = []
         for r in rows:
-            v = _latest(db, r.id)
+            v = latest.get(r.id)
             out.append({
-                "id": r.id, "role": project_role(db, r, user.id), "name": r.data["name"], "floor_count": len(r.data["floors"]),
+                "id": r.id, "role": "owner" if r.owner_id == user.id else roles.get(r.id), "name": r.data["name"], "floor_count": len(r.data["floors"]),
                 "version": v.number if v else 0,
                 "updated_at": (v.created_at if v else r.created_at).isoformat(),
                 "thumbnail": None,

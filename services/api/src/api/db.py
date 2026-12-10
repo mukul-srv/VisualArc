@@ -15,7 +15,7 @@ from sqlalchemy import (
     func,
     true,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 # compose credentials from docker-compose.yml / .env.example (local dev only)
@@ -93,6 +93,23 @@ class ProjectVersionRow(Base):
     message: Mapped[str] = mapped_column(String(200))
     # {floors, generation_ids, params: {floor_id: {name: {value, source}}}}
     snapshot: Mapped[dict] = mapped_column(JSONB)
+
+
+class ProjectGenerationRow(Base):
+    """Every generation any version of a project used (kept in step with project_versions.snapshot)."""
+
+    __tablename__ = "project_generations"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    generation_id: Mapped[str] = mapped_column(ForeignKey("generations.id"), primary_key=True, index=True)
+
+
+def link_generations(db: Session, version: ProjectVersionRow) -> None:
+    """Record the version's generations; call after the generation rows exist (flushes)."""
+    ids = set(version.snapshot.get("generation_ids", []))
+    if ids:
+        db.flush()
+        db.execute(insert(ProjectGenerationRow).values(
+            [{"project_id": version.project_id, "generation_id": g} for g in ids]).on_conflict_do_nothing())
 
 
 class ProjectGrantRow(Base):
