@@ -445,8 +445,8 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
     """The account for this provider identity: existing link, else an existing OAuth-only
     user with the same VERIFIED email (linked), else a new OAuth-only user. Returns an
     error code instead when there is no verified email ("no_verified_email") or the email
-    belongs to a password account ("email_exists"): register never verifies email, so
-    auto-linking there would allow pre-account takeover."""
+    belongs to a VERIFIED password account ("email_exists"). An unverified password account
+    is taken over (password cleared, marked verified) so squatting cannot block the owner."""
     with session() as db:
         link = db.scalar(
             select(OAuthAccountRow).where(
@@ -461,7 +461,13 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
         email = p.email.strip().lower()
         user = db.scalar(select(UserRow).where(UserRow.email == email))
         if user is not None and user.password_hash is not None:
-            return "email_exists"
+            if user.email_verified_at is not None:
+                return "email_exists"
+            # unverified sign-up cannot block the real owner: provider-verified login takes it over
+            user.password_hash, user.email_verified_at = None, datetime.now(UTC)
+            code = db.get(EmailCodeRow, email)
+            if code is not None:
+                db.delete(code)
         if user is None:
             user = UserRow(
                 id=new_id(), email=email, password_hash=None,
