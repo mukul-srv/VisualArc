@@ -5,7 +5,6 @@ the viewer does); a standalone generation exports its one floor. Same access as 
 viewer role or the share link. Blocked generations have no canonical model stored, so they give 404.
 """
 
-import json
 import re
 from typing import Literal
 
@@ -13,7 +12,7 @@ from fastapi import HTTPException, Response
 
 from api.access import owned
 from api.db import GenerationRow, ProjectRow, session
-from api.engine.canonical.model import Project
+from api.engine.canonical.model import Project, load_project
 from api.engine.exporters.ifc import build_ifc
 from api.engine.exporters.obj import build_obj
 from api.generations import public_router as generations_public
@@ -28,7 +27,7 @@ MEDIA = {"obj": "model/obj", "ifc": "application/x-step"}
 
 def _canonical(prefix: str) -> Project:
     try:
-        return Project.model_validate(json.loads(blob_path(f"{prefix}/model.canonical.json").read_text("utf-8")))
+        return load_project(blob_path(f"{prefix}/model.canonical.json").read_text("utf-8"))
     except (OSError, ValueError) as e:
         raise HTTPException(404, "not found") from e
 

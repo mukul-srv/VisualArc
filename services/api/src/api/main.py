@@ -23,6 +23,7 @@ from api import underlays as _underlays  # noqa: F401
 from api.auth import router as auth_router
 from api.bakes import public_router as bakes_public
 from api.db import session
+from api.engine.canonical.model import ModelTooNew
 from api.generations import public_router as generations_public
 from api.generations import router as generations_router
 from api.jobs import recover_jobs
@@ -97,6 +98,11 @@ app.include_router(bakes_public)
 app.include_router(sharing_router)
 app.include_router(jobs_router)
 app.include_router(conventions_router)
+
+
+@app.exception_handler(ModelTooNew)
+async def _model_too_new(request: Request, exc: ModelTooNew):
+    return JSONResponse(status_code=409, content={"detail": "model is newer than this server"})
 
 
 @app.exception_handler(RequestValidationError)
