@@ -305,7 +305,10 @@ def _shed(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Sett
     f = oriented_frame(r.polygon)
     pts = r.polygon
     if len(pts) > s.roof_skeleton_max_vertices:  # ear clipping is cubic: the same cap and simplify step as a hip roof
-        pts = list(Polygon(pts).simplify(s.roof_simplify_mm).exterior.coords)[:-1]
+        simp = list(Polygon(pts).simplify(s.roof_simplify_mm).exterior.coords)[:-1]
+        if len(simp) >= 3:  # the planner sends a collapsing outline to a flat roof; a direct caller keeps its own
+            pts = simp
+    if pts is not r.polygon:
         notes.append(("roof_shed_simplified", f"the outline has {len(r.polygon)} vertices; the shed roof is built on a simplified outline of {len(pts)} (within {s.roof_simplify_mm:g} mm)"))
     dx, dy = (math.cos(math.radians(r.rise_deg)), math.sin(math.radians(r.rise_deg))) if r.rise_deg is not None \
         else rise_direction(f)
