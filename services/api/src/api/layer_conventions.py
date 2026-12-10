@@ -96,7 +96,7 @@ def upload_layers(upload_id: str, spec: ConventionsSpec, user: CurrentUser,
     if units is not None and units not in USER_UNITS:
         raise HTTPException(422, f"unknown units {units!r}")
     try:
-        doc = load_doc(path)  # parsed once; the read and the preflight reuse it
+        doc = load_doc(path, settings=settings)  # parsed once; the read and the preflight reuse it
         counts = Counter(e.dxf.layer for e in doc.modelspace())
         project = read_dxf(path, building_type="residential", settings=settings,
                            user_units=units, units_override=units_override, doc=doc)
