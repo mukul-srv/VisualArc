@@ -142,6 +142,11 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build
           if [ "${{ contains(github.event.pull_request.labels.*.name, 'e2e') || github.event_name == 'schedule' }}" = true ]; then npm run e2e; else npm run e2e -- smoke landing save-flow; fi
+      # the public static demo must still build (after the e2e run, which uses the normal build above)
+      - working-directory: apps/web
+        env:
+          NEXT_PUBLIC_DEMO_ONLY: "1"
+        run: npm run build
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
