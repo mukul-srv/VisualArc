@@ -27,7 +27,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from api.access import can_access, owned
-from api.db import GenerationRow, ProjectRow, ProjectVersionRow, session
+from api.db import GenerationRow, ProjectGenerationRow, ProjectRow, session
 from api.sharing import Principal
 from api.storage import blob_path, valid_id
 
@@ -175,8 +175,8 @@ def bake_dir(generation_id: str, key: str) -> Path:
 def projects_of(db, generation_id: str) -> list:
     """(project id, deleted_at) of every project whose versions use the generation."""
     return db.execute(select(ProjectRow.id, ProjectRow.deleted_at).join(
-        ProjectVersionRow, ProjectVersionRow.project_id == ProjectRow.id).where(
-        ProjectVersionRow.snapshot["generation_ids"].contains([generation_id])).distinct()).all()
+        ProjectGenerationRow, ProjectGenerationRow.project_id == ProjectRow.id).where(
+        ProjectGenerationRow.generation_id == generation_id)).all()
 
 
 def _still_wanted(generation_id: str) -> bool:

@@ -14,10 +14,10 @@ from sqlalchemy.orm import Session
 
 from api.db import (
     GenerationRow,
+    ProjectGenerationRow,
     ProjectGrantRow,
     ProjectInviteRow,
     ProjectRow,
-    ProjectVersionRow,
     UserRow,
 )
 from api.storage import valid_id
@@ -60,8 +60,8 @@ def can_access(db: Session, row, who: "str | Who", need: str = "owner") -> bool:
         return r is not None and RANK[r] >= RANK[need]
     if isinstance(row, GenerationRow) and need != "owner":
         ps = db.scalars(select(ProjectRow).join(
-            ProjectVersionRow, ProjectVersionRow.project_id == ProjectRow.id).where(
-            ProjectVersionRow.snapshot["generation_ids"].contains([row.id])).distinct()).all()
+            ProjectGenerationRow, ProjectGenerationRow.project_id == ProjectRow.id).where(
+            ProjectGenerationRow.generation_id == row.id)).all()
         if ps:  # project roles decide, so a removed editor loses the floors they generated
             return any(RANK.get(project_role(db, p, who), 0) >= RANK[need] for p in ps)
     return row.owner_id is not None and row.owner_id == who.user_id

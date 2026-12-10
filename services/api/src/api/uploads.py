@@ -58,14 +58,25 @@ def get_presets() -> dict:
     return {k: asdict(v) for k, v in DEFAULTS.building_presets}
 
 
+def _ifc_read(path):
+    project = read_ifc(path)
+    return project, [] if has_blocking(project) else storeys(path)
+
+
+def _dxf_preflight(path) -> tuple[dict, dict]:
+    """Inventory + read + preflight of a stored DXF, parsing the file once. Sync: CPU-bound, run in a thread."""
+    doc = load_doc(path)
+    project = read_dxf(path, building_type="residential", doc=doc)
+    return build_inventory(path, doc=doc), preflight(path, project, DEFAULTS, doc=doc)
+
+
 async def _ifc_upload(path, upload_id: str, user, filename: str | None) -> dict:
     """An IFC body: read once for the issues and the storeys; the project is made by POST /uploads/{id}/ifc."""
-    project = read_ifc(path)
+    project, floors = await run_in_threadpool(_ifc_read, path)
     with session() as db:
         name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
         db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user.id, filename=name))
         db.commit()
-    floors = [] if has_blocking(project) else storeys(path)
     return {"upload_id": upload_id, "kind": "ifc", "storeys": floors,
             "inventory": {"layers": [], "entity_counts": {}},  # DXF-only parts of the contract: empty
             "issues": [i.model_dump(mode="json") for i in project.issues], "needs": [],
@@ -99,8 +110,7 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
             await run_in_threadpool(convert_in_place, path)
         if is_ifc(path):
             return await _ifc_upload(path, upload_id, user, filename)
-        inventory = build_inventory(path)
-        project = read_dxf(path, building_type="residential")
+        inventory, pre = await run_in_threadpool(_dxf_preflight, path)
     except InputError as e:
         path.unlink(missing_ok=True)
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
@@ -117,7 +127,7 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
     except BaseException:
         path.unlink(missing_ok=True)  # no blob without its metadata row
         raise
-    return {"upload_id": upload_id, "inventory": inventory, **preflight(path, project, DEFAULTS)}
+    return {"upload_id": upload_id, "inventory": inventory, **pre}
 
 
 class FloorConfirm(BaseModel):
@@ -335,10 +345,8 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
         tmp = path.with_name(path.name + ".tmp")
         notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
         tmp.replace(path)
-        inventory = build_inventory(path)
-        project = read_dxf(path, building_type="residential")
+        inventory, pre = _dxf_preflight(path)
     except ValueError as e:  # InputError is one; so is a bad two-point scale
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
-    pre = preflight(path, project, DEFAULTS)
     return {"upload_id": upload_id, "kind": "dxf", "inventory": inventory, "scale_ratio": ratio,
             **pre, "issues": [*(i.model_dump(mode="json") for i in notes), *pre["issues"]]}

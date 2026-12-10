@@ -359,3 +359,25 @@ def test_empty_elevation_message_and_order_follow_request_order(client):
     assert by_name["Ground"]["floor"]["elevation"]["value"] == 3000.0  # residential step
     msg = next(i["message"] for i in by_name["Ground"]["issues"] if i["code"] == "elevation_defaulted")
     assert "floor 2 in floor order" in msg and "detected" not in msg
+
+
+def test_a_wall_anchor_without_an_extent_is_reported_not_a_crash():
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    doc.modelspace().add_lwpolyline([], dxfattribs={"layer": "L1|A-WALL"})
+    doc.modelspace().add_line((0, 0), (10, 0), dxfattribs={"layer": "L2|A-WALL"})
+    s = detect_floors(doc, 1.0)
+    assert [c.key for c in s.candidates] == ["L2"]
+    assert "cluster without walls" in " | ".join(i.message for i in s.issues)
+
+
+def test_lower_case_prefix_and_polyline_only_floors_are_detected():
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 0), (5000, 0)], dxfattribs={"layer": "l1|A-WALL"})  # lower-case prefix
+    msp.add_polyline2d([(0, 0), (5000, 0), (5000, 4000)], dxfattribs={"layer": "L2|A-WALL"})  # old-style POLYLINE
+    assert sorted(c.key for c in detect_floors(doc, 1.0).candidates) == ["L2", "l1"]
+    spatial = ezdxf.new("R2018", setup=False)
+    spatial.modelspace().add_circle((0, 0), 1000, dxfattribs={"layer": "A-WALL"})  # a circle is geometry too
+    assert len(detect_floors(spatial, 1.0).candidates) == 1

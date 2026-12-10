@@ -2,6 +2,9 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { COMMANDS, keyHint } from "../src/lib/commands";
 
+/** Per-run test accounts: a fresh owner and viewer each run, so the shared scratch DB does not pile up one user's projects. */
+export const e2eEmail = (role: string) => `${role}-${process.env.E2E_RUN}@e2e.test`;
+
 const input = (file: string) => path.resolve(__dirname, "../../../fixtures/input", file);
 
 /** Upload a fixture (fixture_a.dxf unless named) through the UI and land in its model tab (a standalone generation); returns the generation id. */
