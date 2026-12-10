@@ -33,7 +33,7 @@
 .inspector :global(.chip.prov:is([data-prov="defaulted"], [data-prov="inferred"]))::before { border-top-color: var(--ink-2); border-top-width: 3px; }
 .bottom { grid-area: bottom; position: relative; overflow: auto; border-top: 1px solid var(--hair); }
 .status { grid-area: status; min-height: 28px; padding: 0 12px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; font-family: var(--mono) !important; background: var(--panel); border-top: 1px solid var(--hair); font-size: 12px; }
-.strip { grid-row: 1; min-width: 0; display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; overflow-x: auto; border-bottom: 1px solid var(--hair); }
+.strip { grid-row: 1; min-width: 0; display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; overflow: auto hidden; border-bottom: 1px solid var(--hair); }
 .tabs { display: contents; } /* tab i and its × share grid cell i (× overlays the tab's right edge); DOM order stays tabs, then ×s */
 .tabs button { flex: none; }
 .tabs [aria-selected="true"] { font-weight: 600; }
