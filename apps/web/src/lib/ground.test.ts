@@ -303,19 +303,44 @@ test("the walker climbs the terrace stair, crosses the railing gap at its head o
   expect(stopped).toBeLessThan(0.4);
 });
 
-test("two stacked flights: the upper flight overhead does not block walking up the lower one", () => {
+test("two stacked flights: up and down both, the flight overhead never blocks; the side of a flight still does", () => {
   const g = new THREE.Group();
-  const rise = 0.147; // 19 risers = 2.79 m, one storey
-  for (let k = 1; k <= 19; k++) {
+  const rise = 0.147; // 19 risers = 2.79 m, one storey; the 19th riser is the landing (as the engine builds it: n-1 blocks)
+  const top = 19 * rise;
+  for (let k = 1; k <= 18; k++) {
     const extra = k === 1 ? { riser_height: { value: 147 } } : {};
     g.add(box("stair", (k - 1) * 0.25, k * 0.25, 0, k * rise, 0, 1, extra)); // floor 0 flight
-    g.add(box("stair", (k - 1) * 0.25, k * 0.25, 19 * rise, 19 * rise + k * rise, 0, 1, extra)); // floor 1 flight, same footprint
+    g.add(box("stair", (k - 1) * 0.25, k * 0.25, top, top + k * rise, 0, 1, extra)); // floor 1 flight on the same footprint
   }
-  g.add(box("floor_boundary", -3, 0, -0.001, 0, 0, 1));
+  g.add(box("floor_boundary", -3, 0, -0.001, 0, 0, 1)); // floor 0
+  g.add(box("floor_boundary", -3, 0, top - 0.001, top, 0, 1), box("floor_boundary", 4.5, 8, top - 0.001, top, 0, 1)); // floor 1 either side of the flights
   g.updateMatrixWorld(true);
-  const r = walkX(g, -0.2, 0, 4.5); // to the last tread but one: the upper flight lies right above all of it
-  expect(r.blocked).toBe(false);
-  expect(r.feet).toBeCloseTo(18 * rise, 2);
+  const supports = collectSupports(g);
+  const limit = stepUpLimit(g);
+  /** Walk from `x` to `to` in 0.05 m steps (either way) at z 0.5; the walker's feet follow the ground. */
+  const walk = (x: number, feet: number, to: number) => {
+    const dir = Math.sign(to - x);
+    while (Math.abs(to - x) > 1e-9) {
+      const nx = x + dir * Math.min(0.05, Math.abs(to - x));
+      const y = resolveHeight(nx, 0.5, feet, Math.abs(nx - x), supports, 0, limit);
+      if (y === null) return { x, feet, blocked: true };
+      x = nx;
+      feet = y;
+    }
+    return { x, feet, blocked: false };
+  };
+  const up0 = walk(-0.2, 0, 4.7); // floor 0 up the lower flight onto the landing
+  expect(up0).toMatchObject({ blocked: false });
+  expect(up0.feet).toBeCloseTo(top, 2);
+  const down0 = walk(4.7, top, -0.2); // and back down
+  expect(down0).toMatchObject({ blocked: false });
+  expect(down0.feet).toBeCloseTo(0, 2);
+  const up1 = walk(-0.2, top, 4.5); // floor 1 up the upper flight to its top tread
+  expect(up1).toMatchObject({ blocked: false });
+  expect(up1.feet).toBeCloseTo(top + 18 * rise, 2);
+  const down1 = walk(4.5, top + 18 * rise, -0.2);
+  expect(down1).toMatchObject({ blocked: false });
+  expect(down1.feet).toBeCloseTo(top, 2);
   // the side of the lower flight is still a wall to someone standing beside it
-  expect(stepOnto(2, -0.1 + 0.15, 0, 0.05, collectSupports(g), 0, stepUpLimit(g)).ok).toBe(false);
+  expect(resolveHeight(2, 0.05, 0, 0.05, supports, 0, limit)).toBeNull();
 });

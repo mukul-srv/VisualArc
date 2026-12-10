@@ -63,7 +63,6 @@ export const GRAVITY = 9.8; // m/s2
 export const stepUpLimit = (model: THREE.Object3D) => (maxRiser(model) ?? STEP.fallback) + STEP.slack;
 
 const down = new THREE.Vector3(0, -1, 0);
-const box = new THREE.Box3();
 const caster = new THREE.Raycaster();
 
 /** Highest supported surface at (x, z) that is at most `reach` above `fromY` (any depth below); null
@@ -100,12 +99,14 @@ const BODY_TYPES = ["stair", "ramp"];
 export function stepOnto(
   x: number, z: number, feetY: number, travel: number, supports: THREE.Mesh[], baseY: number, stepUp: number,
 ): Step {
-  // a body counts only when its mass reaches down to the walker's feet: a flight of an upper floor starts a
-  // storey higher, so it is overhead (like a slab) and must not block the flight below it (paired stairs stack)
-  const bodies = supports.filter((m) => BODY_TYPES.includes(m.userData?.type) && box.setFromObject(m).min.y <= feetY + 0.05);
-  const top = supportAt(x, z, feetY, bodies, 1000);
-  if (top && top.y > feetY + stepUp) return { ok: false };
   const s = supportAt(x, z, feetY, supports, stepUp);
+  // Standing on a flight or ramp (the ground within a step is its own surface): a flight of another floor
+  // lying above it is overhead, like a slab, and must not block (paired stairs stack, on the way up and down).
+  // From any other ground a body more than a step above is a wall: the side of a flight, a riser, the space under a ramp.
+  if (!(s && BODY_TYPES.includes(s.type))) {
+    const top = supportAt(x, z, feetY, supports.filter((m) => BODY_TYPES.includes(m.userData?.type)), 1000);
+    if (top && top.y > feetY + stepUp) return { ok: false };
+  }
   // a terrace deck has a railing round its edge: stay a body radius inside it (the stair head is deck-free
   // but has the stair under it, so it still counts as ground); four rays, only while standing on a deck
   if (s && s.type === "roof" && DECK_EDGE.some(([dx, dz]) => !supportAt(x + dx * WALK.deckEdge, z + dz * WALK.deckEdge, feetY, supports, stepUp))) return { ok: false };
