@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -98,8 +98,13 @@ def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) ->
     floors = row.data["floors"]
     number, count = db.execute(select(func.max(ProjectVersionRow.number), func.count()).where(
         ProjectVersionRow.project_id == row.id)).one()
-    if count >= int(os.environ.get("MAX_PROJECT_VERSIONS", "200")):
-        raise HTTPException(429, "this project has too many versions; delete it or start a new one")
+    cap = max(int(os.environ.get("MAX_PROJECT_VERSIONS", "200")), 2)
+    if count >= cap:  # prune the oldest, keeping version 1 and the newest; generations stay linked
+        keep = db.scalars(select(ProjectVersionRow.number).where(ProjectVersionRow.project_id == row.id)
+                          .order_by(ProjectVersionRow.number.desc()).limit(cap - 2)).all()
+        db.execute(delete(ProjectVersionRow).where(
+            ProjectVersionRow.project_id == row.id, ProjectVersionRow.number != 1,
+            ProjectVersionRow.number.not_in(keep)))
     number = (number or 0) + 1
     v = ProjectVersionRow(
         id=new_id(), project_id=row.id, number=number, created_by=user_id, message=message,

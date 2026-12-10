@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 
 from api.access import owned
 from api.auth import CurrentUser, current_user, user_rate_limit
-from api.db import UploadRow, session
+from api.db import GenerationRow, UploadRow, session
 from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
 from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, resolve_scale
@@ -77,8 +77,10 @@ def _dxf_preflight(path) -> tuple[dict, dict]:
 
 def _check_quota(user_id: str) -> None:
     with session() as db:
-        if db.scalar(select(func.count()).select_from(UploadRow).where(UploadRow.owner_id == user_id)) >= int(
-                os.environ.get("MAX_USER_UPLOADS", "100")):
+        # only uploads no model was built from yet: used ones are history, not a lifetime cap
+        used = select(1).where(GenerationRow.request["upload_id"].astext == UploadRow.id)
+        if db.scalar(select(func.count()).select_from(UploadRow).where(
+                UploadRow.owner_id == user_id, ~used.exists())) >= int(os.environ.get("MAX_USER_UPLOADS", "100")):
             raise HTTPException(429, "too many uploads stored for this account")
 
 

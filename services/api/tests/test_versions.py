@@ -169,11 +169,15 @@ def test_import_owner_unknown_email(client, tmp_path):
     assert import_projects() == (1, 0)  # nothing was imported by the failed call
 
 
-def test_version_cap_is_429(client, proj, monkeypatch):
+def test_version_cap_prunes_oldest_but_keeps_first_and_newest(client, proj, monkeypatch):
     pid, _ = proj
-    monkeypatch.setenv("MAX_PROJECT_VERSIONS", str(len(client.get(f"{P}/{pid}/versions").json())))
-    r = client.post(f"{P}/{pid}/versions/1/restore")
-    assert r.status_code == 429 and "too many versions" in r.json()["detail"]
+    monkeypatch.setenv("MAX_PROJECT_VERSIONS", "4")
+    for _ in range(5):
+        newest = client.get(f"{P}/{pid}/versions").json()[0]["number"]
+        assert client.post(f"{P}/{pid}/versions/{newest}/restore").status_code == 201
+    nums = [v["number"] for v in client.get(f"{P}/{pid}/versions").json()]
+    assert nums == [7, 6, 5, 1]  # 4 kept: the newest 3 and version 1
+    assert client.get(f"{P}/{pid}").json()["floors"]  # the project still reads
 
 
 def test_mutations_are_rate_limited_but_reads_are_not(other, monkeypatch):

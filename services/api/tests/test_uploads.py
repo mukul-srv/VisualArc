@@ -122,3 +122,13 @@ def test_upload_count_cap_is_429_per_user(client, tmp_path, monkeypatch):
     assert r.status_code == 429 and "too many uploads" in r.json()["detail"]
     assert len(_stored(tmp_path)) == 1  # the refused body was never written
     assert TestClient(app).post(URL, content=body).status_code == 201  # another account is unaffected
+
+
+def test_used_uploads_do_not_count_towards_the_cap(client, monkeypatch):
+    monkeypatch.setenv("MAX_USER_UPLOADS", "1")
+    body = FIXTURE_A.read_bytes()
+    uid = client.post(URL, content=body).json()["upload_id"]
+    assert client.post(URL, content=body).status_code == 429  # one unused upload fills the cap
+    gen = {"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000}
+    assert client.post("/api/v1/generations", json=gen).status_code == 201  # now used
+    assert client.post(URL, content=body).status_code == 201
