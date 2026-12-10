@@ -305,18 +305,42 @@ def _within(count: int, limit: int, what: str) -> None:
         )
 
 
-def resolve_scale(doc, user_units: str | None = None, override: bool = False) -> float | None:
-    """Drawing units -> mm, or None when the units are missing, conflicting or
-    unsupported (read_dxf reports those as blocking issues). `override`: the user's units
-    replace a header they say is wrong."""
-    code = doc.header.get("$INSUNITS", 0)
-    user = USER_UNITS[user_units] if user_units else None
-    if isinstance(code, bool) or not isinstance(code, int) or (code and user and code != user and not override):
-        return None
+def resolve_units(doc, user_units: str | None = None, override: bool = False, settings: Settings = DEFAULTS):
+    """The one units rule: (k, blocking issues, overridden, from_user). k = drawing units -> mm, or None
+    with the blocking issue that says why (units missing, conflicting or unsupported). `override`: the
+    user's units replace a header they say is wrong. `from_user`: the scale depends on the user's units."""
+    insunits = doc.header.get("$INSUNITS", 0)
+    if isinstance(insunits, bool) or not isinstance(insunits, int):
+        return None, [_units_unsupported(insunits)], False, False
+    user_code = USER_UNITS[user_units] if user_units else None
+    conflict = bool(user_code and insunits and insunits != user_code)
+    if conflict and not override:
+        return None, [Issue(
+            code="units_conflict",
+            severity="blocking",
+            message=f"--units {user_units} conflicts with header $INSUNITS="
+            f"{insunits} ({_unit_label(insunits)}); fix the drawing or drop --units. "
+            "If the header is wrong, say so explicitly (--units-override) and your units are used",
+        )], False, False
+    if not insunits and not user_code:
+        return None, [*_no_plan_geometry(doc, settings), Issue(
+            code="units_missing",
+            severity="blocking",
+            message="$INSUNITS is not set; supply --units, refusing to guess",
+        )], False, False
+    # a header that agrees with --units stays source_extracted; only a missing header or an override
+    # makes the scale depend on the user
+    overridden = conflict
+    from_user = not insunits or overridden
     try:
-        return units.conversion_factor((user if override and user else code or user), units.MM) if code or user else None
-    except (TypeError, ValueError):
-        return None
+        return units.conversion_factor(user_code if from_user else insunits, units.MM), [], overridden, from_user
+    except (TypeError, ValueError):  # e.g. 21 US survey feet, or a code not in the table
+        return None, [_units_unsupported(insunits)], False, False
+
+
+def resolve_scale(doc, user_units: str | None = None, override: bool = False) -> float | None:
+    """Drawing units -> mm, or None when the units are missing, conflicting or unsupported."""
+    return resolve_units(doc, user_units, override)[0]
 
 
 def _ref(e) -> SourceRef:
@@ -472,18 +496,13 @@ def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
     ]
 
 
-def _units_unsupported(project: dict, value) -> Project:
-    return Project(
-        **project,
-        issues=[
-            Issue(
-                code="units_unsupported",
-                severity="blocking",
-                message=f"header $INSUNITS={value!r} is not a supported unit "
-                "(supported: mm, cm, m, in, ft); supply a drawing in a supported "
-                "unit. --units only applies when the header is missing",
-            )
-        ],
+def _units_unsupported(value) -> Issue:
+    return Issue(
+        code="units_unsupported",
+        severity="blocking",
+        message=f"header $INSUNITS={value!r} is not a supported unit "
+        "(supported: mm, cm, m, in, ft); supply a drawing in a supported "
+        "unit. --units only applies when the header is missing",
     )
 
 
@@ -546,45 +565,9 @@ def read_dxf(
     project = {"id": path.stem, "source_file": path.name}
 
     insunits = doc.header.get("$INSUNITS", 0)
-    if isinstance(insunits, bool) or not isinstance(insunits, int):
-        return _units_unsupported(project, insunits)
-    user_code = USER_UNITS[user_units] if user_units else None
-    overridden = bool(user_code and insunits and insunits != user_code and units_override)
-    if user_code and insunits and insunits != user_code and not units_override:
-        return Project(
-            **project,
-            issues=[
-                Issue(
-                    code="units_conflict",
-                    severity="blocking",
-                    message=f"--units {user_units} conflicts with header $INSUNITS="
-                    f"{insunits} ({_unit_label(insunits)}); fix the drawing or drop --units. "
-                    "If the header is wrong, say so explicitly (--units-override) and your units are used",
-                )
-            ],
-        )
-    if not insunits and not user_code:
-        return Project(
-            **project,
-            issues=[
-                *_no_plan_geometry(doc, settings),
-                Issue(
-                    code="units_missing",
-                    severity="blocking",
-                    message="$INSUNITS is not set; supply --units, refusing to guess",
-                )
-            ],
-        )
-    # header agrees with --units: stays source_extracted; only a missing header
-    # makes the scale depend on the user
-    from_user = not insunits or overridden
-    try:
-        k = units.conversion_factor(user_code if from_user else insunits, units.MM)
-    except (
-        TypeError,
-        ValueError,
-    ):  # e.g. 21 US survey feet, or a code not in the table
-        return _units_unsupported(project, insunits)
+    k, blocked, overridden, from_user = resolve_units(doc, user_units, units_override, settings)
+    if k is None:
+        return Project(**project, issues=blocked)
 
     # The floor offset is applied here, at the single point where coordinates enter
     # (after unit scaling, before every geometry rule): downstream code sees plain
@@ -1440,15 +1423,15 @@ def read_dxf(
                         ridge_axis=pl.ridge_axis, ridge_deg=pl.ridge_deg, rise_deg=pl.rise_deg,
                         ridge_height=Measured(value=pl.ridge_height, source="inferred"),
                     )
-                roof = Roof(
+                new_roof = Roof(
                     id=pl.id, kind=pl.kind, requested=pl.requested, polygon=pl.outline.polygon,
                     outline_source=pl.outline.source, base_elevation=base,
                     type_param=Param(value=req_t, unit="none", source=t_src),
                     sources=pl.outline.refs, **kw)
-                roofs.append(roof)
-                if roof.kind != "terrace":  # a terrace is built after its stair is placed (below)
+                roofs.append(new_roof)
+                if new_roof.kind != "terrace":  # a terrace is built after its stair is placed (below)
                     notes: list = []
-                    build_roof_parts(roof, settings, notes)  # what the build repaired or left out is recorded, not silent
+                    build_roof_parts(new_roof, settings, notes)  # what the build repaired or left out is recorded, not silent
                     issues += [Issue(code=c, severity="warning", message=f"{pl.id}: {m}", sources=pl.outline.refs)
                                for c, m in dict(notes).items()]
             if plans and style_label:
