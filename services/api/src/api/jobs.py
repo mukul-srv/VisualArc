@@ -13,7 +13,7 @@ import logging
 import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -129,11 +129,16 @@ def execute(job_id: str) -> None:
         _fail(job_id, f"Generation failed during {stage}. Try again; if it keeps failing, contact the operator.")
 
 
-def recover_jobs() -> int:
-    """Fail jobs a previous process left queued or running. Returns how many."""
+RECOVER_GRACE = timedelta(minutes=15)
+
+
+def recover_jobs(grace: timedelta = RECOVER_GRACE) -> int:
+    """Fail jobs a previous process left queued or running. Returns how many. Rows touched in the
+    last 15 min are skipped: a live process (second worker) may own them."""
     shutil.rmtree(blob_path("bake-work"), ignore_errors=True)  # uploads of bakes that can no longer run
     with session() as db, db.begin():
-        r = db.execute(update(JobRow).where(JobRow.status.in_(("queued", "running"))).values(
+        r = db.execute(update(JobRow).where(
+            JobRow.status.in_(("queued", "running")), JobRow.updated_at < datetime.now(UTC) - grace).values(
             status="failed", error=RESTART_ERROR, updated_at=datetime.now(UTC)))
         return r.rowcount
 

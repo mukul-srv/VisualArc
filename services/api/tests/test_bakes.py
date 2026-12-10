@@ -6,6 +6,7 @@ import json
 import struct
 import sys
 import tomllib
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -167,7 +168,7 @@ def test_textured_upload_and_limits(monkeypatch):
         assert _start(c, gid, key=k * 64).status_code == 202
     assert _start(c, gid, key="e" * 64).status_code == 429
     assert not jobs._uploading
-    jobs.recover_jobs()
+    jobs.recover_jobs(timedelta(0))
     assert not blob_path("bake-work").exists()
 
 

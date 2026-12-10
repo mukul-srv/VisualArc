@@ -1,5 +1,6 @@
 """Generation jobs: stage progression, failure reporting, restart recovery, access."""
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -96,14 +97,20 @@ def test_unexpected_error_and_blocking_issues(monkeypatch):
     assert s["status"] == "failed" and "Blocking" in s["error"] and s["result"]["issues"][0]["code"] == "X"
 
 
-def test_restart_recovery_fails_running_and_queued_only():
+def test_restart_recovery_fails_running_and_queued_only(monkeypatch):
+    monkeypatch.setenv("MAX_USER_JOBS", "10")
     c = TestClient(app)
     queued, running, done = (_start(c).json()["job_id"] for _ in range(3))
+    fresh = _start(c).json()["job_id"]  # a live second worker's job: updated just now
+    old = datetime.now(UTC) - timedelta(hours=1)
     with session() as db:
         db.get(JobRow, running).status = "running"
         db.get(JobRow, done).status = "succeeded"
+        for j in (queued, running, done):
+            db.get(JobRow, j).updated_at = old
         db.commit()
     assert jobs.recover_jobs() >= 2
+    assert _status(c, fresh).json()["status"] == "queued"
     for jid, want in ((queued, "failed"), (running, "failed"), (done, "succeeded")):
         assert _status(c, jid).json()["status"] == want
     assert _status(c, running).json()["error"] == jobs.RESTART_ERROR
