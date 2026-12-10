@@ -127,7 +127,7 @@ Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_OR
 ## API
 | Method and path | Purpose |
 |---|---|
-| `GET /health` | liveness |
+| `GET /health`, `GET /health/live` | readiness (DB and data dir; 503 on failure), liveness |
 | `POST /api/v1/uploads` | body = raw DXF (`application/octet-stream`); returns `upload_id`, inventory, issues, `needs` (`wall_height`, `units`). 413 over size, 422 invalid or over a limit |
 | `POST /api/v1/uploads/{id}/split` | confirm floors of a consolidated DXF; 201 with one project and one generation per floor, 409 if any floor blocks |
 | `POST /api/v1/projects`, `POST /api/v1/projects/{pid}/floors`, `GET /api/v1/projects/{pid}` | multi-floor projects |
@@ -135,6 +135,10 @@ Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_OR
 | `GET /api/v1/generations/{id}/artifacts/{glb,meta,canonical,report}` | download artifacts |
 | `GET /api/v1/projects/{pid}/export/{obj,ifc}`, `GET /api/v1/generations/{id}/export/{obj,ifc}` | OBJ (metres, Y up, as the GLB) or IFC4 (mm; typed elements per storey, provenance property sets; unmappable elements become proxies with a recorded issue); viewer role or share link |
 | `POST /api/v1/uploads` (IFC body), `POST /api/v1/uploads/{id}/ifc` | an IFC upload is detected by its header; the second call makes a project with a floor per storey (unsupported entities are reported as issues) |
+
+## Deploy
+Set: `DATABASE_URL`, `SESSION_SECRET`, `AUTH_COOKIE_SECURE=true`, `API_CORS_ORIGINS` (the public web origin), `API_DATA_DIR` (persistent volume), `REQUIRE_EMAIL_VERIFICATION` (leave unset = on), `TRUSTED_PROXY_HOPS` (number of reverse proxies in front of the API), SMTP (`SMTP_HOST/PORT/USER/PASSWORD/FROM`) and OAuth (`GITHUB_*`, `GOOGLE_*`, `WEB_BASE_URL`) as needed.
+Back up the database and `API_DATA_DIR` together: rows point at files in the data dir.
 
 ## Limits (provisional)
 Enforced before interpretation (CLI exit 3, API 422): **600** wall-layer segments,
