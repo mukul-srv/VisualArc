@@ -9,10 +9,18 @@ what an earlier op made (its handle is that op's id). A target that is no longer
 """
 
 import math
+import re
 from collections.abc import Sequence
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from shapely.geometry import Point, Polygon
 
 from api.engine.canonical.model import Issue, Room, SourceRef
@@ -93,7 +101,15 @@ class OpeningRef(_M):
 
 
 class _Op(_M):
-    id: str = Field(pattern=r"^e\d+$", max_length=64)  # the web's `e<n>` (plan-edit.ts nextId); becomes the edit's source handle
+    id: str = Field(min_length=1, max_length=64)  # chosen by the client; becomes the edit's source handle
+
+    @field_validator("id")
+    @classmethod
+    def _web_id(cls, v: str, info: ValidationInfo) -> str:
+        # new requests use the web's `e<n>` (plan-edit.ts nextId); edits stored before that rule replay as saved
+        if not (info.context or {}).get("stored") and not re.fullmatch(r"e\d+", v):
+            raise ValueError("edit id must look like e1, e2, ...")
+        return v
 
 
 class _Dims(_M):
