@@ -90,3 +90,26 @@ def test_concurrent_saves_of_one_model_make_one_project(client):
         codes = list(ex.map(lambda i: client.post(f"{P}/from-generation", json={"generation_id": gid, "name": f"N{i}"}).status_code, range(4)))
     assert sorted(codes) == [201, 409, 409, 409]
     assert len(client.get(P).json()) == 1
+
+
+def test_list_and_recent_query_count_is_constant(client):
+    from sqlalchemy import event
+
+    from api.db import _engine, database_url
+
+    upload = _upload(client)
+    counts = []
+    for n in (2, 6):
+        for i in range(n):
+            _via_create(client, upload, f"p{n}-{i}")
+        seen = []
+        eng = _engine(database_url())
+        fn = lambda *a, s=seen: s.append(1)
+        event.listen(eng, "before_cursor_execute", fn)
+        try:
+            assert client.get(P).status_code == 200
+            assert client.get("/api/v1/generations/recent").status_code == 200
+        finally:
+            event.remove(eng, "before_cursor_execute", fn)
+        counts.append(len(seen))
+    assert counts[0] == counts[1]

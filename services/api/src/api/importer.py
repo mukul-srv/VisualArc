@@ -4,7 +4,14 @@ import json
 
 from sqlalchemy import select
 
-from api.db import GenerationRow, ProjectRow, ProjectVersionRow, UserRow, session
+from api.db import (
+    GenerationRow,
+    ProjectRow,
+    ProjectVersionRow,
+    UserRow,
+    link_generations,
+    session,
+)
 from api.storage import blob_path, data_dir, new_id, valid_id
 
 
@@ -51,8 +58,10 @@ def _claim(db, row: ProjectRow, owner: str) -> None:
         elif g is not None and g.owner_id is None:
             g.owner_id = owner
     if db.scalar(select(ProjectVersionRow.id).where(ProjectVersionRow.project_id == row.id).limit(1)) is None:
-        db.add(ProjectVersionRow(
+        v = ProjectVersionRow(
             id=new_id(), project_id=row.id, number=1, created_by=owner, message="Imported",
             snapshot={"floors": floors, "generation_ids": [f["generation_id"] for f in floors],
                       "params": row.data.get("params", {})},
-        ))
+        )
+        db.add(v)
+        link_generations(db, v)

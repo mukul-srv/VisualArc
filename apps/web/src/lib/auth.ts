@@ -6,8 +6,17 @@ export type Providers = { github: boolean; google: boolean };
 export const MIN_PASSWORD = 10; // mirrors the API rule; the API is the authority
 
 // Same-site relative paths only, so `?next=` cannot send the user off-site.
-export const safeNext = (next: string | null | undefined): string =>
-  next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+// Control chars and backslashes are stripped or rewritten by browsers ("/\t/evil.com" -> "//evil.com"), so reject them, then
+// resolve against a dummy origin and keep the result only if it stayed on it.
+export const safeNext = (next: string | null | undefined): string => {
+  if (!next || !next.startsWith("/") || /[\u0000-\u001f\u007f\\]/.test(next)) return "/";
+  try {
+    const u = new URL(next, "http://x");
+    return u.origin === "http://x" ? u.pathname + u.search + u.hash : "/";
+  } catch {
+    return "/"; // "//", "//[", "//:" are not valid URLs
+  }
+};
 
 export const loginUrl = (pathname: string, search = ""): string => {
   const next = safeNext(pathname + search);

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { clickUntil, createProject, openFirstPlan } from "./helpers";
+import { clickUntil, createProject, e2eEmail, openFirstPlan } from "./helpers";
 
 const SLOW = { timeout: 60_000 };
 
@@ -24,10 +24,10 @@ test("comments: anchors, kept drafts, and the viewer, project and 400px states",
   // share with a viewer who may not comment yet
   await page.getByRole("tab", { name: "Sharing" }).click();
   const sharing = page.getByRole("region", { name: "Sharing" });
-  await sharing.getByLabel("Email").fill("viewer@e2e.test");
+  await sharing.getByLabel("Email").fill(e2eEmail("viewer"));
   await sharing.getByLabel("New viewer can comment").uncheck();
   await sharing.getByRole("button", { name: "Add" }).click();
-  const may = sharing.getByRole("checkbox", { name: "viewer@e2e.test can comment" });
+  const may = sharing.getByRole("checkbox", { name: `${e2eEmail("viewer")} can comment` });
   await expect(may).not.toBeChecked(SLOW);
 
   const context = await browser.newContext({ storageState: "e2e/.auth/viewer.json" });

@@ -27,7 +27,7 @@ from sqlalchemy import delete, select
 
 from api import verification
 from api.access import claim_invites
-from api.db import OAuthAccountRow, SessionRow, UserRow, session
+from api.db import EmailCodeRow, OAuthAccountRow, SessionRow, UserRow, session
 from api.storage import new_id
 
 router = APIRouter(prefix="/api/v1/auth")
@@ -178,6 +178,7 @@ def register(req: RegisterRequest):
     need = verification.required()
     now = datetime.now(UTC)
     name = (req.display_name or req.email.split("@")[0]).strip()
+    send = True
     with session() as db:
         user = db.scalar(select(UserRow).where(UserRow.email == req.email))
         if user is None:
@@ -185,14 +186,22 @@ def register(req: RegisterRequest):
                            display_name=name, email_verified_at=None if need else now)
             db.add(user)
         elif need and user.password_hash and user.email_verified_at is None:
-            # abandoned sign-up: nobody has proved this address, so the newest attempt replaces it
-            user.password_hash, user.display_name = _hasher.hash(req.password), name
+            # abandoned sign-up: the newest attempt replaces it, but only once the pending code is
+            # dead; while it lives, a stranger must not re-point the account to their password
+            code = db.get(EmailCodeRow, user.email, with_for_update=True)
+            if code is None or code.expires_at <= now:
+                if code is not None:
+                    db.delete(code)
+                user.password_hash, user.display_name = _hasher.hash(req.password), name
+            else:
+                send = False  # same 202, nothing changed; /resend covers a lost mail
         else:
             raise HTTPException(409, "an account with this email already exists")
         db.commit()
         db.refresh(user)
     if need:
-        verification.send_code(user.email)
+        if send:
+            verification.send_code(user.email)
         return JSONResponse({"verify": True, "email": user.email}, status_code=202)
     return _login_response(user, 201)
 

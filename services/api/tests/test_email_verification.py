@@ -38,6 +38,12 @@ def _register(c, email="v@verify.example"):
     return c.post(f"{A}/register", json={"email": email, "password": PW})
 
 
+def _expire_code(email):
+    with session() as db:
+        db.execute(update(EmailCodeRow).where(EmailCodeRow.email == email).values(expires_at=datetime.now(UTC) - timedelta(minutes=1)))
+        db.commit()
+
+
 def _expire_cooldown(email):
     with session() as db:
         db.execute(update(EmailCodeRow).where(EmailCodeRow.email == email).values(sent_at=datetime.now(UTC) - timedelta(minutes=2)))
@@ -87,17 +93,59 @@ def test_resend_cooldown_and_no_enumeration(client, sent):
     assert len(sent) == 1
 
 
-def test_abandoned_signup_can_be_retaken_verified_cannot(client, sent):
+def test_live_code_blocks_repointing_the_password(client, sent):
+    other = "another long password"
     _register(client, "a@verify.example")
+    code1 = _code(sent)
     _expire_cooldown("a@verify.example")
-    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": "another long password"}).status_code == 202
-    client.post(f"{A}/verify", json={"email": "a@verify.example", "code": _code(sent)})
-    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": PW}).status_code == 409
+    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": other}).status_code == 202
+    assert client.post(f"{A}/verify", json={"email": "a@verify.example", "code": code1}).status_code == 200
+    client.post(f"{A}/logout")
+    assert client.post(f"{A}/login", json={"email": "a@verify.example", "password": other}).status_code == 401
+    assert client.post(f"{A}/login", json={"email": "a@verify.example", "password": PW}).status_code == 200
 
 
-def test_off_without_mailer_keeps_instant_login(client, monkeypatch):
+def test_expired_signup_can_be_retaken_verified_cannot(client, sent):
+    _register(client, "e@verify.example")
+    _expire_code("e@verify.example")
+    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": "another long password"}).status_code == 202
+    client.post(f"{A}/verify", json={"email": "e@verify.example", "code": _code(sent)})
+    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": PW}).status_code == 409
+    client.post(f"{A}/logout")
+    assert client.post(f"{A}/login", json={"email": "e@verify.example", "password": "another long password"}).status_code == 200
+
+
+def test_unset_flag_without_mailer_still_requires_code(client, monkeypatch):
     monkeypatch.delenv("REQUIRE_EMAIL_VERIFICATION", raising=False)
     monkeypatch.delenv("SMTP_HOST", raising=False)
+    assert _register(client, "n@verify.example").status_code == 202
+
+
+def test_mail_failure_is_logged(monkeypatch, caplog):
+    def boom(*a):
+        raise OSError("smtp down")
+
+    monkeypatch.setattr(mail, "send", boom)
+    verification._send_safely("a@b.co", "s", "b")
+    assert "verification mail failed" in caplog.text
+
+
+def test_startup_refuses_without_secret(monkeypatch):
+    from api.main import check_secrets
+
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
+    with pytest.raises(RuntimeError, match="SESSION_SECRET"):
+        check_secrets()
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "0")
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "x")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "y")
+    with pytest.raises(RuntimeError, match="SESSION_SECRET"):
+        check_secrets()
+
+
+def test_off_flag_keeps_instant_login(client, monkeypatch):
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "0")
     assert _register(client, "o@verify.example").status_code == 201
     assert client.get(f"{A}/me").status_code == 200
 

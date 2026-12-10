@@ -5,6 +5,7 @@ Every important value is a `Measured` carrying its provenance.
 """
 
 import itertools
+import json
 import math
 from typing import Literal
 
@@ -25,15 +26,15 @@ from api.engine.settings import DEFAULTS
 # stairs and the next floor still follow the ceiling, and `walls_above_ceiling` says so when either
 # was given. Floor-to-floor stacking: elevations step by the floor-to-floor value.
 # 0.7.1 (a slab per building part) was dropped again: a slab per floor boundary, as in 0.7.0; the
-# optional Slab.boundary_ids / holes of 0.7.1 stay readable ("holes" is always empty now).
+# optional Slab.boundary_ids of 0.7.1 stay readable; Slab.holes is empty except over a floor's own stair (0.16.0).
 # 0.9.0: a floor boundary carries its provenance (`source_extracted` = drawn on the floor layer, `inferred` =
 # derived from the closed outer wall perimeter when the drawing has no floor outline). Older files read as drawn.
 # 0.10.0: user edits (Section D). Provenance gains `user_modified` (a value or name the user changed in the
 # editor) and SourceRef.format gains "edit" (entity_handle = the edit op's id). Older files read unchanged.
 # 0.11.0: IFC import. SourceRef.format gains "ifc" (layer = the IFC class, entity_handle = the GlobalId). Older files read unchanged.
+# 0.12.0: Issue.suggestions (concrete, never auto-applied fixes: units, layer role, gap close, confirm an inferred element). Older files read unchanged.
 # 0.13.0: diagonal walls. An Opening span may run along a diagonal host (it starts at the lower y); everything else is
 # unchanged (a Wall centreline was always any line). Older files read unchanged.
-# 0.12.0: Issue.suggestions (concrete, never auto-applied fixes: units, layer role, gap close, confirm an inferred element). Older files read unchanged.
 # 0.14.0: roofs. Roof.kind/requested gain "shed"; a pitched roof records its verge overhang, sheet thickness,
 # ridge direction (any angle) or shed rise direction, and a flat roof its parapet height. `overhang` is the eave
 # beyond the wall line and `ridge_height` the rise of the underside at the highest point above the wall tops.
@@ -493,3 +494,28 @@ class Project(_Model):
     buildings: list[Building] = []
     issues: list[Issue] = []
     parameters: dict[str, Param] = {}
+
+
+class ModelTooNew(Exception):
+    """The stored model was written by a newer schema than this server understands."""
+
+
+def _ver(v: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in v.split("."))
+
+
+def load_canonical_dict(blob: str) -> dict:
+    """The stored model as plain JSON for callers that only walk it; same version gate as load_project."""
+    data = json.loads(blob)
+    try:
+        newer = _ver(str(data.get("schema_version", SCHEMA_VERSION))) > _ver(SCHEMA_VERSION)
+    except ValueError:  # unparsable version: let validation decide
+        newer = False
+    if newer:
+        raise ModelTooNew(f"model schema {data['schema_version']} is newer than this server ({SCHEMA_VERSION})")
+    return data
+
+
+def load_project(blob: str) -> Project:
+    """Parse a stored canonical model; ModelTooNew when its schema_version is above ours."""
+    return Project.model_validate(load_canonical_dict(blob))
