@@ -155,10 +155,13 @@ def test_zero_length_and_duplicate_edits_are_rejected():
         EditsRequest.model_validate({"edits": [ok, ok]})
 
 
-def test_edit_coordinates_are_bounded():
-    far = {"op": "add_wall", "id": "e1", "start": [0, 0], "end": [1e12, 0], "thickness": 200}
-    with pytest.raises(ValidationError, match="less than or equal"):
+def test_edit_coordinates_are_bounded_for_new_requests_only():
+    wall = {"op": "add_wall", "id": "e1", "start": [5e8, 5e8], "end": [5e8 + 1000, 5e8], "thickness": 200}
+    EditsRequest.model_validate({"edits": [wall]})  # a survey/UTM origin is fine
+    far = {**wall, "end": [1e12, 5e8]}
+    with pytest.raises(ValidationError, match="within"):
         EditsRequest.model_validate({"edits": [far]})
+    EditsRequest.model_validate({"edits": [far]}, context={"stored": True})  # stored edits replay as saved
 
 
 # --- openings of a real drawing -------------------------------------------------------------------------

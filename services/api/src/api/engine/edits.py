@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -29,7 +30,17 @@ from api.engine.geometry2d.openings import Marker, Rect
 from api.engine.geometry2d.walls import Segment
 from api.engine.settings import DEFAULTS, Settings
 
-F = Annotated[float, Field(ge=-1e7, le=1e7, allow_inf_nan=False)]  # mm: 10 km each way; no edit can ask for a planet-sized wall
+COORD_MAX = 1e10  # mm: far beyond survey/UTM origins (~5e8); only an absurd value is refused
+
+
+def _bounded(v: float, info: ValidationInfo) -> float:
+    """New requests only: edits stored before this rule replay as saved (the railing bay cap bounds the build)."""
+    if not (info.context or {}).get("stored") and abs(v) > COORD_MAX:
+        raise ValueError(f"a coordinate must be within {COORD_MAX:g} mm")
+    return v
+
+
+F = Annotated[float, Field(allow_inf_nan=False), AfterValidator(_bounded)]
 Pt = tuple[F, F]
 
 

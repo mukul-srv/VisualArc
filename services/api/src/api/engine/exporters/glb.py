@@ -45,8 +45,8 @@ def material_key(el) -> str:
 
 
 def box_uv(mesh: trimesh.Trimesh, material) -> None:
-    """Box-projected world UVs in metres (call after the mm -> m transform) and the mesh's material: each face projects on the
-    axis its normal points along most, so a texture tiles at real scale. Unmerges vertices (UVs
+    """Box-projected world UVs in metres (call after the mm -> m transform) and the mesh's
+    material: each face projects on the axis its normal points along most, so a texture tiles at real scale. Unmerges vertices (UVs
     differ per face), so watertightness (index topology) is recorded in `metadata` first."""
     mesh.metadata["watertight"] = bool(mesh.is_watertight)
     mesh.unmerge_vertices()
