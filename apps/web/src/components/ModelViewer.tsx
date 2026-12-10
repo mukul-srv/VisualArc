@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchCanonical } from "../lib/canonical";
+import { disposeModel } from "../lib/dispose-model";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -286,8 +288,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   useEffect(() => {
     if (!roomsUrl || !roomsUrl.includes("/artifacts/glb")) return queueMicrotask(() => setRooms([]));
     let live = true;
-    fetch(canonicalUrl(roomsUrl), { credentials: "include" })
-      .then((r) => (r.ok ? r.json() : null))
+    fetchCanonical(canonicalUrl(roomsUrl))
       .then((c) => live && setRooms(c?.buildings?.[0]?.floors?.[0]?.rooms ?? []))
       .catch(() => live && setRooms([]));
     return () => {
@@ -1056,8 +1057,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const canonical = new Map(
           loads.filter((l) => l.url.includes("/artifacts/glb")).map((l) => [
             l.id,
-            fetch(canonicalUrl(l.url), { credentials: "include" })
-              .then((r) => (r.ok ? r.json() : null))
+            fetchCanonical(canonicalUrl(l.url))
               .then((c) => {
                 const floors = c?.buildings?.[0]?.floors;
                 return floors?.length === 1 ? floors[0] : null;
@@ -1241,13 +1241,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       clearTimeout(hintTimer);
       clearSelection();
       clearMeasure();
-      model?.traverse((o) => {
-        // free the previous floor's GPU memory when switching
-        const m = o as THREE.Mesh;
-        m.geometry?.dispose();
-        [m.material].flat().forEach((x) => x?.dispose());
-        (m.userData?.originalMaterial as THREE.Material | undefined)?.dispose();
-      });
+      if (model) disposeModel(model); // free the previous floor's GPU memory when switching
       cache.dispose();
       around.dispose();
       rig.dispose();
@@ -1256,6 +1250,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls.dispose();
       document.removeEventListener("theme", regrid);
       renderer.domElement.removeEventListener("webglcontextlost", onLost);
+      renderer.forceContextLoss(); // the browser caps live WebGL contexts: free this one now
       renderer.dispose();
       el.removeChild(renderer.domElement);
     };
@@ -1560,12 +1555,16 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       )}
       {live && (
         <div className="viewer-stack" data-walking={walking || undefined}>
-          {walking && (
-            <p role="status" className="glass viewer-walkhint">
-              <span className="fine-only">WASD or arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
-              <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
-            </p>
-          )}
+          {/* one live region that stays mounted, so a note or hint added later is announced */}
+          <div role="status" className="viewer-live">
+            {walking && (
+              <p className="glass viewer-walkhint">
+                <span className="fine-only">WASD or arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
+                <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
+              </p>
+            )}
+            {notes.map((n) => <p key={n} className="glass viewer-note">{n}</p>)}
+          </div>
           {hasTour && tour && (
             <TourControls
               tour={tour}
@@ -1577,7 +1576,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               onJump={(n) => tourApi.current.jump(n)}
             />
           )}
-          {notes.map((n) => <p key={n} role="status" className="glass viewer-note">{n}</p>)}
         </div>
       )}
       {walking && (

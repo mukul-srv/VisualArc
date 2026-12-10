@@ -357,8 +357,18 @@ void main(){ float d = length(gl_PointCoord - .5) * 2.;
   return { points, update };
 }
 
-async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors: withDoors = false } = {}) {
+async function createViewer(canvas, opts = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  try {
+    return await buildViewer(renderer, canvas, opts);
+  } catch (e) { // a failed model or texture load must not leave the renderer and its context behind
+    renderer.dispose();
+    renderer.forceContextLoss();
+    throw e;
+  }
+}
+
+async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgress, doors: withDoors = false } = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(20, 1, 1, 300);
   const textures = new THREE.TextureLoader();
@@ -732,7 +742,7 @@ async function createViewer(canvas, { rect, accent = 0x8a4b12, onProgress, doors
   let evening;
   const loadEvening = () => (evening ??= Promise.all(names.map((n) => map(n, 'eve')))
     .then((e) => { names.forEach((n, i) => { parts[n].mat.uniforms.uEve.value = e[i]; renderer.initTexture(e[i]); }); return true; })
-    .catch(() => false));
+    .catch(() => { evening = undefined; return false; })); // a failed load can be tried again
 
   function pickRoom(px, py) {
     raycaster.setFromCamera(new THREE.Vector2(px / w * 2 - 1, 1 - py / h * 2), camera);

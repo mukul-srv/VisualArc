@@ -1,6 +1,7 @@
 // Search over projects, floors and room names (no React). Floors come from each project's manifest and rooms from
 // the canonical JSON of each floor; both are read only when a search needs them and kept per project.
-import { API_BASE, canonicalUrl, getProject, glbUrl, send, type Result } from "./api";
+import { API_BASE, canonicalUrl, getProject, glbUrl, send, wrapJson, type Result } from "./api";
+import { limiter } from "./preview";
 import { parseManifest, sortFloors } from "./project";
 import type { ProjectSummary } from "./projects";
 import { hrefs } from "./tabs";
@@ -26,20 +27,34 @@ async function read<T>(call: (f: Fetch) => Promise<Result<T>>, f: Fetch) {
   return { r, status };
 }
 
+const FLOORS_AT_ONCE = 4; // a floor's canonical JSON can be large: a few at a time, not one by one and not all at once
+
 async function load(id: string, f: Fetch): Promise<Loaded> {
   const { r, status } = await read((g) => getProject(id, g), f);
   const m = r.ok ? parseManifest(r.manifest) : null;
   if (!m) return { floors: [], status, retry: !final(status), error: r.ok ? "Malformed project." : why(status, r.message) };
   const out: Loaded = { floors: sortFloors(m.floors).map((x) => ({ id: x.id, name: x.name, rooms: null })) };
-  for (const floor of sortFloors(m.floors)) {
-    const c = await read(
-      (g) =>
-        send<{ canonical: { buildings?: { floors?: { rooms?: { id: string; name: string }[] }[] }[] } }>(async () => {
-          const res = await g(`${API_BASE}${canonicalUrl(glbUrl(floor.generation_id))}`, { credentials: "include" });
-          return res.ok ? new Response(JSON.stringify({ canonical: await res.json() })) : res;
-        }),
-      f,
-    );
+  const limit = limiter(FLOORS_AT_ONCE);
+  const floors = sortFloors(m.floors);
+  let halt = false; // a 401 or 429 ends the project's reading: floors not yet started are not asked
+  const reads = floors.map((floor) =>
+    limit(async () => {
+      if (halt) return null;
+      const got = await read(
+        (g) =>
+          send<{ canonical: { buildings?: { floors?: { rooms?: { id: string; name: string }[] }[] }[] } }>(async () => {
+            const res = await g(`${API_BASE}${canonicalUrl(glbUrl(floor.generation_id))}`, { credentials: "include" });
+            return wrapJson(res, "canonical");
+          }),
+        f,
+      );
+      if (got.status === 401 || got.status === 429) halt = true;
+      return got;
+    }),
+  );
+  for (const [i, floor] of floors.entries()) {
+    const c = await reads[i];
+    if (!c) break;
     if (!c.r.ok) {
       out.error = why(c.status, c.r.message);
       out.retry ||= !final(c.status);

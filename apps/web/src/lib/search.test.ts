@@ -78,3 +78,19 @@ test("a load that finishes after a clear does not refill the cache", async () =>
   await run(index, [p("a")]);
   expect(f).toHaveBeenCalledTimes(4);
 });
+
+test("a project's floors are read a few at a time, never all at once", async () => {
+  const floors = Array.from({ length: 9 }, (_, i) => ({ id: `f${i}`, name: `F${i}`, generation_id: String(i).repeat(32), elevation: { value: i * 3000, unit: "mm", source: "defaulted" } }));
+  let now = 0, peak = 0;
+  const f = vi.fn(async (url: string | URL | Request) => {
+    if (!String(url).includes("/canonical")) return new Response(JSON.stringify({ id: "a", name: "a", floors }));
+    peak = Math.max(peak, ++now);
+    await new Promise((r) => setTimeout(r, 5));
+    now--;
+    return new Response(JSON.stringify(canonical));
+  }) as unknown as typeof fetch;
+  const got = await run(createSearchIndex(f), [p("a")]);
+  expect(got.a.floors.every((x) => x.rooms?.length === 1)).toBe(true);
+  expect(peak).toBeGreaterThan(1);
+  expect(peak).toBeLessThanOrEqual(4);
+});

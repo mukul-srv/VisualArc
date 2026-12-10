@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { SaveModelDialog } from "./SaveModelDialog";
-import { change, closeInGroup, dropTab, openToSide, promoteGeneration, restoreSplit, sideHref, type Workspace } from "../../lib/panes";
-import { activateTab, closeKeepingWelcome, hrefs, keysOfProject, openTab, projectOfTab, restore, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
+import { change, closeInGroup, dropTab, openToSide, promoteGeneration, sideHref, layoutKey, loadWorkspace, type Workspace } from "../../lib/panes";
+import { activateTab, closeKeepingWelcome, hrefs, keysOfProject, openTab, projectOfTab, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
 import type { Issue } from "../../lib/api";
 import type { Crumb } from "../../lib/crumbs";
 import type { Anchor } from "../../lib/comments";
 import type { Panel } from "../../lib/selection";
+import { clearCanonical } from "../../lib/canonical";
 import { claimJobs, useJobs } from "../../lib/job-store";
 import { logout } from "../../lib/auth";
 import { applyTheme, nextTheme, storedTheme } from "../../lib/theme";
@@ -39,21 +40,11 @@ import { useExit } from "../../lib/use-exit";
 type Layout = { side: number; sideOpen: boolean; bottom: number; bottomOpen: boolean; inspectorOpen: boolean; inspectorTab: InspectorTab };
 const NARROW = "(max-width: 900px)";
 const NO_ISSUES: Issue[] = [];
-const layoutKey = (userId: string) => `va.layout.${userId}`;
 const watchNarrow = (cb: () => void) => {
   const m = window.matchMedia(NARROW);
   m.addEventListener("change", cb);
   return () => m.removeEventListener("change", cb);
 };
-
-function loadWorkspace(userId: string): Workspace {
-  try {
-    const tabs = restore(localStorage.getItem(tabsStorageKey(userId)));
-    return { tabs, split: restoreSplit((JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "") as { split?: unknown }).split, tabs) };
-  } catch {
-    return { tabs: restore(null), split: null }; // blocked or corrupt storage: start with the default tabs
-  }
-}
 
 function loadLayout(userId: string): Layout {
   try {
@@ -110,7 +101,10 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   const [anchorByTab, setAnchorByTab] = useState<Record<string, Anchor>>({});
   const [elementByTab, setElementByTab] = useState<Record<string, Panel>>({});
   const jobs = useJobs();
-  useLayoutEffect(() => claimJobs(userId), [userId]); // before paint: never show another user's jobs
+  useLayoutEffect(() => {
+    clearCanonical();
+    return claimJobs(userId);
+  }, [userId]); // before paint: never show another user's jobs
   const [panelTab, setPanelTab] = useState<PanelTab>("Issues");
   const setIssues = useCallback((key: string, issues: Issue[] | null) => setIssuesByTab((m) => (issues ? { ...m, [key]: issues } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setTitle = useCallback((key: string, title: string) => setTabs((s) => retitle(s, key, title)), [setTabs]);
