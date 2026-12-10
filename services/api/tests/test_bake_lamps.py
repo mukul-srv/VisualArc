@@ -1,5 +1,7 @@
 """Lamp placement of the light bake."""
 
+import pytest
+
 from api.bake_lamps import grid_spots
 
 
@@ -22,3 +24,10 @@ def test_lamps_stay_on_the_floor_of_an_l_shaped_room():
 
 def test_a_huge_room_gets_a_bounded_number_of_lamps():
     assert len(grid_spots([(0, 0), (50, 0), (50, 50), (0, 50)])) == 16
+
+
+def test_lamps_hang_under_the_floors_own_ceiling():
+    from api.bake_lamps import lamp_height
+
+    assert lamp_height(3200, 3.0) == pytest.approx(6.2)
+    assert lamp_height(None, 3.0) == pytest.approx(5.7) and lamp_height(0, 0.0) == 2.7  # no ceiling height in the model: 2.7 m

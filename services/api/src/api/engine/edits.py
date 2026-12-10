@@ -9,10 +9,18 @@ what an earlier op made (its handle is that op's id). A target that is no longer
 """
 
 import math
+import re
 from collections.abc import Sequence
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from shapely.geometry import Point, Polygon
 
 from api.engine.canonical.model import Issue, Room, SourceRef
@@ -24,9 +32,9 @@ F = Annotated[float, Field(allow_inf_nan=False)]
 Pt = tuple[F, F]
 
 
-def _axis(a: Pt, b: Pt) -> str | None:
-    """"h" (constant y), "v" (constant x) or None (skewed or zero length), within the edit tolerance."""
-    tol = DEFAULTS.edit_match_tolerance_mm
+def _axis(a: Pt, b: Pt, tol: float = DEFAULTS.edit_match_tolerance_mm) -> str | None:
+    """"h" (constant y), "v" (constant x) or None (skewed or zero length), within the edit tolerance
+    (the settings' value where the caller has settings)."""
     dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
     if dy <= tol < dx:
         return "h"
@@ -93,7 +101,15 @@ class OpeningRef(_M):
 
 
 class _Op(_M):
-    id: str = Field(pattern=r"^e\d+$", max_length=64)  # the web's `e<n>` (plan-edit.ts nextId); becomes the edit's source handle
+    id: str = Field(min_length=1, max_length=64)  # chosen by the client; becomes the edit's source handle
+
+    @field_validator("id")
+    @classmethod
+    def _web_id(cls, v: str, info: ValidationInfo) -> str:
+        # new requests use the web's `e<n>` (plan-edit.ts nextId); edits stored before that rule replay as saved
+        if not (info.context or {}).get("stored") and not re.fullmatch(r"e[0-9]+", v):
+            raise ValueError("edit id must look like e1, e2, ...")
+        return v
 
 
 class _Dims(_M):
@@ -421,16 +437,16 @@ def apply_geometry_edits(
 
     for op in ops:
         turned = (
-            (op.op in ("remove_wall", "set_wall") and (_axis(op.target.start, op.target.end) is None
-                                                       or (op.op == "set_wall" and _axis(op.start, op.end) is None)))
-            or (op.op == "add_opening" and _axis(op.wall.start, op.wall.end) is None)
-            or (op.op in ("remove_opening", "set_opening") and _axis(op.target.start, op.target.end) is None)
+            (op.op in ("remove_wall", "set_wall") and (_axis(op.target.start, op.target.end, tol) is None
+                                                       or (op.op == "set_wall" and _axis(op.start, op.end, tol) is None)))
+            or (op.op == "add_opening" and _axis(op.wall.start, op.wall.end, tol) is None)
+            or (op.op in ("remove_opening", "set_opening") and _axis(op.target.start, op.target.end, tol) is None)
         )
         if turned:  # a wall or opening off the axes: the same edit in the wall's own frame
             if op.op in ("remove_wall", "set_wall"):
                 t = op.target
                 fr = _Frame(t.start, t.end)
-                if _axis(t.start, t.end) is None:
+                if _axis(t.start, t.end, tol) is None:
                     clipped, layer, ok = _clip_diag(segs, t, tol)
                     poly = Polygon(_quad(fr, 0, fr.length, -t.thickness / 2, t.thickness / 2))
                     if ok:
@@ -519,7 +535,7 @@ def apply_geometry_edits(
                 moved = (a, n_rect[1], b, n_rect[3]) if n_axis == "h" else (n_rect[0], a, n_rect[2], b)
                 mks.append(Marker(m.kind, m.ref, moved, m.inferred))
         elif op.op == "add_wall":
-            segs += (faces_of if _axis(op.start, op.end) else _faces_any)(op.id, wall_layer, op.start, op.end, op.thickness)
+            segs += (faces_of if _axis(op.start, op.end, tol) else _faces_any)(op.id, wall_layer, op.start, op.end, op.thickness)
         elif op.op == "add_opening":
             w = op.wall
             axis, c, _, _, _ = _wall(w.start, w.end, w.thickness)
@@ -538,7 +554,7 @@ def apply_geometry_edits(
             if m is None:
                 issues.append(_missing(op, "the opening"))
                 continue
-            axis = _axis(t.start, t.end)
+            axis = _axis(t.start, t.end, tol)
             lo, hi = (m.rect[0], m.rect[2]) if axis == "h" else (m.rect[1], m.rect[3])
             faces = (m.rect[1], m.rect[3]) if axis == "h" else (m.rect[0], m.rect[2])
             layer = next((s.layer for s in segs if s.layer in settings.wall_layers), wall_layer)

@@ -362,3 +362,27 @@ def test_default_shed_is_low_and_capped_but_a_users_pitch_wins():
     assert [i.code for i in issues] == ["roof_shed_rise_high"]
     (pl,), issues = plan_roofs([Outline([(0, 0), (6000, 0), (6000, 3000), (0, 3000)], "walls", [])], "shed", 30.0, pitch_given=False)
     assert abs(pl.pitch - DEFAULTS.roof_shed_pitch_deg) < 1e-6 and not issues  # a small span keeps the default
+
+
+def test_shed_over_a_500_vertex_arc_is_simplified_fast_and_closed():
+    import time
+
+    arc = [(8000 * math.cos(a / 500 * math.pi), 5000 * math.sin(a / 500 * math.pi)) for a in range(500)]
+    shed = _roof(RECT, "shed")[0].model_copy(update={"polygon": arc, "rise_deg": 90.0})
+    notes, t = [], time.perf_counter()
+    parts = build_roof_parts(shed, notes=notes)
+    assert time.perf_counter() - t < 2 and sheet(parts).is_watertight
+    assert "roof_shed_simplified" in {c for c, _ in notes}
+
+
+def test_skeleton_of_large_symmetric_outlines_still_builds():
+    from api.engine.geometry2d.skeleton import straight_skeleton
+
+    for pts in ([(x * 6, y * 6) for x, y in L], [(x * 6, y * 6) for x, y in T]):  # 48 m and 54 m wide
+        sk = straight_skeleton(pts)
+        assert len(sk.faces) == len(sk.ring)
+    rot = math.radians(23.0)  # a rotated outline: collinear points carry float noise above 1e-6 mm
+    turned = [(x * math.cos(rot) - y * math.sin(rot), x * math.sin(rot) + y * math.cos(rot)) for x, y in T]
+    mid = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(turned, turned[1:] + turned[:1], strict=True)]
+    noisy = [p for pair in zip(turned, mid, strict=True) for p in pair]  # collinear midpoints on every edge
+    assert len(straight_skeleton(noisy).ring) == len(T)

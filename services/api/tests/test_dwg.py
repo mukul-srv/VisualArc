@@ -133,3 +133,14 @@ def test_an_oversized_converted_dxf_is_refused(client, fake, tmp_path, monkeypat
     f.write_bytes(DWG)
     with pytest.raises(convert.InputError, match="over the"):
         convert.convert_in_place(f)
+
+
+def test_windows_converter_gets_a_private_profile_and_no_secrets(client, fake, tmp_path, monkeypatch):
+    monkeypatch.setattr(convert.sys, "platform", "win32")
+    monkeypatch.setenv("SESSION_SECRET", "s3cret")
+    f = tmp_path / "plan.dwg"
+    f.write_bytes(DWG)
+    convert.convert_in_place(f)
+    env = fake[0][1]["env"]
+    assert env["USERPROFILE"] == env["APPDATA"] == env["LOCALAPPDATA"] == env["TMP"]
+    assert "SESSION_SECRET" not in env and "QT_QPA_PLATFORM" not in env

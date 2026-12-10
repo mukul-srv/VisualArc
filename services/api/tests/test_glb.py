@@ -200,3 +200,29 @@ def test_trimesh_sparse_fallback_record_is_filtered():
     rec = lg.makeRecord("trimesh.util", logging.WARNING, __file__, 1, "unable to use sparse matrix, falling back!", (), None)
     other = lg.makeRecord("trimesh.util", logging.WARNING, __file__, 1, "something else", (), None)
     assert not lg.filter(rec) and lg.filter(other)
+
+
+def test_multi_floor_scene_has_one_node_per_element_and_a_unique_name():
+    p = _one_wall_project()
+    b = p.buildings[0]
+    f2 = b.floors[0].model_copy(update={"id": "g", "elevation": Measured(value=3200, source="user_provided")})
+    two = p.model_copy(update={"buildings": [b.model_copy(update={"floors": [b.floors[0], f2]})]})  # same wall id on both
+    scene = build_scene(two)
+    names = list(scene.graph.nodes_geometry)
+    assert {"f/w-1", "g/w-1"} <= set(names) and all(n.startswith(("f/", "g/")) for n in names)
+    meta = build_meta(two, scene)
+    assert sorted(meta["elements"]) == sorted(names)
+    assert {e["id"] for k, e in meta["elements"].items() if k.endswith("/w-1")} == {"w-1"}
+
+
+def test_single_floor_node_names_stay_the_element_ids():
+    assert "w-1" in build_scene(_one_wall_project()).graph.nodes_geometry
+
+
+def test_every_kind_in_the_fixtures_has_a_palette_material():
+    palette = dict(DEFAULTS.material_palette)
+    fixtures = Path(__file__).resolve().parents[3] / "fixtures" / "expected"
+    for f in sorted(fixtures.glob("*.canonical.json")):
+        scene = build_scene(Project.model_validate_json(f.read_text("utf-8")))
+        for g in scene.geometry.values():
+            assert g.visual.material.name in palette, f"{f.name}: {g.metadata.get('type')}"

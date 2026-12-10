@@ -14,4 +14,3 @@ PARAMS: dict[str, str] = {
     "lintel_height": "mm",
     "railing_height": "mm",
 }
-ROOF_TYPES = ("flat", "gable", "hip", "shed", "terrace")

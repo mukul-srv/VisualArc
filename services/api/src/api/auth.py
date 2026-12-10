@@ -97,6 +97,7 @@ def current_user(request: Request) -> UserRow:
                 db.commit()
     raise HTTPException(401, "not authenticated")
 
+
 CurrentUser = Annotated[UserRow, Depends(current_user)]
 
 

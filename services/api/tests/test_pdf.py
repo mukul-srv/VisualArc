@@ -137,6 +137,8 @@ def test_the_scale_is_confirmed_by_the_user_before_anything_is_read(client):
     assert g.status_code == 201, g.text
     canon = client.get(g.json()["artifacts"]["canonical"]).json()
     assert len(canon["buildings"][0]["floors"][0]["walls"]) >= 4
+    assert "pdf_scale_applied" in [i["code"] for i in g.json()["issues"]]
+    assert {w["thickness"]["source"] for w in canon["buildings"][0]["floors"][0]["walls"]} == {"user_provided"}
     # another page or scale can be confirmed again; the original PDF is kept
     two_pts = {"kind": "two_points", "p1": [0, 0], "p2": [100, 0], "distance_mm": 100 * MM_PER_PT_AT_1 * 50}
     again = client.post(url, json={"page": 2, "scale": two_pts, "confirmed": True})
@@ -198,3 +200,35 @@ def test_outlined_and_filled_shapes_are_reported(tmp_path):
                             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>", mk.stream(content)]))
     notes = convert_pdf(src, tmp_path / "f.dxf", 1, 1.0)
     assert [n.code for n in notes] == ["pdf_fill_ignored"]
+
+
+def test_a_page_over_the_entity_limit_fails_at_the_pdf_step(monkeypatch, tmp_path):
+    from api.engine.adapters.pdf import reader
+    from api.engine.settings import DEFAULTS
+
+    monkeypatch.setattr(reader, "DEFAULTS", DEFAULTS.__class__(max_entities=5))
+    with pytest.raises(InputError, match="limit is 5"):
+        convert_pdf(PLAN, tmp_path / "x.dxf", 1, 1.0)
+
+
+def test_paths_with_fewer_than_two_points_are_counted(monkeypatch, tmp_path):
+    from api.engine.adapters.pdf import reader
+
+    real = reader._objects
+    monkeypatch.setattr(reader, "_objects", lambda page: [*real(page), {"pts": [(1.0, 1.0)], "layer": "x"}])
+    codes = [i.code for i in convert_pdf(PLAN, tmp_path / "x.dxf", 1, 1.0)]
+    assert "pdf_objects_skipped" in codes
+
+
+def test_the_scale_note_is_replaced_per_conversion_and_gone_when_a_conversion_fails(client, monkeypatch, tmp_path):
+    from api import uploads
+
+    uid = _upload(client).json()["upload_id"]
+    url = f"/api/v1/uploads/{uid}/pdf"
+    side = tmp_path / f"{uid}.dxf.pdfscale.json"
+    body = {"page": 1, "scale": {"kind": "ratio", "ratio": 100}, "confirmed": True}
+    assert client.post(url, json=body).status_code == 201 and "1:100" in side.read_text("utf-8")
+    body["scale"]["ratio"] = 50
+    assert client.post(url, json=body).status_code == 201 and "1:50" in side.read_text("utf-8")
+    monkeypatch.setattr(uploads, "_dxf_preflight", lambda p: (_ for _ in ()).throw(InputError("boom")))
+    assert client.post(url, json=body).status_code == 422 and not side.exists()

@@ -708,7 +708,7 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
     gid, found = run_generation(
         req, user_id, db=db, floor_id=f["id"], floor_name=f["name"],
         floor_elevation=f["elevation"]["value"], elevation_assumed=f.get("elevation_assumed"),
-        scope=scope, progress=progress, roof=roof, edits=EditsRequest(edits=f.get("edits", [])).edits,
+        scope=scope, progress=progress, roof=roof, edits=EditsRequest.model_validate({"edits": f.get("edits", [])}, context={"stored": True}).edits,
         stairs_below=_stairs_below(db, list(floors), f), check_upload=False)  # editor access to the project covers its stored uploads
     if gid is None:
         return None, found

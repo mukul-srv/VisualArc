@@ -332,6 +332,15 @@ def test_overlay_reports_edited_openings_with_their_details(client, tmp_path):
     assert o["wall_id"].startswith("wall-")
 
 
+def test_stored_edits_replay_with_their_legacy_ids():
+    from api.engine.edits import EditsRequest
+
+    stored = {"edits": [{"op": "add_wall", "id": "legacy-1", "start": [0, 0], "end": [10, 0], "thickness": 200}]}
+    assert EditsRequest.model_validate(stored, context={"stored": True}).edits[0].id == "legacy-1"
+    with pytest.raises(ValueError):
+        EditsRequest.model_validate(stored)
+
+
 @pytest.mark.parametrize("bad", ["1F", "e", "e1x", "wall-1", ""])
 def test_op_ids_must_be_the_webs_e_number(bad):
     from api.engine.edits import AddWall

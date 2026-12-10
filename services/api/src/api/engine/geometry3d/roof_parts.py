@@ -303,29 +303,33 @@ def _gable(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Set
 
 def _shed(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Settings, notes: list):
     f = oriented_frame(r.polygon)
+    pts = r.polygon
+    if len(pts) > s.roof_skeleton_max_vertices:  # ear clipping is cubic: the same cap and simplify step as a hip roof
+        pts = list(Polygon(pts).simplify(s.roof_simplify_mm).exterior.coords)[:-1]
+        notes.append(("roof_shed_simplified", f"the outline has {len(r.polygon)} vertices; the shed roof is built on a simplified outline of {len(pts)} (within {s.roof_simplify_mm:g} mm)"))
     dx, dy = (math.cos(math.radians(r.rise_deg)), math.sin(math.radians(r.rise_deg))) if r.rise_deg is not None \
         else rise_direction(f)
     s_of = lambda x, y: dx * x + dy * y
-    s_min = min(s_of(*p) for p in r.polygon)
+    s_min = min(s_of(*p) for p in pts)
     under = lambda x, y: z0 + tan * (s_of(x, y) - s_min)
     if rect_like(f, s):  # low edge gets the eave, the other three the verge
-        us = [dy * x - dx * y for x, y in r.polygon]  # along the low edge (u' = (dy, -dx))
+        us = [dy * x - dx * y for x, y in pts]  # along the low edge (u' = (dy, -dx))
         lo, hi = min(us), max(us)
-        bs = [s_of(*p) for p in r.polygon]
+        bs = [s_of(*p) for p in pts]
         corners = [(lo - v, s_min - o), (hi + v, s_min - o), (hi + v, max(bs) + v), (lo - v, max(bs) + v)]
         ring = [(dy * a + dx * b, -dx * a + dy * b) for a, b in corners]
     else:
-        ring = eave_ring(r.polygon, o, s)
+        ring = eave_ring(pts, o, s)
         if ring is None:
             notes.append(("roof_overhang_closed", "the overhang closes a notch of the outline; the shed roof has no overhang"))
-            ring = list(r.polygon)
+            ring = list(pts)
     ring = list(orient(Polygon(ring), 1.0).exterior.coords)[:-1]
     face = np.array([(x, y, under(x, y) + et) for x, y in ring])
     # wall under the sheet: the strips along the edges that stand above the wall tops, one solid per piece
-    poly, gt, strips = Polygon(r.polygon), s.roof_gable_wall_mm, []
-    for a, b in zip(r.polygon, r.polygon[1:] + r.polygon[:1], strict=True):
+    poly, gt, strips = Polygon(pts), s.roof_gable_wall_mm, []
+    for a, b in zip(pts, pts[1:] + pts[:1], strict=True):
         if max(s_of(*a), s_of(*b)) > s_min + s.tolerance_mm:
-            strips.append(LineString([a, b]).buffer(gt * (1 if Polygon(r.polygon).exterior.is_ccw else -1),
+            strips.append(LineString([a, b]).buffer(gt * (1 if Polygon(pts).exterior.is_ccw else -1),
                                                     cap_style="flat", single_sided=True))
     walls = []
     if strips:

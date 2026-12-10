@@ -218,6 +218,27 @@ def _check_blocks(doc, settings: Settings) -> None:
                              f"{settings.max_block_expansion} (provisional; see the T21 benchmark report)")
 
 
+_NUMERIC = ("start", "end", "center", "insert", "location", "radius", "start_angle", "end_angle",
+            "xscale", "yscale", "rotation", "extrusion")
+
+
+def _check_finite(doc) -> None:
+    """NaN and inf coordinates would reach shapely and the JSON output; ezdxf's bbox skips NaN, so read them
+    (the modelspace and every block definition: a block's content is drawn through its INSERTs)."""
+    def bad(v) -> bool:
+        return not all(math.isfinite(x) for x in (v if isinstance(v, (tuple, list)) else tuple(v) if hasattr(v, "__iter__") else (v,)))
+
+    for e in (e for layout in (doc.modelspace(), *doc.blocks) for e in layout):  # block definitions too
+        kind, dxf = e.dxftype(), e.dxf
+        vals = [dxf.get(a) for a in _NUMERIC if dxf.hasattr(a)]
+        if kind == "LWPOLYLINE":
+            vals += list(e.get_points("xyb"))
+        elif kind == "POLYLINE":
+            vals += [(v.dxf.location.x, v.dxf.location.y, v.dxf.bulge) for v in e.vertices]
+        if any(bad(v) for v in vals):
+            raise InputError(f"{kind} {dxf.handle} has coordinates that are not finite numbers (nan or inf)")
+
+
 def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, settings: Settings = DEFAULTS):
     if not path.is_file():
         raise InputError(f"not a readable file: {path}")
@@ -229,9 +250,7 @@ def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, settings: Sett
     try:
         doc = ezdxf.readfile(path)
         _check_blocks(doc, settings)
-        ext = ezbbox.extents(doc.modelspace())
-        if ext.has_data and not all(map(math.isfinite, (*ext.extmin, *ext.extmax))):
-            raise InputError("the drawing has coordinates that are not finite numbers (nan or inf)")
+        _check_finite(doc)
         return doc
     except InputError:
         raise
@@ -530,6 +549,7 @@ def read_dxf(
     roof: bool = True,  # False: not the top floor of its project, so no roof
     stairs_below: Sequence[tuple[str, Sequence]] = (),  # (id, polygon) of the stairs of the floor below, in this frame
     edits: Sequence = (),  # the user's edits of this floor, in order (engine/edits.py)
+    scale_from_user: bool = False,  # the scale is the user's, whatever the header says (a PDF converted at their scale)
     doc=None,  # an already loaded document of `path` (the upload parses once)
 ) -> Project:
     if building_type is not None and building_type not in dict(settings.building_presets):
@@ -569,6 +589,7 @@ def read_dxf(
 
     insunits = doc.header.get("$INSUNITS", 0)
     k, blocked, overridden, from_user = resolve_units(doc, user_units, units_override, settings)
+    from_user = from_user or scale_from_user
     if k is None:
         return Project(**project, issues=blocked)
 
@@ -590,7 +611,7 @@ def read_dxf(
                 f"scaled to mm using the units you gave ({user_units}, user_provided)",
             )
         )
-    elif from_user:
+    elif from_user and not scale_from_user:  # (a PDF reports its own scale note)
         issues.append(
             Issue(
                 code="units_user_provided",
