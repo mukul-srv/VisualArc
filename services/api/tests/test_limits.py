@@ -227,6 +227,8 @@ def test_a_one_point_closed_marker_is_reported_not_a_crash(tmp_path):
     lambda m: m.add_circle((float("nan"), 0), 100, dxfattribs={"layer": "A-WALL"}),
     lambda m: m.add_circle((0, 0), float("nan"), dxfattribs={"layer": "A-WALL"}),
     lambda m: m.add_blockref("B", (float("nan"), 0), dxfattribs={"layer": "A-DOOR"}),
+    lambda m: m.doc.blocks.get("B").add_line((0, 0), (float("inf"), 1)),  # inside a block definition
+    lambda m: m.doc.blocks.get("B").add_circle((float("nan"), 0), 5),
 ])
 def test_non_finite_values_are_refused_with_422(tmp_path, monkeypatch, make):
     monkeypatch.setenv("API_DATA_DIR", str(tmp_path / "data"))

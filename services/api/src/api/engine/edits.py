@@ -107,7 +107,7 @@ class _Op(_M):
     @classmethod
     def _web_id(cls, v: str, info: ValidationInfo) -> str:
         # new requests use the web's `e<n>` (plan-edit.ts nextId); edits stored before that rule replay as saved
-        if not (info.context or {}).get("stored") and not re.fullmatch(r"e\d+", v):
+        if not (info.context or {}).get("stored") and not re.fullmatch(r"e[0-9]+", v):
             raise ValueError("edit id must look like e1, e2, ...")
         return v
 

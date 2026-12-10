@@ -33,7 +33,7 @@ def closed_outer_perimeter(walls, junctions, settings: Settings = DEFAULTS) -> P
             continue
         h = w.thickness / 2
         (x0, y0), (x1, y1) = w.start, w.end
-        dx, dy = (h * c for c in normal(w.start, w.end))  # offset across the wall, whatever its angle
+        dx, dy = (h * c for c in (normal(w.start, w.end) if w.start != w.end else (0, 1)))  # across the wall, whatever its angle
         if any(rings.covers(LineString([(x0 + s * dx, y0 + s * dy), (x1 + s * dx, y1 + s * dy)])) for s in (-1, 1)):
             outer.append(mine[w.id])
     outer += [g for g in mine_pieces if g.intersects(rings)]

@@ -227,7 +227,15 @@ def test_a_slab_opening_is_imported_as_a_hole(tmp_path):
     cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
     hole = [(cx - 500, cy - 500), (cx + 500, cy - 500), (cx + 500, cy + 500), (cx - 500, cy + 500)]
     q = _with_floor("fixture_stairs", tmp_path, slabs=[s.model_copy(update={"holes": [hole]}), *f.slabs[1:]])
-    assert len(q.buildings[0].floors[0].slabs[0].holes) == 1
+    slab = q.buildings[0].floors[0].slabs[0]
+    assert len(slab.holes) == 1
+    from shapely.geometry import Polygon
+
+    from api.engine.geometry3d.extrude import build_meshes
+
+    mesh = build_meshes(q.buildings[0].floors[0])[slab.id]  # the 3D slab has the opening cut
+    solid = Polygon(slab.polygon).area * slab.thickness.value
+    assert mesh.volume == pytest.approx(solid - Polygon(slab.holes[0]).area * slab.thickness.value, rel=1e-3)
 
 
 def _l_footprints(monkeypatch, classes):

@@ -223,11 +223,12 @@ _NUMERIC = ("start", "end", "center", "insert", "location", "radius", "start_ang
 
 
 def _check_finite(doc) -> None:
-    """NaN and inf coordinates would reach shapely and the JSON output; ezdxf's bbox skips NaN, so read them."""
+    """NaN and inf coordinates would reach shapely and the JSON output; ezdxf's bbox skips NaN, so read them
+    (the modelspace and every block definition: a block's content is drawn through its INSERTs)."""
     def bad(v) -> bool:
         return not all(math.isfinite(x) for x in (v if isinstance(v, (tuple, list)) else tuple(v) if hasattr(v, "__iter__") else (v,)))
 
-    for e in doc.modelspace():
+    for e in (e for layout in (doc.modelspace(), *doc.blocks) for e in layout):  # block definitions too
         kind, dxf = e.dxftype(), e.dxf
         vals = [dxf.get(a) for a in _NUMERIC if dxf.hasattr(a)]
         if kind == "LWPOLYLINE":

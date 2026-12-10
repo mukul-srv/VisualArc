@@ -348,13 +348,15 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
         tmp = path.with_name(path.name + ".tmp")
         notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
         tmp.replace(path)
+        side = path.with_name(path.name + ".pdfscale.json")
+        side.unlink(missing_ok=True)  # the scale note of an earlier conversion is stale now; rewritten on success
         scale = Issue(code="pdf_scale_applied", severity="warning", message=(
             f"PDF converted at your scale 1:{ratio:g} ({ratio * MM_PER_PT_AT_1:.4f} mm per PDF point, "
             f"{'the ratio you entered' if s.kind == 'ratio' else 'two points a known distance apart'}); "
             "every length of this plan depends on it, so wall thickness and openings are marked user provided"))
-        path.with_name(path.name + ".pdfscale.json").write_text(scale.model_dump_json(), "utf-8")
         notes = [*notes, scale]
         inventory, pre = _dxf_preflight(path)
+        side.write_text(scale.model_dump_json(), "utf-8")  # only a conversion that read cleanly keeps its note
     except ValueError as e:  # InputError is one; so is a bad two-point scale
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
     return {"upload_id": upload_id, "kind": "dxf", "inventory": inventory, "scale_ratio": ratio,

@@ -218,3 +218,17 @@ def test_paths_with_fewer_than_two_points_are_counted(monkeypatch, tmp_path):
     monkeypatch.setattr(reader, "_objects", lambda page: [*real(page), {"pts": [(1.0, 1.0)], "layer": "x"}])
     codes = [i.code for i in convert_pdf(PLAN, tmp_path / "x.dxf", 1, 1.0)]
     assert "pdf_objects_skipped" in codes
+
+
+def test_the_scale_note_is_replaced_per_conversion_and_gone_when_a_conversion_fails(client, monkeypatch, tmp_path):
+    from api import uploads
+
+    uid = _upload(client).json()["upload_id"]
+    url = f"/api/v1/uploads/{uid}/pdf"
+    side = tmp_path / f"{uid}.dxf.pdfscale.json"
+    body = {"page": 1, "scale": {"kind": "ratio", "ratio": 100}, "confirmed": True}
+    assert client.post(url, json=body).status_code == 201 and "1:100" in side.read_text("utf-8")
+    body["scale"]["ratio"] = 50
+    assert client.post(url, json=body).status_code == 201 and "1:50" in side.read_text("utf-8")
+    monkeypatch.setattr(uploads, "_dxf_preflight", lambda p: (_ for _ in ()).throw(InputError("boom")))
+    assert client.post(url, json=body).status_code == 422 and not side.exists()

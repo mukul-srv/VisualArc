@@ -70,3 +70,27 @@ def test_a_roof_without_a_soffit_exports_as_a_flat_roof_with_an_issue(monkeypatc
     monkeypatch.setattr(ifc, "build_roof_parts", lambda r, *a, **k: {k2: m for k2, m in real(r, *a, **k).items() if k2 != "soffit"})
     _, issues = build_ifc([(p, (0, 0))])
     assert "ifc_roof_fallback" in {i["code"] for i in issues}
+
+
+def test_a_zero_length_wall_does_not_break_the_boundary_or_the_footprint():
+    pts = [(0, 0), (4000, 0), (4000, 4000), (0, 4000)]
+    walls = [*_walls(pts), PairedWall("z", (2000, 2000), (2000, 2000), 200, ())]
+    closed_outer_perimeter(walls, _corner_pieces(pts, walls[:4]))  # no ZeroDivisionError
+    w = Wall(id="z", centreline=LineGeometry(start=(5, 5), end=(5, 5)),
+             thickness=Measured(value=200, source="source_extracted"), height=Measured(value=2700, source="user_provided"),
+             sources=[SourceRef(layer="A-WALL", entity_handle="1")])
+    try:
+        f = Floor(id="f", name="L0", elevation=Measured(value=0, source="defaulted"), walls=[w])
+    except ValueError:
+        return  # the model refuses a zero-length wall: unreachable from a Project
+    assert _footprint(Project(id="p", source_file="x.dxf", buildings=[Building(id="b", floors=[f])])) == (200, 200)
+
+
+def test_boundary_labels_go_to_the_room_they_touch():
+    # two rooms side by side sharing a 200 mm wall; a label on each room's inner face of that wall
+    pts = [(0, 0), (8000, 0), (8000, 4000), (0, 4000)]
+    walls = [*_walls(pts), PairedWall("mid", (4000, 0), (4000, 4000), 200, ())]
+    pieces = _corner_pieces(pts, walls[:4])
+    ref = SourceRef(layer="TEXT", entity_handle="1")
+    rooms, _ = find_rooms(walls, pieces, [Label("West", (3900, 2000), ref), Label("East", (4100, 2000), ref)])
+    assert sorted((r.name, min(p[0] for p in r.polygon)) for r in rooms) == [("East", 4100.0), ("West", 100.0)]
