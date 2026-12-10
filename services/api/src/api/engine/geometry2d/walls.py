@@ -320,19 +320,9 @@ def _dominant(
     return groups[best], [b for k in others for b in groups[k]]
 
 
-def pair_walls(
-    segments: list[Segment], settings: Settings = DEFAULTS
-) -> tuple[list[PairedWall], list[Issue]]:
-    tol = settings.tolerance_mm
-    thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
-    segments, groups = skewed_groups(segments, settings)
-    axial, issues = _usable(segments, tol)
-    axial, merged = _merge_overlaps(axial, tol)
-    issues += merged
-
-    cands: dict[_Axial, list[_Axial]] = {a: [] for a in axial}
-    # candidate pairs by a sweep over the start of each line, per axis (not every pair): in the order of the
-    # plain double loop (first index, then second), so the lists and issues come out the same
+def _overlap_pairs(axial: list[_Axial], tol: float) -> list[tuple[int, int]]:
+    """Index pairs (i < j) of parallel lines whose spans may overlap by more than tol, found by a sweep over
+    the start of each line per axis (not every pair), sorted as the plain double loop would visit them."""
     by_axis: dict[str, list[int]] = {}
     for i, a in enumerate(axial):
         by_axis.setdefault(a.axis, []).append(i)
@@ -344,7 +334,22 @@ def pair_walls(
                 if axial[j].lo >= axial[i].hi - tol:  # starts after this line ends: nothing further overlaps it
                     break
                 close.append((min(i, j), max(i, j)))
-    for i, j in sorted(close):
+    return sorted(close)
+
+
+def pair_walls(
+    segments: list[Segment], settings: Settings = DEFAULTS
+) -> tuple[list[PairedWall], list[Issue]]:
+    tol = settings.tolerance_mm
+    thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
+    segments, groups = skewed_groups(segments, settings)
+    axial, issues = _usable(segments, tol)
+    axial, merged = _merge_overlaps(axial, tol)
+    issues += merged
+
+    cands: dict[_Axial, list[_Axial]] = {a: [] for a in axial}
+    close = _overlap_pairs(axial, tol)
+    for i, j in close:
         a, b = axial[i], axial[j]
         shared = min(a.hi, b.hi) - max(a.lo, b.lo)
         if shared <= tol:  # disjoint or touching end-to-end (split faces)
