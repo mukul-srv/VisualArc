@@ -28,7 +28,6 @@ export const STAGE_LABEL: Record<string, string> = {
 
 const POLL_RETRIES = 4;
 const POLL_TIMEOUT_MS = 10 * 60 * 1000;
-const CANCELLED: Failure = { ok: false, kind: "error", message: "cancelled", issues: [] };
 const url = (p: string) => `${API_BASE}/api/v1/jobs${p}`;
 
 async function poll<T>(
@@ -45,10 +44,9 @@ async function poll<T>(
   const deadline = Date.now() + timeoutMs;
   let errors = 0;
   for (;;) {
-    if (signal?.aborted) return CANCELLED;
     let code = 0; // stays 0 when the request never got a response
     const polled = await send<JobStatus>(async () => {
-      const res = await f(url(`/${started.job_id}`), { credentials: "include", signal });
+      const res = await f(url(`/${started.job_id}`), { credentials: "include" });
       code = res.status;
       return res;
     });
@@ -58,7 +56,7 @@ async function poll<T>(
     } else {
       errors = 0;
       progressJob(jobId, polled.stage, polled.progress);
-      onProgress?.({ stage: polled.stage, progress: polled.progress });
+      if (!signal?.aborted) onProgress?.({ stage: polled.stage, progress: polled.progress });
       if (polled.status === "succeeded") return { ok: true, ...(polled.result as object) } as Result<T>;
       if (polled.status === "failed") {
         const issues = polled.result?.issues ?? [];
@@ -67,10 +65,7 @@ async function poll<T>(
     }
     if (Date.now() > deadline)
       return { ok: false, kind: "error", message: "Timed out waiting for the job. It may still finish; check the project later.", issues: [] };
-    await new Promise<void>((r) => {
-      const t = setTimeout(r, intervalMs);
-      signal?.addEventListener("abort", () => (clearTimeout(t), r()), { once: true });
-    });
+    await new Promise((r) => setTimeout(r, intervalMs));
   }
 }
 

@@ -105,7 +105,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     if (r.resetConventions) applyConventions(DEFAULT_CONVENTIONS);
   }
   // Re-run the preflight under the chosen conventions: the mapping can resolve blocking issues.
-  const abort = useRef<AbortController | null>(null); // stops job polling when this view goes away; the server job continues
+  const abort = useRef<AbortController | null>(null); // detaches this view's progress callback when it goes away; the job keeps running and finishes in the job store
   useEffect(() => {
     const c = new AbortController();
     abort.current = c;

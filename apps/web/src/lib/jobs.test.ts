@@ -73,14 +73,35 @@ test("a bake the server refuses or fails comes back with its message", async () 
   expect(await bakeJob("g", "k", new ArrayBuffer(4), undefined, failed, 0)).toMatchObject({ ok: false, message: "Baking failed." });
 });
 
-test("aborting stops polling: resolves cancelled, no further fetches", async () => {
+test("detaching the caller (abort) silences its callback but the job still polls to the end and succeeds", async () => {
+  resetJobs();
   const c = new AbortController();
-  const f = vi.fn(async (u: string) => {
-    if (String(u).endsWith("/generations")) return json({ job_id: "j" }, 202);
-    c.abort();
-    return json({ status: "running", stage: "parsing", progress: 10, error: null, result: null });
-  }) as unknown as typeof fetch;
-  const r = await generateJob({ upload_id: "u" }, undefined, f, 0, c.signal);
-  expect(r).toMatchObject({ ok: false, message: "cancelled" });
-  expect((f as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2);
+  const seen: string[] = [];
+  const f = seq(
+    json({ job_id: "j" }, 202),
+    json({ status: "running", stage: "parsing", progress: 10, error: null, result: null }),
+    json({ status: "succeeded", stage: "done", progress: 100, error: null, result: { generation_id: "g", issues: [] } }),
+  );
+  const p = generateJob({ upload_id: "u" }, (x) => { seen.push(x.stage); c.abort(); }, f, 0, c.signal);
+  expect(await p).toMatchObject({ ok: true, generation_id: "g" });
+  expect(seen).toEqual(["parsing"]); // nothing after the detach
+  expect(getJobs()[0]).toMatchObject({ state: "succeeded" });
+});
+
+test("a job that never finishes times out after 10 minutes with a message that says it may still finish", async () => {
+  vi.useFakeTimers();
+  try {
+    const f = vi.fn(async (u: string) => (String(u).endsWith("/generations") ? json({ job_id: "j" }, 202) : json({ status: "running", stage: "parsing", progress: 10, error: null, result: null }))) as unknown as typeof fetch;
+    const p = generateJob({ upload_id: "u" }, undefined, f, 1000);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 5000);
+    const before = (f as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(before).toBeGreaterThan(100); // still polling just before the limit
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await p).toMatchObject({ ok: false, kind: "error", message: expect.stringContaining("Timed out") });
+    const after = (f as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((f as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(after); // and stopped
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -79,7 +79,7 @@ export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId:
   const [saved, setSaved] = useState<number | null>(null); // version it produced
   const [legacy, setLegacy] = useState<string[]>([]); // floors that predate stored settings: cannot be rebuilt
 
-  const abort = useRef<AbortController | null>(null); // stops job polling when this view goes away; the server job continues
+  const abort = useRef<AbortController | null>(null); // detaches this view's progress callback when it goes away; the job keeps running and finishes in the job store
   useEffect(() => {
     const c = new AbortController();
     abort.current = c;
