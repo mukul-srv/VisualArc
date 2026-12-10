@@ -8,12 +8,13 @@ import secrets
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 
 from api.access import MAX_COLLABORATORS, Who, owned
 from api.auth import (
     CurrentUser,
+    Email,
     _norm_email,
     current_user,
     mutation_rate_limit,
@@ -51,11 +52,9 @@ Principal = Annotated[Who, Depends(principal)]
 
 class GrantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
+    email: Email
     role: Literal["viewer", "editor"]
     can_comment: bool | None = None  # None: keep what is stored (new: allowed)
-
-    _email = field_validator("email")(lambda cls, v: _norm_email(v))
 
 
 def _view(db, pid: str) -> dict:

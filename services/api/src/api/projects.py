@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -82,6 +83,16 @@ def _params(req: GenerationRequest) -> dict:
 NO_LIGHTING = {"location": None, "north_deg": 0.0, "lights": []}  # lighting setting when none was saved
 
 
+# the project state besides floors; absent in old snapshots, which read as these (so they are not differences)
+_SNAPSHOT_DEFAULTS = {"params": {}, "parameters": {}, "pairings": [], "materials": {}, "lighting": NO_LIGHTING,
+                      "furnish_as": {}, "viewpoints": []}
+
+
+def _state(data: dict) -> dict:
+    """`_SNAPSHOT_DEFAULTS` keys from a project row's data or a snapshot (fresh defaults when absent)."""
+    return {k: data[k] if k in data else deepcopy(d) for k, d in _SNAPSHOT_DEFAULTS.items()}
+
+
 def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) -> ProjectVersionRow:
     """Append a version holding the row's current manifest. Caller holds the project row lock."""
     floors = row.data["floors"]
@@ -92,13 +103,7 @@ def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) ->
     number = (number or 0) + 1
     v = ProjectVersionRow(
         id=new_id(), project_id=row.id, number=number, created_by=user_id, message=message,
-        snapshot={"floors": floors, "generation_ids": [f["generation_id"] for f in floors],
-                  "params": row.data.get("params", {}), "parameters": row.data.get("parameters", {}),
-                  "pairings": row.data.get("pairings", []),
-                  "materials": row.data.get("materials", {}),
-                  "lighting": row.data.get("lighting", NO_LIGHTING),
-                  "furnish_as": row.data.get("furnish_as", {}),
-                  "viewpoints": row.data.get("viewpoints", [])},
+        snapshot={"floors": floors, "generation_ids": [f["generation_id"] for f in floors], **_state(row.data)},
     )
     db.add(v)
     db.flush()
@@ -254,12 +259,7 @@ def _floor_index(floor_id: str) -> int:
 def _manifest(row: ProjectRow, v: ProjectVersionRow, role: str) -> dict:
     return {"role": role,
         "id": row.id, "name": row.data["name"], "floors": v.snapshot["floors"],
-        "params": v.snapshot.get("params", {}), "parameters": v.snapshot.get("parameters", {}),
-        "pairings": v.snapshot.get("pairings", []),
-        "materials": v.snapshot.get("materials", {}),
-        "lighting": v.snapshot.get("lighting", NO_LIGHTING),
-        "furnish_as": v.snapshot.get("furnish_as", {}),
-        "viewpoints": v.snapshot.get("viewpoints", []),
+        **_state(v.snapshot),
         "version": v.number,
         "updated_at": v.created_at.isoformat(),
     }
@@ -477,11 +477,6 @@ def get_version(pid: str, number: int, user: CurrentUser):
         return {**_info(v), "snapshot": v.snapshot}
 
 
-# absent in old snapshots; `_manifest` reads them as these, so they are not differences
-_SNAPSHOT_DEFAULTS = {"params": {}, "parameters": {}, "pairings": [], "materials": {}, "lighting": NO_LIGHTING,
-                      "furnish_as": {}, "viewpoints": []}
-
-
 def _by_id(items) -> dict | None:
     """A list of objects with unique ids (floors, lights) keyed by id; None for any other list."""
     if not isinstance(items, list) or not all(isinstance(x, dict) and isinstance(x.get("id"), str) for x in items):
@@ -537,14 +532,7 @@ def restore_version(pid: str, number: int, user: CurrentUser):
     with session() as db, db.begin():
         row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")
         old = _version_row(db, pid, number)
-        row.data = {**row.data, "floors": old.snapshot["floors"],
-                    "params": old.snapshot.get("params", {}),
-                    "parameters": old.snapshot.get("parameters", {}),
-                    "pairings": old.snapshot.get("pairings", []),
-                    "materials": old.snapshot.get("materials", {}),
-                    "lighting": old.snapshot.get("lighting", NO_LIGHTING),
-                    "furnish_as": old.snapshot.get("furnish_as", {}),
-                    "viewpoints": old.snapshot.get("viewpoints", [])}
+        row.data = {**row.data, "floors": old.snapshot["floors"], **_state(old.snapshot)}
         return _info(_version(db, row, user.id, f"Restored version {number}"))
 
 

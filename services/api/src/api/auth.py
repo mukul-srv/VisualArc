@@ -23,7 +23,7 @@ from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
 from api import verification
@@ -180,12 +180,13 @@ def _norm_email(v: str) -> str:
     return v
 
 
+Email = Annotated[str, AfterValidator(_norm_email)]
+
+
 class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
+    email: Email
     password: str = Field(max_length=1024)
-
-    _email = field_validator("email")(lambda cls, v: _norm_email(v))
 
 
 class RegisterRequest(Credentials):
@@ -253,17 +254,13 @@ def register(req: RegisterRequest):
 
 class VerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
+    email: Email
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
-
-    _email = field_validator("email")(lambda cls, v: _norm_email(v))
 
 
 class ResendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
-
-    _email = field_validator("email")(lambda cls, v: _norm_email(v))
+    email: Email
 
 
 @router.post("/verify", dependencies=[Depends(rate_limit)])

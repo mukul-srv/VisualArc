@@ -57,10 +57,7 @@ class ConventionsSpec(BaseModel):
 
     @model_validator(mode="after")
     def _valid(self) -> "ConventionsSpec":
-        try:
-            resolve(self.preset, self.mapping)
-        except ValueError as e:
-            raise ValueError(str(e)) from e
+        resolve(self.preset, self.mapping)  # raises ValueError for an unknown preset or role
         return self
 
 
