@@ -22,7 +22,7 @@ from sqlalchemy import func, select, update
 
 from api import bakes
 from api.access import owned, project_role
-from api.auth import CurrentUser, current_user
+from api.auth import CurrentUser, current_user, mutation_rate_limit
 from api.db import (
     GenerationRow,
     JobRow,
@@ -32,6 +32,7 @@ from api.db import (
 )
 from api.draft import DraftRequest, run_draft
 from api.engine.edits import EditsRequest
+from api.engine.limits import Busy
 from api.generations import GenerationRequest, result, run_generation
 from api.projects import (
     FloorRequest,
@@ -46,7 +47,7 @@ from api.projects import (
 from api.storage import blob_path, new_id
 from api.uploads import _save
 
-router = APIRouter(prefix="/api/v1/jobs", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/api/v1/jobs", dependencies=[Depends(current_user), Depends(mutation_rate_limit)])
 log = logging.getLogger(__name__)
 
 STAGES = {"queued": 0, "parsing": 10, "building-model": 50, "exporting": 75, "done": 100}
@@ -124,6 +125,8 @@ def execute(job_id: str) -> None:
             _set(job_id, status="succeeded", stage="done", progress=100, result=out)
     except HTTPException as e:
         _fail(job_id, _detail(e))
+    except Busy as e:
+        _fail(job_id, str(e))
     except Exception:
         log.exception("job %s failed during %s", job_id, stage)
         _fail(job_id, f"Generation failed during {stage}. Try again; if it keeps failing, contact the operator.")
@@ -203,6 +206,21 @@ def start_edits(pid: str, floor_id: str, req: EditsRequest, user: CurrentUser):
     return JSONResponse(status_code=202, content={"job_id": jid})
 
 
+def _bake_state(generation_id: str, user_id: str):
+    with session() as db:
+        owned(db, GenerationRow, generation_id, user_id, "unknown generation", need="editor")
+        pid = next((p for p, deleted in bakes.projects_of(db, generation_id) if deleted is None), None)
+        pending = db.scalars(select(JobRow).where(
+            JobRow.kind == "bake", JobRow.status.in_(("queued", "running")))).all()
+        return pid, pending
+
+
+def _add_bake_job(jid: str, user_id: str, pid: str | None, wanted: dict) -> None:
+    with session() as db, db.begin():
+        db.add(JobRow(id=jid, owner_id=user_id, project_id=pid, kind="bake", status="queued",
+                      stage="queued", progress=0, request=wanted))
+
+
 @router.post("/generations/{generation_id}/bake", status_code=202)
 async def start_bake(generation_id: str, key: str, request: Request, user: CurrentUser):
     """Bake the furnished scene in the body (binary glTF) for the scene `key` (editor+)."""
@@ -211,11 +229,7 @@ async def start_bake(generation_id: str, key: str, request: Request, user: Curre
     if not bakes.KEY.fullmatch(key):
         raise HTTPException(422, "invalid scene key")
     wanted = {"generation_id": generation_id, "key": key}
-    with session() as db:
-        owned(db, GenerationRow, generation_id, user.id, "unknown generation", need="editor")
-        pid = next((p for p, deleted in bakes.projects_of(db, generation_id) if deleted is None), None)
-        pending = db.scalars(select(JobRow).where(
-            JobRow.kind == "bake", JobRow.status.in_(("queued", "running")))).all()
+    pid, pending = await run_in_threadpool(_bake_state, generation_id, user.id)
     same = next((j for j in pending if j.request == wanted), None)
     if same:  # a second press or a second editor: the one bake serves both
         return JSONResponse(status_code=202, content={"job_id": same.id})
@@ -229,9 +243,7 @@ async def start_bake(generation_id: str, key: str, request: Request, user: Curre
     try:
         await _save(request, bakes.max_upload_bytes())
         await run_in_threadpool(bakes.check_glb, request.state.path)
-        with session() as db, db.begin():
-            db.add(JobRow(id=jid, owner_id=user.id, project_id=pid, kind="bake", status="queued",
-                          stage="queued", progress=0, request=wanted))
+        await run_in_threadpool(_add_bake_job, jid, user.id, pid, wanted)
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise

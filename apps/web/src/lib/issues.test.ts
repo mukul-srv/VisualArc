@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test } from "vitest";
 import { actionOf, catalogEntry, focusSelector, groupIssues, levelOf, problemCount, summarize } from "./issues";
 import type { Issue } from "./api";
+import { serverCodes } from "../../scripts/server-codes.mjs";
 test("fix actions map issue codes to the control to focus", () => {
   expect(actionOf("unmapped_layer")?.kind).toBe("layer");
   expect(focusSelector(actionOf("unmapped_layer")!)).toContain("Layer conventions");
@@ -43,8 +44,8 @@ test("the low-wall warning the engine emits has a calm catalog entry", () => {
   expect(catalogEntry("wall_height_below_standard")?.help).toContain("2700");
 });
 
-test("every code the server can raise has a catalogue entry (list: node scripts/server-codes.mjs > src/lib/server-issue-codes.json)", () => {
-  const codes = JSON.parse(readFileSync(path.join(__dirname, "server-issue-codes.json"), "utf8")) as string[];
+test("every code the server can raise has a catalogue entry", () => {
+  const codes = serverCodes();
   expect(codes.length).toBeGreaterThan(100);
   expect(codes.filter((c) => !catalogEntry(c))).toEqual([]);
 });

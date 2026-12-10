@@ -1,17 +1,17 @@
 "use client";
 
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { clamp } from "../../lib/site";
 import styles from "./shell.module.css";
 
 export const STEP = 16;
-export const clampSize = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
 /** Next size for a key press, or null when the key does not resize. `sign` is as in Splitter: -1 when the pane lies after the
  *  separator (moving the separator right/down shrinks it), so the arrow that moves the separator toward the pane grows it. */
 export function sizeForKey(key: string, value: number, min: number, max: number, orientation: "vertical" | "horizontal", sign: 1 | -1 = 1): number | null {
   const [less, more] = orientation === "vertical" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
-  if (key === less) return clampSize(value - sign * STEP, min, max);
-  if (key === more) return clampSize(value + sign * STEP, min, max);
+  if (key === less) return clamp(value - sign * STEP, min, max);
+  if (key === more) return clamp(value + sign * STEP, min, max);
   if (key === "Home") return min;
   if (key === "End") return max;
   return null;
@@ -44,7 +44,7 @@ export function Splitter(props: { label: string; value: number; min: number; max
         start.current = { at: pos(e), value };
       }}
       onPointerMove={(e) => {
-        if (start.current) onChange(clampSize(start.current.value + sign * (pos(e) - start.current.at), min, max));
+        if (start.current) onChange(clamp(start.current.value + sign * (pos(e) - start.current.at), min, max));
       }}
       onPointerUp={() => (start.current = null)}
       onPointerCancel={() => (start.current = null)}

@@ -17,7 +17,7 @@ const captions = [...document.querySelectorAll('.captions li')];
 const BEATS = [[0.115, 0.27], [0.27, 0.40], [0.40, 0.585], [0.585, 0.74], [0.74, 0.93]];
 const START = BEATS[0][0];
 const END = 0.93;
-const clamp = (v) => Math.min(1, Math.max(0, v));
+import { clamp01 as clamp } from './math.js';
 const lin = (p, a, b) => clamp((p - a) / (b - a));
 const S = (x) => x * x * x * (x * (6 * x - 15) + 10);  // smootherstep: zero velocity and acceleration at both ends
 const win = (p, a, b) => S(lin(p, a, b));
@@ -399,6 +399,6 @@ function start() {
   ps = progress();
   loop();
   (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); redraw(); window.__demo.ready = true;
-    window.requestIdleCallback?.(() => fetch('/landing/sample/sample.glb').catch(() => {}));  // warm the table scene
+    if (!(innerWidth < 700 || navigator.connection?.saveData)) window.requestIdleCallback?.(() => fetch('/landing/sample/sample.glb').catch(() => {}));  // warm the table scene
   }, { timeout: 2000 });
 }

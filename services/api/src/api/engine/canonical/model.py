@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from api.engine.geom import axis_of
 from api.engine.settings import DEFAULTS
 
 # Vertical convention (0.8.0; ADR-001 addendum). A floor's `elevation` is the UNDERSIDE of its floor slab,
@@ -92,14 +93,7 @@ class LineGeometry(_Model):
 
 def _axis(line: LineGeometry) -> int | None:
     """0 if the line runs along x, 1 if along y, None if skewed or degenerate."""
-    tol = DEFAULTS.tolerance_mm
-    dx = abs(line.end[0] - line.start[0])
-    dy = abs(line.end[1] - line.start[1])
-    if dy <= tol < dx:
-        return 0
-    if dx <= tol < dy:
-        return 1
-    return None
+    return axis_of(line.start, line.end, DEFAULTS.tolerance_mm)
 
 
 class Wall(_Model):

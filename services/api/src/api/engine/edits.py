@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -24,23 +25,30 @@ from pydantic import (
 from shapely.geometry import Point, Polygon
 
 from api.engine.canonical.model import Issue, Room, SourceRef
+from api.engine.geom import axis_of, inside
 from api.engine.geometry2d.openings import Marker, Rect
 from api.engine.geometry2d.walls import Segment
 from api.engine.settings import DEFAULTS, Settings
 
-F = Annotated[float, Field(allow_inf_nan=False)]
+COORD_MAX = 1e10  # mm: far beyond survey/UTM origins (~5e8); only an absurd value is refused
+
+
+def _bounded(v: float, info: ValidationInfo) -> float:
+    """New requests only: edits stored before this rule replay as saved (the railing bay cap bounds the build)."""
+    if not (info.context or {}).get("stored") and abs(v) > COORD_MAX:
+        raise ValueError(f"a coordinate must be within {COORD_MAX:g} mm")
+    return v
+
+
+F = Annotated[float, Field(allow_inf_nan=False), AfterValidator(_bounded)]
 Pt = tuple[F, F]
 
 
 def _axis(a: Pt, b: Pt, tol: float = DEFAULTS.edit_match_tolerance_mm) -> str | None:
     """"h" (constant y), "v" (constant x) or None (skewed or zero length), within the edit tolerance
     (the settings' value where the caller has settings)."""
-    dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
-    if dy <= tol < dx:
-        return "h"
-    if dx <= tol < dy:
-        return "v"
-    return None
+    i = axis_of(a, b, tol)
+    return None if i is None else "hv"[i]
 
 
 def _need_line(a: Pt, b: Pt, what: str) -> None:
@@ -240,12 +248,10 @@ def _gone(op: _Op, m: Marker, why: str) -> Issue:
 
 def _seg(s: Segment, tol: float):
     """(axis, constant coordinate, lo, hi) of an axis-parallel segment, else None."""
-    (x0, y0), (x1, y1) = s.start, s.end
-    if abs(y1 - y0) <= tol < abs(x1 - x0):
-        return "h", (y0 + y1) / 2, min(x0, x1), max(x0, x1)
-    if abs(x1 - x0) <= tol < abs(y1 - y0):
-        return "v", (x0 + x1) / 2, min(y0, y1), max(y0, y1)
-    return None
+    i = axis_of(s.start, s.end, tol)
+    if i is None:
+        return None
+    return "hv"[i], (s.start[1 - i] + s.end[1 - i]) / 2, min(s.start[i], s.end[i]), max(s.start[i], s.end[i])
 
 
 def _make(handle: str, layer: str, axis: str, c: float, lo: float, hi: float) -> Segment:
@@ -263,10 +269,6 @@ def _wall(start: Pt, end: Pt, t: float):
     return "v", c, lo, hi, (c - t / 2, lo, c + t / 2, hi)
 
 
-def _inside(p, r: Rect, tol: float) -> bool:
-    return r[0] - tol <= p[0] <= r[2] + tol and r[1] - tol <= p[1] <= r[3] + tol
-
-
 def _drop_across(segs: list[Segment], axis: str, rect: Rect, tol: float) -> list[Segment]:
     """Remove the lines running across a wall from one face to the other inside `rect` (jambs, end caps): what
     they closed is gone. A crossing wall's own lines are longer than that or run along the wall, so they stay."""
@@ -275,7 +277,7 @@ def _drop_across(segs: list[Segment], axis: str, rect: Rect, tol: float) -> list
     def across(s: Segment) -> bool:
         a = _seg(s, tol)
         return (a is not None and a[0] != axis and a[3] - a[2] >= cross - tol
-                and _inside(s.start, rect, tol) and _inside(s.end, rect, tol))
+                and inside(rect, s.start, tol) and inside(rect, s.end, tol))
 
     return [s for s in segs if not across(s)]
 
@@ -302,7 +304,7 @@ def _clip(segs: list[Segment], ref: WallRef, tol: float):
 
 
 def _markers_in(markers: list[Marker], rect: Rect, tol: float) -> list[Marker]:
-    return [m for m in markers if _inside(((m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2), rect, tol)]
+    return [m for m in markers if inside(rect, ((m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2), tol)]
 
 
 def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, layer: str, handle: str, tol: float):

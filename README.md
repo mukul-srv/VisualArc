@@ -136,6 +136,7 @@ Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_OR
 
 ## Deploy
 Set: `DATABASE_URL`, `SESSION_SECRET`, `AUTH_COOKIE_SECURE=true`, `API_CORS_ORIGINS` (the public web origin), `API_DATA_DIR` (persistent volume), `REQUIRE_EMAIL_VERIFICATION` (leave unset = on), `TRUSTED_PROXY_HOPS` (number of reverse proxies in front of the API), SMTP (`SMTP_HOST/PORT/USER/PASSWORD/FROM`) and OAuth (`GITHUB_*`, `GOOGLE_*`, `WEB_BASE_URL`) as needed.
+Run ONE uvicorn worker (`--workers 1`): jobs, bakes and rate limits live in process memory.
 Without SMTP, verification codes are printed to the API log: production must set SMTP.
 Back up the database and `API_DATA_DIR` together: rows point at files in the data dir.
 

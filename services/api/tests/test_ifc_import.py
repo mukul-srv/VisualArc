@@ -1,6 +1,7 @@
 """IFC import (Phase 1/22): round trip through the IFC exporter, issues for what is not mapped, upload flow."""
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import ifcopenshell
@@ -187,6 +188,13 @@ def test_element_outside_any_storey_is_an_issue(tmp_path):
     assert [i.code for i in q.issues if i.sources and i.sources[0].layer == "IfcWall"] == ["ifc_not_in_storey"]
 
 
+def test_too_many_elements_is_an_input_error(tmp_path):
+    from api.engine.adapters.dxf.reader import InputError
+
+    with pytest.raises(InputError, match="limit 0"):
+        read_ifc(_bare(tmp_path, wall_outside=True), settings=replace(DEFAULTS, max_ifc_elements=0))
+
+
 def test_storey_without_elevation_is_inferred_and_reported(tmp_path):
     q = read_ifc(_bare(tmp_path, elevation=None))
     f = q.buildings[0].floors[0]
@@ -305,3 +313,18 @@ def test_a_flat_roof_with_an_opening_says_the_opening_is_ignored():
                           issue=lambda code, *a, **k: seen.append(code))
     e = SimpleNamespace(PredefinedType="FLAT_ROOF", GlobalId="g", is_a=lambda c=None: "IfcRoof" if c is None else c == "IfcRoof")
     assert _roof(ctx, e).kind == "flat" and seen == ["ifc_roof_holes_ignored"]
+
+
+def test_a_busy_server_gives_429_not_a_bad_file(client, monkeypatch):
+    import threading
+
+    from api.engine import limits
+
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(limits, "_SLOTS", full)
+    monkeypatch.setattr(limits, "DEFAULTS", replace(DEFAULTS, parser_wait_s=0.01))
+    r = client.post("/api/v1/uploads", params={"filename": "house.ifc"}, content=_two_storeys())
+    assert r.status_code == 429 and "busy" in r.json()["detail"]
+    full.release()
+    assert client.post("/api/v1/uploads", params={"filename": "house.ifc"}, content=_two_storeys()).status_code == 201

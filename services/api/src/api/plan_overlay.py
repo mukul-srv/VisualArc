@@ -40,7 +40,7 @@ def segments_in_doc(doc, units, override: bool, handles, offset) -> tuple | None
     k = resolve_scale(doc, units, override)
     if k is None:
         return None
-    return tuple(segments_of(doc, None if handles is None else set(handles), k, offset, DEFAULTS))
+    return tuple(segments_of(doc, None if handles is None else set(handles), k, offset))
 
 
 def source_segments(upload_id: str, units, override: bool, scope) -> tuple | None:
@@ -57,7 +57,7 @@ def _canonical_floor(path: str) -> dict:
     return load_canonical_dict(Path(path).read_text("utf-8"))["buildings"][0]["floors"][0]
 
 
-def segments_of(doc, handles: set[str] | None, k: float, off: tuple[float, float], settings) -> list[tuple]:
+def segments_of(doc, handles: set[str] | None, k: float, off: tuple[float, float]) -> list[tuple]:
     """(layer, x0, y0, x1, y1) in plan mm for LINEs and the edges of LWPOLYLINEs on the floor's entities."""
     out = []
     ox, oy = off

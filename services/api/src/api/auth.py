@@ -21,8 +21,9 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
 from api import verification
@@ -162,6 +163,13 @@ def user_rate_limit(bucket: str, env: str, default: int):
     return dep
 
 
+def mutation_rate_limit(request: Request, user: CurrentUser) -> None:
+    """Router dependency: caps writes (not reads) per user per minute; each write may store a version."""
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        _hit(f"mutate:{user.id}", int(os.environ.get("MUTATION_RATE_LIMIT_PER_MIN", "60")),
+             "too many requests; try again in a minute")
+
+
 # ---- models -----------------------------------------------------------------------------
 
 
@@ -172,12 +180,13 @@ def _norm_email(v: str) -> str:
     return v
 
 
+Email = Annotated[str, AfterValidator(_norm_email)]
+
+
 class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
+    email: Email
     password: str = Field(max_length=1024)
-
-    _email = field_validator("email")(lambda cls, v: _norm_email(v))
 
 
 class RegisterRequest(Credentials):
@@ -245,17 +254,13 @@ def register(req: RegisterRequest):
 
 class VerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
+    email: Email
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
-
-    _email = field_validator("email")(lambda cls, v: _norm_email(v))
 
 
 class ResendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
-
-    _email = field_validator("email")(lambda cls, v: _norm_email(v))
+    email: Email
 
 
 @router.post("/verify", dependencies=[Depends(rate_limit)])
@@ -445,8 +450,8 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
     """The account for this provider identity: existing link, else an existing OAuth-only
     user with the same VERIFIED email (linked), else a new OAuth-only user. Returns an
     error code instead when there is no verified email ("no_verified_email") or the email
-    belongs to a password account ("email_exists"): register never verifies email, so
-    auto-linking there would allow pre-account takeover."""
+    belongs to a VERIFIED password account ("email_exists"). An unverified password account
+    is taken over (password cleared, marked verified) so squatting cannot block the owner."""
     with session() as db:
         link = db.scalar(
             select(OAuthAccountRow).where(
@@ -461,7 +466,14 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
         email = p.email.strip().lower()
         user = db.scalar(select(UserRow).where(UserRow.email == email))
         if user is not None and user.password_hash is not None:
-            return "email_exists"
+            if user.email_verified_at is not None:
+                return "email_exists"
+            # unverified sign-up cannot block the real owner: provider-verified login takes it over
+            user.password_hash, user.email_verified_at = None, datetime.now(UTC)
+            code = db.get(EmailCodeRow, email)
+            if code is not None:
+                db.delete(code)
+            db.execute(delete(SessionRow).where(SessionRow.user_id == user.id))  # the squatter's logins end
         if user is None:
             user = UserRow(
                 id=new_id(), email=email, password_hash=None,
@@ -487,7 +499,7 @@ async def oauth_callback(provider: str, request: Request):
     except Exception:
         logging.getLogger("uvicorn.error").exception("%s oauth callback failed", provider)
         return _fail(f"{provider} sign-in failed")
-    user = user_for_profile(provider, profile)
+    user = await run_in_threadpool(user_for_profile, provider, profile)
     if isinstance(user, str):
         return _fail(user)
     resp = RedirectResponse(_safe_next(request.session.pop("next", "/")), status_code=302)
