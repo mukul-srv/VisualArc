@@ -8,6 +8,7 @@ Openings do not split walls, so doors and windows never open a room.
 
 from dataclasses import dataclass
 
+from shapely import STRtree
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
@@ -49,16 +50,17 @@ def _open_ends(
     room closes through it (a room elsewhere may still close)."""
     tol, free = settings.tolerance_mm, []
     diagonal = any(w.start[0] != w.end[0] and w.start[1] != w.end[1] for w in walls)
+    geoms = [(v.id, v.rect()) for v in walls] + [(None, Polygon(j.polygon)) for j in pieces]
+    tree = STRtree([g for _, g in geoms])  # only what lies near a wall end can join it
     for w in walls:
-        others = unary_union(
-            [v.rect() for v in walls if v.id != w.id] + [Polygon(j.polygon) for j in pieces]
-        )
-        if diagonal:  # footprints of turned walls meet only to float noise: allow a thousandth of a mm
-            others = others.buffer(tol * 1000, join_style="mitre")
         h = w.thickness / 2
         nx, ny = normal(w.start, w.end)
         for x, y in (w.start, w.end):
             cap = LineString([(x - nx * h, y - ny * h), (x + nx * h, y + ny * h)])  # across the wall end
+            near = [geoms[i][1] for i in tree.query(cap.buffer(tol * 2000 if diagonal else tol)) if geoms[i][0] != w.id]
+            others = unary_union(near)
+            if diagonal:  # footprints of turned walls meet only to float noise: allow a thousandth of a mm
+                others = others.buffer(tol * 1000, join_style="mitre")
             if cap.intersection(others).length < w.thickness - tol:
                 free.append((w, (x, y)))
     if not free:
