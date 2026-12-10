@@ -266,9 +266,9 @@ test("mascot: opens, traps focus, Esc returns focus, runs a command by navigatin
   await page.keyboard.press("Enter"); // empty query runs nothing
   await expect(popover).toBeVisible();
   await expect(page).toHaveURL(/\/app$/);
-  await page.getByRole("heading").first().click(); // outside click closes and returns focus
+  await page.getByRole("heading").first().click(); // outside click closes without taking focus back (E-6)
   await expect(popover).toHaveCount(0);
-  await expect(button).toBeFocused();
+  await expect(button).not.toBeFocused();
 
   await button.click();
   await popover.getByRole("combobox", { name: "Ask for a command" }).fill("profile");

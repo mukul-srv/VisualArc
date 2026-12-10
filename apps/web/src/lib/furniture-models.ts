@@ -96,7 +96,7 @@ export class Models {
           this.files.delete(file); // a network error may pass: ask again next time, say so once
           if (!warned.has(file)) {
             warned.add(file);
-            console.warn(`furniture model ${file} could not be loaded; the plain piece is shown`, e);
+            console.warn("furniture model %s could not be loaded; the plain piece is shown", file, e);
           }
           return null;
         });

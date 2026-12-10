@@ -98,6 +98,6 @@ test("a shared model is walked by touch", async ({ page, browser }) => {
 
   await phone.getByRole("button", { name: "Exit walk" }).tap();
   await expect(stick).toHaveCount(0);
-  await expect(walk).toHaveAttribute("aria-pressed", "false");
+  await expect(walk).not.toHaveAttribute("aria-pressed"); // an action, not a toggle (E-5)
   await ctx.close();
 });

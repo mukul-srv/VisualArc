@@ -3,9 +3,12 @@ updates:
   - package-ecosystem: npm
     directory: /apps/web
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: uv
     directory: /services/api
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }

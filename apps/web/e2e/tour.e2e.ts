@@ -52,7 +52,7 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
   await expect(page.getByLabel("View name")).toHaveValue("");
 
   await exit(page).click();
-  await expect(walk).toHaveAttribute("aria-pressed", "false");
+  await expect(walk).not.toHaveAttribute("aria-pressed"); // an action, not a toggle (E-5)
   await openDock(page, "Tools");
   await page.getByRole("button", { name: "Go to Sofa wall" }).click();
   await expect(exit(page)).toBeVisible();
