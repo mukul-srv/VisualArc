@@ -54,6 +54,7 @@ def box_uv(mesh: trimesh.Trimesh) -> None:
 
 
 def build_scene(project: Project) -> trimesh.Scene:
+    # Exporters (GLB, IFC, geometry3d) use DEFAULTS, not the reader's per-request settings, by design: the model carries every value they need.
     scene = trimesh.Scene()
     scene.metadata.update(
         schema_version=project.schema_version,
