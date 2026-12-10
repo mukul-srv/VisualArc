@@ -43,3 +43,15 @@ def test_upload_row_is_written_off_the_event_loop(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "_record_upload", lambda *a: (threads.append(threading.current_thread()), real(*a))[1])
     assert TestClient(app).post(URL, content=FIXTURE_A.read_bytes()).status_code == 201
     assert threads and all(t.name.startswith("AnyIO worker") for t in threads)
+
+
+def test_layers_endpoint_loads_the_document_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("API_DATA_DIR", str(tmp_path))
+    c = TestClient(app)
+    uid = c.post(URL, content=FIXTURE_A.read_bytes()).json()["upload_id"]
+    calls = []
+    real = reader.load_doc
+    for mod in (uploads, reader, inspect, layer_conventions):
+        monkeypatch.setattr(mod, "load_doc", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    r = c.post(f"/api/v1/uploads/{uid}/layers", json={"preset": "aia", "mapping": {}})
+    assert r.status_code == 200 and len(calls) == 1

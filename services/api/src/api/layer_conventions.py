@@ -96,12 +96,13 @@ def upload_layers(upload_id: str, spec: ConventionsSpec, user: CurrentUser,
     if units is not None and units not in USER_UNITS:
         raise HTTPException(422, f"unknown units {units!r}")
     try:
-        counts = Counter(e.dxf.layer for e in load_doc(path).modelspace())
+        doc = load_doc(path)  # parsed once; the read and the preflight reuse it
+        counts = Counter(e.dxf.layer for e in doc.modelspace())
         project = read_dxf(path, building_type="residential", settings=settings,
-                           user_units=units, units_override=units_override)
+                           user_units=units, units_override=units_override, doc=doc)
     except InputError as e:
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
     roles = layer_roles(spec.preset, spec.mapping, sorted(counts))
     # the preflight under these conventions, so the form sees the issues the mapping resolves
     return {"layers": [{**r, "entities": counts[r["layer"]]} for r in roles],
-            **preflight(path, project, settings, units, units_override)}
+            **preflight(path, project, settings, units, units_override, doc=doc)}
