@@ -130,17 +130,24 @@ def test_committed_fixtures_are_within_the_limits():
 
 # --- R2: bounded work and hostile input ---------------------------------------------------------------------
 
-import time
+from unittest import mock
 
+from api.engine.adapters.dxf import reader as _reader
 from api.engine.adapters.dxf.reader import load_doc
 
 
-def _read(tmp_path, doc, **kw):
-    t = time.perf_counter()
-    try:
-        return read_dxf(_save(tmp_path, doc), 3000, ceiling_height=3000, **kw)
-    finally:
-        assert time.perf_counter() - t < 20  # generous: the point is that it ends, not how fast
+def _boom(*a, **k):
+    raise AssertionError("the expensive step ran on an input the limits should have stopped")
+
+
+def _read(tmp_path, doc, rejected=True):
+    """read_dxf of `doc`. `rejected`: the input must stop at the limits, so neither the chord tessellation
+    nor the wall pairing may run (a deterministic stand-in for 'fast': it is the work that is bounded)."""
+    path = _save(tmp_path, doc)
+    if not rejected:
+        return read_dxf(path, 3000, ceiling_height=3000)
+    with mock.patch.object(_reader, "tessellate", _boom), mock.patch.object(_reader, "pair_walls", _boom):
+        return read_dxf(path, 3000, ceiling_height=3000)
 
 
 def test_circles_on_a_wall_layer_count_as_chords(tmp_path):
@@ -174,7 +181,7 @@ def test_a_tiny_bulge_and_a_huge_radius_read_as_straight(tmp_path):
     msp.add_lwpolyline([(0, 0, 0, 0, 1e-20), (5000, 0, 0, 0, 0)], format="xyseb", dxfattribs={"layer": "A-WALL"})
     msp.add_arc((0, 0), 1e18, 0, 1e-15, dxfattribs={"layer": "A-WALL"})
     msp.add_circle((0, 0), 1e18, dxfattribs={"layer": "A-WALL"})
-    codes = [i.code for i in _read(tmp_path, doc).issues]
+    codes = [i.code for i in _read(tmp_path, doc, rejected=False).issues]
     assert codes.count("arc_treated_straight") == 3
 
 
@@ -217,7 +224,7 @@ def test_a_truncated_file_is_an_input_error(tmp_path):
 def test_a_one_point_closed_marker_is_reported_not_a_crash(tmp_path):
     doc = _doc()
     doc.modelspace().add_lwpolyline([(0, 0)], close=True, dxfattribs={"layer": "A-DOOR"})
-    assert "invalid_opening_marker" in [i.code for i in _read(tmp_path, doc).issues]
+    assert "invalid_opening_marker" in [i.code for i in _read(tmp_path, doc, rejected=False).issues]
 
 
 @pytest.mark.parametrize("make", [

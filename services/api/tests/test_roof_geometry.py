@@ -393,12 +393,10 @@ def test_shed_outline_that_cannot_be_simplified_enough_becomes_a_flat_roof_with_
     assert pl.kind == "flat" and "roof_skeleton_failed" in {i.code for i in issues}
 
 
-def test_shed_outline_that_collapses_when_simplified_is_not_a_crash():
-    sliver = [(i * 20.0, (i % 2) * 0.01) for i in range(200)] + [(3980.0, 0.5), (0.0, 0.5)]  # a 0.5 mm wide strip
+def test_shed_outline_that_collapses_to_a_line_is_a_flat_roof_not_a_crash():
+    sliver = [(i * 20.0, 0.0) for i in range(200)] + [(3980.0, 0.0), (0.0, 0.0)]  # 200 vertices on one line: no area left
     (pl,), issues = plan_roofs([Outline(sliver, "walls", [])], "shed", 30.0, DEFAULTS)
-    assert pl.kind == "flat" or not issues  # flat with an issue, or built; never an exception
-    if pl.kind == "flat":
-        assert {i.code for i in issues} & {"roof_skeleton_failed", "roof_outline_invalid"}
+    assert pl.kind == "flat" and {i.code for i in issues} & {"roof_skeleton_failed", "roof_outline_invalid"}
 
 
 def test_the_node_merge_keeps_its_loud_error_for_coincident_ring_vertices():
