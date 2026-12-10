@@ -10,6 +10,7 @@ The upload is untrusted: `check_glb` rejects anything not self-contained or able
 and no client string reaches a path except a validated hex id or key.
 """
 
+import hashlib
 import io
 import json
 import logging
@@ -21,7 +22,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from PIL import Image
 from sqlalchemy import select
@@ -275,10 +276,21 @@ def get_bake(generation_id: str, key: str, who: Principal) -> dict:
             "bake": json.loads((folder / "bake.json").read_text()) if folder else None}
 
 
+def revalidated(request: Request, path: Path, media: str) -> Response:
+    """Id-keyed files never change, but access can be revoked: no-cache makes the browser ask each time,
+    and the ETag makes the answer a 304 while access holds."""
+    st = path.stat()
+    etag = '"' + hashlib.md5(f"{st.st_mtime}-{st.st_size}".encode(), usedforsecurity=False).hexdigest() + '"'
+    headers = {"Cache-Control": "private, no-cache", "ETag": etag}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
+    return FileResponse(path, media_type=media, headers=headers)
+
+
 @public_router.get("/{generation_id}/bakes/{key}/{name}")
-def get_bake_file(generation_id: str, key: str, name: str, who: Principal):
+def get_bake_file(generation_id: str, key: str, name: str, who: Principal, request: Request):
     folder = _stored(generation_id, key, who)
     if folder is None or name not in FILES:
         raise HTTPException(404, "not found")
     filename, media = FILES[name]
-    return FileResponse(folder / filename, media_type=media, headers={"Cache-Control": "private, max-age=3600"})
+    return revalidated(request, folder / filename, media)

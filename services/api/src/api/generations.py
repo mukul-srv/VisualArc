@@ -8,14 +8,14 @@ allowlisted name.
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import or_, select
 
 from api.access import owned
 from api.auth import CurrentUser, current_user
-from api.bakes import delete_bakes
+from api.bakes import delete_bakes, revalidated
 from api.db import GenerationRow, ProjectGenerationRow, ProjectRow, UploadRow, session
 from api.engine.adapters.dxf.reader import USER_UNITS, InputError, read_dxf
 from api.engine.adapters.ifc.reader import is_ifc, read_ifc
@@ -274,7 +274,7 @@ def delete_generation(generation_id: str, user: CurrentUser) -> Response:
 
 
 @public_router.get("/generations/{generation_id}/artifacts/{name}")
-def get_artifact(generation_id: str, name: str, who: Principal):
+def get_artifact(generation_id: str, name: str, who: Principal, request: Request):
     if name not in ARTIFACTS:
         raise HTTPException(404, "not found")
     with session() as db:
@@ -283,4 +283,4 @@ def get_artifact(generation_id: str, name: str, who: Principal):
     path = blob_path(f"{_prefix(generation_id)}/{_STEM}.{suffix}")
     if not path.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, max-age=3600"})  # id-keyed, immutable
+    return revalidated(request, path, media)

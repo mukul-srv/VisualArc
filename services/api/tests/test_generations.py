@@ -29,7 +29,8 @@ def test_generation_success_serves_usable_glb(client):
     body = r.json()
     assert set(body["artifacts"]) == {"glb", "meta", "canonical", "report"}
     glb = client.get(body["artifacts"]["glb"])
-    assert glb.headers["cache-control"] == "private, max-age=3600"
+    assert glb.headers["cache-control"] == "private, no-cache"
+    assert client.get(body["artifacts"]["glb"], headers={"If-None-Match": glb.headers["etag"]}).status_code == 304
     assert glb.status_code == 200 and glb.headers["content-type"] == "model/gltf-binary"
     scene = trimesh.load(trimesh.util.wrap_as_stream(glb.content), file_type="glb")
     # y min 0: the walls and the 200 mm slab start together on the base; the default gable roof (30 deg)
@@ -184,3 +185,4 @@ def test_missing_ceiling_height_is_a_tagged_warning_not_a_block(client):
     r = client.post(GEN, json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 2600})
     assert r.status_code == 201
     assert client.post(GEN, json={"upload_id": uid, "ceiling_height": 0}).status_code == 422
+
