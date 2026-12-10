@@ -6,6 +6,7 @@ its canonical id; its non-geometry fields (type, provenance, sources) ride
 along as glTF mesh `extras` so the viewer can show them.
 """
 
+import logging
 import struct
 
 import numpy as np
@@ -20,6 +21,10 @@ from api.engine.geometry3d.extrude import (
 )
 from api.engine.geometry3d.facade import build_facade
 from api.engine.settings import DEFAULTS
+
+# trimesh logs a traceback each time scipy is missing for vertex normals and uses its (valid, slower)
+# fallback. We do not depend on scipy, so drop exactly that record.
+logging.getLogger("trimesh.util").addFilter(lambda r: not str(r.msg).startswith("unable to use sparse matrix"))
 
 # rotation part has det +1, so triangle winding (and normals) survive the swap
 PLAN_MM_TO_GLTF_M = np.diag([0.001, 0.001, 0.001, 1.0]) @ np.array(
