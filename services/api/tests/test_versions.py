@@ -167,3 +167,49 @@ def test_import_owner_unknown_email(client, tmp_path):
     with pytest.raises(ValueError):
         import_projects("nobody@test.example")
     assert import_projects() == (1, 0)  # nothing was imported by the failed call
+
+
+def test_version_cap_prunes_oldest_but_keeps_first_and_newest(client, proj, monkeypatch):
+    pid, _ = proj
+    monkeypatch.setenv("MAX_PROJECT_VERSIONS", "4")
+    for _ in range(5):
+        newest = client.get(f"{P}/{pid}/versions").json()[0]["number"]
+        assert client.post(f"{P}/{pid}/versions/{newest}/restore").status_code == 201
+    nums = [v["number"] for v in client.get(f"{P}/{pid}/versions").json()]
+    assert nums == [7, 6, 5, 1]  # 4 kept: the newest 3 and version 1
+    assert client.get(f"{P}/{pid}").json()["floors"]  # the project still reads
+
+
+def test_mutations_are_rate_limited_but_reads_are_not(other, monkeypatch):
+    monkeypatch.setenv("MUTATION_RATE_LIMIT_PER_MIN", "3")
+    pid = other.post(P, json={"name": "A"}).json()["project_id"]
+    codes = [other.patch(f"{P}/{pid}", json={"name": f"n{i}"}).status_code for i in range(3)]
+    assert codes == [200, 200, 429]
+    assert all(other.get(f"{P}/{pid}").status_code == 200 for _ in range(5))
+
+
+def test_lists_do_not_load_snapshots(client, proj):
+    import re
+
+    from sqlalchemy import event
+
+    from api.db import _engine, database_url
+
+    engine = _engine(database_url())
+
+    pid, _ = proj
+    seen: list[str] = []
+
+    def spy(conn, cursor, statement, *a):
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", spy)
+    try:
+        listed = client.get(P).json()
+        versions = client.get(f"{P}/{pid}/versions").json()
+    finally:
+        event.remove(engine, "before_cursor_execute", spy)
+    assert [v["floor_count"] for v in versions] == [1, 0]
+    assert next(p for p in listed if p["id"] == pid)["version"] == 2
+    whole = re.compile(r"project_versions\.snapshot\s*(,|FROM|AS)")
+    assert not [s for s in seen if "project_versions" in s and whole.search(s)]
