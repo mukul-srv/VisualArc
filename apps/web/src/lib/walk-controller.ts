@@ -359,7 +359,19 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
       const solid = shownSolids();
       const floorY = walk.floorY;
       moveWithCollision(walk.pos, d, floorY, [...walk.colliders, ...(extraColliders?.() ?? []), ...blocking(doors)], solid.length ? (p) => resolve(p, solid, floorY) : undefined);
-      const step = stepOnto(walk.pos.x, walk.pos.z, walk.floorY, from.distanceTo(walk.pos), walk.supports, walk.baseY, walk.stepUp);
+      let step = stepOnto(walk.pos.x, walk.pos.z, walk.floorY, from.distanceTo(walk.pos), walk.supports, walk.baseY, walk.stepUp);
+      if (!step.ok) {
+        // a diagonal move into a flight's side: slide along it with the x or the z part alone before giving up
+        const [dx, dz] = [walk.pos.x - from.x, walk.pos.z - from.z];
+        for (const [x, z] of [[from.x + dx, from.z], [from.x, from.z + dz]]) {
+          const s = stepOnto(x, z, walk.floorY, Math.hypot(x - from.x, z - from.z), walk.supports, walk.baseY, walk.stepUp);
+          if (s.ok && (x !== from.x || z !== from.z)) {
+            walk.pos.set(x, walk.pos.y, z);
+            step = s;
+            break;
+          }
+        }
+      }
       if (!step.ok) walk.pos.copy(from); // a stair's side or riser, a ramp's side or underside, a too steep ramp
       else {
         walk.groundY = step.ground;

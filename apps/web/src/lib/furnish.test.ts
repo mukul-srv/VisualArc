@@ -476,3 +476,11 @@ test("on every fixture, with the walls set low, no piece (or its scanned model) 
   }
   expect(placed).toBeGreaterThan(0);
 });
+
+test("a 1200 mm door keeps its whole swing clear of solid pieces", () => {
+  const o = door([2000, -100], [3200, -100]);
+  const { pieces } = furnish({ rooms: [room("Living", rect(0, 0, 6000, 5000))], openings: [o] } as FloorIn);
+  const solid = pieces.filter((p) => !flat(p) && !hung(p));
+  expect(solid.length).toBeGreaterThan(0);
+  for (let x = 2000; x <= 3200; x += 200) for (let n = 0; n <= 1100; n += 150) for (const p of solid) expect(hits(p, [x, n]), `${p.id} at ${x},${n}`).toBe(false);
+});

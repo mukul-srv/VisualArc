@@ -35,7 +35,7 @@ function dragOp(d: Drag, committed: EditModel, id: string, scale: number, mode: 
   if (d.kind === "pan" || !dragged(d.origin, d.cur, scale)) return null; // a click is not a drag: nothing is snapped or saved
   if (d.kind === "draw") return dragOpeningOp(id, d.host, d.open, d.origin, d.cur, committed.openings, d.dims);
   if (d.kind === "slide") {
-    const g = slideOpening(d.opening, d.host, [d.cur[0] - d.origin[0], d.cur[1] - d.origin[1]]);
+    const g = slideOpening(d.opening, d.host, [d.cur[0] - d.origin[0], d.cur[1] - d.origin[1]], committed.openings);
     return g && setOpeningOp(id, d.opening, g);
   }
   if (d.kind === "move") {

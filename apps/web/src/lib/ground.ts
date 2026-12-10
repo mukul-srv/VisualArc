@@ -63,6 +63,7 @@ export const GRAVITY = 9.8; // m/s2
 export const stepUpLimit = (model: THREE.Object3D) => (maxRiser(model) ?? STEP.fallback) + STEP.slack;
 
 const down = new THREE.Vector3(0, -1, 0);
+const box = new THREE.Box3();
 const caster = new THREE.Raycaster();
 
 /** Highest supported surface at (x, z) that is at most `reach` above `fromY` (any depth below); null
@@ -99,7 +100,10 @@ const BODY_TYPES = ["stair", "ramp"];
 export function stepOnto(
   x: number, z: number, feetY: number, travel: number, supports: THREE.Mesh[], baseY: number, stepUp: number,
 ): Step {
-  const top = supportAt(x, z, feetY, supports.filter((m) => BODY_TYPES.includes(m.userData?.type)), 1000);
+  // a body counts only when its mass reaches down to the walker's feet: a flight of an upper floor starts a
+  // storey higher, so it is overhead (like a slab) and must not block the flight below it (paired stairs stack)
+  const bodies = supports.filter((m) => BODY_TYPES.includes(m.userData?.type) && box.setFromObject(m).min.y <= feetY + 0.05);
+  const top = supportAt(x, z, feetY, bodies, 1000);
   if (top && top.y > feetY + stepUp) return { ok: false };
   const s = supportAt(x, z, feetY, supports, stepUp);
   // a terrace deck has a railing round its edge: stay a body radius inside it (the stair head is deck-free

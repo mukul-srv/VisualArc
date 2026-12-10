@@ -228,20 +228,34 @@ export function dragEndpoint(w: EditWall, which: "start" | "end", p: Pt, mode: A
   return lengthOf(g.start, g.end) >= EDIT.minWallMm ? g : null;
 }
 
-/** Opening: slides along its host wall (clamped to the host's span), width unchanged. */
-export function slideOpening(o: EditOpening, host: EditWall, d: Pt): Geom | null {
+/** Opening: slides along its host wall (clamped to the host's span and to the free gap between its
+ *  neighbours on that wall), width unchanged. */
+export function slideOpening(o: EditOpening, host: EditWall, d: Pt, others: EditOpening[] = []): Geom | null {
+  const sibs = others.filter((x) => x !== o && x.id !== o.id && x.wall_id === host.id);
   const a = axisOf(o.start, o.end);
   const ha = axisOf(host.start, host.end);
   if (!a && !ha) { // along a diagonal host
     if (!parallel(o.start, o.end, host.start, host.end)) return null;
     const f = frameOf(host.start, host.end);
     const [s0, s1] = [toS(f, o.start), toS(f, o.end)].sort((x, y) => x - y);
-    const shift = Math.min(Math.max(d[0] * f.u[0] + d[1] * f.u[1], -s0), f.len - s1);
+    let [lo, hi] = [0, f.len];
+    for (const x of sibs) {
+      const [xlo, xhi] = [toS(f, x.start), toS(f, x.end)].sort((p, q) => p - q);
+      if (xhi <= s0 + EDIT.tolMm) lo = Math.max(lo, xhi);
+      else if (xlo >= s1 - EDIT.tolMm) hi = Math.min(hi, xlo);
+    }
+    const shift = Math.min(Math.max(d[0] * f.u[0] + d[1] * f.u[1], lo - s0), hi - s1);
     return { start: [o.start[0] + f.u[0] * shift, o.start[1] + f.u[1] * shift], end: [o.end[0] + f.u[0] * shift, o.end[1] + f.u[1] * shift] };
   }
   if (!a || a !== ha) return null;
-  const [lo, hi] = span(a, o.start, o.end), [hlo, hhi] = span(a, host.start, host.end);
-  const shift = Math.min(Math.max(along(a, d), hlo - lo), hhi - hi);
+  const [lo, hi] = span(a, o.start, o.end);
+  let [glo, ghi] = span(a, host.start, host.end);
+  for (const x of sibs) {
+    const [xlo, xhi] = span(a, x.start, x.end);
+    if (xhi <= lo + EDIT.tolMm) glo = Math.max(glo, xhi);
+    else if (xlo >= hi - EDIT.tolMm) ghi = Math.min(ghi, xlo);
+  }
+  const shift = Math.min(Math.max(along(a, d), glo - lo), ghi - hi);
   const c = cross(a, o.start);
   return { start: at(a, along(a, o.start) + shift, c), end: at(a, along(a, o.end) + shift, c) };
 }

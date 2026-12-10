@@ -302,3 +302,20 @@ test("the walker climbs the terrace stair, crosses the railing gap at its head o
   expect(stopped).toBeGreaterThan(0.2);
   expect(stopped).toBeLessThan(0.4);
 });
+
+test("two stacked flights: the upper flight overhead does not block walking up the lower one", () => {
+  const g = new THREE.Group();
+  const rise = 0.147; // 19 risers = 2.79 m, one storey
+  for (let k = 1; k <= 19; k++) {
+    const extra = k === 1 ? { riser_height: { value: 147 } } : {};
+    g.add(box("stair", (k - 1) * 0.25, k * 0.25, 0, k * rise, 0, 1, extra)); // floor 0 flight
+    g.add(box("stair", (k - 1) * 0.25, k * 0.25, 19 * rise, 19 * rise + k * rise, 0, 1, extra)); // floor 1 flight, same footprint
+  }
+  g.add(box("floor_boundary", -3, 0, -0.001, 0, 0, 1));
+  g.updateMatrixWorld(true);
+  const r = walkX(g, -0.2, 0, 4.5); // to the last tread but one: the upper flight lies right above all of it
+  expect(r.blocked).toBe(false);
+  expect(r.feet).toBeCloseTo(18 * rise, 2);
+  // the side of the lower flight is still a wall to someone standing beside it
+  expect(stepOnto(2, -0.1 + 0.15, 0, 0.05, collectSupports(g), 0, stepUpLimit(g)).ok).toBe(false);
+});
