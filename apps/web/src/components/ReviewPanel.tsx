@@ -6,8 +6,7 @@ import type { DraftResult } from "../lib/jobs";
 import type { FixAction } from "../lib/issues";
 import { IssueList } from "./IssueList";
 import { PlanOverlay } from "./PlanOverlay";
-
-const m2 = (mm2: number) => (mm2 / 1e6).toFixed(1);
+import { m2 } from "../lib/building-view";
 
 /** Guided review before saving: per floor the plan drawn from the draft, stats and issues with fix
  *  actions. Accept is disabled while blocking issues remain. Nothing here is stored. */
@@ -37,7 +36,7 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
             <p>
               {f.stats.walls} walls,{" "}
               {f.stats.openings > 0 ? `${f.stats.openings} doors and windows` : "No doors or windows found"},{" "}
-              {f.stats.rooms > 0 ? `${f.stats.rooms} rooms, ${m2(f.stats.area)} m² total room area` : "No rooms found yet"}
+              {f.stats.rooms > 0 ? `${f.stats.rooms} rooms, ${m2(f.stats.area)} total room area` : "No rooms found yet"}
             </p>
           )}
           <div className="review-cols">

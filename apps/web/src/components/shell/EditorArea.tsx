@@ -8,7 +8,8 @@ import { ProfileForm } from "../ProfileForm";
 import { ProjectView } from "../ProjectView";
 import { UploadFlow } from "../UploadFlow";
 import { TabContext } from "./slots";
-import { clampSize, Splitter } from "./Splitter";
+import { clamp } from "../../lib/site";
+import { Splitter } from "./Splitter";
 import { groupOf, groupTabs, stepTab, type Group, type Split } from "../../lib/panes";
 import { KeysSettings } from "./KeysSettings";
 import type { Overrides } from "../../lib/keys";
@@ -105,7 +106,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
     return () => ro.disconnect();
   }, []);
   const maxLeft = Math.max(200, width - 206);
-  const left = clampSize(split?.size ?? Math.round(width / 2), 200, maxLeft);
+  const left = clamp(split?.size ?? Math.round(width / 2), 200, maxLeft);
   const column = (key: string) => (split && groupOf(split, key) ? 3 : 1);
   // after a save or an upload the focused button is gone: put keyboard focus on the tab it led to once that is active
   const focusNext = useRef<string | null>(null);
