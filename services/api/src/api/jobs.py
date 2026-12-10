@@ -10,6 +10,7 @@ previous process left queued or running. Move to a real queue before running sev
 
 import json
 import logging
+import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -17,7 +18,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from api import bakes
 from api.access import owned, project_role
@@ -138,6 +139,11 @@ def recover_jobs() -> int:
 
 
 def _create(db, user, kind: str, pid: str | None, request: dict) -> JobRow:
+    # bakes are not created here (they have their own MAX_PENDING)
+    busy = db.scalar(select(func.count()).select_from(JobRow).where(
+        JobRow.owner_id == user.id, JobRow.status.in_(("queued", "running"))))
+    if busy >= int(os.environ.get("MAX_USER_JOBS", "3")):
+        raise HTTPException(429, "too many jobs in progress; wait for one to finish")
     job = JobRow(id=new_id(), owner_id=user.id, project_id=pid, kind=kind, status="queued",
                  stage="queued", progress=0, request=request)
     db.add(job)

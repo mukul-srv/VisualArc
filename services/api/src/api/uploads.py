@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.access import owned
-from api.auth import CurrentUser, current_user
+from api.auth import CurrentUser, current_user, user_rate_limit
 from api.db import UploadRow, session
 from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
@@ -97,7 +97,7 @@ async def _pdf_upload(path, upload_id: str, user, filename: str | None) -> dict:
             "needs": ["scale"], "floor_candidates": []}
 
 
-@router.post("/uploads", status_code=201)
+@router.post("/uploads", status_code=201, dependencies=[Depends(user_rate_limit("upload", "UPLOAD_RATE_LIMIT_PER_MIN", 30))])
 async def create_upload(request: Request, user: CurrentUser, filename: str | None = None) -> dict:
     upload_id = new_id()
     path = request.state.path = upload_path(upload_id)

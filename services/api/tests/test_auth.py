@@ -305,3 +305,41 @@ def test_safe_next_blocks_open_redirect():
     assert auth._safe_next(None) == "/"
     assert auth._safe_next(r"/\evil.example") == "/"
     assert auth._safe_next("/%5Cevil.example") == "/"
+
+
+def test_hits_hold_no_key_after_the_window(monkeypatch):
+    from api import auth
+
+    t = [1000.0]
+    monkeypatch.setattr(auth.time, "monotonic", lambda: t[0])
+    monkeypatch.setattr(auth, "_last_sweep", 0.0)
+    auth._hit("auth:1.2.3.4", 10, "x")
+    assert "auth:1.2.3.4" in auth._hits
+    t[0] += 120
+    auth._hit("auth:other", 10, "x")  # any later call sweeps expired keys
+    assert "auth:1.2.3.4" not in auth._hits
+
+
+def test_client_ip_uses_trusted_proxy_hops(monkeypatch):
+    from starlette.requests import Request
+
+    from api.auth import _client_ip
+
+    def req(xff):
+        return Request({"type": "http", "headers": [(b"x-forwarded-for", xff.encode())], "client": ("9.9.9.9", 1)})
+
+    r = req("6.6.6.6, 1.1.1.1, 2.2.2.2")
+    monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
+    assert _client_ip(r) == "2.2.2.2"  # default 1: last entry
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
+    assert _client_ip(r) == "1.1.1.1"  # second to last
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "0")
+    assert _client_ip(r) == "9.9.9.9"  # header ignored
+
+
+def test_rate_limit_keys_on_trusted_xff_not_spoofed_prefix(monkeypatch):
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "2")
+    c = TestClient(app)
+    body = {"email": "nobody@rl.example", "password": "x" * 12}
+    codes = [c.post(f"{A}/login", json=body, headers={"X-Forwarded-For": f"spoof{i}, 5.5.5.5"}).status_code for i in range(3)]
+    assert codes[-1] == 429

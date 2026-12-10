@@ -105,24 +105,50 @@ CurrentUser = Annotated[UserRow, Depends(current_user)]
 _hits: dict[str, deque[float]] = defaultdict(deque)
 
 
+_last_sweep = 0.0
+
+
 def _client_ip(request: Request) -> str:
-    # The web app proxies /api/* and appends the real client as the LAST X-Forwarded-For
-    # entry. Spoofable if the API is exposed directly; fine behind the proxy.
+    # TRUSTED_PROXY_HOPS = proxies in front of the API that each append the address they saw
+    # (default 1: the web app's /api rewrite). The client is then the Nth entry from the right.
+    # 0 = no proxy: ignore X-Forwarded-For (spoofable) and use the socket address.
+    hops = int(os.environ.get("TRUSTED_PROXY_HOPS", "1"))
     fwd = request.headers.get("x-forwarded-for")
-    return fwd.split(",")[-1].strip() if fwd else (request.client.host if request.client else "?")
+    if hops > 0 and fwd:
+        parts = [p.strip() for p in fwd.split(",")]
+        return parts[max(len(parts) - hops, 0)]
+    return request.client.host if request.client else "?"
 
 
-def rate_limit(request: Request) -> None:
-    # shortcut: in-process, per-IP sliding window; each worker counts separately and a
-    # restart resets it. Use a shared store (Redis/Postgres) when running several workers.
-    limit = int(os.environ.get("AUTH_RATE_LIMIT_PER_MIN", "10"))
+def _hit(key: str, limit: int, message: str) -> None:
+    # shortcut: in-process sliding window; each worker counts separately and a restart resets it.
+    # Use a shared store (Redis/Postgres) when running several workers.
+    global _last_sweep
     now = time.monotonic()
-    hits = _hits[_client_ip(request)]
+    if now - _last_sweep > 60:  # drop keys whose window has passed so _hits cannot grow without bound
+        _last_sweep = now
+        for k in [k for k, d in _hits.items() if not d or now - d[-1] > 60]:
+            del _hits[k]
+    hits = _hits[key]
     while hits and now - hits[0] > 60:
         hits.popleft()
     if len(hits) >= limit:
-        raise HTTPException(429, "too many attempts; try again in a minute")
+        raise HTTPException(429, message)
     hits.append(now)
+
+
+def rate_limit(request: Request) -> None:
+    _hit(f"auth:{_client_ip(request)}", int(os.environ.get("AUTH_RATE_LIMIT_PER_MIN", "10")),
+         "too many attempts; try again in a minute")
+
+
+def user_rate_limit(bucket: str, env: str, default: int):
+    """Dependency: `default` calls per minute per signed-in user (env overrides it)."""
+
+    def dep(user: CurrentUser) -> None:
+        _hit(f"{bucket}:{user.id}", int(os.environ.get(env, default)), "too many requests; try again in a minute")
+
+    return dep
 
 
 # ---- models -----------------------------------------------------------------------------
