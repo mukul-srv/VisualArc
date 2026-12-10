@@ -72,6 +72,8 @@ def _main(argv: list[str] | None) -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("import-projects", help="import legacy project.json files into the DB")
     p.add_argument("--owner", metavar="EMAIL", help="account that owns the imported projects")
+    p = sub.add_parser("sweep", help="remove orphan files and expired records (dry run unless --apply)")
+    p.add_argument("--apply", action="store_true", help="delete; without it only list what would go")
     p = sub.add_parser("inspect", help="DXF inventory as JSON")
     p.add_argument("dxf", type=Path)
     p.add_argument(
@@ -142,6 +144,13 @@ def _main(argv: list[str] | None) -> None:
             print(f"error: {e}", file=sys.stderr)
             sys.exit(2)
         print(f"imported {imported}, skipped {skipped}")
+        return
+    if args.cmd == "sweep":
+        from api.sweep import sweep
+
+        for kind, items in sweep(args.apply).items():
+            print(f"{kind}: {len(items)}" + "".join(f"\n  {i}" for i in items))
+        print("deleted" if args.apply else "dry run: nothing deleted (use --apply)")
         return
     if args.cmd == "build":
         _build(args)

@@ -7,6 +7,7 @@ used; the file is stored under a server-generated id.
 
 
 import shutil
+import uuid
 from dataclasses import asdict
 from typing import Literal
 
@@ -342,9 +343,12 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
             raise HTTPException(422, "this upload is not a PDF")
         s = req.scale
         ratio = s.ratio if s.kind == "ratio" else ratio_from_two_points(s.p1, s.p2, s.distance_mm)
-        tmp = path.with_name(path.name + ".tmp")
-        notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
-        tmp.replace(path)
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # unique: two conversions never share a file
+        try:
+            notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
         inventory, pre = _dxf_preflight(path)
     except ValueError as e:  # InputError is one; so is a bad two-point scale
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
