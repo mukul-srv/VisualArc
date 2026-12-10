@@ -74,7 +74,11 @@ def _run(argv: list[str], timeout: float, **kw) -> subprocess.CompletedProcess:
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL) if group else proc.kill()
+            if group:
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:  # Windows: the whole tree, or a helper holding the pipes keeps communicate() waiting
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+                proc.kill()
             proc.communicate()
             raise
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
@@ -93,7 +97,8 @@ def convert_in_place(path: Path) -> None:
         # an untrusted file goes to a third-party binary: it sees no server secrets, only what it needs to run
         env = {"PATH": os.environ.get("PATH", ""), "TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "HOME": tmp}
         if sys.platform == "win32":
-            env["SystemRoot"] = os.environ.get("SystemRoot", r"C:\Windows")
+            env.update({k: os.environ[k] for k in ("SystemRoot", "ProgramData", "SystemDrive") if k in os.environ})
+            env.update(USERPROFILE=tmp, APPDATA=tmp, LOCALAPPDATA=tmp)  # a private profile, not the server's
         else:
             env["QT_QPA_PLATFORM"] = "offscreen"  # headless Linux; the Windows build has no such plugin and exits
         try:
