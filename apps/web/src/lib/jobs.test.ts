@@ -72,3 +72,15 @@ test("a bake the server refuses or fails comes back with its message", async () 
   const failed = seq(json({ job_id: "j" }, 202), json({ status: "failed", stage: "baking-day", progress: 15, error: "Baking failed.", result: null }));
   expect(await bakeJob("g", "k", new ArrayBuffer(4), undefined, failed, 0)).toMatchObject({ ok: false, message: "Baking failed." });
 });
+
+test("aborting stops polling: resolves cancelled, no further fetches", async () => {
+  const c = new AbortController();
+  const f = vi.fn(async (u: string) => {
+    if (String(u).endsWith("/generations")) return json({ job_id: "j" }, 202);
+    c.abort();
+    return json({ status: "running", stage: "parsing", progress: 10, error: null, result: null });
+  }) as unknown as typeof fetch;
+  const r = await generateJob({ upload_id: "u" }, undefined, f, 0, c.signal);
+  expect(r).toMatchObject({ ok: false, message: "cancelled" });
+  expect((f as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2);
+});

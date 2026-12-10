@@ -70,3 +70,17 @@ test("another rejection reason keeps the server text once, with the filename", a
   expect(m).toContain('"big.dxf"');
   expect(m.match(/too large/g)).toHaveLength(1);
 });
+
+const html = (status: number) => (async () => new Response("<html>bad gateway</html>", { status })) as unknown as typeof fetch;
+
+test("a non-JSON body resolves to a failure, never throws", async () => {
+  const file = new Blob(["dxf"]);
+  expect(await uploadDxf(file, html(200))).toMatchObject({ ok: false, kind: "error", message: "The server sent an unreadable answer." });
+  expect(await uploadDxf(file, html(409))).toMatchObject({ ok: false, kind: "blocked", message: "The server sent an unreadable answer." });
+  expect(await uploadDxf(file, html(502))).toMatchObject({ ok: false, kind: "error", message: "server returned 502" });
+});
+
+test("a 409 without detail gets a default message", async () => {
+  const r = await uploadDxf(new Blob(["dxf"]), reply(409, { issues: [{ code: "X" }] }));
+  expect(r).toMatchObject({ ok: false, kind: "blocked", message: "The change was blocked.", issues: [{ code: "X" }] });
+});
