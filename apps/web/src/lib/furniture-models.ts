@@ -9,7 +9,7 @@ export type Fit = { sx: number; sy: number; sz: number };
 export type Size = { w: number; d: number; h: number };
 
 const FREE = new Set(["plant"]); // free-standing: sized by height, the footprint may overrun its slot a little
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+import { clamp } from "./site";
 
 /** FNV-1a: the same id always gives the same number, so a room looks the same on every load. */
 export function hashId(s: string): number {

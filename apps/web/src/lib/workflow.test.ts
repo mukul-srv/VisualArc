@@ -207,12 +207,12 @@ test("2-floor project: create, add floors, manifest, each floor GLB sits at its 
   const add = async (file: string, floor_name: string, elevation: number) => {
     const up = await api.uploadDxf(fixture(file));
     if (!up.ok) throw new Error(up.message);
-    return api.addFloor(c.project_id, { upload_id: up.upload_id, floor_name, elevation, ...h });
+    return (await import("./jobs")).addFloorJob(c.project_id, { upload_id: up.upload_id, floor_name, elevation, ...h }, undefined, undefined, 20);
   };
   const upper = await add("fixture_openings.dxf", "First", 3200);
   const ground = await add("fixture_a.dxf", "Ground", 0);
   if (!upper.ok || !ground.ok) throw new Error("floor not added");
-  expect(await add("fixture_b.dxf", "ground", 6400)).toMatchObject({ ok: false, kind: "rejected" }); // duplicate name
+  expect(await add("fixture_b.dxf", "ground", 6400)).toMatchObject({ ok: false, kind: "error", message: expect.stringMatching(/name|exist|already|duplicate/i) }); // duplicate name: a failed job, not a 422
 
   const got = await api.getProject(c.project_id);
   if (!got.ok) throw new Error(got.message);

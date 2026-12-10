@@ -32,7 +32,7 @@ export const SITE = {
   trunk: 0.2, // trunk collider radius at scale 1
 };
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Setback (m) from the larger footprint side: a quarter of it, within 4 to 7 m. */
 export const setbackFor = (foot: Rect) => clamp(Math.max(foot.x1 - foot.x0, foot.z1 - foot.z0) * 0.25, SITE.minSetback, SITE.maxSetback);

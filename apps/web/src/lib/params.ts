@@ -36,11 +36,6 @@ export const unresolvable = (issues: Issue[], doubtful: boolean) =>
     (i) => i.severity === "blocking" && !FORM_RESOLVABLE.includes(i.code) && !(doubtful && UNIT_SYMPTOMS.includes(i.code)),
   );
 
-export const splitIssues = (issues: Issue[]) => ({
-  blocking: issues.filter((i) => i.severity === "blocking"),
-  warnings: issues.filter((i) => i.severity === "warning"),
-});
-
 function num(text: string, label: string, min: "positive" | "nonneg", errors: string[]): number | undefined {
   if (text.trim() === "") return undefined;
   const v = Number(text);

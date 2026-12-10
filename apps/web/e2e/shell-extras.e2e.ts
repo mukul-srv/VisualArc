@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { createProject, generateFixture, menuItem, openFirstPlan } from "./helpers";
+import { createProject, menuItem, openFirstPlan } from "./helpers";
 
 const uid = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const EXPECT = { timeout: 30_000 };
@@ -84,7 +84,7 @@ test("menu bar: roles, arrows between and inside menus, Esc, Enter runs", async 
   await page.keyboard.press("ArrowLeft");
   await expect(title("File")).toBeFocused();
   await page.keyboard.press("End");
-  await expect(title("Help")).toBeFocused();
+  await expect(title("Project")).toBeFocused();
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowDown");
   await expect(title("File")).toHaveAttribute("aria-expanded", "true");

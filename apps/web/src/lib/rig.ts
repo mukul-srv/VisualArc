@@ -232,4 +232,3 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     },
   };
 }
-export type Rig = ReturnType<typeof createRig>;

@@ -9,6 +9,8 @@ export type OpeningIn = { kind: string; span: { start: Pt; end: Pt }; width: { v
 export type StairIn = { polygon: Pt[] };
 export type ColumnIn = { polygon?: Pt[] | null; centre?: Pt | null; radius?: { value: number } | null };
 // a wall's own height (null: unknown, so it limits nothing); thickness widens "this wall bounds that room" to its own width
+import { pointInPolygon as inside } from "./plan-edit";
+
 export type WallIn = { centreline: { start: Pt; end: Pt }; thickness: { value: number }; height?: { value: number } | null };
 export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[]; walls?: WallIn[]; ceiling_height?: { value: number } | null };
 
@@ -59,14 +61,7 @@ export function typesOf(room: RoomIn): RoomType[] {
 
 // ---- geometry
 const area = (p: Pt[]) => p.reduce((s, a, i) => s + (a[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * a[1]), 0) / 2;
-export function inside(pt: Pt, poly: Pt[]): boolean {
-  let hit = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [x1, y1] = poly[i], [x2, y2] = poly[j];
-    if (y1 > pt[1] !== y2 > pt[1] && pt[0] < ((x2 - x1) * (pt[1] - y1)) / (y2 - y1) + x1) hit = !hit;
-  }
-  return hit;
-}
+export { inside };
 const cross = (a: Pt, b: Pt, c: Pt, d: Pt) => {
   const o = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
   return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;

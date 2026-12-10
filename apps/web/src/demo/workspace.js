@@ -107,7 +107,10 @@ function select(id) {
   selected = id;
   const r = PLAN.rooms.find((q) => q.id === id);
   $('.crumbs b').textContent = r.name;
-  for (const b of $$('.rooms button')) b.dataset.id === id ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current');
+  for (const b of $$('.rooms button')) {
+    if (b.dataset.id === id) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  }
   const h = el('h4', r.name);
   h.append(el('span', 'room'));
   const dl = el('dl');
