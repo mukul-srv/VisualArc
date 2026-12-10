@@ -399,6 +399,6 @@ function start() {
   ps = progress();
   loop();
   (window.requestIdleCallback ?? setTimeout)(async () => { await viewer.loadEvening(); redraw(); window.__demo.ready = true;
-    window.requestIdleCallback?.(() => fetch('/landing/sample/sample.glb').catch(() => {}));  // warm the table scene
+    if (!(innerWidth < 700 || navigator.connection?.saveData)) window.requestIdleCallback?.(() => fetch('/landing/sample/sample.glb').catch(() => {}));  // warm the table scene
   }, { timeout: 2000 });
 }
