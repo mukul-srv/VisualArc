@@ -32,7 +32,11 @@ from api.storage import blob_path, upload_path
 def _segments(path: str, mtime: float, units, override: bool, handles, offset):
     """Source segments of one floor of an upload (immutable input; mtime in the key so a replaced file is
     never served stale), or None when its units cannot be resolved. Errors are not cached."""
-    doc = load_doc(Path(path))
+    return segments_in_doc(load_doc(Path(path)), units, override, handles, offset)
+
+
+def segments_in_doc(doc, units, override: bool, handles, offset) -> tuple | None:
+    """Uncached: for a caller (one draft job) that holds the Document on its own thread for a few floors."""
     k = resolve_scale(doc, units, override)
     if k is None:
         return None

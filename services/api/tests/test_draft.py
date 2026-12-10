@@ -77,7 +77,7 @@ def test_draft_split_rows():
 
 
 def test_draft_split_parses_the_drawing_once_for_all_overlays(monkeypatch):
-    import api.plan_overlay as po
+    import api.draft as po
 
     calls = []
     real = po.load_doc
