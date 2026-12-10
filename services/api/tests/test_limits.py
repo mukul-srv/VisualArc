@@ -126,3 +126,95 @@ def test_api_upload_rejected_422_and_cleaned_up(tmp_path, monkeypatch):
 def test_committed_fixtures_are_within_the_limits():
     for f in INPUT.glob("*.dxf"):
         check_complexity(ezdxf.readfile(f))  # includes fixture_d (9 tiles)
+
+
+# --- R2: bounded work and hostile input ---------------------------------------------------------------------
+
+import time
+
+from api.engine.adapters.dxf.reader import load_doc
+
+
+def _read(tmp_path, doc, **kw):
+    t = time.perf_counter()
+    try:
+        return read_dxf(_save(tmp_path, doc), 3000, ceiling_height=3000, **kw)
+    finally:
+        assert time.perf_counter() - t < 2
+
+
+def test_circles_on_a_wall_layer_count_as_chords(tmp_path):
+    doc = _doc()
+    for i in range(40):  # 40 x 20 chords (r 400 mm, 5 mm sagitta) > 600
+        doc.modelspace().add_circle((i * 1000, 0), 400, dxfattribs={"layer": "A-WALL"})
+    with pytest.raises(InputError, match="800 wall segments"):
+        _read(tmp_path, doc)
+
+
+def test_bulged_polyline_edges_count_as_chords(tmp_path):
+    doc = _doc()
+    doc.modelspace().add_lwpolyline([(k * 100, 0, 0, 0, 0.5) for k in range(301)], format="xyseb",
+                                    dxfattribs={"layer": "A-WALL"})
+    with pytest.raises(InputError, match="wall segments"):
+        _read(tmp_path, doc)
+
+
+def test_inserts_on_opening_layers_count_as_markers(tmp_path):
+    doc = _doc()
+    doc.blocks.new("D").add_line((0, 0), (1, 0))
+    for _ in range(121):
+        doc.modelspace().add_blockref("D", (0, 0), dxfattribs={"layer": "A-DOOR"})
+    with pytest.raises(InputError, match="121 opening markers"):
+        _read(tmp_path, doc)
+
+
+def test_a_tiny_bulge_and_a_huge_radius_read_as_straight(tmp_path):
+    doc = _doc()
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 0, 0, 0, 1e-20), (5000, 0, 0, 0, 0)], format="xyseb", dxfattribs={"layer": "A-WALL"})
+    msp.add_arc((0, 0), 1e18, 0, 1e-15, dxfattribs={"layer": "A-WALL"})
+    msp.add_circle((0, 0), 1e18, dxfattribs={"layer": "A-WALL"})
+    codes = [i.code for i in _read(tmp_path, doc).issues]
+    assert codes.count("arc_treated_straight") == 3
+
+
+@pytest.mark.parametrize("depth, fan", [(7, 10), (9, 1)])
+def test_nested_blocks_are_rejected_fast(tmp_path, depth, fan):
+    doc = _doc()
+    doc.blocks.new("B0").add_line((0, 0), (1, 0))
+    for i in range(1, depth + 1):
+        b = doc.blocks.new(f"B{i}")
+        for _ in range(fan):
+            b.add_blockref(f"B{i - 1}", (0, 0))
+    doc.modelspace().add_blockref(f"B{depth}", (0, 0), dxfattribs={"layer": "A-DOOR"})
+    with pytest.raises(InputError, match="blocks"):
+        _read(tmp_path, doc)
+
+
+def test_a_self_referencing_block_is_rejected(tmp_path):
+    doc = _doc()
+    doc.blocks.new("S").add_blockref("S", (0, 0))
+    doc.modelspace().add_blockref("S", (0, 0), dxfattribs={"layer": "A-DOOR"})
+    with pytest.raises(InputError, match="contains itself"):
+        _read(tmp_path, doc)
+
+
+def test_modest_blocks_still_read(tmp_path):
+    doc = _doc()
+    doc.blocks.new("B0").add_line((0, 0), (1, 0))
+    doc.blocks.new("B1").add_blockref("B0", (0, 0))
+    doc.modelspace().add_blockref("B1", (0, 0), dxfattribs={"layer": "A-DOOR"})
+    assert load_doc(_save(tmp_path, doc))
+
+
+def test_a_truncated_file_is_an_input_error(tmp_path):
+    p = _save(tmp_path, _doc(walls=20))
+    p.write_bytes(p.read_bytes()[:700])
+    with pytest.raises(InputError):
+        load_doc(p)
+
+
+def test_a_one_point_closed_marker_is_reported_not_a_crash(tmp_path):
+    doc = _doc()
+    doc.modelspace().add_lwpolyline([(0, 0)], close=True, dxfattribs={"layer": "A-DOOR"})
+    assert "invalid_opening_marker" in [i.code for i in _read(tmp_path, doc).issues]

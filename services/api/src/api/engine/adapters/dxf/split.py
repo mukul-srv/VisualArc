@@ -215,6 +215,10 @@ def detect_floors(doc, k: float, settings: Settings = DEFAULTS) -> Split:
                 left[("cluster without walls", e.dxf.layer)].append(e)
             continue
         anchor = [(e, b) for e in es if is_anchor(e) and (b := _box(e, k))]
+        if not anchor:  # walls without an extent (empty polylines): not a floor, reported with the rest
+            for e in es:
+                left[("cluster without walls", e.dxf.layer)].append(e)
+            continue
         candidates.append(
             Candidate(
                 key=key,

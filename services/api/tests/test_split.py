@@ -359,3 +359,13 @@ def test_empty_elevation_message_and_order_follow_request_order(client):
     assert by_name["Ground"]["floor"]["elevation"]["value"] == 3000.0  # residential step
     msg = next(i["message"] for i in by_name["Ground"]["issues"] if i["code"] == "elevation_defaulted")
     assert "floor 2 in floor order" in msg and "detected" not in msg
+
+
+def test_a_wall_anchor_without_an_extent_is_reported_not_a_crash():
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    doc.modelspace().add_lwpolyline([], dxfattribs={"layer": "L1|A-WALL"})
+    doc.modelspace().add_line((0, 0), (10, 0), dxfattribs={"layer": "L2|A-WALL"})
+    s = detect_floors(doc, 1.0)
+    assert [c.key for c in s.candidates] == ["L2"]
+    assert "cluster without walls" in " | ".join(i.message for i in s.issues)
