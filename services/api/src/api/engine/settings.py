@@ -91,6 +91,7 @@ class Settings:
     terrace_railing_mm: float = 1100.0  # railing top above the deck (1000-1100 typical); a user's railing_height wins
     terrace_post_mm: float = 60.0  # square post section
     terrace_post_pitch_mm: float = 1500.0  # largest distance between post centres
+    terrace_max_bays: int = 2000  # railing bays on one roof (~3 km of railing); beyond it none is built and an issue says so
     terrace_handrail_w_mm: float = 60.0
     terrace_handrail_h_mm: float = 40.0
     terrace_baluster_mm: float = 16.0  # square baluster section
@@ -323,6 +324,13 @@ class Settings:
     underlay_max_pixels: int = 40_000_000
     underlay_max_side_px: int = 4096
     underlay_pdf_dpi: float = 150.0
+    # IFC elements (IfcElement + IfcSpace) per file, PROVISIONAL: the largest round-trip fixture has 74, so 2000 is
+    # 25x that; a file past it means minutes of meshing in a thread that cannot be cancelled.
+    max_ifc_elements: int = 2000
+    # Parsers (DWG convert, IFC read, PDF inspect/convert) running at once, PROVISIONAL: the VM has 2 cores. A request
+    # that cannot get a slot within parser_wait_s is refused as busy (429), not queued without end.
+    max_parsers: int = 2
+    parser_wait_s: float = 5.0
     max_entities: int = 5000  # all modelspace entities; backstop
     max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer (~7 s)
     max_opening_markers: int = 120  # LWPOLYLINEs and INSERTs on door/window layers (ratio-derived)

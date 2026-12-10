@@ -17,10 +17,12 @@ import pypdfium2 as pdfium
 
 from api.engine.adapters.dxf.reader import InputError
 from api.engine.canonical.model import Issue
+from api.engine.limits import parser_slot
 from api.engine.settings import DEFAULTS
 
 MAX_PAGES = 50
 MAX_OBJECTS = 50_000  # vector objects per page: a backstop like the DXF entity limit, converted before reading
+MAX_POINTS = 1_000_000  # path points per page: one curve can hold a million, so the object count alone does not bound the work
 
 
 def is_pdf(path: Path) -> bool:
@@ -33,6 +35,8 @@ def _colour(c) -> str:
     if not c:
         return "000000"
     c = tuple(c) if isinstance(c, (tuple, list)) else (c,)
+    if not all(isinstance(v, (int, float)) for v in c):  # a pattern colour: ("P1",)
+        return "000000"
     if len(c) == 1:
         r = g = b = c[0]
     elif len(c) == 3:
@@ -65,6 +69,10 @@ def _open(path: Path):
 
 def _objects(page) -> list[dict]:
     return [*page.lines, *page.rects, *page.curves]
+
+
+def _points(objs: list[dict]) -> int:
+    return sum(len(o["pts"]) for o in objs)
 
 
 def _segments(page) -> list[tuple[tuple[float, float], tuple[float, float]]]:
@@ -104,7 +112,7 @@ def _inspect(path: Path) -> dict:
         for n, page in enumerate(pdf.pages, 1):
             objs = _objects(page)
             info = _page_info(n, page, rotations[n - 1])
-            if len(objs) > MAX_OBJECTS:  # reported, not analysed: converting this page is refused
+            if len(objs) > MAX_OBJECTS or _points(objs) > MAX_POINTS:  # reported, not analysed: converting this page is refused
                 pages.append({**info, "vector_objects": len(objs), "text_lines": 0, "raster_only": False,
                               "too_complex": True, "groups": [], "scale_candidates": []})
                 continue
@@ -128,11 +136,13 @@ def _guarded(fn, *args):
         raise InputError(f"the PDF could not be read ({type(e).__name__}: {e})") from e
 
 
+@parser_slot
 def inspect_pdf(path: Path) -> dict:
     """Per page: size, vector object count, images, colour/width groups and scale candidates (never applied)."""
     return _guarded(_inspect, path)
 
 
+@parser_slot
 def convert_pdf(src: Path, dst: Path, page_number: int, mm_per_pt: float) -> list[Issue]:
     """Write page `page_number` as a millimetre DXF at `mm_per_pt` (paper point -> real mm) to `dst`."""
     return _guarded(_convert, src, dst, page_number, mm_per_pt)
@@ -159,6 +169,8 @@ def _convert(src: Path, dst: Path, page_number: int, mm_per_pt: float) -> list[I
                 + ". A scan can be traced by hand instead (trace-assist: on the project Floors tab, Trace a floor from an image); a PDF exported from CAD converts directly.")
         if len(objs) > MAX_OBJECTS:
             raise InputError(f"the page has {len(objs)} vector objects, limit {MAX_OBJECTS}")
+        if _points(objs) > MAX_POINTS:
+            raise InputError(f"the page has {_points(objs)} path points, limit {MAX_POINTS}")
         if len(objs) > DEFAULTS.max_entities:  # the DXF it becomes would be refused on the next step
             raise InputError(f"drawing has {len(objs)} entities, limit is {DEFAULTS.max_entities} "
                              "(provisional; see the T21 benchmark report)")

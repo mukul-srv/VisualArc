@@ -178,6 +178,7 @@ const CATALOG: Record<string, Entry> = {
   stairwell_clipped: { title: "Stair opening clipped", help: "The stair reaches past the floor outline, so the opening over it stops at the edge. Check the headroom there or move the stair inside the outline." },
   terrace_stair_level: { title: "Stair does not meet the roof", help: "A drawn stair climbs more than one riser away from the roof deck, so it was not used for the terrace." },
   terrace_stair_no_landing: { title: "No room at the stair head", help: "A drawn stair has no deck beyond its head to step onto, so it was not used for the terrace." },
+  terrace_railing_too_long: { title: "Railing too long", help: "The terrace railing would need more bays than the limit, so no railing was built. Check the terrace outline and the drawing units." },
   terrace_railing_low: { title: "Railing not above the kerb", help: "The railing height is not above the terrace kerb, so no railing was built. Raise the railing height under Parameters." },
   ifc_railing_proxy: { title: "Railing exported as a proxy", help: "Terrace railings have no fitting IFC type here and are exported as generic building elements.", info: true },
   roof_type_defaulted: { title: "Roof type assumed", help: "No roof type was given, so the building-type preset was used (flat for commercial, gable for residential). Set it under Parameters.", info: true },

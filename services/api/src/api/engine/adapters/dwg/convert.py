@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 from api.engine.adapters.dxf.reader import InputError
+from api.engine.limits import parser_slot
 from api.engine.settings import DEFAULTS
 
 ENV = "ODA_CONVERTER_PATH"
@@ -84,6 +85,7 @@ def _run(argv: list[str], timeout: float, **kw) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
 
+@parser_slot
 def convert_in_place(path: Path) -> None:
     """Replace the DWG at `path` by its DXF (same path, so the upload id and everything after it is unchanged)."""
     exe = find_converter()
