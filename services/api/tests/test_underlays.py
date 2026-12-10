@@ -101,7 +101,7 @@ def test_empty_floor_from_an_image_then_calibrate_and_trace(client):
     assert cal["source"] == "user_provided" and cal["distance_mm"] == 6000
     assert len(client.get(f"{P}/{pid}/versions").json()) == n + 1
     # trace a wall with the normal editing ops; the server builds the floor from them
-    edit = {"op": "add_wall", "id": "t1", "start": [0, 0], "end": [4000, 0], "thickness": 200}
+    edit = {"op": "add_wall", "id": "e1", "start": [0, 0], "end": [4000, 0], "thickness": 200}
     jid = client.put(f"/api/v1/jobs/projects/{pid}/floors/{fid}/edits", json={"edits": [edit]}).json()["job_id"]
     jobs.execute(jid)
     job = client.get(f"/api/v1/jobs/{jid}").json()

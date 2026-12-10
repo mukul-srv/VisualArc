@@ -39,7 +39,7 @@ def fake(monkeypatch, tmp_path):
         (out / "drawing.dxf").write_bytes((INPUT / "fixture_a.dxf").read_bytes())
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    monkeypatch.setattr(convert.subprocess, "run", run)
+    monkeypatch.setattr(convert, "_run", run)
     return calls
 
 
@@ -88,20 +88,20 @@ def test_missing_converter_explains_how_to_install(client):
 
 
 def test_converter_failure_and_timeout_are_clear_errors(client, fake, monkeypatch):
-    monkeypatch.setattr(convert.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "boom"))
+    monkeypatch.setattr(convert, "_run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "boom"))
     r = client.post("/api/v1/uploads", content=DWG)
     assert r.status_code == 422 and "could not convert" in r.json()["detail"] and "boom" not in r.json()["detail"]
 
     def slow(argv, **kw):
         raise subprocess.TimeoutExpired(argv, kw["timeout"])
 
-    monkeypatch.setattr(convert.subprocess, "run", slow)
+    monkeypatch.setattr(convert, "_run", slow)
     r = client.post("/api/v1/uploads", content=DWG)
     assert r.status_code == 422 and "longer than" in r.json()["detail"]
 
 
 def test_exit_zero_without_output_is_a_failure(client, fake, monkeypatch):
-    monkeypatch.setattr(convert.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""))
+    monkeypatch.setattr(convert, "_run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""))
     assert client.post("/api/v1/uploads", content=DWG).status_code == 422
 
 
@@ -114,3 +114,22 @@ def test_offscreen_qt_only_off_windows(client, fake, tmp_path, monkeypatch, plat
     f.write_bytes(DWG)
     convert.convert_in_place(f)
     assert fake[0][1]["env"].get("QT_QPA_PLATFORM") == offscreen
+
+
+def test_converter_sees_no_server_secrets_and_a_private_home(client, fake, tmp_path, monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "s3cret")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    f = tmp_path / "plan.dwg"
+    f.write_bytes(DWG)
+    convert.convert_in_place(f)
+    env = fake[0][1]["env"]
+    assert "SESSION_SECRET" not in env and "DATABASE_URL" not in env
+    assert env["HOME"] == env["TMP"] == env["TEMP"] and "PATH" in env
+
+
+def test_an_oversized_converted_dxf_is_refused(client, fake, tmp_path, monkeypatch):
+    monkeypatch.setattr(convert, "DEFAULTS", convert.DEFAULTS.__class__(max_dxf_bytes=10))
+    f = tmp_path / "plan.dwg"
+    f.write_bytes(DWG)
+    with pytest.raises(convert.InputError, match="over the"):
+        convert.convert_in_place(f)

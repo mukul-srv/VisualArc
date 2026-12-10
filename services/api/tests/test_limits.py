@@ -218,3 +218,14 @@ def test_a_one_point_closed_marker_is_reported_not_a_crash(tmp_path):
     doc = _doc()
     doc.modelspace().add_lwpolyline([(0, 0)], close=True, dxfattribs={"layer": "A-DOOR"})
     assert "invalid_opening_marker" in [i.code for i in _read(tmp_path, doc).issues]
+
+
+def test_non_finite_coordinates_are_refused_with_422(tmp_path, monkeypatch):
+    monkeypatch.setenv("API_DATA_DIR", str(tmp_path / "data"))
+    doc = _doc(walls=2)
+    doc.modelspace().add_line((0, 0), (float("inf"), 5), dxfattribs={"layer": "A-WALL"})
+    p = _save(tmp_path, doc)
+    r = TestClient(app).post("/api/v1/uploads", content=p.read_bytes())
+    assert r.status_code == 422 and "finite" in r.json()["detail"]
+    with pytest.raises(InputError, match="finite"):
+        load_doc(p)

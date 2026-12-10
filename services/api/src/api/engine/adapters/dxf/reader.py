@@ -229,6 +229,9 @@ def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, settings: Sett
     try:
         doc = ezdxf.readfile(path)
         _check_blocks(doc, settings)
+        ext = ezbbox.extents(doc.modelspace())
+        if ext.has_data and not all(map(math.isfinite, (*ext.extmin, *ext.extmax))):
+            raise InputError("the drawing has coordinates that are not finite numbers (nan or inf)")
         return doc
     except InputError:
         raise

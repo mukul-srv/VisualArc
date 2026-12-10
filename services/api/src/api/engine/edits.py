@@ -93,7 +93,7 @@ class OpeningRef(_M):
 
 
 class _Op(_M):
-    id: str = Field(min_length=1, max_length=64)  # chosen by the client; becomes the edit's source handle
+    id: str = Field(pattern=r"^e\d+$", max_length=64)  # the web's `e<n>` (plan-edit.ts nextId); becomes the edit's source handle
 
 
 class _Dims(_M):
