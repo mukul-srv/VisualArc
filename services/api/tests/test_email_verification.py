@@ -5,8 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
-from api import mail, verification
-from api.db import EmailCodeRow, UserRow, session
+from api import auth, mail, verification
+from api.db import EmailCodeRow, SessionRow, UserRow, session
 from api.main import app
 
 pytestmark = pytest.mark.anon
@@ -198,10 +198,15 @@ def _oauth_profile(monkeypatch, email, uid="sq-1"):
 def test_oauth_takes_over_unverified_password_account(client, sent, monkeypatch):
     _register(client, "sq@verify.example")  # squatter: unverified, code pending
     _oauth_profile(monkeypatch, "sq@verify.example")
+    with session() as db:
+        uid = db.scalar(select(UserRow.id).where(UserRow.email == "sq@verify.example"))
+    old = auth.create_session(uid)  # a login the squatter already holds
     c2 = TestClient(app)
     r = c2.get(f"{A}/oauth/google/callback", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/"
     assert c2.get(f"{A}/me").status_code == 200
+    with session() as db:
+        assert db.get(SessionRow, auth._digest(old)) is None
     with session() as db:
         u = db.scalar(select(UserRow).where(UserRow.email == "sq@verify.example"))
         assert u.password_hash is None and u.email_verified_at is not None

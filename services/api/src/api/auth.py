@@ -473,6 +473,7 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
             code = db.get(EmailCodeRow, email)
             if code is not None:
                 db.delete(code)
+            db.execute(delete(SessionRow).where(SessionRow.user_id == user.id))  # the squatter's logins end
         if user is None:
             user = UserRow(
                 id=new_id(), email=email, password_hash=None,
