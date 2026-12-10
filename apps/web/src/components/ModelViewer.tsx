@@ -93,9 +93,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const paramsRef = useRef(params);
   const activeRef = useRef(active);
   const setLoop = useRef<(on: boolean) => void>(() => {});
+  const wasHidden = useRef(false);
+  const rebuilds = useRef<number[]>([]); // times of automatic rebuilds after a lost context
+  const lost = useRef(false); // the WebGL context was lost while hidden: rebuild when shown
+  const onActive = useRef<() => void>(() => {});
   useEffect(() => {
     activeRef.current = active;
     setLoop.current(active); // an inactive tab stops rendering; it resumes when active again
+    if (active) onActive.current();
   }, [active]);
   // in a split two viewers can be on screen: only the focused one takes walk and Esc keys
   const focusedRef = useRef(focused);
@@ -342,7 +347,25 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     }
     renderer.setClearAlpha(0);
     renderer.localClippingEnabled = true; // the cutaway clips per material
-    const onLost = () => setNoGl(true);
+    // a still model drops to ~10 fps after 2 s without input; any input, animation, walk or render returns to full rate
+    let lastInput = performance.now();
+    const wake = () => (lastInput = performance.now());
+    // a lost context (phone app switch, too many contexts) is rebuilt once the page and tab are visible again
+    const rebuild = () => {
+      if (!lost.current || document.visibilityState !== "visible" || !activeRef.current) return;
+      lost.current = false;
+      const now = Date.now();
+      rebuilds.current = rebuilds.current.filter((x) => now - x < 30_000).concat(now);
+      if (rebuilds.current.length > 3) return setNoGl(true); // a context that keeps dying: "Try again" is the user's call
+      setAttempt((a) => a + 1);
+    };
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      lost.current = true;
+      rebuild();
+    };
+    document.addEventListener("visibilitychange", rebuild);
+    onActive.current = rebuild;
     renderer.domElement.addEventListener("webglcontextlost", onLost);
     let accent = themeColor("accent", "#a3442a");
     renderer.setSize(el.clientWidth, el.clientHeight);
@@ -358,6 +381,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     scene.add(grid);
     // the grid follows the theme (the stage behind the canvas is CSS)
     const regrid = () => {
+      wake();
       (grid.material as THREE.LineBasicMaterial).color.set(themeColor("ink-2", "#55575c"));
       accent = themeColor("accent", "#a3442a");
       around.theme();
@@ -413,6 +437,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       doorPivots: () => new Set(doors.map((d) => d.pivot)),
       allowed: () => !view3d.rendering && !measureOn && !(view3d.roof && [...roots.values()].some(hasRoof)) && QUALITY[lightState.current.quality].textures,
       around: (swap) => {
+        wake(); // a finished bake changes what is drawn
         const keep = selected?.mesh;
         if (keep) clearSelection();
         swap();
@@ -437,6 +462,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       mesh.material = mat;
     };
     applyMats.current = (map) => {
+      wake();
       const keep = selected?.mesh; // the highlight sits on a clone of the old material: redo it
       if (keep) clearSelection();
       bk.stale(); // the live materials are about to change
@@ -850,6 +876,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       bk.sync(); // the roof comes or goes with the cut
     };
     applyView.current = (v, reframe) => {
+      wake();
       if (!model) return;
       const b = buildingRef.current;
       const lift = b ? placements(b, v) : null;
@@ -1169,11 +1196,17 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
     };
     const fps = createFpsMeter();
+    const wakeEvents = ["pointerdown", "pointermove", "wheel", "keydown"] as const;
+    wakeEvents.forEach((n) => window.addEventListener(n, wake, { passive: true }));
+    controls.addEventListener("change", wake);
     const loop = () => {
       const t = performance.now();
+      const gap = t - lastFrame;
+      const dt = Math.min(0.05, gap / 1000);
+      const idle = t - lastInput > 2000 && !walker.pos && !view3d.rendering && !doors.some((d) => d.angle !== (d.open ? DOOR.open : 0));
+      if (idle && gap < 95) return; // lastFrame is kept, so the next drawn frame sees the whole gap
       const rate = fps(t);
       if (rate !== null && fpsEl.current) fpsEl.current.textContent = `${rate} fps`;
-      const dt = Math.min(0.05, (t - lastFrame) / 1000);
       lastFrame = t;
       animateDoors(doors, dt);
       walker.step(dt);
@@ -1181,11 +1214,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       placePin();
     };
     setLoop.current = (on) => {
+      if (on) wake();
       if (on) lastFrame = performance.now(); // no huge door-animation step after a pause
       renderer.setAnimationLoop(on ? loop : null);
     };
     setLoop.current(activeRef.current);
     const onResize = () => {
+      wake();
       persp.aspect = el.clientWidth / el.clientHeight;
       lens(); // also on rotating the phone mid-walk
       if (camera === ortho) fitPlan();
@@ -1193,7 +1228,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     window.addEventListener("resize", onResize);
     // a tab that was hidden has no size until it is shown, and the sidebar can be resized: follow the container
-    const ro = new ResizeObserver(() => el.clientWidth > 0 && el.clientHeight > 0 && onResize());
+    // debounced: dragging a splitter would otherwise reallocate the GL buffers every frame
+    let roTimer: ReturnType<typeof setTimeout> | undefined;
+    const ro = new ResizeObserver(() => {
+      clearTimeout(roTimer);
+      roTimer = setTimeout(() => el.clientWidth > 0 && el.clientHeight > 0 && onResize(), 120);
+    });
     ro.observe(el);
     return () => {
       disposed = true;
@@ -1225,6 +1265,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       renderApi.current.reset();
       renderApi.current = { start() {}, stop() {}, shot() {}, reset() {} };
       ro.disconnect();
+      clearTimeout(roTimer);
+      wakeEvents.forEach((n) => window.removeEventListener(n, wake));
+      controls.removeEventListener("change", wake);
       window.removeEventListener("resize", onResize);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
@@ -1249,6 +1292,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls.dispose();
       document.removeEventListener("theme", regrid);
       renderer.domElement.removeEventListener("webglcontextlost", onLost);
+      document.removeEventListener("visibilitychange", rebuild);
+      onActive.current = () => {};
       renderer.forceContextLoss(); // the browser caps live WebGL contexts: free this one now
       renderer.dispose();
       el.removeChild(renderer.domElement);
@@ -1259,6 +1304,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   // tab regains focus, reload the manifest and building, and reload the models if a floor changed.
   useEffect(() => {
     if (!manifest || viewing !== null) return;
+    if (!active) {
+      wasHidden.current = true; // a hidden tab does not sync; it does when shown again
+      return;
+    }
     // offsets count too: they move the stairwells that furniture keeps clear on the floor above
     const key = (m: Manifest) => sortFloors(m.floors).map((f) => `${f.id}:${f.generation_id}:${f.offset?.x ?? 0}:${f.offset?.y ?? 0}`).join();
     const onFocus = () => {
@@ -1291,6 +1340,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       last = Date.now();
       onVisible();
     };
+    if (wasHidden.current) {
+      wasHidden.current = false;
+      void onFocus();
+    }
     const offChanged = onProjectsChanged(onFocus); // a plan saved in this window; unsaved lighting is kept (above)
     window.addEventListener("focus", onWinFocus);
     document.addEventListener("visibilitychange", onVisible); // coming back to this browser tab
@@ -1301,7 +1354,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       window.removeEventListener("focus", onWinFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [manifest, viewing, setSite, setSavedSite, choices, views]);
+  }, [manifest, viewing, active, setSite, setSavedSite, choices, views]);
 
   const floors = manifest ? sortFloors(manifest.floors) : [];
   const current = floors.find((f) => f.id === floorId);

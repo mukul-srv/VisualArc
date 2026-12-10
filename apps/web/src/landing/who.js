@@ -5,7 +5,7 @@ const chip = section.querySelector('.chip.sample');
 const skip = section.querySelector('.skip-who');
 const cards = [...section.querySelectorAll('.whocards li')];
 const root = document.documentElement;
-const clamp = (v) => Math.min(1, Math.max(0, v));
+import { clamp01 as clamp } from './math.js';
 const lin = (p, a, b) => clamp((p - a) / (b - a));
 const win = (p, a, b) => { const x = lin(p, a, b); return x * x * x * (x * (6 * x - 15) + 10); };
 const phone = () => innerWidth <= 900;

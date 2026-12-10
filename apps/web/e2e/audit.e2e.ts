@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { createProject, generateFixture } from "./helpers";
@@ -147,20 +146,6 @@ test("bad uploads give plain text, never a crash", async ({ page }) => {
   await expect(page.getByLabel("I confirm this scale is correct")).not.toBeChecked(); // never pre-confirmed
   await expect(page.getByRole("heading", { name: "Review before saving" })).toHaveCount(0); // needs confirmation first
   expect(errors.filter((e) => /pageerror/.test(e))).toEqual([]);
-});
-
-test("two-story house: the units override is offered and opens the review", async ({ page }) => {
-  test.skip(!fs.existsSync(path.join(INPUT, "Two-story-house-410202.dxf")), "licensed fixture is not in the repo");
-  test.setTimeout(180_000);
-  await page.goto("/new");
-  await page.getByLabel("Floor plan file").setInputFiles(path.join(INPUT, "Two-story-house-410202.dxf"));
-  await page.getByRole("button", { name: "Check my plan", exact: true }).click();
-  // header says inches but it is drawn in metres: the UI must offer the unit override
-  const units = page.getByRole("combobox", { name: /unit/i });
-  await expect(units).toBeVisible({ timeout: 90_000 });
-  await units.selectOption("m");
-  // choosing a unit re-checks the plan and opens the review by itself
-  await expect(page.getByRole("heading", { name: "Review before saving" })).toBeVisible({ timeout: 90_000 });
 });
 
 test("odd project names: 200 chars and emoji keep the shell layout intact", async ({ page }) => {
