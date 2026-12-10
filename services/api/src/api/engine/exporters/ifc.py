@@ -249,7 +249,16 @@ class _Builder:
             else:
                 parts = build_roof_parts(r)
                 shell = ("surface", "soffit", "fascia") if r.kind not in FLAT_ROOFS else ()  # one closed shell
+                ptype = r.kind
+                if shell and "soffit" not in parts:  # no underside (the skeleton did not raise): the sheet alone, said so
+                    shell, ptype = tuple(k for k in shell if k in parts), "flat"
+                    self.issues.append({"code": "ifc_roof_fallback", "element": r.id, "message":
+                                        f"{r.kind} roof has no soffit mesh; exported as a flat roof of its sheet"})
                 rest = [self.brep(m) for k, m in parts.items() if k not in (shell or ("surface",)) and k not in RAILING_PARTS]
+                if ptype != r.kind and not shell:
+                    self.proxy(storey, r.id, r.id, r.polygon, dump(r), "ifc_roof_fallback",
+                               "roof has no surface mesh; kept as a footprint")
+                    continue
                 if r.kind == "flat":  # the slab stays a plain extrusion; parapet and coping are breps
                     solids = [self.extrude(Polygon(r.polygon), r.base_elevation.value, r.thickness.value), *rest]
                 elif r.kind == "terrace":  # the deck may have a stairwell opening: its own mesh
@@ -257,7 +266,7 @@ class _Builder:
                 else:
                     solids = [self.brep(trimesh.util.concatenate([parts[k] for k in shell])), *rest]
                 self.new(storey, "IfcRoof", r.id, solids, dump(r),
-                         {"flat": "FLAT_ROOF", "gable": "GABLE_ROOF", "hip": "HIP_ROOF", "shed": "SHED_ROOF", "terrace": "FLAT_ROOF"}[r.kind],
+                         {"flat": "FLAT_ROOF", "gable": "GABLE_ROOF", "hip": "HIP_ROOF", "shed": "SHED_ROOF", "terrace": "FLAT_ROOF"}[ptype],
                          kind="Brep" if rest or r.kind not in FLAT_ROOFS else "SweptSolid")
                 for k in RAILING_PARTS:  # posts, handrail and balusters: proxies, said so
                     if k in parts:
@@ -275,6 +284,7 @@ class _Builder:
 
 
 def build_ifc(floors: list[tuple[Project, tuple[float, float]]]) -> tuple[bytes, list[dict]]:
+    # DEFAULTS-only by design, like the GLB exporter: the model carries every value, not the reader's settings.
     """`floors`: (project, plan offset in mm) per project, in storey order. Returns (IFC bytes, issues)."""
     first = floors[0][0]
     b = _Builder(first)

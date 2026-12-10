@@ -5,6 +5,7 @@ from shapely.ops import unary_union
 from shapely.validation import explain_validity
 
 from api.engine.canonical.model import Issue, Point2, SourceRef
+from api.engine.geometry2d.walls import normal
 from api.engine.settings import DEFAULTS, Settings
 
 
@@ -32,7 +33,7 @@ def closed_outer_perimeter(walls, junctions, settings: Settings = DEFAULTS) -> P
             continue
         h = w.thickness / 2
         (x0, y0), (x1, y1) = w.start, w.end
-        dx, dy = (0, h) if y0 == y1 else (h, 0)
+        dx, dy = (h * c for c in normal(w.start, w.end))  # offset across the wall, whatever its angle
         if any(rings.covers(LineString([(x0 + s * dx, y0 + s * dy), (x1 + s * dx, y1 + s * dy)])) for s in (-1, 1)):
             outer.append(mine[w.id])
     outer += [g for g in mine_pieces if g.intersects(rings)]

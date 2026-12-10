@@ -124,7 +124,7 @@ def find_rooms(
     inside: dict[int, list[Label]] = {i: [] for i in range(len(regions))}
     lost = []
     for lab in labels:
-        hit = next((i for i, g in enumerate(regions) if g.contains(Point(lab.point))), None)
+        hit = next((i for i, g in enumerate(regions) if g.covers(Point(lab.point))), None)
         (lost if hit is None else inside[hit]).append(lab)
     if lost:
         cap = settings.unmapped_ref_cap
