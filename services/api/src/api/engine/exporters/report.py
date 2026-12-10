@@ -65,8 +65,8 @@ def _footprint(project: Project) -> tuple[float, float] | None:
         for f in b.floors:
             for w in f.walls:
                 # the wall's rectangle: thickness extends perpendicular to the centreline, at any angle
-                a, b = w.centreline.start, w.centreline.end
-                x0, y0, x1, y1 = LineString([a, b]).buffer(w.thickness.value / 2, cap_style="flat").bounds if a != b \
+                a, e = w.centreline.start, w.centreline.end
+                x0, y0, x1, y1 = LineString([a, e]).buffer(w.thickness.value / 2, cap_style="flat").bounds if a != e \
                     else (a[0] - w.thickness.value / 2, a[1] - w.thickness.value / 2,
                           a[0] + w.thickness.value / 2, a[1] + w.thickness.value / 2)  # zero length: no direction
                 xs += [x0, x1]

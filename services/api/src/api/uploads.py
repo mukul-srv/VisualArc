@@ -347,20 +347,22 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
         s = req.scale
         ratio = s.ratio if s.kind == "ratio" else ratio_from_two_points(s.p1, s.p2, s.distance_mm)
         tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # unique: two conversions never share a file
+        side = path.with_name(path.name + ".pdfscale.json")
         try:
             notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
+            side.unlink(missing_ok=True)  # the earlier conversion's scale note goes before its plan; rewritten on success
             tmp.replace(path)
         finally:
             tmp.unlink(missing_ok=True)
-        side = path.with_name(path.name + ".pdfscale.json")
-        side.unlink(missing_ok=True)  # the scale note of an earlier conversion is stale now; rewritten on success
         scale = Issue(code="pdf_scale_applied", severity="warning", message=(
             f"PDF converted at your scale 1:{ratio:g} ({ratio * MM_PER_PT_AT_1:.4f} mm per PDF point, "
             f"{'the ratio you entered' if s.kind == 'ratio' else 'two points a known distance apart'}); "
             "every length of this plan depends on it, so wall thickness and openings are marked user provided"))
         notes = [*notes, scale]
         inventory, pre = _dxf_preflight(path)
-        side.write_text(scale.model_dump_json(), "utf-8")  # only a conversion that read cleanly keeps its note
+        side_tmp = side.with_name(f"{side.name}.{uuid.uuid4().hex}.tmp")
+        side_tmp.write_text(scale.model_dump_json(), "utf-8")  # only a conversion that read cleanly keeps its note
+        side_tmp.replace(side)  # atomic: a reader never sees half a note
     except ValueError as e:  # InputError is one; so is a bad two-point scale
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
     return {"upload_id": upload_id, "kind": "dxf", "inventory": inventory, "scale_ratio": ratio,
