@@ -79,6 +79,16 @@ function detail(body: unknown, status: number): string {
   return `server returned ${status}`;
 }
 
+/** A JSON reply re-wrapped as `{key: body}` for `send`; a body that is not JSON stays unreadable (send reports it), an error reply passes through. */
+export async function wrapJson(res: Response, key: string): Promise<Response> {
+  if (!res.ok) return res;
+  try {
+    return new Response(JSON.stringify({ [key]: await res.json() }));
+  } catch {
+    return new Response("");
+  }
+}
+
 export async function send<T>(call: () => Promise<Response>): Promise<Result<T>> {
   let res: Response;
   try {
@@ -168,7 +178,7 @@ export const splitUpload = (uploadId: string, body: SplitBody, f: Fetch = fetch)
 export const getPresets = (f: Fetch = fetch) =>
   send<{ presets: Presets }>(async () => {
     const res = await f(`${API_BASE}/api/v1/presets`, { credentials: "include" });
-    return res.ok ? new Response(JSON.stringify({ presets: await res.json() })) : res;
+    return wrapJson(res, "presets");
   });
 
 export const getProject = (projectId: string, f: Fetch = fetch, version?: number, share?: string | null) =>
@@ -178,7 +188,7 @@ export const getProject = (projectId: string, f: Fetch = fetch, version?: number
     if (share) q.set("share", share);
     const res = await f(`${API_BASE}/api/v1/projects/${projectId}${q.size ? `?${q}` : ""}`, { credentials: "include" });
     // wrap so the shared `send` can spread it; the caller validates with parseManifest
-    return res.ok ? new Response(JSON.stringify({ manifest: await res.json() })) : res;
+    return wrapJson(res, "manifest");
   });
 
 export const glbUrl = (generationId: string, share?: string | null) =>

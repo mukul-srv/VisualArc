@@ -84,3 +84,10 @@ test("a 409 without detail gets a default message", async () => {
   const r = await uploadDxf(new Blob(["dxf"]), reply(409, { issues: [{ code: "X" }] }));
   expect(r).toMatchObject({ ok: false, kind: "blocked", message: "The change was blocked.", issues: [{ code: "X" }] });
 });
+
+test("wrapped list and overlay readers report a non-JSON 200 as unreadable, not as an unreachable API", async () => {
+  const { getPlanOverlay } = await import("./overlay");
+  const { listProjects } = await import("./projects");
+  expect(await getPlanOverlay("p", "f", html(200))).toMatchObject({ ok: false, message: "The server sent an unreadable answer." });
+  expect(await listProjects(html(200))).toMatchObject({ ok: false, message: "The server sent an unreadable answer." });
+});
