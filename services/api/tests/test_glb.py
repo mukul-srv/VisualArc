@@ -189,3 +189,14 @@ def test_every_mesh_exports_flat_normals():
     # flat: every vertex normal equals its face normal (no smoothing across the box edges)
     for f, fn in zip(loaded.faces, loaded.face_normals, strict=True):
         np.testing.assert_allclose(n[f], np.tile(fn, (3, 1)), atol=1e-5)
+
+
+def test_trimesh_sparse_fallback_record_is_filtered():
+    import logging
+
+    import api.engine.exporters.glb  # noqa: F401  (installs the filter)
+
+    lg = logging.getLogger("trimesh.util")
+    rec = lg.makeRecord("trimesh.util", logging.WARNING, __file__, 1, "unable to use sparse matrix, falling back!", (), None)
+    other = lg.makeRecord("trimesh.util", logging.WARNING, __file__, 1, "something else", (), None)
+    assert not lg.filter(rec) and lg.filter(other)

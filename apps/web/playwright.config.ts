@@ -30,7 +30,7 @@ export default defineConfig({
     {
       command: api,
       cwd: "../../services/api",
-      env: { AUTH_RATE_LIMIT_PER_MIN: "200", API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0" },
+      env: { AUTH_RATE_LIMIT_PER_MIN: "200", UPLOAD_RATE_LIMIT_PER_MIN: "1000", MAX_USER_JOBS: "50", API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0" },
       url: "http://127.0.0.1:8000/health",
       reuseExistingServer: false, // a reused API could carry the dev .env and DB
       timeout: 120_000,

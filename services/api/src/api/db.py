@@ -117,7 +117,7 @@ class ProjectGrantRow(Base):
 
     __tablename__ = "project_grants"
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
     role: Mapped[str] = mapped_column(String(10))
     can_comment: Mapped[bool] = mapped_column(Boolean, server_default=true())  # restricts viewers only
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -128,7 +128,7 @@ class ProjectInviteRow(Base):
 
     __tablename__ = "project_invites"
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
-    email: Mapped[str] = mapped_column(String(254), primary_key=True)  # lowercased
+    email: Mapped[str] = mapped_column(String(254), primary_key=True, index=True)  # lowercased
     role: Mapped[str] = mapped_column(String(10))
     can_comment: Mapped[bool] = mapped_column(Boolean, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

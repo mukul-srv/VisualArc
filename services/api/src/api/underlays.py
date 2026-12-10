@@ -58,7 +58,7 @@ def normalize(data: bytes) -> tuple[bytes, int, int]:
     if data.lstrip()[:5] == b"%PDF-":
         im = _render_pdf(data)
     else:
-        Image.MAX_IMAGE_PIXELS = s.underlay_max_pixels  # Pillow's own decompression-bomb guard (errors at 2x)
+        # no global Image.MAX_IMAGE_PIXELS: the header check below enforces our limit before any decode
         try:
             with Image.open(io.BytesIO(data)) as probe:
                 if probe.format not in ("PNG", "JPEG"):
@@ -138,6 +138,18 @@ async def create_trace_floor(request: Request, user: CurrentUser, floor_name: An
     shown = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
     with session() as first, first.begin():  # committed first: generation checks the upload in its own session
         first.add(UploadRow(id=uid, blob_key=upload_key(uid), owner_id=user.id, filename="traced floor"))
+    try:
+        return _trace_floor(user, uid, blob, png, w, h, shown, floor_name, elevation, project_id, project_name)
+    except BaseException:  # the floor was not created: take the blank DXF, the upload row and the image back
+        src.unlink(missing_ok=True)
+        blob_path(f"underlays/{blob}.png").unlink(missing_ok=True)
+        with session() as db, db.begin():
+            if (u := db.get(UploadRow, uid)) is not None:
+                db.delete(u)
+        raise
+
+
+def _trace_floor(user, uid, blob, png, w, h, shown, floor_name, elevation, project_id, project_name):
     with session() as db, db.begin():
         pid = project_id or create_project(project_name, user.id, version=False, db=db)
         out = add_floor(pid, FloorRequest(upload_id=uid, floor_name=floor_name, elevation=elevation), None, user.id,

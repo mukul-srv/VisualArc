@@ -7,6 +7,7 @@ used; the file is stored under a server-generated id.
 
 
 import shutil
+import uuid
 from dataclasses import asdict
 from typing import Literal
 
@@ -16,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.access import owned
-from api.auth import CurrentUser, current_user
+from api.auth import CurrentUser, current_user, user_rate_limit
 from api.db import UploadRow, session
 from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
@@ -97,7 +98,7 @@ async def _pdf_upload(path, upload_id: str, user, filename: str | None) -> dict:
             "needs": ["scale"], "floor_candidates": []}
 
 
-@router.post("/uploads", status_code=201)
+@router.post("/uploads", status_code=201, dependencies=[Depends(user_rate_limit("upload", "UPLOAD_RATE_LIMIT_PER_MIN", 30))])
 async def create_upload(request: Request, user: CurrentUser, filename: str | None = None) -> dict:
     upload_id = new_id()
     path = request.state.path = upload_path(upload_id)
@@ -342,9 +343,12 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
             raise HTTPException(422, "this upload is not a PDF")
         s = req.scale
         ratio = s.ratio if s.kind == "ratio" else ratio_from_two_points(s.p1, s.p2, s.distance_mm)
-        tmp = path.with_name(path.name + ".tmp")
-        notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
-        tmp.replace(path)
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # unique: two conversions never share a file
+        try:
+            notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
         inventory, pre = _dxf_preflight(path)
     except ValueError as e:  # InputError is one; so is a bad two-point scale
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e

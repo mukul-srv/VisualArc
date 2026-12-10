@@ -106,3 +106,34 @@ def test_clockwise_input_is_turned_around():
 def test_degenerate_polygons_are_refused(pts):
     with pytest.raises(SkeletonError):
         straight_skeleton(pts)
+
+
+def test_seeded_fuzz_gives_a_valid_skeleton_or_skeleton_error_only():
+    rng = random.Random(2024)
+    seen = 0
+    while seen < 300:
+        u = unary_union([
+            box(x * 500, y * 500, (x + w) * 500, (y + h) * 500)
+            for x, y, w, h in ((rng.randint(0, 9), rng.randint(0, 9), rng.randint(1, 5), rng.randint(1, 5))
+                               for _ in range(rng.randint(1, 6)))
+        ])
+        if u.geom_type != "Polygon" or u.interiors:
+            continue
+        seen += 1
+        g = affinity.rotate(u, rng.choice([0, rng.uniform(0, 90)]), origin=(0, 0))
+        try:
+            sk = straight_skeleton(list(g.exterior.coords)[:-1])
+        except SkeletonError:
+            continue  # refusing is allowed; any other exception fails the test
+        assert len(sk.faces) == len(sk.ring)
+
+
+def test_bow_tie_is_refused():
+    with pytest.raises(SkeletonError):
+        straight_skeleton([(0, 0), (4000, 4000), (4000, 0), (0, 4000)])
+
+
+def test_tiny_event_budget_is_an_error_with_a_code():
+    with pytest.raises(SkeletonError) as e:
+        straight_skeleton(SHAPES["plus"], max_events=1)
+    assert e.value.code == "roof_skeleton_failed"

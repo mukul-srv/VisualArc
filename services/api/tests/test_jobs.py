@@ -162,3 +162,13 @@ def test_db_error_on_final_write_still_fails_job(monkeypatch):
     jobs.execute(jid)  # must not raise
     s = _status(c, jid).json()
     assert s["status"] == "failed" and "db down" not in s["error"]
+
+
+def test_fourth_concurrent_job_is_429_while_another_user_still_queues():
+    a, b = TestClient(app), TestClient(app)  # each client is its own user
+    up_a, up_b = _upload(a), _upload(b)
+    start = lambda c, up: c.post("/api/v1/jobs/generations", json={"upload_id": up, **H})
+    assert [start(a, up_a).status_code for _ in range(3)] == [202, 202, 202]
+    r = start(a, up_a)
+    assert r.status_code == 429 and "too many jobs" in r.json()["detail"]
+    assert start(b, up_b).status_code == 202

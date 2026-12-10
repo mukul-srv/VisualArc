@@ -44,7 +44,10 @@ def preflight(path, project, settings, units: str | None = None, units_override:
     codes = {i.code for i in project.issues}
     candidates = []
     if "floor_split_unconfirmed" in codes:  # read_dxf already checked the units
-        doc = load_doc(path) if doc is None else doc
+        try:
+            doc = load_doc(path) if doc is None else doc
+        except InputError as e:
+            raise HTTPException(422, str(e)) from e
         candidates = [c.to_dict() for c in detect_floors(doc, resolve_scale(doc, units, units_override), settings).candidates]
     return {
         "issues": [i.model_dump(mode="json") for i in project.issues],
