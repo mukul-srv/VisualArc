@@ -174,3 +174,7 @@ test("pins survive serialize and restore; old or bad saved state is tolerated", 
   const raw = JSON.stringify({ tabs: [{ ...a, pinned: "yes" }, { ...b, pinned: false }, { ...c, pinned: true }], active: "gone" });
   expect(restore(raw)).toEqual({ tabs: [{ ...c, pinned: true }, a, b], active: "new" });
 });
+
+test("a malformed escape in a model id gives null, not a throw", () => {
+  expect(tabFromUrl("/app/models/%E0%A4%A")).toBeNull();
+});

@@ -306,3 +306,41 @@ test("staged furniture stops the walker and is slid along; hidden, it is not sol
   walker.keyUp("a");
   walker.keyUp("w");
 });
+
+test("a diagonal move into the side of a stair slides along it instead of stopping dead", () => {
+  const { root } = room();
+  const side = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.2, 6), new THREE.MeshStandardMaterial()); // a flight's side, x 1.5..3
+  side.userData.type = "stair";
+  side.position.set(2.25, 0.6, 0);
+  root.add(side);
+  root.updateMatrixWorld(true);
+  const camera = new THREE.PerspectiveCamera();
+  const view: View = { mode: "whole", activeId: null, gap: 0, ghost: false };
+  const walker = createWalker({ camera, doors: [], building: () => null, view: () => view, notify: () => {}, extraColliders: () => [] });
+  expect(walker.enter(new Map([[null, root]]), new THREE.Vector3(1.2, 0, 1), () => {})).toBe(true);
+  walker.look(Math.PI / 4 / 0.005, 0); // half way between forward and right
+  walker.keyDown("w");
+  const z0 = walker.pos!.z;
+  for (let i = 0; i < 10; i++) walker.step(0.05);
+  expect(walker.pos!.z).toBeLessThan(z0 - 0.4); // slid forward along the side
+  expect(walker.pos!.x).toBeLessThan(1.5);
+});
+
+test("a slide along a flight's side still stops at the wall in its way", () => {
+  const { root } = room(); // the wall across the room is at z = -2
+  const side = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.2, 6), new THREE.MeshStandardMaterial());
+  side.userData.type = "stair";
+  side.position.set(2.25, 0.6, 0);
+  root.add(side);
+  root.updateMatrixWorld(true);
+  const camera = new THREE.PerspectiveCamera();
+  const view: View = { mode: "whole", activeId: null, gap: 0, ghost: false };
+  const walker = createWalker({ camera, doors: [], building: () => null, view: () => view, notify: () => {}, extraColliders: () => [] });
+  expect(walker.enter(new Map([[null, root]]), new THREE.Vector3(1.2, 0, 1), () => {})).toBe(true);
+  walker.look(Math.PI / 4 / 0.005, 0);
+  walker.keyDown("w");
+  for (let i = 0; i < 100; i++) walker.step(0.05);
+  expect(walker.pos!.z).toBeGreaterThanOrEqual(-1.9 + WALK.radius - 1e-6); // not through the wall
+  expect(walker.pos!.z).toBeLessThan(-1.4); // but it did slide up to it
+  expect(walker.pos!.x).toBeLessThan(1.5);
+});

@@ -71,6 +71,8 @@ function disposeTemplate(g: THREE.Object3D): void {
   });
 }
 
+const warned = new Set<string>();
+
 /** The loaded models of one staged group: each file is fetched once, everything is freed with the group. */
 export class Models {
   dead = false;
@@ -90,7 +92,14 @@ export class Models {
           this.owned.push(g);
           return g;
         })
-        .catch(() => null);
+        .catch((e) => {
+          this.files.delete(file); // a network error may pass: ask again next time, say so once
+          if (!warned.has(file)) {
+            warned.add(file);
+            console.warn(`furniture model ${file} could not be loaded; the plain piece is shown`, e);
+          }
+          return null;
+        });
       this.files.set(file, p);
     }
     return p;

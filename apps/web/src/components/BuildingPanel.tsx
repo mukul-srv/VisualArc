@@ -1,7 +1,7 @@
 "use client";
 
 import { count } from "../lib/project";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { confirmPairing, getBuilding, pairRows, setOffset, unpair, unpairedStairs, type Building } from "../lib/building";
 import styles from "./dashboard.module.css";
 
@@ -13,8 +13,11 @@ export function BuildingPanel({ projectId, readOnly, onChanged }: { projectId: s
   const [draft, setDraft] = useState<Record<string, { x: string; y: string }>>({});
   const [repair, setRepair] = useState<Record<string, string>>({}); // "floor/stair" -> chosen upper stair
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++loadSeq.current;
     const r = await getBuilding(projectId);
+    if (mine !== loadSeq.current) return; // a newer load (another project) owns the state
     if (r.ok) setB(r.building);
     else setError(r.message);
   }, [projectId]);

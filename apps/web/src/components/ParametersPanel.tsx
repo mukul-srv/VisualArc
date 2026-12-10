@@ -2,7 +2,7 @@
 
 import Icon from "./Icon";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { changeParametersJob, STAGE_LABEL } from "../lib/jobs";
 import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_STYLES } from "../lib/parameters";
 import { HELP, PARAM_HELP } from "../lib/help";
@@ -79,8 +79,17 @@ export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId:
   const [saved, setSaved] = useState<number | null>(null); // version it produced
   const [legacy, setLegacy] = useState<string[]>([]); // floors that predate stored settings: cannot be rebuilt
 
+  const abort = useRef<AbortController | null>(null); // detaches this view's progress callback when it goes away; the job keeps running and finishes in the job store
+  useEffect(() => {
+    const c = new AbortController();
+    abort.current = c;
+    return () => c.abort();
+  }, []);
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++loadSeq.current;
     const r = await getParameters(projectId);
+    if (mine !== loadSeq.current) return; // a newer load (another project) owns the state
     if (!r.ok) return setErrors([r.message]);
     const params: Record<string, ProjectParam> = {};
     for (const [k, v] of Object.entries(r)) if (k !== "ok" && !k.startsWith("_")) params[k] = v as ProjectParam;
@@ -101,7 +110,7 @@ export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId:
     setErrors([]);
     setSaved(null);
     setBusy(true);
-    const r = await changeParametersJob(projectId, d.values, (p) => setStatus(STAGE_LABEL[p.stage] ?? p.stage));
+    const r = await changeParametersJob(projectId, d.values, (p) => setStatus(STAGE_LABEL[p.stage] ?? p.stage), undefined, undefined, abort.current?.signal);
     setBusy(false);
     setStatus(null);
     if (!r.ok) return setErrors([r.message, ...r.issues.map((i) => i.message)]);

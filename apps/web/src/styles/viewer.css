@@ -88,6 +88,7 @@
 .viewer-stack > .viewer-tour button { min-height: 36px; padding: 0 12px; font-size: 12px; }
 .viewer-stack { position: absolute; z-index: 3; top: max(var(--edge), env(safe-area-inset-top)); left: 50%; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: min(640px, calc(100% - 520px)); pointer-events: none; }
 .viewer-stack > .viewer-tour { pointer-events: auto; }
+.viewer-live { display: contents; }
 .viewer-walkhint { box-sizing: border-box; margin: 0; padding: 10px 16px; border-radius: 999px; font: 12px/16px var(--ui); text-align: center; }
 
 /* share and info bodies */

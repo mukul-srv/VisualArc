@@ -1,4 +1,4 @@
-import { API_BASE, send } from "./api";
+import { API_BASE, send, wrapJson } from "./api";
 
 // Building assembly (GET /projects/{id}/building): floors by elevation, per-floor plan offsets,
 // stair pairings and building-wide issues. The viewer consumes the same shape.
@@ -40,7 +40,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 export const getBuilding = (pid: string, f: Fetch = fetch, share?: string | null) =>
   send<{ building: Building }>(async () => {
     const res = await f(url(`${pid}/building${share ? `?share=${encodeURIComponent(share)}` : ""}`), { credentials: "include" });
-    return res.ok ? new Response(JSON.stringify({ building: await res.json() })) : res;
+    return wrapJson(res, "building");
   });
 export const setOffset = (pid: string, floorId: string, x: number, y: number, f: Fetch = fetch) =>
   send<Record<string, unknown>>(() => f(url(`${pid}/floors/${floorId}/offset`), json("PUT", { x, y })));

@@ -1,4 +1,4 @@
-import { API_BASE, send } from "./api";
+import { API_BASE, send, wrapJson } from "./api";
 
 // Client for the project/version endpoints (owner-only; other users' ids give 404).
 export type ProjectSummary = { id: string; role?: string; name: string; floor_count: number; version: number; updated_at: string; thumbnail: string | null };
@@ -19,7 +19,7 @@ const url = (path: string) => `${API_BASE}/api/v1${path}`;
 const listOf = <T,>(path: string, f: Fetch) =>
   send<{ items: T[] }>(async () => {
     const res = await f(url(path), { credentials: "include" });
-    return res.ok ? new Response(JSON.stringify({ items: await res.json() })) : res;
+    return wrapJson(res, "items");
   });
 const call = (method: string, path: string, f: Fetch, body?: unknown) =>
   send<Record<string, unknown>>(async () => {

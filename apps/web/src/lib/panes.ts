@@ -1,6 +1,6 @@
 // Two editor groups over the one flat tab list. Pure. The focused group is the one holding `tabs.active` (which the URL
 // names), so it is not stored; `other` is the tab showing in the other group. A group that empties ends the split.
-import { closeKeepingWelcome, openTab, reorder, tabFromUrl, type Tab, type TabState } from "./tabs";
+import { closeKeepingWelcome, openTab, reorder, restore, tabFromUrl, tabsStorageKey, type Tab, type TabState } from "./tabs";
 
 export type Split = { right: string[]; other: string; size?: number }; // size: left group width in px (unset = half)
 export type Workspace = { tabs: TabState; split: Split | null };
@@ -118,4 +118,16 @@ export function restoreSplit(raw: unknown, tabs: TabState): Split | null {
   if (!o || !Array.isArray(o.right)) return null;
   const size = typeof o.size === "number" && Number.isFinite(o.size) && o.size > 0 ? o.size : undefined;
   return fit(tabs, { right: o.right.filter((k) => typeof k === "string"), other: typeof o.other === "string" ? o.other : "", ...(size ? { size } : {}) });
+}
+
+export const layoutKey = (userId: string) => `va.layout.${userId}`;
+
+/** The saved tabs and split of a user; blocked or corrupt storage gives the defaults. */
+export function loadWorkspace(userId: string): Workspace {
+  try {
+    const tabs = restore(localStorage.getItem(tabsStorageKey(userId)));
+    return { tabs, split: restoreSplit((JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "") as { split?: unknown }).split, tabs) };
+  } catch {
+    return { tabs: restore(null), split: null }; // blocked or corrupt storage: start with the default tabs
+  }
 }

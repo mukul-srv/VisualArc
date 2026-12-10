@@ -192,3 +192,12 @@ test("tool height/sill fields: empty = project default, a door's sill is 0, bad 
   expect(openingDims("window", "-1", "")).toMatchObject({ ok: false });
   expect(openingDims("window", "1100", "x")).toMatchObject({ ok: false });
 });
+
+test("sliding an opening stops at its neighbours on the same wall", () => {
+  const host = m.walls[0];
+  const a = m.openings[0]; // 1200 wide at x 1000..2200 on the host
+  const wall_id = a.wall_id;
+  const b = { ...a, id: "other", start: [3000, 100] as [number, number], end: [3800, 100] as [number, number], wall_id };
+  expect(slideOpening(a, host, [5000, 0], [a, b])).toEqual({ start: [1800, 100], end: [3000, 100] }); // 1000 + 800 gap
+  expect(slideOpening(b, host, [-5000, 0], [a, b])).toEqual({ start: [2200, 100], end: [3000, 100] });
+});

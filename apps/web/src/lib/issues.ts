@@ -63,6 +63,20 @@ const CATALOG: Record<string, Entry> = {
   block_element_inferred: { title: "Element inferred from block geometry", help: "A door, window or stair was made from a block's shape alone (its name says nothing), so confidence is medium. Confirm it, or delete it in the plan editor." },
   dimension_unit_interpreted: { title: "Dimension text read in another unit", help: "These dimensions have no unit and only match the drawing if their text is in cm, in, ft or m. They were read that way; check the dimension style units." },
   dimension_text_unreadable: { title: "Dimension text not compared", help: "These dimensions carry text that is not a plain number with a unit, so they could not be checked against the drawing." },
+  edit_target_missing: { title: "Edit no longer applies", help: "An edit points at something that was changed in the drawing since it was made, so it was skipped. Redo it in the plan editor if it is still wanted." },
+  edit_opening_removed: { title: "Edit removed an opening", help: "A door or window was dropped because an edit made it impossible (the reason is listed). Check it in the plan editor." },
+  walls_above_ceiling: { title: "Walls taller than the ceiling", help: "The wall height is above the ceiling height, so walls would poke through the ceiling. Lower the wall height or raise the ceiling height." },
+  column_height_missing: { title: "Column height missing", help: "Columns have no height because there is no ceiling height to take it from (for example no walls). Set the ceiling height in Parameters." },
+  stair_rise_param_missing: { title: "Stair rise not set", help: "No stair rise setting was found. Choose a building type or set the stair rise in Parameters." },
+  ifc_no_storeys: { title: "IFC file has no storeys", help: "The IFC file contains no building storey, so there are no floors to read. Export it again with storeys." },
+  ifc_units_missing: { title: "IFC file has no length unit", help: "The IFC file does not say which length unit it uses, and it is not guessed. Export it again with units." },
+  pdf_curve_approximated: { title: "Curves read as straight lines", help: "Curved paths in the PDF were read as straight segments between their anchor points, so arcs are approximate." },
+  pdf_fill_ignored: { title: "Filled shapes read as outlines", help: "Shapes that are both outlined and filled were read by their outline only." },
+  pdf_images_ignored: { title: "Pictures in the PDF ignored", help: "Raster images on the page are not turned into a model. Only vector lines are read.", info: true },
+  pdf_page_rotated: { title: "PDF page is rotated", help: "The page is rotated; coordinates are used as drawn, unrotated. Check the result against the page." },
+  polyline_width_ignored: { title: "Polyline widths ignored", help: "A polyline has vertex widths. They are not wall thickness, so the wall thickness setting is used instead." },
+  trace_floor_empty: { title: "Nothing traced yet", help: "This floor was made from a picture and has no walls yet. Draw them over the picture in the plan editor." },
+  opening_chord_deviates: { title: "Opening on a curved wall", help: "A door or window marker sits on a curve, and its straight width differs from the curve. Check its width." },
   wall_gap_healed: { title: "Small wall gaps closed", help: "Gaps up to a few millimetres between two collinear wall lines were closed by joining the lines (size listed). Larger gaps are never closed; fix the drawing if a gap was meant." },
   elevation_defaulted: { title: "Floor elevation assumed", help: "No elevation was given, so one was derived. Enter the real elevation if you know it.", info: true },
   floor_alignment_mismatch: { title: "Floors do not line up", help: "The outlines of two adjacent floors are clearly offset or differ. Nothing was moved. If a floor is shifted, set its plan offset under Building on the project page." },
@@ -182,7 +196,7 @@ const CATALOG: Record<string, Entry> = {
   wall_role_inferred: { title: "Wall roles inferred", help: "No role layer was found, so exterior/interior was worked out from the geometry. Use role layers to be exact.", info: true },
 };
 
-export const catalogEntry = (code: string): { title: string; help: string } | undefined => (Object.hasOwn(CATALOG, code) ? CATALOG[code] : undefined);
+export const catalogEntry = (code: string): Entry | undefined => (Object.hasOwn(CATALOG, code) ? CATALOG[code] : undefined);
 
 const humanize = (code: string) => {
   const t = code.replace(/_/g, " ");
@@ -190,7 +204,7 @@ const humanize = (code: string) => {
 };
 
 export const levelOf = (i: Issue): Level =>
-  i.severity === "blocking" ? "error" : CATALOG[i.code]?.info || i.code.endsWith("_defaulted") ? "info" : "warning";
+  i.severity === "blocking" ? "error" : catalogEntry(i.code)?.info || i.code.endsWith("_defaulted") ? "info" : "warning";
 
 /** `info` groups are still engine *warnings* (severity is never changed); `tag` says why they are quieter. */
 export type IssueGroup = { code: string; title: string; help: string; level: Level; issues: Issue[]; tag?: string; action?: FixAction };
@@ -205,7 +219,7 @@ export function groupIssues(issues: Issue[]): IssueGroup[] {
     const key = `${level}:${i.code}`; // one code never mixes levels
     let g = by.get(key);
     if (!g) {
-      const e = CATALOG[i.code];
+      const e = catalogEntry(i.code);
       g = {
         code: i.code,
         title: e?.title ?? humanize(i.code),
@@ -213,7 +227,7 @@ export function groupIssues(issues: Issue[]): IssueGroup[] {
         level,
         issues: [],
         ...(i.code.endsWith("_defaulted") ? { tag: "assumed default" } : {}),
-        ...(ACTIONS[i.code] ? { action: ACTIONS[i.code] } : {}),
+        ...(Object.hasOwn(ACTIONS, i.code) ? { action: ACTIONS[i.code] } : {}),
       };
       by.set(key, g);
     }

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { leaveDialog } from "../lib/leave-dialog";
 import type { TraceStatus } from "../lib/pathtrace";
 import { RESOLUTION_IDS, RESOLUTIONS, SAMPLE_LIMITS, TIME_LIMITS, TRACE_NOTES, clampTrace, type ResolutionId, type TraceSettings } from "../lib/render-settings";
 
@@ -36,15 +37,23 @@ export function RenderPanel({ state, settings, onSettings, onStart, onStop, onSc
       canvas.remove();
     };
   }, [state.canvas]);
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    // a native modal dialog: focus stays inside, and goes back to what opened it
+    const d = dialog.current;
+    const opener = document.activeElement as HTMLElement | null;
+    d?.showModal();
+    return () => {
+      d?.close();
+      leaveDialog(d);
+      opener?.focus?.();
+    };
+  }, []);
   const set = (p: Partial<TraceSettings>) => onSettings(clampTrace({ ...settings, ...p }));
   const st = state.status;
   return (
-    <div role="dialog" aria-modal="true" aria-label="Render" style={{ position: "fixed", inset: 0, background: "rgba(25,26,28,.32)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 10 }}>
+    // Esc closes it, except while a render runs: Stop is the way out then. The look is the inner panel's; the dialog only holds focus.
+    <dialog ref={dialog} aria-label="Render" onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }} style={{ background: "transparent", border: 0, padding: 0, maxWidth: "none", maxHeight: "none", overflow: "visible", color: "inherit" }}>
       <div data-pop className="eve" style={{ background: "var(--panel)", borderRadius: 12, padding: 24, maxWidth: "min(900px, 95vw)", maxHeight: "95vh", overflow: "auto" }}>
         <h2 style={{ margin: "0 0 8px", fontSize: 16 }}>Render current view</h2>
         <div>
@@ -112,6 +121,6 @@ export function RenderPanel({ state, settings, onSettings, onStart, onStop, onSc
           Close
         </button>
       </div>
-    </div>
+    </dialog>
   );
 }

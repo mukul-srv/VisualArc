@@ -42,3 +42,9 @@ test("the low-wall warning the engine emits has a calm catalog entry", () => {
   expect(src).toContain('"wall_height_below_standard"');
   expect(catalogEntry("wall_height_below_standard")?.help).toContain("2700");
 });
+
+test("every code the server can raise has a catalogue entry (list: node scripts/server-codes.mjs > src/lib/server-issue-codes.json)", () => {
+  const codes = JSON.parse(readFileSync(path.join(__dirname, "server-issue-codes.json"), "utf8")) as string[];
+  expect(codes.length).toBeGreaterThan(100);
+  expect(codes.filter((c) => !catalogEntry(c))).toEqual([]);
+});

@@ -12,6 +12,7 @@ export function PdfScalePanel({ pages, busy, onConvert }: Props) {
   const [f, setF] = useState<PdfScaleForm>({ ...EMPTY_PDF_FORM, page: usable[0]?.number ?? 1 });
   const [errors, setErrors] = useState<string[]>([]);
   const page = pages.find((p) => p.number === f.page);
+  const why = !page ? "this page does not exist" : page.raster_only ? "it is a picture with no lines to read" : page.too_complex ? "it has too many lines" : null;
   const set = (patch: Partial<PdfScaleForm>) => setF({ ...f, ...patch });
   const submit = () => {
     const r = buildPdfBody(f);
@@ -66,7 +67,9 @@ export function PdfScalePanel({ pages, busy, onConvert }: Props) {
         <input type="checkbox" checked={f.confirmed} onChange={(e) => set({ confirmed: e.target.checked })} /> I confirm this scale is correct
       </label>
       {errors.map((e) => <p key={e} role="alert" className="error-text">{e}</p>)}
-      <p><button type="button" disabled={busy} onClick={submit}>Convert page {f.page}</button></p>
+      {usable.length === 0 && <p role="alert">No page of this PDF can be converted: none has readable lines.</p>}
+      {usable.length > 0 && why && <p role="alert">Page {f.page} cannot be converted: {why}. Choose another page.</p>}
+      <p><button type="button" disabled={busy || why !== null} onClick={submit}>Convert page {f.page}</button></p>
     </section>
   );
 }

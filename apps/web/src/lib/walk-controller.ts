@@ -358,8 +358,21 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
       // walls and every door that is closed; an open door is passable at once
       const solid = shownSolids();
       const floorY = walk.floorY;
-      moveWithCollision(walk.pos, d, floorY, [...walk.colliders, ...(extraColliders?.() ?? []), ...blocking(doors)], solid.length ? (p) => resolve(p, solid, floorY) : undefined);
-      const step = stepOnto(walk.pos.x, walk.pos.z, walk.floorY, from.distanceTo(walk.pos), walk.supports, walk.baseY, walk.stepUp);
+      const colliders = [...walk.colliders, ...(extraColliders?.() ?? []), ...blocking(doors)];
+      const settle = solid.length ? (p: THREE.Vector3) => resolve(p, solid, floorY) : undefined;
+      const w = walk;
+      const stepAt = () => stepOnto(w.pos.x, w.pos.z, w.floorY, from.distanceTo(w.pos), w.supports, w.baseY, w.stepUp);
+      moveWithCollision(walk.pos, d, floorY, colliders, settle);
+      let step = stepAt();
+      if (!step.ok && d.x !== 0 && d.y !== 0) {
+        // a diagonal move into a flight's side: slide along it, the x or the z part alone, each through the
+        // same wall and furniture collision, before giving up
+        for (const part of [new THREE.Vector2(d.x, 0), new THREE.Vector2(0, d.y)]) {
+          walk.pos.copy(from);
+          moveWithCollision(walk.pos, part, floorY, colliders, settle);
+          if (!walk.pos.equals(from) && (step = stepAt()).ok) break;
+        }
+      }
       if (!step.ok) walk.pos.copy(from); // a stair's side or riser, a ramp's side or underside, a too steep ramp
       else {
         walk.groundY = step.ground;

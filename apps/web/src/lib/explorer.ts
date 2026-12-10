@@ -29,7 +29,7 @@ type Draft = Omit<Row, "posinset" | "setsize" | "expanded"> & { children?: Draft
 function tree(d: ExplorerData): Draft[] {
   const projects: Draft[] = (d.projects ?? []).map((p) => {
     const id = `p:${p.id}`;
-    const { edit, manage } = can((p.role ?? "owner") as Role);
+    const { edit, manage } = can((p.role ?? "viewer") as Role);
     const fl = d.floors[p.id];
     const kids: Draft[] = [];
     const leaf = (key: string, label: string, href?: string): Draft => ({ id: `${key}:${p.id}`, label, level: 3, parent: id, expandable: false, href, project: p.id });

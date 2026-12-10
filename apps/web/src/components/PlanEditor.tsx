@@ -35,7 +35,7 @@ function dragOp(d: Drag, committed: EditModel, id: string, scale: number, mode: 
   if (d.kind === "pan" || !dragged(d.origin, d.cur, scale)) return null; // a click is not a drag: nothing is snapped or saved
   if (d.kind === "draw") return dragOpeningOp(id, d.host, d.open, d.origin, d.cur, committed.openings, d.dims);
   if (d.kind === "slide") {
-    const g = slideOpening(d.opening, d.host, [d.cur[0] - d.origin[0], d.cur[1] - d.origin[1]]);
+    const g = slideOpening(d.opening, d.host, [d.cur[0] - d.origin[0], d.cur[1] - d.origin[1]], committed.openings);
     return g && setOpeningOp(id, d.opening, g);
   }
   if (d.kind === "move") {
@@ -126,12 +126,22 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     return () => c.removeEventListener("wheel", onWheel);
   }, [data]);
 
+  const abort = useRef<AbortController | null>(null); // detaches this view's progress callback when it goes away; the job keeps running and finishes in the job store
+  useEffect(() => {
+    const c = new AbortController();
+    abort.current = c;
+    return () => c.abort();
+  }, []);
   const underUrl = under?.url;
   useEffect(() => {
     if (!underUrl) return queueMicrotask(() => setImg(null));
     const im = new Image();
     im.onload = () => setImg(im);
+    im.onerror = () => setError("The underlay picture could not be loaded.");
     im.src = `${API_BASE}${underUrl}`;
+    return () => {
+      im.onload = im.onerror = null; // a slow older picture must not replace a newer one
+    };
   }, [underUrl]);
 
   const [themeRev, setThemeRev] = useState(0); // a theme switch repaints the canvas in the new tokens
@@ -308,7 +318,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     setBlocked(null);
     setSaved(null);
     setError(null);
-    const r = await saveEditsJob(projectId, floor.id, allOps, setJob);
+    const r = await saveEditsJob(projectId, floor.id, allOps, setJob, undefined, undefined, abort.current?.signal);
     setBusy(false);
     setJob(null);
     if (r.ok) {
@@ -384,7 +394,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
         <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "var(--raised)", maxWidth: "100%", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
-          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)} />
         {side(<PlanInspector base={base} committed={committed} now={now} sel={sel} allOps={allOps} onOp={commit} disabled={busy} />)}
       </div>
     </section>
