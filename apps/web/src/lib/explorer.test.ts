@@ -63,3 +63,10 @@ test("keys follow the tree pattern", () => {
   expect(keyAction(rows, "p:a", "x")).toBeNull();
   expect(keyAction(rows, "zzz", "ArrowDown")).toBeNull();
 });
+
+test("a project without a role is treated as a viewer: no plan, no sharing", () => {
+  const d = data({ projects: [{ ...proj("a"), role: undefined } as unknown as ReturnType<typeof proj>], floors: { a: [floor("f1", "G", 0)] } });
+  const r = ids(d, [...INITIAL_EXPANDED, "p:a", "f:a:f1"]);
+  expect(r).not.toContain("plan:a:f1");
+  expect(r).not.toContain("sec-sharing:a");
+});

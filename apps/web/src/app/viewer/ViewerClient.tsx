@@ -8,7 +8,7 @@ export function ViewerClient() {
   const g = (k: string) => q.get(k);
   return (
     <>
-      <ModelViewer params={{ project: g("project"), floor: g("floor"), version: g("version"), generation: g("generation"), model: g("model"), share: g("share") }} />
+      <ModelViewer key={typeof window === "undefined" ? "" : window.location.search} params={{ project: g("project"), floor: g("floor"), version: g("version"), generation: g("generation"), model: g("model"), share: g("share") }} />
     </>
   );
 }

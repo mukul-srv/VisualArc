@@ -47,11 +47,11 @@ const watchNarrow = (cb: () => void) => {
 };
 
 function loadWorkspace(userId: string): Workspace {
-  const tabs = restore(localStorage.getItem(tabsStorageKey(userId)));
   try {
+    const tabs = restore(localStorage.getItem(tabsStorageKey(userId)));
     return { tabs, split: restoreSplit((JSON.parse(localStorage.getItem(layoutKey(userId)) ?? "") as { split?: unknown }).split, tabs) };
   } catch {
-    return { tabs, split: null };
+    return { tabs: restore(null), split: null }; // blocked or corrupt storage: start with the default tabs
   }
 }
 
@@ -127,8 +127,14 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     if (tab) setTabs((s) => openTab(s, tab));
     if (tab?.kind === "welcome") setWelcomeKey(search);
   }, [pathname, search, setTabs]);
-  useEffect(() => localStorage.setItem(tabsStorageKey(userId), serialize(tabs)), [tabs, userId]);
-  useEffect(() => localStorage.setItem(layoutKey(userId), JSON.stringify({ ...layout, split: ws.split })), [layout, ws.split, userId]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(tabsStorageKey(userId), serialize(tabs));
+    } catch {
+      /* full or blocked: the tabs last until the page closes */
+    }
+  }, [tabs, userId]);
+  useEffect(() => void save(layoutKey(userId), { ...layout, split: ws.split }), [layout, ws.split, userId]);
 
   useEffect(() => {
     if (dirty.size === 0) return;
