@@ -13,6 +13,8 @@ IfcOpeningElement), IfcSpace, IfcStair (straight block stairs), IfcColumn, IfcRo
 anything that cannot be read, is an issue: nothing is dropped silently.
 """
 
+import functools
+import logging
 import math
 from collections import defaultdict
 from pathlib import Path
@@ -22,9 +24,9 @@ import ifcopenshell.geom
 import ifcopenshell.util.element as uel
 import ifcopenshell.util.unit as uunit
 import numpy as np
+import shapely
 from pydantic import ValidationError
 from shapely.geometry import MultiPoint, Polygon
-from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.reader import InputError
 from api.engine.canonical.model import (
@@ -57,6 +59,28 @@ def is_ifc(path: Path) -> bool:
     """STEP header sniff (`ISO-10303-21;`), so an upload's kind never depends on its file name."""
     with path.open("rb") as f:
         return f.read(64).lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"ISO-10303-21")
+
+
+log = logging.getLogger(__name__)
+
+
+def _guarded(fn):
+    """Any failure inside the reader that is not already an InputError is one: the upload gets a 422, the log the cause."""
+    @functools.wraps(fn)
+    def run(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except InputError:
+            raise
+        except Exception as e:
+            log.exception("IFC read failed")
+            raise InputError("the IFC file could not be read") from e
+    return run
+
+
+def _ptype(e):
+    """PredefinedType, or ShapeType where the schema has that instead (IfcRoof in IFC2X3)."""
+    return getattr(e, "PredefinedType", None) or getattr(e, "ShapeType", None)
 
 
 def _ref(el) -> SourceRef:
@@ -105,8 +129,8 @@ class _Ctx:
         if mv is None:
             return None
         v, f = mv
-        tris = [Polygon(v[t][:, :2]) for t in f]
-        poly = unary_union([t for t in tris if t.area > 1e-9]).buffer(
+        tris = shapely.polygons(v[f][:, :, :2])  # one ring per triangle, built in one call
+        poly = shapely.union_all(tris[shapely.area(tris) > 1e-9]).buffer(
             self.s.ifc_snap_mm / 10, join_style="mitre").buffer(-self.s.ifc_snap_mm / 10, join_style="mitre")
         if poly.is_empty:
             self.issue("ifc_geometry_unreadable", f"{el.is_a()} {el.GlobalId} has no footprint; not imported", [el])
@@ -160,26 +184,33 @@ def _has_length_unit(model) -> bool:
                for a in model.by_type("IfcUnitAssignment") for u in a.Units or ())
 
 
-def storeys(path: Path) -> list[dict]:
-    """The file's storeys, lowest first: key (GlobalId), name, elevation in mm (None when the file has none)."""
-    model = ifcopenshell.open(str(path))
+def open_ifc(path: Path):
+    try:
+        return ifcopenshell.open(str(path))
+    except Exception as e:
+        raise InputError(f"not a readable IFC file: {e}") from e
+
+
+@_guarded
+def storeys(path: Path, model=None) -> list[dict]:
+    """The file's storeys, lowest first: key (GlobalId), name, elevation in mm (None when the file has none).
+    `model`: the file already opened by open_ifc (a request parses it once)."""
+    model = model or open_ifc(path)
     unit_mm = uunit.calculate_unit_scale(model) * _MM
     return [{"key": s.GlobalId, "name": s.Name or s.GlobalId,
              "elevation": None if s.Elevation is None else float(s.Elevation) * unit_mm}
             for s in sorted(model.by_type("IfcBuildingStorey"), key=lambda s: (s.Elevation or 0.0, s.GlobalId))]
 
 
+@_guarded
 def read_ifc(path: Path, storey: str | None = None, floor_id: str | None = None, floor_name: str | None = None,
              floor_elevation: float | None = None, elevation_assumed: str | None = None,
-             settings: Settings = DEFAULTS) -> Project:
+             settings: Settings = DEFAULTS, model=None) -> Project:
     """The file as a Project (one floor per storey); `storey` = a storey GlobalId reads only that floor,
     named/identified/elevated by the caller's values when given (an elevation the caller assumed is
     `defaulted`, one equal to the storey's own stays `source_extracted`)."""
     project = {"id": path.stem, "source_file": path.name}
-    try:
-        model = ifcopenshell.open(str(path))
-    except Exception as e:
-        raise InputError(f"not a readable IFC file: {e}") from e
+    model = model or open_ifc(path)
     if model.schema not in ("IFC2X3", "IFC4", "IFC4X3_ADD2", "IFC4X3"):
         raise InputError(f"IFC schema {model.schema} is not supported")
     if not model.by_type("IfcProject") or not _has_length_unit(model):
@@ -229,7 +260,7 @@ def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_m
     # slabs first: the finished level (elevation + slab thickness) is the reference of every height
     slabs, roofs = [], []
     for e in of("IfcSlab"):
-        (roofs if e.PredefinedType == "ROOF" else slabs).append(e)
+        (roofs if _ptype(e) == "ROOF" else slabs).append(e)
     roofs += of("IfcRoof")
     slab_fp = [(e, ctx.footprint(e)) for e in slabs]
     slab_fp = [(e, f) for e, f in slab_fp if f is not None]
@@ -251,8 +282,8 @@ def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_m
         if abs(z0 - elev) > s.ifc_snap_mm:
             ctx.issue("ifc_slab_off_elevation", f"IfcSlab {e.GlobalId} starts {z0 - elev:g} mm from the storey "
                       "elevation; the elevation is read as the underside of the floor slab", [e])
-    slab_models = [Slab(id=f"slab-{n:03d}", polygon=list(p.exterior.coords)[:-1], holes=[],
-                        thickness=_m(z1 - z0), sources=[_ref(e)])
+    slab_models = [Slab(id=f"slab-{n:03d}", polygon=list(p.exterior.coords)[:-1],
+                        holes=[list(r.coords)[:-1] for r in p.interiors], thickness=_m(z1 - z0), sources=[_ref(e)])
                    for n, (e, (p, z0, z1)) in enumerate(slab_fp, 1) if z1 - z0 > 0]
     for e, (_, z0, z1) in slab_fp:
         if z1 - z0 <= 0:
@@ -321,12 +352,13 @@ def _openings(ctx: _Ctx, els, wall_of, finished, walls, wall_models) -> list[Ope
         if mv is None:
             continue
         cand.append((e, w, mv[0]))
-    for e, w, v in cand:
+    def make(e, w, v, n: int) -> Opening | None:
+        """The Opening of door/window `e` in wall `w` (id number n), or None with an issue."""
         axis = _axis(w.centreline)
         if axis is None:
             ctx.issue("ifc_opening_not_axis_aligned", f"{e.is_a()} {e.GlobalId} sits in a wall that is not "
                       "axis-aligned; openings need an axis-aligned wall, not imported", [e])
-            continue
+            return None
         c = w.centreline
         u = v[:, axis] - c.start[axis]
         lo, hi = max(float(u.min()), 0.0), min(float(u.max()), math.dist(c.start, c.end))
@@ -337,17 +369,38 @@ def _openings(ctx: _Ctx, els, wall_of, finished, walls, wall_models) -> list[Ope
         height = float(v[:, 2].max() - v[:, 2].min())
         sill = float(v[:, 2].min()) - finished
         try:
-            o = Opening(
-                id=f"opening-{len(kept) + 1:03d}", kind="door" if door else "window", wall_id=w.id,
+            return Opening(
+                id=f"opening-{n:03d}", kind="door" if door else "window", wall_id=w.id,
                 span=LineGeometry(start=tuple(a), end=tuple(b)), offset=_m(lo, "inferred"),
                 width=_m(hi - lo), height=_m(height), sill_height=_m(max(sill, 0.0) if sill > -ctx.s.ifc_snap_mm else sill),
                 sources=[_ref(e)], detail=_detail(hi - lo, height, door, ctx.s))
-            Floor(id="check", name="check", elevation=_m(0), walls=wall_models, openings=[*kept, o])
         except (ValueError, ValidationError) as err:
-            ctx.issue("ifc_opening_invalid", f"{e.is_a()} {e.GlobalId} does not fit its wall ({"; ".join(str(err).splitlines()[1::2])[:200]}); "
-                      "not imported", [e])
-            continue
-        kept.append(o)
+            reject(e, err)
+            return None
+
+    def reject(e, err):
+        ctx.issue("ifc_opening_invalid", f"{e.is_a()} {e.GlobalId} does not fit its wall ({"; ".join(str(err).splitlines()[1::2])[:200]}); "
+                  "not imported", [e])
+
+    # fast path: build every opening, validate the floor once; only a failure falls back to one-by-one
+    mark = len(ctx.issues)
+    built = [(e, w, v, make(e, w, v, n)) for n, (e, w, v) in enumerate(cand, 1)]
+    built = [x for x in built if x[3] is not None]
+    try:
+        Floor(id="check", name="check", elevation=_m(0), walls=wall_models, openings=[x[3] for x in built])
+        kept = [x[3] for x in built]
+    except (ValueError, ValidationError):
+        del ctx.issues[mark:]  # the one-by-one pass records them again, with the right host
+        for e, w, v in cand:  # an opening that overlaps one already kept is dropped, as ever
+            o = make(e, w, v, len(kept) + 1)
+            if o is None:
+                continue
+            try:
+                Floor(id="check", name="check", elevation=_m(0), walls=wall_models, openings=[*kept, o])
+            except (ValueError, ValidationError) as err:
+                reject(e, err)
+                continue
+            kept.append(o)
     kept.sort(key=lambda o: (o.span.start[1], o.span.start[0]))
     return [o.model_copy(update={"id": f"opening-{n:03d}"}) for n, o in enumerate(kept, 1)]
 
@@ -392,6 +445,9 @@ def _stair(ctx: _Ctx, e) -> Stair | None:
     tol = ctx.s.ifc_snap_mm
     x0, y0, x1, y1 = fp[0].bounds
     poly = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if fp[0].area < ctx.s.ifc_rect_fill * (x1 - x0) * (y1 - y0):
+        ctx.issue("ifc_stair_approximated", f"IfcStair {e.GlobalId} is not a rectangle in plan; imported as its "
+                  "bounding rectangle", [e])
     base = Stair(id="stair-0", polygon=poly, sources=[_ref(e)])
     axis = 0 if x1 - x0 >= y1 - y0 else 1
     z0 = float(v[:, 2].min())
@@ -419,14 +475,17 @@ def _roof(ctx: _Ctx, e) -> Roof | None:
     if fp is None:
         return None
     p, z0, z1 = fp
-    kind = {"FLAT_ROOF": "flat", "GABLE_ROOF": "gable", "HIP_ROOF": "hip"}.get(e.PredefinedType)
+    kind = {"FLAT_ROOF": "flat", "GABLE_ROOF": "gable", "HIP_ROOF": "hip"}.get(_ptype(e))
     if kind is None and e.is_a("IfcSlab"):
         kind = "flat"  # an IfcSlab ROOF is a flat roof slab
     if kind is None:
-        ctx.issue("ifc_roof_unclassified", f"IfcRoof {e.GlobalId} has type {e.PredefinedType}; only "
+        ctx.issue("ifc_roof_unclassified", f"IfcRoof {e.GlobalId} has type {_ptype(e)}; only "
                   "FLAT_ROOF, GABLE_ROOF and HIP_ROOF are imported", [e])
         return None
     if kind == "flat":
+        if p.interiors:
+            ctx.issue("ifc_roof_holes_ignored", f"{e.is_a()} {e.GlobalId} has {len(p.interiors)} opening(s) in "
+                      "plan; a roof has no openings here, so it is imported solid", [e])
         return Roof(id="roof-0", kind="flat", requested="flat", polygon=list(p.exterior.coords)[:-1],
                     outline_source="roof_layer", base_elevation=_m(z0), thickness=_m(z1 - z0),
                     sources=[_ref(e)])
@@ -435,6 +494,9 @@ def _roof(ctx: _Ctx, e) -> Roof | None:
     top = v[v[:, 2] >= z1 - ctx.s.ifc_snap_mm]
     along_x = np.ptp(top[:, 0]) >= np.ptp(top[:, 1])
     half_span = min(x1 - x0, y1 - y0) / 2
+    if p.area < ctx.s.ifc_rect_fill * (x1 - x0) * (y1 - y0):
+        ctx.issue("ifc_roof_approximated", f"IfcRoof {e.GlobalId} is not a rectangle in plan; imported as its "
+                  "bounding rectangle", [e])
     # the IFC has no sheet: take the nominal sheet thickness and ridge cap off the top, so the underside rises from z0 to the ridge
     rise = (z1 - z0) - ctx.s.roof_edge_mm - ctx.s.roof_ridge_cap_h_mm
     if rise <= 0:

@@ -204,3 +204,96 @@ def test_low_walls_in_the_file_are_reported_not_raised(tmp_path):
     assert "2000" in i.message and "2400" in i.message
     assert {w.height.value for w in q.buildings[0].floors[0].walls} == {2000.0}
     assert not [i for i in _roundtrip(_project("fixture_a"), tmp_path).issues if i.code == "wall_height_below_standard"]
+
+
+# --- R6: fidelity and robustness -------------------------------------------------------------------------
+
+
+def _with_floor(name: str, tmp_path: Path, **update) -> Project:
+    p = _project(name)
+    b = p.buildings[0]
+    f = b.floors[0].model_copy(update=update)
+    return _roundtrip(p.model_copy(update={"buildings": [b.model_copy(update={"floors": [f]})]}), tmp_path)
+
+
+def _codes(q: Project) -> set[str]:
+    return {i.code for i in q.issues}
+
+
+def test_a_slab_opening_is_imported_as_a_hole(tmp_path):
+    f = _project("fixture_stairs").buildings[0].floors[0]
+    s = f.slabs[0]
+    xs, ys = [p[0] for p in s.polygon], [p[1] for p in s.polygon]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    hole = [(cx - 500, cy - 500), (cx + 500, cy - 500), (cx + 500, cy + 500), (cx - 500, cy + 500)]
+    q = _with_floor("fixture_stairs", tmp_path, slabs=[s.model_copy(update={"holes": [hole]}), *f.slabs[1:]])
+    assert len(q.buildings[0].floors[0].slabs[0].holes) == 1
+
+
+def _l_footprints(monkeypatch, classes):
+    """Make the plan footprint of these IFC classes an L (a quarter cut off): what a non-rectangular file gives."""
+    from shapely.geometry import box
+
+    from api.engine.adapters.ifc import reader
+
+    real = reader._Ctx.footprint
+
+    def l_shaped(self, el):
+        fp = real(self, el)
+        if fp is None or el.is_a() not in classes:
+            return fp
+        x0, y0, x1, y1 = fp[0].bounds
+        return fp[0].difference(box((x0 + x1) / 2, (y0 + y1) / 2, x1 + 1, y1 + 1)), fp[1], fp[2]
+
+    monkeypatch.setattr(reader._Ctx, "footprint", l_shaped)
+
+
+@pytest.mark.parametrize("name, cls, code", [("fixture_roofs", "IfcRoof", "ifc_roof_approximated"),
+                                             ("fixture_stairs", "IfcStair", "ifc_stair_approximated")])
+def test_an_l_shaped_roof_or_stair_is_reported_as_approximated(tmp_path, monkeypatch, name, cls, code):
+    assert code not in _codes(_with_floor(name, tmp_path))  # rectangular: no issue
+    _l_footprints(monkeypatch, {cls, "IfcSlab"} if cls == "IfcRoof" else {cls})
+    assert code in _codes(_with_floor(name, tmp_path))
+
+
+def test_a_failure_inside_the_reader_is_an_input_error(tmp_path, monkeypatch):
+    from api.engine.adapters.dxf.reader import InputError
+    from api.engine.adapters.ifc import reader
+
+    monkeypatch.setattr(reader, "_floor", lambda *a, **k: 1 / 0)
+    with pytest.raises(InputError, match="could not be read"):
+        read_ifc(_bare(tmp_path))
+    with pytest.raises(InputError):
+        reader.storeys(tmp_path / "missing.ifc")
+
+
+def test_ifc2x3_roof_with_shape_type_is_read():
+    from types import SimpleNamespace
+
+    from api.engine.adapters.ifc.reader import _ptype
+
+    assert _ptype(SimpleNamespace(ShapeType="GABLE_ROOF")) == "GABLE_ROOF"
+    assert _ptype(SimpleNamespace(PredefinedType="HIP_ROOF", ShapeType="x")) == "HIP_ROOF"
+    assert _ptype(SimpleNamespace()) is None
+
+
+def test_the_upload_route_gives_422_when_the_reader_fails(client, monkeypatch):
+    from api.engine.adapters.ifc import reader
+
+    monkeypatch.setattr(reader, "_floor", lambda *a, **k: 1 / 0)
+    assert client.post("/api/v1/uploads", content=_two_storeys()).status_code == 422
+
+
+def test_a_flat_roof_with_an_opening_says_the_opening_is_ignored():
+    from types import SimpleNamespace
+
+    from shapely.geometry import Polygon
+
+    from api.engine.adapters.ifc.reader import _roof
+
+    poly = Polygon([(0, 0), (4000, 0), (4000, 4000), (0, 4000)], [[(1000, 1000), (2000, 1000), (2000, 2000), (1000, 2000)]])
+    seen = []
+    ctx = SimpleNamespace(footprint=lambda e: (poly, 3000.0, 3200.0), s=DEFAULTS,
+                          issue=lambda code, *a, **k: seen.append(code))
+    e = SimpleNamespace(PredefinedType="FLAT_ROOF", GlobalId="g", is_a=lambda c=None: "IfcRoof" if c is None else c == "IfcRoof")
+    assert _roof(ctx, e).kind == "flat" and seen == ["ifc_roof_holes_ignored"]

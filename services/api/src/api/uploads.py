@@ -22,7 +22,7 @@ from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
 from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, resolve_scale
 from api.engine.adapters.dxf.split import FloorScope, detect_floors, excluded_issue
-from api.engine.adapters.ifc.reader import is_ifc, read_ifc, storeys
+from api.engine.adapters.ifc.reader import is_ifc, open_ifc, read_ifc, storeys
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1, ratio_from_two_points
 from api.engine.settings import DEFAULTS
@@ -59,8 +59,9 @@ def get_presets() -> dict:
 
 
 def _ifc_read(path):
-    project = read_ifc(path)
-    return project, [] if has_blocking(project) else storeys(path)
+    model = open_ifc(path)  # parsed once for both reads
+    project = read_ifc(path, model=model)
+    return project, [] if has_blocking(project) else storeys(path, model)
 
 
 def _dxf_preflight(path) -> tuple[dict, dict]:
@@ -266,12 +267,13 @@ def import_ifc(upload_id: str, req: IfcImport, user: CurrentUser):
     path = upload_path(upload_id)
     if not path.is_file() or not is_ifc(path):
         raise HTTPException(422, "this upload is not an IFC file")
-    whole = read_ifc(path)
+    model = open_ifc(path)
+    whole = read_ifc(path, model=model)
     issues = [i.model_dump(mode="json") for i in whole.issues]
     if has_blocking(whole):
         return JSONResponse(status_code=409, content={"detail": "blocking issues; no project generated",
                                                       "issues": issues})
-    levels = storeys(path)
+    levels = storeys(path, model)
     elevs = [s["elevation"] for s in levels if s["elevation"] is not None]
     if len(set(elevs)) < len(elevs):
         raise HTTPException(422, "two storeys share an elevation; floors need unique elevations")
