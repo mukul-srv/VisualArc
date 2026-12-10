@@ -9,7 +9,7 @@ const walk = (dir) => {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) walk(p);
-    else if (name.endsWith(".py")) for (const m of readFileSync(p, "utf8").matchAll(/(?:code=|"code": )"([a-z0-9_]+)"/g)) codes.add(m[1]);
+    else if (name.endsWith(".py")) for (const m of readFileSync(p, "utf8").matchAll(/(?:code=|"code": |\bissue\(|\.append\(\()"([a-z0-9_]+)"/g)) codes.add(m[1]);
   }
 };
 walk(root);
