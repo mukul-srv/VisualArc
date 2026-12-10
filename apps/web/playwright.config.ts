@@ -2,6 +2,8 @@ import { mkdirSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
 
 mkdirSync("e2e-results", { recursive: true });
+// One id per run, inherited by the workers: setup registers owner-<id>@e2e.test and viewer-<id>@e2e.test.
+process.env.E2E_RUN ??= Date.now().toString(36);
 const ci = !!process.env.CI;
 // API runs against a scratch DB (DATABASE_URL from the environment, never `visual_arc`); output goes to a file, not the agent's context.
 const dbUrl = process.env.DATABASE_URL;
