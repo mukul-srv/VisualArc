@@ -70,15 +70,13 @@ export type Failure = {
 export type Result<T> = ({ ok: true } & T) | Failure;
 type Fetch = typeof fetch;
 
-async function detail(res: Response): Promise<string> {
-  try {
-    const body = await res.json();
-    if (typeof body.detail === "string") return body.detail;
-    if (Array.isArray(body.detail)) return body.detail.map((d: { msg: string }) => d.msg).join("; ");
-  } catch {
-    /* not JSON */
-  }
-  return `server returned ${res.status}`;
+const UNREADABLE = "The server sent an unreadable answer.";
+
+function detail(body: unknown, status: number): string {
+  const d = (body as { detail?: unknown } | undefined)?.detail;
+  if (typeof d === "string") return d;
+  if (Array.isArray(d)) return d.map((x: { msg?: string }) => x?.msg ?? "invalid").join("; ");
+  return `server returned ${status}`;
 }
 
 export async function send<T>(call: () => Promise<Response>): Promise<Result<T>> {
@@ -93,13 +91,17 @@ export async function send<T>(call: () => Promise<Response>): Promise<Result<T>>
       issues: [],
     };
   }
-  if (res.ok) return { ok: true, ...(await res.json()) };
+  const body = await res.json().catch(() => undefined); // a proxy error page or an empty body is not JSON
+  if (res.ok) {
+    if (body === undefined) return { ok: false, kind: "error", message: UNREADABLE, issues: [] };
+    return { ok: true, ...body };
+  }
   if (res.status === 409) {
-    const body = await res.json();
-    return { ok: false, kind: "blocked", message: body.detail, issues: body.issues ?? [] };
+    if (!body || typeof body !== "object") return { ok: false, kind: "blocked", message: UNREADABLE, issues: [] };
+    return { ok: false, kind: "blocked", message: typeof body.detail === "string" ? body.detail : "The change was blocked.", issues: Array.isArray(body.issues) ? body.issues : [] };
   }
   const kind = res.status === 422 || res.status === 413 ? "rejected" : res.status === 401 ? "unauthorized" : res.status === 404 ? "not_found" : "error";
-  return { ok: false, kind, message: await detail(res), issues: [] };
+  return { ok: false, kind, message: detail(body, res.status), issues: [] };
 }
 
 /** A rejected upload says which file, what is accepted and what to do next (the server text names only "the uploaded file"). */

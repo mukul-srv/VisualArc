@@ -223,6 +223,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const applyView = useRef<(v: View, reframe: boolean) => void>(() => {});
   const floorId = view.activeId;
   const share = useRef<string | null>(null); // read-only link token
+  const syncSeq = useRef(0); // latest background manifest refresh; older answers are dropped
   const [sheetOpen, setSheetOpen] = useState(false); // the standalone model sheet: closed until something is selected or Info asks for it
   const [lightingOpen, setLightingOpen] = useState(false);
   const [shared, setShared] = useState<boolean | null>(null); // null until the URL is read; true: opened through a share link (no account pages)
@@ -1138,7 +1139,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               stagers.push(stage);
               stage();
             })
-            .catch(() => {}); // no furniture is not an error: the model shows as before
+            .catch(() => settled(l.id)); // no furniture is not an error: the model shows as before; the floor must not wait for it
         });
         applyAll();
         applyLighting.current();
@@ -1266,8 +1267,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     if (!manifest || viewing !== null) return;
     // offsets count too: they move the stairwells that furniture keeps clear on the floor above
     const key = (m: Manifest) => sortFloors(m.floors).map((f) => `${f.id}:${f.generation_id}:${f.offset?.x ?? 0}:${f.offset?.y ?? 0}`).join();
-    const onFocus = () =>
-      Promise.all([getProject(manifest.id, fetch, undefined, share.current), getBuilding(manifest.id, fetch, share.current)]).then(([r, br]) => {
+    const onFocus = () => {
+      const mine = ++syncSeq.current;
+      return Promise.all([getProject(manifest.id, fetch, undefined, share.current), getBuilding(manifest.id, fetch, share.current)]).then(([r, br]) => {
+        if (mine !== syncSeq.current) return; // a newer pass (or a changed manifest) owns the state
         const m = r.ok ? parseManifest(r.manifest) : null;
         if (!m || !br.ok || m.floors.length === 0) return;
         setBuilding((old) => (sameBuilding(old, br.building) ? old : br.building)); // only when offsets or pairings changed
@@ -1286,13 +1289,22 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setView((v) => (m.floors.some((f) => f.id === v.activeId) ? v : { ...v, activeId: pickFloor(m, null)!.id }));
         setTarget(projectTarget(m));
       });
+    };
+    let last = 0;
     const onVisible = () => document.visibilityState === "visible" && onFocus();
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisible); // coming back to this browser tab
+    const onWinFocus = () => {
+      if (Date.now() - last < 1000) return; // focus and visibilitychange fire together; at most one pass a second
+      last = Date.now();
+      onVisible();
+    };
     const offChanged = onProjectsChanged(onFocus); // a plan saved in this window; unsaved lighting is kept (above)
+    window.addEventListener("focus", onWinFocus);
+    document.addEventListener("visibilitychange", onVisible); // coming back to this browser tab
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- a counter, not a DOM node
+      syncSeq.current++; // a pass started for the old manifest must not write
       offChanged();
-      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("focus", onWinFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [manifest, viewing, setSite, setSavedSite, choices, views]);

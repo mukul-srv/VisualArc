@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { addFloorJob, draftJob, generateJob, STAGE_LABEL, type DraftResult, type JobProgress } from "@/lib/jobs";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -105,12 +105,21 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     if (r.resetConventions) applyConventions(DEFAULT_CONVENTIONS);
   }
   // Re-run the preflight under the chosen conventions: the mapping can resolve blocking issues.
+  const abort = useRef<AbortController | null>(null); // stops job polling when this view goes away; the server job continues
+  useEffect(() => {
+    const c = new AbortController();
+    abort.current = c;
+    return () => c.abort();
+  }, []);
+  const inspectSeq = useRef(0);
   const [fileName, setFileName] = useState<string>();
   const [fileSize, setFileSize] = useState<number>();
   async function applyConventions(spec: ConventionsSpec, uploadId = pre?.upload_id, units = form.units) {
     setConv(spec);
     if (!uploadId || pre?.kind === "ifc") return; // layers and units are DXF-only
+    const mine = ++inspectSeq.current;
     const r = await inspectLayers(uploadId, spec, fetch, units || undefined);
+    if (mine !== inspectSeq.current) return; // a newer mapping or unit change owns the result
     if (!r.ok) return setFailure(r);
     setFailure(null);
     setBlockedIssues(null); // a 409 from an earlier attempt no longer applies under new conventions
@@ -238,9 +247,9 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
         setBusy(false);
         return setFailure(saved);
       }
-      r = await addFloorJob(pid, { ...req.params, floor_name: proj.floorName.trim(), ...(elev === undefined ? {} : { elevation: elev }) }, setJob);
+      r = await addFloorJob(pid, { ...req.params, floor_name: proj.floorName.trim(), ...(elev === undefined ? {} : { elevation: elev }) }, setJob, undefined, undefined, abort.current?.signal);
       if (r.ok) setProj({ ...proj, target: pid }); // keep the id so the next floor joins it
-    } else r = await generateJob({ ...req.params, conventions: conv }, setJob);
+    } else r = await generateJob({ ...req.params, conventions: conv }, setJob, undefined, undefined, abort.current?.signal);
     setBusy(false);
     setJob(null);
     if (r.ok) done("floor" in r ? { project: target, floor: (r.floor as Floor).id } : { generation: r.generation_id });
@@ -271,7 +280,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setFailure(null);
     setBlockedIssues(null);
     setBusy(true);
-    const r = await draftJob(pre.upload_id, body, setJob);
+    const r = await draftJob(pre.upload_id, body, setJob, undefined, undefined, abort.current?.signal);
     setBusy(false);
     setJob(null);
     if (r.ok) {

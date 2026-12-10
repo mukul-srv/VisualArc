@@ -182,7 +182,7 @@ const CATALOG: Record<string, Entry> = {
   wall_role_inferred: { title: "Wall roles inferred", help: "No role layer was found, so exterior/interior was worked out from the geometry. Use role layers to be exact.", info: true },
 };
 
-export const catalogEntry = (code: string): { title: string; help: string } | undefined => (Object.hasOwn(CATALOG, code) ? CATALOG[code] : undefined);
+export const catalogEntry = (code: string): Entry | undefined => (Object.hasOwn(CATALOG, code) ? CATALOG[code] : undefined);
 
 const humanize = (code: string) => {
   const t = code.replace(/_/g, " ");
@@ -190,7 +190,7 @@ const humanize = (code: string) => {
 };
 
 export const levelOf = (i: Issue): Level =>
-  i.severity === "blocking" ? "error" : CATALOG[i.code]?.info || i.code.endsWith("_defaulted") ? "info" : "warning";
+  i.severity === "blocking" ? "error" : catalogEntry(i.code)?.info || i.code.endsWith("_defaulted") ? "info" : "warning";
 
 /** `info` groups are still engine *warnings* (severity is never changed); `tag` says why they are quieter. */
 export type IssueGroup = { code: string; title: string; help: string; level: Level; issues: Issue[]; tag?: string; action?: FixAction };
@@ -205,7 +205,7 @@ export function groupIssues(issues: Issue[]): IssueGroup[] {
     const key = `${level}:${i.code}`; // one code never mixes levels
     let g = by.get(key);
     if (!g) {
-      const e = CATALOG[i.code];
+      const e = catalogEntry(i.code);
       g = {
         code: i.code,
         title: e?.title ?? humanize(i.code),
@@ -213,7 +213,7 @@ export function groupIssues(issues: Issue[]): IssueGroup[] {
         level,
         issues: [],
         ...(i.code.endsWith("_defaulted") ? { tag: "assumed default" } : {}),
-        ...(ACTIONS[i.code] ? { action: ACTIONS[i.code] } : {}),
+        ...(Object.hasOwn(ACTIONS, i.code) ? { action: ACTIONS[i.code] } : {}),
       };
       by.set(key, g);
     }

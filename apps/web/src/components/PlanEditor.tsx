@@ -126,12 +126,22 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     return () => c.removeEventListener("wheel", onWheel);
   }, [data]);
 
+  const abort = useRef<AbortController | null>(null); // stops job polling when this view goes away; the server job continues
+  useEffect(() => {
+    const c = new AbortController();
+    abort.current = c;
+    return () => c.abort();
+  }, []);
   const underUrl = under?.url;
   useEffect(() => {
     if (!underUrl) return queueMicrotask(() => setImg(null));
     const im = new Image();
     im.onload = () => setImg(im);
+    im.onerror = () => setError("The underlay picture could not be loaded.");
     im.src = `${API_BASE}${underUrl}`;
+    return () => {
+      im.onload = im.onerror = null; // a slow older picture must not replace a newer one
+    };
   }, [underUrl]);
 
   const [themeRev, setThemeRev] = useState(0); // a theme switch repaints the canvas in the new tokens
@@ -308,7 +318,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     setBlocked(null);
     setSaved(null);
     setError(null);
-    const r = await saveEditsJob(projectId, floor.id, allOps, setJob);
+    const r = await saveEditsJob(projectId, floor.id, allOps, setJob, undefined, undefined, abort.current?.signal);
     setBusy(false);
     setJob(null);
     if (r.ok) {

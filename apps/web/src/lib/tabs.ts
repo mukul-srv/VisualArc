@@ -51,7 +51,12 @@ export function tabFromUrl(pathname: string, search = ""): Tab | null {
       : { key: "new", kind: "new", title: "New project", href: "/app/new" };
   }
   if (rest[0] === "models" && rest.length === 2) {
-    const g = decodeURIComponent(rest[1]);
+    let g = "";
+    try {
+      g = decodeURIComponent(rest[1]);
+    } catch {
+      return null;
+    }
     return g ? { key: `model:gen:${g}`, kind: "model", title: "Unsaved model", href: hrefs.generation(g) } : null;
   }
   if (rest[0] !== "projects" || rest.length < 2) return null;

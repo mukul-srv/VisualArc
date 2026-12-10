@@ -35,7 +35,8 @@ export function hingeOf(o: OpeningData): Hinge | null {
   const hingeAtStart = o.swing.hinge === "start";
   const a = hingeAtStart ? lo + fw : hi - fw; // along the wall, plan mm
   const u: Plan = alongX ? [hingeAtStart ? 1 : -1, 0] : [0, hingeAtStart ? 1 : -1]; // pivot -> free edge, plan
-  const t = TOWARD[o.swing.opens_toward];
+  const t = Object.hasOwn(TOWARD, o.swing.opens_toward) ? TOWARD[o.swing.opens_toward] : undefined;
+  if (!t) return null;
   // plan (x, y) -> three (x, -y); rotation about +Y by q maps (x, z) to (x cos q + z sin q, -x sin q + z cos q)
   const [ux, uz] = [u[0], -u[1]];
   const [tx, tz] = [t[0], -t[1]];
