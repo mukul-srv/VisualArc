@@ -16,6 +16,9 @@ from alembic import command
 from api.db import database_url
 
 ROOT = Path(__file__).resolve().parents[1]
+# verification is on by default; most tests sign in without a code. Tests that need it set it to 1.
+os.environ["REQUIRE_EMAIL_VERIFICATION"] = "0"
+os.environ.setdefault("SESSION_SECRET", "test-secret")
 
 
 @pytest.fixture(scope="session")

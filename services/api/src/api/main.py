@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
+from api import auth, verification
 from api import building as _building  # noqa: F401  (registers its routes on the projects routers)
 from api import exports as _exports  # noqa: F401
 from api import plan_overlay as _plan_overlay  # noqa: F401
@@ -29,8 +30,16 @@ from api.sharing import router as sharing_router
 from api.uploads import router as uploads_router
 
 
+def check_secrets() -> None:
+    if os.environ.get("SESSION_SECRET"):
+        return
+    if verification.required() or any(auth.configured_providers().values()):
+        raise RuntimeError("SESSION_SECRET must be set (email verification or OAuth is enabled)")
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    check_secrets()
     recover_jobs()  # single runner: jobs left running by a dead process can never finish
     yield
 

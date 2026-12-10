@@ -118,7 +118,7 @@ OAuth is optional. Register an app and export the credentials before starting th
   `http://localhost:3000/api/v1/auth/oauth/google/callback`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
 A provider without credentials returns 503 and its login button is hidden. Other settings:
 `WEB_BASE_URL` (default `http://localhost:3000`), `AUTH_COOKIE_SECURE=true` behind HTTPS,
-`SESSION_SECRET` (set when running more than one worker), `AUTH_RATE_LIMIT_PER_MIN` (default 10).
+`SESSION_SECRET` (required unless verification is off and no OAuth provider is set), `AUTH_RATE_LIMIT_PER_MIN` (default 10).
 
 Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_ORIGINS`
 (comma-separated, default the local web origins), `NEXT_PUBLIC_API_URL` (web, default
