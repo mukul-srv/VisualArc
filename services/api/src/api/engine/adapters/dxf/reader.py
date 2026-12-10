@@ -415,6 +415,7 @@ def read_dxf(
     roof: bool = True,  # False: not the top floor of its project, so no roof
     stairs_below: Sequence[tuple[str, Sequence]] = (),  # (id, polygon) of the stairs of the floor below, in this frame
     edits: Sequence = (),  # the user's edits of this floor, in order (engine/edits.py)
+    doc=None,  # an already loaded document of `path` (the upload parses once)
 ) -> Project:
     if building_type is not None and building_type not in dict(settings.building_presets):
         raise ValueError(f"unknown building type {building_type!r}")
@@ -443,7 +444,7 @@ def read_dxf(
         raise ValueError(f"unknown parameters {sorted(unknown)}")
     if given.get("slab_thickness", 1) <= 0:
         raise ValueError("slab thickness must be > 0 mm")
-    doc = load_doc(path, settings.max_dxf_bytes if max_bytes is None else max_bytes)
+    doc = load_doc(path, settings.max_dxf_bytes if max_bytes is None else max_bytes) if doc is None else doc
     check_complexity(doc, settings)
     blank = doc.header.get("$PROJECTNAME") == BLANK_TRACE and len(doc.modelspace()) == 0  # see make_blank_dxf
     wall_layers, floor_layers = settings.wall_layers, settings.floor_layers
