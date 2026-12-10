@@ -317,8 +317,8 @@ def _faces(ring, nodes, arcs, tol) -> Skeleton:
         for j in order[ai + 1 :]:
             if nodes[j][0] - nodes[i][0] > tol:
                 break
-            if i < n and j < n:  # two ring vertices never merge (ring edges are longer than the tolerance)
-                continue
+            if i < n and j < n and (j - i) % n in (1, n - 1):
+                continue  # neighbours on the ring: its edges are longer than the tolerance
             if abs(nodes[j][2] - nodes[i][2]) <= tol and math.dist(nodes[i][:2], nodes[j][:2]) <= tol:
                 ri, rj = find(i), find(j)
                 parent[max(ri, rj)] = min(ri, rj)
