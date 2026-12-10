@@ -75,13 +75,25 @@ def _dxf_preflight(path) -> tuple[dict, dict]:
     return build_inventory(path, doc=doc), preflight(path, project, DEFAULTS, doc=doc)
 
 
+def _check_quota(user_id: str) -> None:
+    with session() as db:
+        if db.scalar(select(func.count()).select_from(UploadRow).where(UploadRow.owner_id == user_id)) >= int(
+                os.environ.get("MAX_USER_UPLOADS", "100")):
+            raise HTTPException(429, "too many uploads stored for this account")
+
+
+def _record_upload(upload_id: str, user_id: str, filename: str | None) -> None:
+    """Sync (DB): run in a thread. The name is display only: the base name the client claims, never a path."""
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
+    with session() as db:
+        db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user_id, filename=name))
+        db.commit()
+
+
 async def _ifc_upload(path, upload_id: str, user, filename: str | None) -> dict:
     """An IFC body: read once for the issues and the storeys; the project is made by POST /uploads/{id}/ifc."""
     project, floors = await run_in_threadpool(_ifc_read, path)
-    with session() as db:
-        name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
-        db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user.id, filename=name))
-        db.commit()
+    await run_in_threadpool(_record_upload, upload_id, user.id, filename)
     return {"upload_id": upload_id, "kind": "ifc", "storeys": floors,
             "inventory": {"layers": [], "entity_counts": {}},  # DXF-only parts of the contract: empty
             "issues": [i.model_dump(mode="json") for i in project.issues], "needs": [],
@@ -94,20 +106,14 @@ async def _pdf_upload(path, upload_id: str, user, filename: str | None) -> dict:
     if all(p["raster_only"] for p in info["pages"]):
         raise InputError("this PDF is a scanned image with no vector drawing. A scan can be traced by hand "
                          "instead (trace-assist: on the project Floors tab, Trace a floor from an image); a PDF exported from CAD converts directly.")
-    with session() as db:
-        name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
-        db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user.id, filename=name))
-        db.commit()
+    await run_in_threadpool(_record_upload, upload_id, user.id, filename)
     return {"upload_id": upload_id, **info, "inventory": {"layers": [], "entity_counts": {}}, "issues": [],
             "needs": ["scale"], "floor_candidates": []}
 
 
 @router.post("/uploads", status_code=201, dependencies=[Depends(user_rate_limit("upload", "UPLOAD_RATE_LIMIT_PER_MIN", 30))])
 async def create_upload(request: Request, user: CurrentUser, filename: str | None = None) -> dict:
-    with session() as db:
-        if db.scalar(select(func.count()).select_from(UploadRow).where(UploadRow.owner_id == user.id)) >= int(
-                os.environ.get("MAX_USER_UPLOADS", "100")):
-            raise HTTPException(429, "too many uploads stored for this account")
+    await run_in_threadpool(_check_quota, user.id)
     upload_id = new_id()
     path = request.state.path = upload_path(upload_id)
     try:
@@ -127,12 +133,7 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
         path.unlink(missing_ok=True)  # size limit, client disconnect, bug: no orphan
         raise
     try:
-        with session() as db:
-            # display only: the base name of what the client says it uploaded, never used as a path
-            name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
-            db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user.id,
-                             filename=name))
-            db.commit()
+        await run_in_threadpool(_record_upload, upload_id, user.id, filename)
     except BaseException:
         path.unlink(missing_ok=True)  # no blob without its metadata row
         raise

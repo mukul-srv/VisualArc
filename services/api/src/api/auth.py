@@ -21,6 +21,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select
@@ -500,7 +501,7 @@ async def oauth_callback(provider: str, request: Request):
     except Exception:
         logging.getLogger("uvicorn.error").exception("%s oauth callback failed", provider)
         return _fail(f"{provider} sign-in failed")
-    user = user_for_profile(provider, profile)
+    user = await run_in_threadpool(user_for_profile, provider, profile)
     if isinstance(user, str):
         return _fail(user)
     resp = RedirectResponse(_safe_next(request.session.pop("next", "/")), status_code=302)
