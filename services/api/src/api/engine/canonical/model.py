@@ -504,8 +504,8 @@ def _ver(v: str) -> tuple[int, ...]:
     return tuple(int(p) for p in v.split("."))
 
 
-def load_project(blob: str) -> Project:
-    """Parse a stored canonical model; ModelTooNew when its schema_version is above ours."""
+def load_canonical_dict(blob: str) -> dict:
+    """The stored model as plain JSON for callers that only walk it; same version gate as load_project."""
     data = json.loads(blob)
     try:
         newer = _ver(str(data.get("schema_version", SCHEMA_VERSION))) > _ver(SCHEMA_VERSION)
@@ -513,4 +513,9 @@ def load_project(blob: str) -> Project:
         newer = False
     if newer:
         raise ModelTooNew(f"model schema {data['schema_version']} is newer than this server ({SCHEMA_VERSION})")
-    return Project.model_validate(data)
+    return data
+
+
+def load_project(blob: str) -> Project:
+    """Parse a stored canonical model; ModelTooNew when its schema_version is above ours."""
+    return Project.model_validate(load_canonical_dict(blob))

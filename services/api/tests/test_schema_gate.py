@@ -27,3 +27,11 @@ def test_newer_schema_maps_to_409():
 
     r = TestClient(app, raise_server_exceptions=False).get("/_too_new")
     assert r.status_code == 409 and "newer" in r.json()["detail"]
+
+
+def test_dict_loader_has_the_same_gate():
+    from api.engine.canonical.model import load_canonical_dict
+
+    with pytest.raises(ModelTooNew):
+        load_canonical_dict(json.dumps({"schema_version": "9.0.0"}))
+    assert load_canonical_dict(FIXTURE.read_text("utf-8"))["buildings"]

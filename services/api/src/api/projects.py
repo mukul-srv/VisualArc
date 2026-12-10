@@ -35,7 +35,7 @@ from api.db import (
     session,
 )
 from api.engine.adapters.dxf.split import FloorScope
-from api.engine.canonical.model import Issue, Measured
+from api.engine.canonical.model import Issue, Measured, load_canonical_dict
 from api.engine.edits import EditsRequest
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS
@@ -289,7 +289,7 @@ def project_from_generation(req: FromGeneration, user: CurrentUser):
         if used is not None:
             raise HTTPException(409, "this model already belongs to a project")
         try:
-            canon = json.loads(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
+            canon = load_canonical_dict(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
             src = canon["buildings"][0]["floors"][0]
             elevation = Measured.model_validate(src["elevation"]).model_dump(mode="json")
             name = src["name"]
@@ -561,7 +561,7 @@ def _element_ids(db: Session, generation_id: str) -> set[str]:
     """Ids a viewer can select in a generation's canonical model."""
     g = db.get(GenerationRow, generation_id)
     try:
-        canon = json.loads(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
+        canon = load_canonical_dict(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
     except (AttributeError, OSError, ValueError) as e:
         raise HTTPException(503, "this floor's model data could not be read; try again later") from e
     ids: set[str] = set()
@@ -674,7 +674,7 @@ def _stairs_below(db: Session, floors: list[dict], f: dict) -> list[tuple[str, l
     off = lambda m: (m.get("offset", {}).get("x", 0.0), m.get("offset", {}).get("y", 0.0))
     dx, dy = off(below)[0] - off(f)[0], off(below)[1] - off(f)[1]
     try:
-        canon = json.loads(blob_path(f"{row.blob_prefix}/model.canonical.json").read_text("utf-8"))
+        canon = load_canonical_dict(blob_path(f"{row.blob_prefix}/model.canonical.json").read_text("utf-8"))
         stairs = canon["buildings"][0]["floors"][0]["stairs"]
     except (OSError, ValueError, KeyError, IndexError):
         return []
