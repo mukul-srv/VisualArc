@@ -64,6 +64,30 @@ def test_sweep_dry_run_lists_only_unreferenced_and_apply_removes_them(_data):
     assert sweep()["email_codes"] == [] and sweep()["sessions"] == []
 
 
+def test_stale_tmp_of_a_known_upload_goes_and_users_with_references_stay(_data):
+    from api.db import CommentRow, ProjectRow, UserRow
+
+    uid = new_id()
+    tmp = _data / f"{uid}.dxf.{new_id()}.tmp"
+    tmp.write_bytes(b"x")
+    _age(tmp, 2)
+    old = datetime.now(UTC) - timedelta(days=30)
+    free, commenter = new_id(), new_id()
+    with session() as db, db.begin():
+        db.add_all([UserRow(id=free, email=f"{free}@sweep.example", password_hash="x", display_name="a", created_at=old),
+                    UserRow(id=commenter, email=f"{commenter}@sweep.example", password_hash="x", display_name="b", created_at=old)])
+        owner = new_id()
+        db.add(UserRow(id=owner, email=f"{owner}@sweep.example", password_hash=None, display_name="o"))
+        db.flush()
+        pid = new_id()
+        db.add(ProjectRow(id=pid, owner_id=owner, data={"name": "p", "floors": []}))
+        db.flush()
+        db.add(CommentRow(id=new_id(), project_id=pid, author_id=commenter, body="hi"))
+    found = sweep(apply=True)
+    assert tmp.name in found["upload_files"] and not tmp.exists()
+    assert free in found["users"] and commenter not in found["users"]
+
+
 def test_upload_row_protects_its_file(_data):
     uid = new_id()
     f = _data / f"{uid}.dxf"

@@ -157,6 +157,7 @@ def add_floor(
     # stay unique); generation runs inside it. shortcut: a long generation blocks
     # other adds to the same project, fine at this scale.
     gid = None  # set once run_generation wrote its directory; removed again if this call then fails
+    made: list[str] = []  # the old top floor's regenerated generation, likewise
     try:
         with _tx(db) as db:  # noqa: PLR1704
             row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=True, need="editor")
@@ -211,6 +212,7 @@ def add_floor(
                             "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
                             "message": f"floor {prev['name']!r} still has a roof; it could not be regenerated"}]
                     else:
+                        made.append(moved["generation_id"])
                         floors = [moved if f["id"] == prev["id"] else f for f in floors]
             floor = {
                 "id": fid,
@@ -234,8 +236,7 @@ def add_floor(
             if version:
                 _version(db, row, owner_id, f"Added floor {name}")
     except BaseException:
-        if gid is not None:
-            _discard([gid])
+        _discard(([gid] if gid is not None else []) + made)
         raise
     return {"floor": floor, **result(gid, issues)}
 
