@@ -20,7 +20,7 @@ from api.db import GenerationRow, ProjectRow, ProjectVersionRow, UploadRow, sess
 from api.engine.adapters.dxf.reader import USER_UNITS, InputError, read_dxf
 from api.engine.adapters.ifc.reader import is_ifc, read_ifc
 from api.engine.adapters.pdf.reader import is_pdf
-from api.engine.canonical.model import Project
+from api.engine.canonical.model import Issue, Project
 from api.engine.conventions import resolve
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS
@@ -105,6 +105,12 @@ def request_settings(req: "GenerationRequest"):
     return DEFAULTS if c is None else resolve(c.preset, c.mapping)
 
 
+def pdf_scale_note(dxf_path) -> Issue | None:
+    """The `pdf_scale_applied` note stored with a PDF-derived upload (None for any other upload)."""
+    side = dxf_path.with_name(dxf_path.name + ".pdfscale.json")
+    return Issue.model_validate_json(side.read_text("utf-8")) if side.is_file() else None
+
+
 def read_project(req: GenerationRequest, user_id: str | None = None, check_upload: bool = True,
                  **floor) -> Project:
     """Read the upload (owned by `user_id`) into a Project; nothing is stored. `floor` =
@@ -126,6 +132,7 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
                             floor.get("elevation_assumed"))
         except InputError as e:
             raise HTTPException(422, str(e).replace(str(upload_path(req.upload_id)), "the uploaded file")) from e
+    pdf_scale = pdf_scale_note(upload_path(req.upload_id))
     try:
         project = read_dxf(
             upload_path(req.upload_id),
@@ -139,12 +146,15 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
             params={k: getattr(req, k) for k in EXTRA_PARAMS if getattr(req, k) is not None},
             building_type=req.building_type,
             settings=request_settings(req),
+            scale_from_user=pdf_scale is not None,
             **floor,
         )
     except InputError as e:
         raise HTTPException(
             422, str(e).replace(str(upload_path(req.upload_id)), "the uploaded file")
         ) from e
+    if pdf_scale is not None:
+        project = project.model_copy(update={"issues": [*project.issues, pdf_scale]})
     return project
 
 

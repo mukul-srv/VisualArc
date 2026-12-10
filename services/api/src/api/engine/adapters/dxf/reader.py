@@ -548,6 +548,7 @@ def read_dxf(
     roof: bool = True,  # False: not the top floor of its project, so no roof
     stairs_below: Sequence[tuple[str, Sequence]] = (),  # (id, polygon) of the stairs of the floor below, in this frame
     edits: Sequence = (),  # the user's edits of this floor, in order (engine/edits.py)
+    scale_from_user: bool = False,  # the scale is the user's, whatever the header says (a PDF converted at their scale)
     doc=None,  # an already loaded document of `path` (the upload parses once)
 ) -> Project:
     if building_type is not None and building_type not in dict(settings.building_presets):
@@ -587,6 +588,7 @@ def read_dxf(
 
     insunits = doc.header.get("$INSUNITS", 0)
     k, blocked, overridden, from_user = resolve_units(doc, user_units, units_override, settings)
+    from_user = from_user or scale_from_user
     if k is None:
         return Project(**project, issues=blocked)
 
@@ -608,7 +610,7 @@ def read_dxf(
                 f"scaled to mm using the units you gave ({user_units}, user_provided)",
             )
         )
-    elif from_user:
+    elif from_user and not scale_from_user:  # (a PDF reports its own scale note)
         issues.append(
             Issue(
                 code="units_user_provided",

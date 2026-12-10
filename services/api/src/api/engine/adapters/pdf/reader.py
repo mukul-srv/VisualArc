@@ -17,6 +17,7 @@ import pypdfium2 as pdfium
 
 from api.engine.adapters.dxf.reader import InputError
 from api.engine.canonical.model import Issue
+from api.engine.settings import DEFAULTS
 
 MM_PER_PT_AT_1 = 25.4 / 72  # one PDF point on paper, in mm
 MAX_PAGES = 50
@@ -159,11 +160,14 @@ def _convert(src: Path, dst: Path, page_number: int, mm_per_pt: float) -> list[I
                 + ". A scan can be traced by hand instead (trace-assist: on the project Floors tab, Trace a floor from an image); a PDF exported from CAD converts directly.")
         if len(objs) > MAX_OBJECTS:
             raise InputError(f"the page has {len(objs)} vector objects, limit {MAX_OBJECTS}")
+        if len(objs) > DEFAULTS.max_entities:  # the DXF it becomes would be refused on the next step
+            raise InputError(f"drawing has {len(objs)} entities, limit is {DEFAULTS.max_entities} "
+                             "(provisional; see the T21 benchmark report)")
         doc = ezdxf.new("R2018", setup=False)
         doc.units = ezdxf.units.MM
         msp = doc.modelspace()
         xy = lambda p: (p[0] * mm_per_pt, (h - p[1]) * mm_per_pt)
-        curves = both = 0
+        curves = both = skipped = 0
         for o in objs:
             layer = _layer(o)
             if layer not in doc.layers:
@@ -177,6 +181,11 @@ def _convert(src: Path, dst: Path, page_number: int, mm_per_pt: float) -> list[I
                 msp.add_line(pts[0], pts[1], dxfattribs={"layer": layer})
             elif len(pts) > 2:
                 msp.add_lwpolyline(pts[:-1] if closed else pts, close=closed, dxfattribs={"layer": layer})
+            else:
+                skipped += 1
+        if skipped:
+            issues.append(Issue(code="pdf_objects_skipped", severity="warning",
+                                message=f"{skipped} path(s) with fewer than two points were not converted"))
         if curves:
             issues.append(Issue(code="pdf_curve_approximated", severity="warning",
                                 message=f"{curves} curved path(s) were read as straight segments between their anchor points"))

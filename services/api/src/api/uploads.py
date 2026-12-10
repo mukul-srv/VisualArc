@@ -25,6 +25,7 @@ from api.engine.adapters.dxf.split import FloorScope, detect_floors, excluded_is
 from api.engine.adapters.ifc.reader import is_ifc, open_ifc, read_ifc, storeys
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1, ratio_from_two_points
+from api.engine.canonical.model import Issue
 from api.engine.settings import DEFAULTS
 from api.generations import GenerationRequest, read_project, request_settings
 from api.layer_conventions import preflight, save_conventions
@@ -347,6 +348,12 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
         tmp = path.with_name(path.name + ".tmp")
         notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
         tmp.replace(path)
+        scale = Issue(code="pdf_scale_applied", severity="warning", message=(
+            f"PDF converted at your scale 1:{ratio:g} ({ratio * MM_PER_PT_AT_1:.4f} mm per PDF point, "
+            f"{'the ratio you entered' if s.kind == 'ratio' else 'two points a known distance apart'}); "
+            "every length of this plan depends on it, so wall thickness and openings are marked user provided"))
+        path.with_name(path.name + ".pdfscale.json").write_text(scale.model_dump_json(), "utf-8")
+        notes = [*notes, scale]
         inventory, pre = _dxf_preflight(path)
     except ValueError as e:  # InputError is one; so is a bad two-point scale
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
