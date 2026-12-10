@@ -182,3 +182,30 @@ def test_mutations_are_rate_limited_but_reads_are_not(other, monkeypatch):
     codes = [other.patch(f"{P}/{pid}", json={"name": f"n{i}"}).status_code for i in range(3)]
     assert codes == [200, 200, 429]
     assert all(other.get(f"{P}/{pid}").status_code == 200 for _ in range(5))
+
+
+def test_lists_do_not_load_snapshots(client, proj):
+    import re
+
+    from sqlalchemy import event
+
+    from api.db import _engine, database_url
+
+    engine = _engine(database_url())
+
+    pid, _ = proj
+    seen: list[str] = []
+
+    def spy(conn, cursor, statement, *a):
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", spy)
+    try:
+        listed = client.get(P).json()
+        versions = client.get(f"{P}/{pid}/versions").json()
+    finally:
+        event.remove(engine, "before_cursor_execute", spy)
+    assert [v["floor_count"] for v in versions] == [1, 0]
+    assert next(p for p in listed if p["id"] == pid)["version"] == 2
+    whole = re.compile(r"project_versions\.snapshot\s*(,|FROM|AS)")
+    assert not [s for s in seen if "project_versions" in s and whole.search(s)]

@@ -265,9 +265,11 @@ def _manifest(row: ProjectRow, v: ProjectVersionRow, role: str) -> dict:
     }
 
 
-def _info(v: ProjectVersionRow) -> dict:
+def _info(v, floor_count: int | None = None) -> dict:
+    """`v`: a version row, or a column row with `floor_count` given."""
     return {"number": v.number, "created_at": v.created_at.isoformat(), "created_by": v.created_by,
-            "message": v.message, "floor_count": len(v.snapshot["floors"])}
+            "message": v.message,
+            "floor_count": len(v.snapshot["floors"]) if floor_count is None else floor_count}
 
 
 def _version_row(db: Session, pid: str, n: int) -> ProjectVersionRow:
@@ -333,8 +335,9 @@ def list_projects(user: CurrentUser):
             ProjectRow.id.in_(select(ProjectGrantRow.project_id).where(
                 ProjectGrantRow.user_id == user.id))))).all()
         ids = [r.id for r in rows]
-        latest = {v.project_id: v for v in db.scalars(
-            select(ProjectVersionRow).where(ProjectVersionRow.project_id.in_(ids))
+        latest = {v.project_id: v for v in db.execute(  # columns only: snapshots can be large
+            select(ProjectVersionRow.project_id, ProjectVersionRow.number, ProjectVersionRow.created_at)
+            .where(ProjectVersionRow.project_id.in_(ids))
             .ext(distinct_on(ProjectVersionRow.project_id))
             .order_by(ProjectVersionRow.project_id, ProjectVersionRow.number.desc()))}
         roles = dict(db.execute(select(ProjectGrantRow.project_id, ProjectGrantRow.role).where(
@@ -458,9 +461,12 @@ def delete_project(pid: str, user: CurrentUser):
 def list_versions(pid: str, user: CurrentUser):
     with session() as db:
         owned(db, ProjectRow, pid, user.id, "unknown project", need="viewer")
-        vs = db.scalars(select(ProjectVersionRow).where(ProjectVersionRow.project_id == pid)
-                        .order_by(ProjectVersionRow.number.desc())).all()
-        return [_info(v) for v in vs]
+        vs = db.execute(select(  # columns only: the snapshot itself is not needed for the list
+            ProjectVersionRow.number, ProjectVersionRow.created_at, ProjectVersionRow.created_by,
+            ProjectVersionRow.message,
+            func.jsonb_array_length(ProjectVersionRow.snapshot["floors"]).label("floor_count"))
+            .where(ProjectVersionRow.project_id == pid).order_by(ProjectVersionRow.number.desc())).all()
+        return [_info(v, v.floor_count) for v in vs]
 
 
 @router.get("/projects/{pid}/versions/{number}")
