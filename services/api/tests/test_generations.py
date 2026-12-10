@@ -29,6 +29,7 @@ def test_generation_success_serves_usable_glb(client):
     body = r.json()
     assert set(body["artifacts"]) == {"glb", "meta", "canonical", "report"}
     glb = client.get(body["artifacts"]["glb"])
+    assert glb.headers["cache-control"] == "private, max-age=3600"
     assert glb.status_code == 200 and glb.headers["content-type"] == "model/gltf-binary"
     scene = trimesh.load(trimesh.util.wrap_as_stream(glb.content), file_type="glb")
     # y min 0: the walls and the 200 mm slab start together on the base; the default gable roof (30 deg)

@@ -281,4 +281,4 @@ def get_bake_file(generation_id: str, key: str, name: str, who: Principal):
     if folder is None or name not in FILES:
         raise HTTPException(404, "not found")
     filename, media = FILES[name]
-    return FileResponse(folder / filename, media_type=media)
+    return FileResponse(folder / filename, media_type=media, headers={"Cache-Control": "private, max-age=3600"})

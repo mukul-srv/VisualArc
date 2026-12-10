@@ -286,4 +286,4 @@ def get_artifact(generation_id: str, name: str, who: Principal):
     path = blob_path(f"{_prefix(generation_id)}/{_STEM}.{suffix}")
     if not path.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(path, media_type=media)
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, max-age=3600"})  # id-keyed, immutable

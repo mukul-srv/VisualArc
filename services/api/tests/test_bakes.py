@@ -97,6 +97,7 @@ def test_bake_runs_and_is_served(server):
     assert (s["status"], s["stage"], s["progress"]) == ("succeeded", "done", 100), s
     assert c.get(url).json()["bake"] == {"day_scale": 2.0, "eve_scale": 1.0, "bytes": {"glb": 10, "day": 10, "eve": 10}}
     assert c.get(f"{url}/day").content == b"x" * 10
+    assert c.get(f"{url}/day").headers["cache-control"] == "private, max-age=3600"
     assert c.get(f"{url}/bake.json").status_code == 404
     assert c.get(f"/api/v1/generations/{gid}/bakes/{'b' * 64}").json()["bake"] is None  # an edited scene
     assert not list((server / "bake-work").iterdir())
