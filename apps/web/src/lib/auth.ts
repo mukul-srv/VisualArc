@@ -10,8 +10,12 @@ export const MIN_PASSWORD = 10; // mirrors the API rule; the API is the authorit
 // resolve against a dummy origin and keep the result only if it stayed on it.
 export const safeNext = (next: string | null | undefined): string => {
   if (!next || !next.startsWith("/") || /[\u0000-\u001f\u007f\\]/.test(next)) return "/";
-  const u = new URL(next, "http://x");
-  return u.origin === "http://x" ? u.pathname + u.search + u.hash : "/";
+  try {
+    const u = new URL(next, "http://x");
+    return u.origin === "http://x" ? u.pathname + u.search + u.hash : "/";
+  } catch {
+    return "/"; // "//", "//[", "//:" are not valid URLs
+  }
 };
 
 export const loginUrl = (pathname: string, search = ""): string => {

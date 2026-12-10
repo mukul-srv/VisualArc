@@ -12,7 +12,7 @@ test("unauthenticated visitors are redirected to /login with a safe next", () =>
 test("safeNext only allows same-site relative paths", () => {
   expect(safeNext("/viewer?x=1")).toBe("/viewer?x=1");
   expect(safeNext("/app/projects/x?tab=1#a")).toBe("/app/projects/x?tab=1#a");
-  for (const bad of ["//evil.example", "https://evil.example", "/\\evil", "/\t/evil.com", "/\n/evil.com", "", null, undefined, "viewer"]) {
+  for (const bad of ["//evil.example", "//", "//[", "//:", "https://evil.example", "/\\evil", "/\t/evil.com", "/\n/evil.com", "", null, undefined, "viewer"]) {
     expect(safeNext(bad)).toBe("/");
   }
 });

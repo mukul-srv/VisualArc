@@ -124,7 +124,7 @@ def health() -> JSONResponse:
             db.execute(text("SELECT 1"))
         with tempfile.TemporaryFile(dir=data_dir()):
             pass
-    except Exception as e:
+    except Exception:
         log.exception("health check failed")
-        return JSONResponse({"status": "unavailable", "error": type(e).__name__}, status_code=503)
+        return JSONResponse({"status": "unavailable"}, status_code=503)
     return JSONResponse({"status": "ok"})
