@@ -213,6 +213,10 @@ def read_ifc(path: Path, storey: str | None = None, floor_id: str | None = None,
         return Project(**project, issues=[Issue(
             code="ifc_units_missing", severity="blocking",
             message="the IFC file has no length unit (IfcProject.UnitsInContext); refusing to guess")])
+    elements = [*model.by_type("IfcElement"), *model.by_type("IfcSpace")]
+    if len(elements) > settings.max_ifc_elements:
+        raise InputError(f"the IFC file has {len(elements)} elements, limit {settings.max_ifc_elements} "
+                         "(provisional)")
     ctx = _Ctx(model, settings)
     storeys = sorted(model.by_type("IfcBuildingStorey"), key=lambda s: (s.Elevation or 0.0, s.GlobalId))
     if not storeys:
@@ -231,9 +235,12 @@ def read_ifc(path: Path, storey: str | None = None, floor_id: str | None = None,
                              floor_elevation, unit_mm, elevation_assumed))
     if storey is None:  # elements outside every storey, once for the whole file
         placed = {e.id() for st in model.by_type("IfcBuildingStorey") for e in uel.get_decomposition(st)}
-        for e in [*model.by_type("IfcElement"), *model.by_type("IfcSpace")]:  # handled types too: none is dropped
+        loose = defaultdict(list)
+        for e in elements:  # handled types too: none is dropped
             if e.id() not in placed:
-                ctx.issue("ifc_not_in_storey", f"{e.is_a()} {e.GlobalId} is not in any storey; not imported", [e])
+                loose[e.is_a()].append(e)
+        for cls, items in sorted(loose.items()):
+            ctx.issue("ifc_not_in_storey", f"{len(items)} {cls} not in any storey; not imported", items)
     return Project(**project, buildings=[Building(id="bldg-0", floors=floors)], issues=ctx.issues,
                    parameters={"ifc_schema": Param(value=model.schema, unit="none", source="source_extracted")})
 

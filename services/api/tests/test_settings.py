@@ -187,6 +187,7 @@ def test_defaults_match_document_08():
         "underlay_max_pixels": 40_000_000,
         "underlay_max_side_px": 4096,
         "underlay_pdf_dpi": 150.0,
+        "max_ifc_elements": 2000,
         "max_entities": 5000,
         "max_wall_segments": 600,
         "max_opening_markers": 120,

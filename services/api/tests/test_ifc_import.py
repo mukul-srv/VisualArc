@@ -1,6 +1,7 @@
 """IFC import (Phase 1/22): round trip through the IFC exporter, issues for what is not mapped, upload flow."""
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import ifcopenshell
@@ -185,6 +186,13 @@ def test_no_length_unit_is_blocking_even_with_a_unit_assignment(tmp_path):
 def test_element_outside_any_storey_is_an_issue(tmp_path):
     q = read_ifc(_bare(tmp_path, wall_outside=True))
     assert [i.code for i in q.issues if i.sources and i.sources[0].layer == "IfcWall"] == ["ifc_not_in_storey"]
+
+
+def test_too_many_elements_is_an_input_error(tmp_path):
+    from api.engine.adapters.dxf.reader import InputError
+
+    with pytest.raises(InputError, match="limit 0"):
+        read_ifc(_bare(tmp_path, wall_outside=True), settings=replace(DEFAULTS, max_ifc_elements=0))
 
 
 def test_storey_without_elevation_is_inferred_and_reported(tmp_path):
