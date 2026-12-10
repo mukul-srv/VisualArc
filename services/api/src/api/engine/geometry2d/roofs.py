@@ -101,6 +101,15 @@ def skeleton_ring(points: list[Point2], eave: float, settings: Settings = DEFAUL
     return ring
 
 
+def _simplified_size(points: list[Point2], settings: Settings) -> int | None:
+    """Vertex count of the outline as a shed roof is built on it (simplified when over the skeleton cap);
+    None when it is still over the cap."""
+    if len(points) <= settings.roof_skeleton_max_vertices:
+        return len(points)
+    n = len(Polygon(points).simplify(settings.roof_simplify_mm).exterior.coords) - 1
+    return n if n <= settings.roof_skeleton_max_vertices else None
+
+
 def eave_ring(points: list[Point2], eave: float, settings: Settings = DEFAULTS) -> list[Point2] | None:
     """The outline offset outwards by `eave` with mitred corners; None when that is not one simple
     polygon without holes (a notch narrower than twice the overhang closes up)."""
@@ -185,6 +194,9 @@ def plan_roofs(
                 why = ("roof_pitch_invalid", f"roof pitch {pitch:g} deg is not above 0 and below 90")
             elif f is None:
                 why = ("roof_outline_invalid", "the outline is not a valid polygon with area")
+            elif requested == "shed" and not 3 <= (_simplified_size(o.polygon, settings) or 0):
+                why = ("roof_skeleton_failed", (f"the outline has more than {settings.roof_skeleton_max_vertices} vertices "
+                                                f"even after simplifying by {settings.roof_simplify_mm:g} mm, or collapses to a line"))
             elif requested == "shed":
                 kind = "shed"
                 dx, dy = rise_direction(f)

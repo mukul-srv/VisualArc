@@ -986,7 +986,7 @@ def read_dxf(
             )
         )
     edit_ids = {e.id for e in edits}
-    thickness_edits = modified_thickness(edits)
+    thickness_edits = modified_thickness(edits, settings)
     if edits:  # before openings are resolved, so everything downstream re-derives from the edited lines
         segments, markers, edit_issues = apply_geometry_edits(segments, markers, edits, settings)
         issues += edit_issues
@@ -1138,7 +1138,7 @@ def read_dxf(
         {"door": (door_h, None), "window": (window_h, window_sill)},
         from_user,
         settings,
-        opening_dimensions(edits),
+        opening_dimensions(edits, settings),
     )
     issues += opening_issues
     arcs = []

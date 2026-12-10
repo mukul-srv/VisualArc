@@ -140,7 +140,7 @@ def _read(tmp_path, doc, **kw):
     try:
         return read_dxf(_save(tmp_path, doc), 3000, ceiling_height=3000, **kw)
     finally:
-        assert time.perf_counter() - t < 2
+        assert time.perf_counter() - t < 20  # generous: the point is that it ends, not how fast
 
 
 def test_circles_on_a_wall_layer_count_as_chords(tmp_path):

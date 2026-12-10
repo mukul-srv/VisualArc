@@ -254,7 +254,8 @@ def _make(handle: str, layer: str, axis: str, c: float, lo: float, hi: float) ->
 
 
 def _wall(start: Pt, end: Pt, t: float):
-    """(axis, centre coordinate, lo, hi, rect) of a wall."""
+    """(axis, centre coordinate, lo, hi, rect) of a wall. shortcut: the axis test uses the default edit tolerance
+    (no settings reach here); thread `settings` through its callers if the tolerance ever becomes a request setting."""
     if _axis(start, end) == "h":
         c, lo, hi = (start[1] + end[1]) / 2, min(start[0], end[0]), max(start[0], end[0])
         return "h", c, lo, hi, (lo, c - t / 2, hi, c + t / 2)
@@ -568,30 +569,30 @@ def apply_geometry_edits(
     return segs, mks, issues
 
 
-def opening_dimensions(ops: Sequence) -> dict[str, tuple[float | None, float | None, bool, bool]]:
+def opening_dimensions(ops: Sequence, settings: Settings = DEFAULTS) -> dict[str, tuple[float | None, float | None, bool, bool]]:
     """Per edited opening (its marker handle = the op id): the height and sill the user gave, if any, and whether
     its width and its offset really changed against the snapshot the edit started from (a new opening: both)."""
-    tol = DEFAULTS.edit_match_tolerance_mm
+    tol = settings.edit_match_tolerance_mm
     out = {}
     for o in ops:
         if o.op == "add_opening":
             out[o.id] = (o.height, o.sill_height, True, True)
         elif o.op == "set_opening":
-            if _axis(o.start, o.end) is None:  # turned: the span's own length, and where its lower-y end lies
+            if _axis(o.start, o.end, tol) is None:  # turned: the span's own length, and where its lower-y end lies
                 lo = lambda a, b: min((a, b), key=lambda p: (p[1], p[0]))
                 width = abs(math.dist(o.start, o.end) - math.dist(o.target.start, o.target.end)) > tol
                 moved = math.dist(lo(o.start, o.end), lo(o.target.start, o.target.end)) > tol
                 out[o.id] = (o.height, o.sill_height, width, moved)
                 continue
-            i = 0 if _axis(o.start, o.end) == "h" else 1
+            i = 0 if _axis(o.start, o.end, tol) == "h" else 1
             new, old = sorted((o.start[i], o.end[i])), sorted((o.target.start[i], o.target.end[i]))
             out[o.id] = (o.height, o.sill_height, abs((new[1] - new[0]) - (old[1] - old[0])) > tol, abs(new[0] - old[0]) > tol)
     return out
 
 
-def modified_thickness(ops: Sequence) -> set[str]:
+def modified_thickness(ops: Sequence, settings: Settings = DEFAULTS) -> set[str]:
     """Ids of the edits that give a wall a thickness the user chose (a new wall, or a changed thickness)."""
-    tol = DEFAULTS.edit_match_tolerance_mm
+    tol = settings.edit_match_tolerance_mm
     return {o.id for o in ops if o.op == "add_wall" or (o.op == "set_wall" and abs(o.thickness - o.target.thickness) > tol)}
 
 
