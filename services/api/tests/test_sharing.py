@@ -322,3 +322,23 @@ def test_no_link_stranger_or_cross_project_access(proj, owner, tmp_path, monkeyp
     assert _list(stranger, mine)["comments"] == []
     assert _post(stranger, mine, floor_id="floor-0").status_code == 404  # another project's floor id
     assert stranger.put(f"{P}/{proj}/comment-settings", json={"enabled": False}).status_code == 404
+
+
+def test_link_sees_only_the_latest_version(proj, owner, tmp_path, monkeypatch):
+    anon = _anon(tmp_path, monkeypatch)
+    old_gid = _gid(owner, proj)
+    assert _floor(owner, proj, "Upper", 3000).status_code == 201
+    first = owner.get(f"{P}/{proj}").json()["floors"][0]["id"]
+    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 204  # Ground now only in old versions
+    tok = owner.post(f"{P}/{proj}/link").json()["token"]
+    latest = owner.get(f"{P}/{proj}").json()
+    assert [f["name"] for f in latest["floors"]] == ["Upper"]
+    # the owner still reads history and the removed floor's model
+    assert [f["name"] for f in owner.get(f"{P}/{proj}", params={"version": 2}).json()["floors"]] == ["Ground"]
+    assert owner.get(f"/api/v1/generations/{old_gid}/artifacts/glb").status_code == 200
+    # the link ignores ?version= and cannot open the removed floor's model
+    seen = anon.get(f"{P}/{proj}", params={"share": tok, "version": 2}).json()
+    assert [f["name"] for f in seen["floors"]] == ["Upper"] and seen["version"] == latest["version"]
+    assert anon.get(f"/api/v1/generations/{old_gid}/artifacts/glb", params={"share": tok}).status_code == 404
+    new_gid = latest["floors"][0]["generation_id"]
+    assert anon.get(f"/api/v1/generations/{new_gid}/artifacts/glb", params={"share": tok}).status_code == 200

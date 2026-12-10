@@ -20,7 +20,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from api.access import owned, project_role
+from api.access import owned, project_role, via_link_only
 from api.auth import CurrentUser, current_user
 from api.bakes import delete_bakes
 from api.db import (
@@ -357,6 +357,8 @@ def get_project(pid: str, who: Principal, version: int | None = None):
     """Current manifest, or the snapshot of `?version=N` (read-only history)."""
     with session() as db:
         row = owned(db, ProjectRow, pid, who, "unknown project", need="viewer")
+        if via_link_only(db, row, who):
+            version = None  # a share link shows the current state only, never history
         v = _latest(db, pid) if version is None else _version_row(db, pid, version)
         return _manifest(row, v, project_role(db, row, who))
 
