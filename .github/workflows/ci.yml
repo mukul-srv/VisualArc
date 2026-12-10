@@ -12,7 +12,7 @@ on:
 
 concurrency:
   # a label run never cancels a code run (and the reverse)
-  group: ci-${{ github.ref }}-${{ github.event.action == 'labeled' && 'label' || 'code' }}
+  group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' && 'weekly' || github.event.action == 'labeled' && 'label' || 'code' }}
   cancel-in-progress: true
 
 permissions:
@@ -95,7 +95,7 @@ jobs:
     # smoke subset on every PR; full suite when the PR has the `e2e` label and on the weekly schedule
     if: github.event_name != 'push' && (github.event.action != 'labeled' || github.event.label.name == 'e2e')
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17

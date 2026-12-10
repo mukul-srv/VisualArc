@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { clamp } from "./site";
 
 // CC0 scans (public/furniture, built by scripts/build-furniture.py) that replace the parametric pieces when one fits.
 // Models are normalised: origin at floor centre-bottom, front toward +z, y up, metres. Everything here is staging.
@@ -9,7 +10,6 @@ export type Fit = { sx: number; sy: number; sz: number };
 export type Size = { w: number; d: number; h: number };
 
 const FREE = new Set(["plant"]); // free-standing: sized by height, the footprint may overrun its slot a little
-import { clamp } from "./site";
 
 /** FNV-1a: the same id always gives the same number, so a room looks the same on every load. */
 export function hashId(s: string): number {

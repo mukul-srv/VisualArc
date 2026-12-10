@@ -218,7 +218,7 @@ test("2-floor project: create, add floors, manifest, each floor GLB sits at its 
   if (!got.ok) throw new Error(got.message);
   const m = parseManifest(got.manifest)!;
   expect(sortFloors(m.floors).map((f) => f.name)).toEqual(["Ground", "First"]); // by elevation, not creation
-  expect(m.floors).toHaveLength(2); // the rejected add left nothing behind
+  expect(m.floors).toHaveLength(2); // the failed add left nothing behind
   for (const f of m.floors) {
     expect(f.elevation.source).toBe("user_provided");
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);

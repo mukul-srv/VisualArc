@@ -1,6 +1,7 @@
 // Rule-based auto-furnish. Pure: canonical floor in, staged pieces out. Nothing here reads or changes a measurement:
 // pieces are `defaulted` (a catalogue size) or `inferred` (placed by rule from the room's walls and openings),
 // never source geometry. Same input, same output (no randomness). Units: plan mm, rot = direction the front faces.
+import { pointInPolygon as inside } from "./plan-edit";
 
 export type Pt = [number, number];
 // `as`: what the user chose to stage in a room whose name says nothing (lib/furnish-as.ts); never part of the drawing
@@ -9,8 +10,6 @@ export type OpeningIn = { kind: string; span: { start: Pt; end: Pt }; width: { v
 export type StairIn = { polygon: Pt[] };
 export type ColumnIn = { polygon?: Pt[] | null; centre?: Pt | null; radius?: { value: number } | null };
 // a wall's own height (null: unknown, so it limits nothing); thickness widens "this wall bounds that room" to its own width
-import { pointInPolygon as inside } from "./plan-edit";
-
 export type WallIn = { centreline: { start: Pt; end: Pt }; thickness: { value: number }; height?: { value: number } | null };
 export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[]; walls?: WallIn[]; ceiling_height?: { value: number } | null };
 

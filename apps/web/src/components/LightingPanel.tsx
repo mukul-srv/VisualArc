@@ -30,6 +30,7 @@ export function LightingPanel(p: Props) {
   const num = (v: string, fallback: number) => (v.trim() === "" || Number.isNaN(Number(v)) ? fallback : Number(v));
   return (
     <div role="group" aria-label="Lighting" style={{ marginTop: 8 }}>
+      <h4 style={{ margin: 0 }}>Lighting</h4>
       <fieldset style={{ marginTop: 6 }}>
         <legend>Site (saved with the project)</legend>
         <label>
