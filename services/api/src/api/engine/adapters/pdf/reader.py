@@ -17,6 +17,7 @@ import pypdfium2 as pdfium
 
 from api.engine.adapters.dxf.reader import InputError
 from api.engine.canonical.model import Issue
+from api.engine.limits import parser_slot
 from api.engine.settings import DEFAULTS
 
 MAX_PAGES = 50
@@ -128,11 +129,13 @@ def _guarded(fn, *args):
         raise InputError(f"the PDF could not be read ({type(e).__name__}: {e})") from e
 
 
+@parser_slot
 def inspect_pdf(path: Path) -> dict:
     """Per page: size, vector object count, images, colour/width groups and scale candidates (never applied)."""
     return _guarded(_inspect, path)
 
 
+@parser_slot
 def convert_pdf(src: Path, dst: Path, page_number: int, mm_per_pt: float) -> list[Issue]:
     """Write page `page_number` as a millimetre DXF at `mm_per_pt` (paper point -> real mm) to `dst`."""
     return _guarded(_convert, src, dst, page_number, mm_per_pt)

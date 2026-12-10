@@ -49,6 +49,7 @@ from api.engine.canonical.model import (
     Wall,
     _axis,
 )
+from api.engine.limits import parser_slot
 from api.engine.settings import DEFAULTS, Settings
 
 HANDLED = ("IfcWall", "IfcSpace", "IfcSlab", "IfcDoor", "IfcWindow", "IfcColumn", "IfcStair", "IfcRoof", "IfcOpeningElement")
@@ -180,6 +181,7 @@ def _has_length_unit(model) -> bool:
                for a in model.by_type("IfcUnitAssignment") for u in a.Units or ())
 
 
+@parser_slot
 def open_ifc(path: Path):
     try:
         return ifcopenshell.open(str(path))
@@ -187,6 +189,7 @@ def open_ifc(path: Path):
         raise InputError(f"not a readable IFC file: {e}") from e
 
 
+@parser_slot
 @_guarded
 def storeys(path: Path, model=None) -> list[dict]:
     """The file's storeys, lowest first: key (GlobalId), name, elevation in mm (None when the file has none).
@@ -198,6 +201,7 @@ def storeys(path: Path, model=None) -> list[dict]:
             for s in sorted(model.by_type("IfcBuildingStorey"), key=lambda s: (s.Elevation or 0.0, s.GlobalId))]
 
 
+@parser_slot
 @_guarded
 def read_ifc(path: Path, storey: str | None = None, floor_id: str | None = None, floor_name: str | None = None,
              floor_elevation: float | None = None, elevation_assumed: str | None = None,

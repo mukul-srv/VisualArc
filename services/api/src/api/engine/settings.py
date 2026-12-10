@@ -326,6 +326,10 @@ class Settings:
     # IFC elements (IfcElement + IfcSpace) per file, PROVISIONAL: the largest round-trip fixture has 74, so 2000 is
     # 25x that; a file past it means minutes of meshing in a thread that cannot be cancelled.
     max_ifc_elements: int = 2000
+    # Parsers (DWG convert, IFC read, PDF inspect/convert) running at once, PROVISIONAL: the VM has 2 cores. A request
+    # that cannot get a slot within parser_wait_s is refused as busy (429), not queued without end.
+    max_parsers: int = 2
+    parser_wait_s: float = 5.0
     max_entities: int = 5000  # all modelspace entities; backstop
     max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer (~7 s)
     max_opening_markers: int = 120  # LWPOLYLINEs and INSERTs on door/window layers (ratio-derived)

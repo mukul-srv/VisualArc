@@ -313,3 +313,18 @@ def test_a_flat_roof_with_an_opening_says_the_opening_is_ignored():
                           issue=lambda code, *a, **k: seen.append(code))
     e = SimpleNamespace(PredefinedType="FLAT_ROOF", GlobalId="g", is_a=lambda c=None: "IfcRoof" if c is None else c == "IfcRoof")
     assert _roof(ctx, e).kind == "flat" and seen == ["ifc_roof_holes_ignored"]
+
+
+def test_a_busy_server_gives_429_not_a_bad_file(client, monkeypatch):
+    import threading
+
+    from api.engine import limits
+
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(limits, "_SLOTS", full)
+    monkeypatch.setattr(limits, "DEFAULTS", replace(DEFAULTS, parser_wait_s=0.01))
+    r = client.post("/api/v1/uploads", params={"filename": "house.ifc"}, content=_two_storeys())
+    assert r.status_code == 429 and "busy" in r.json()["detail"]
+    full.release()
+    assert client.post("/api/v1/uploads", params={"filename": "house.ifc"}, content=_two_storeys()).status_code == 201
