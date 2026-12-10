@@ -83,3 +83,15 @@ def _authenticated_clients(request, monkeypatch, _need_db):
         self.cookies.set(auth.COOKIE, auth.create_session(uid))
 
     monkeypatch.setattr(TestClient, "__init__", init)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _scratch_data_dir(tmp_path_factory):
+    # never write the repo's var/data; per-test monkeypatches still override
+    old = os.environ.get("API_DATA_DIR")
+    os.environ["API_DATA_DIR"] = str(tmp_path_factory.mktemp("data"))
+    yield
+    if old is None:
+        del os.environ["API_DATA_DIR"]
+    else:
+        os.environ["API_DATA_DIR"] = old

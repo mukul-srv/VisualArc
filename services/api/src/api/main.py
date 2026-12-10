@@ -37,9 +37,9 @@ async def _lifespan(_app: FastAPI):
 
 def _load_dotenv() -> None:
     """Fill os.environ from the repo-root .env without overriding real env vars.
-    Skipped under pytest so a dev's OAuth/DB values never leak into tests."""
+    Skipped under pytest (or API_SKIP_DOTENV=1) so a dev's OAuth/DB values never leak into tests."""
     path = Path(__file__).resolve().parents[4] / ".env"
-    if "pytest" in sys.modules or not path.is_file():
+    if "pytest" in sys.modules or os.environ.get("API_SKIP_DOTENV") == "1" or not path.is_file():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
         key, sep, value = line.strip().partition("=")

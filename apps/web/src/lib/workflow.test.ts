@@ -72,7 +72,7 @@ beforeAll(async () => {
   afterAllRestore = () => (globalThis.fetch = realFetch);
   server = spawn("uv", ["run", "uvicorn", "api.main:app", "--port", String(port)], {
     cwd: path.join(root, "services/api"),
-    env: { ...process.env, API_DATA_DIR: mkdtempSync(path.join(tmpdir(), "wf-")) },
+    env: { ...process.env, API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0", API_DATA_DIR: mkdtempSync(path.join(tmpdir(), "wf-")) },
     stdio: "ignore",
   });
   for (let i = 0; i < 100; i++) {

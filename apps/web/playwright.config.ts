@@ -4,6 +4,9 @@ import { defineConfig, devices } from "@playwright/test";
 mkdirSync("e2e-results", { recursive: true });
 const ci = !!process.env.CI;
 // API runs against a scratch DB (DATABASE_URL from the environment, never `visual_arc`); output goes to a file, not the agent's context.
+const dbUrl = process.env.DATABASE_URL;
+if (!dbUrl || /\/visual_arc(\?|$)/.test(dbUrl))
+  throw new Error("e2e writes to Postgres: set DATABASE_URL to a scratch database (not `visual_arc`), e.g. postgresql+psycopg://visual_arc:visual_arc@localhost:5432/visual_arc_agent");
 const api = "uv run uvicorn api.main:app --port 8000 > ../../apps/web/e2e-results/api.log 2>&1";
 
 export default defineConfig({
@@ -25,9 +28,9 @@ export default defineConfig({
     {
       command: api,
       cwd: "../../services/api",
-      env: { AUTH_RATE_LIMIT_PER_MIN: "200" },
+      env: { AUTH_RATE_LIMIT_PER_MIN: "200", API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0" },
       url: "http://127.0.0.1:8000/health",
-      reuseExistingServer: !ci,
+      reuseExistingServer: false, // a reused API could carry the dev .env and DB
       timeout: 120_000,
     },
     { command: ci ? "npm run start" : "npm run dev", url: "http://localhost:3000", reuseExistingServer: !ci, stdout: "ignore", timeout: 120_000 },
