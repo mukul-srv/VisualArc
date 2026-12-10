@@ -115,8 +115,8 @@ def _client_ip(request: Request) -> str:
     hops = proxy_hops()
     fwd = request.headers.get("x-forwarded-for")
     if hops > 0 and fwd:
-        parts = [p.strip() for p in fwd.split(",")]
-        if len(parts) >= hops:  # fewer entries than proxies: the header did not come through them all
+        parts = [p.strip() for p in fwd.split(",") if p.strip()]  # "1.2.3.4," has one entry
+        if hops <= len(parts):  # fewer entries than proxies: the header did not come through them all
             return parts[-hops]
     return request.client.host if request.client else "?"
 
@@ -124,7 +124,7 @@ def _client_ip(request: Request) -> str:
 def proxy_hops() -> int:
     """TRUSTED_PROXY_HOPS as a non-negative int; the app checks it once at startup."""
     raw = os.environ.get("TRUSTED_PROXY_HOPS", "1")
-    if not raw.isdigit():
+    if not (raw.isascii() and raw.isdecimal()):
         raise RuntimeError(f"TRUSTED_PROXY_HOPS must be a non-negative integer, got {raw!r}")
     return int(raw)
 

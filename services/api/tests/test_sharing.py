@@ -342,3 +342,20 @@ def test_link_sees_only_the_latest_version(proj, owner, tmp_path, monkeypatch):
     assert anon.get(f"/api/v1/generations/{old_gid}/artifacts/glb", params={"share": tok}).status_code == 404
     new_gid = latest["floors"][0]["generation_id"]
     assert anon.get(f"/api/v1/generations/{new_gid}/artifacts/glb", params={"share": tok}).status_code == 200
+
+
+def test_member_with_a_link_is_not_downgraded_and_link_only_is_denied_old_models(proj, owner, tmp_path, monkeypatch):
+    editor, email = _user(tmp_path, monkeypatch)
+    assert _grant(owner, proj, email, "editor").status_code in (200, 201, 204)
+    old_gid = _gid(owner, proj)
+    first = owner.get(f"{P}/{proj}").json()["floors"][0]["id"]
+    assert _floor(owner, proj, "Upper", 3000).status_code == 201
+    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 204
+    tok = owner.post(f"{P}/{proj}/link").json()["token"]
+    assert editor.get(f"{P}/{proj}", params={"share": tok}).json()["role"] == "editor"  # the grant wins over the link
+    assert editor.get(f"/api/v1/generations/{old_gid}/artifacts/glb", params={"share": tok}).status_code == 200
+    anon = _anon(tmp_path, monkeypatch)
+    key = "0" * 64
+    for url in (f"/api/v1/generations/{old_gid}/artifacts/glb", f"/api/v1/generations/{old_gid}/export/obj",
+                f"/api/v1/generations/{old_gid}/bakes/{key}", f"{P}/{proj}/floors/{first}/plan"):
+        assert anon.get(url, params={"share": tok}).status_code in (403, 404), url

@@ -361,3 +361,17 @@ def test_bad_proxy_hops_stops_startup(monkeypatch):
     monkeypatch.setenv("TRUSTED_PROXY_HOPS", "two")
     with pytest.raises(RuntimeError, match="TRUSTED_PROXY_HOPS"):
         check_secrets()
+
+
+def test_client_ip_ignores_empty_entries_and_bad_hops_text(monkeypatch):
+    from starlette.requests import Request
+
+    from api.auth import _client_ip, proxy_hops
+
+    r = Request({"type": "http", "headers": [(b"x-forwarded-for", b"1.2.3.4,")], "client": ("9.9.9.9", 1)})
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    assert _client_ip(r) == "1.2.3.4"
+    for bad in ("-1", "1.5", "\u00b2", ""):
+        monkeypatch.setenv("TRUSTED_PROXY_HOPS", bad)
+        with pytest.raises(RuntimeError, match="TRUSTED_PROXY_HOPS"):
+            proxy_hops()
