@@ -37,6 +37,7 @@ from api.uploads import router as uploads_router
 
 
 def check_secrets() -> None:
+    auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
     if os.environ.get("SESSION_SECRET"):
         return
     if verification.required() or any(auth.configured_providers().values()):

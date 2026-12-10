@@ -112,12 +112,21 @@ def _client_ip(request: Request) -> str:
     # TRUSTED_PROXY_HOPS = proxies in front of the API that each append the address they saw
     # (default 1: the web app's /api rewrite). The client is then the Nth entry from the right.
     # 0 = no proxy: ignore X-Forwarded-For (spoofable) and use the socket address.
-    hops = int(os.environ.get("TRUSTED_PROXY_HOPS", "1"))
+    hops = proxy_hops()
     fwd = request.headers.get("x-forwarded-for")
     if hops > 0 and fwd:
         parts = [p.strip() for p in fwd.split(",")]
-        return parts[max(len(parts) - hops, 0)]
+        if len(parts) >= hops:  # fewer entries than proxies: the header did not come through them all
+            return parts[-hops]
     return request.client.host if request.client else "?"
+
+
+def proxy_hops() -> int:
+    """TRUSTED_PROXY_HOPS as a non-negative int; the app checks it once at startup."""
+    raw = os.environ.get("TRUSTED_PROXY_HOPS", "1")
+    if not raw.isdigit():
+        raise RuntimeError(f"TRUSTED_PROXY_HOPS must be a non-negative integer, got {raw!r}")
+    return int(raw)
 
 
 def _hit(key: str, limit: int, message: str) -> None:
@@ -127,8 +136,9 @@ def _hit(key: str, limit: int, message: str) -> None:
     now = time.monotonic()
     if now - _last_sweep > 60:  # drop keys whose window has passed so _hits cannot grow without bound
         _last_sweep = now
-        for k in [k for k, d in _hits.items() if not d or now - d[-1] > 60]:
-            del _hits[k]
+        for k, d in list(_hits.items()):
+            if not d or now - d[-1] > 60:
+                _hits.pop(k, None)
     hits = _hits[key]
     while hits and now - hits[0] > 60:
         hits.popleft()

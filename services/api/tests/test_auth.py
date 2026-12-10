@@ -343,3 +343,21 @@ def test_rate_limit_keys_on_trusted_xff_not_spoofed_prefix(monkeypatch):
     body = {"email": "nobody@rl.example", "password": "x" * 12}
     codes = [c.post(f"{A}/login", json=body, headers={"X-Forwarded-For": f"spoof{i}, 5.5.5.5"}).status_code for i in range(3)]
     assert codes[-1] == 429
+
+
+def test_client_ip_never_trusts_the_leftmost_entry(monkeypatch):
+    from starlette.requests import Request
+
+    from api.auth import _client_ip
+
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
+    r = Request({"type": "http", "headers": [(b"x-forwarded-for", b"6.6.6.6")], "client": ("9.9.9.9", 1)})
+    assert _client_ip(r) == "9.9.9.9"  # one entry, two proxies: the client-controlled value is not used
+
+
+def test_bad_proxy_hops_stops_startup(monkeypatch):
+    from api.main import check_secrets
+
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "two")
+    with pytest.raises(RuntimeError, match="TRUSTED_PROXY_HOPS"):
+        check_secrets()
