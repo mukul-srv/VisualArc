@@ -1218,7 +1218,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     window.addEventListener("resize", onResize);
     // a tab that was hidden has no size until it is shown, and the sidebar can be resized: follow the container
-    const ro = new ResizeObserver(() => el.clientWidth > 0 && el.clientHeight > 0 && onResize());
+    // debounced: dragging a splitter would otherwise reallocate the GL buffers every frame
+    let roTimer: ReturnType<typeof setTimeout> | undefined;
+    const ro = new ResizeObserver(() => {
+      clearTimeout(roTimer);
+      roTimer = setTimeout(() => el.clientWidth > 0 && el.clientHeight > 0 && onResize(), 120);
+    });
     ro.observe(el);
     return () => {
       disposed = true;
@@ -1250,6 +1255,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       renderApi.current.reset();
       renderApi.current = { start() {}, stop() {}, shot() {}, reset() {} };
       ro.disconnect();
+      clearTimeout(roTimer);
       wakeEvents.forEach((n) => window.removeEventListener(n, wake));
       controls.removeEventListener("change", wake);
       window.removeEventListener("resize", onResize);
