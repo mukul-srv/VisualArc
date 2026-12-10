@@ -105,7 +105,7 @@ export function Pop({ label, trigger, triggerProps, placement = "down", align = 
       <button
         ref={button}
         type="button"
-        aria-haspopup="true"
+        aria-haspopup={panelRole === "dialog" ? "dialog" : undefined}
         aria-expanded={open}
         aria-label={label}
         {...triggerProps}

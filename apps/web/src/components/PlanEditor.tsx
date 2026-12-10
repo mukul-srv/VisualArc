@@ -126,7 +126,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     return () => c.removeEventListener("wheel", onWheel);
   }, [data]);
 
-  const abort = useRef<AbortController | null>(null); // stops job polling when this view goes away; the server job continues
+  const abort = useRef<AbortController | null>(null); // detaches this view's progress callback when it goes away; the job keeps running and finishes in the job store
   useEffect(() => {
     const c = new AbortController();
     abort.current = c;
@@ -394,7 +394,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
         <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "var(--raised)", maxWidth: "100%", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
-          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)} />
         {side(<PlanInspector base={base} committed={committed} now={now} sel={sel} allOps={allOps} onOp={commit} disabled={busy} />)}
       </div>
     </section>

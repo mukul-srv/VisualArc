@@ -167,7 +167,7 @@ export function Dock(p: Props) {
         {p.walking ? (
           <button type="button" className="walk-exit" data-dock data-variant="ghost" onClick={p.onWalk}>Exit walk</button>
         ) : (
-          <button type="button" className="walk-go" data-dock data-variant="ghost" aria-pressed={false} disabled={!!p.walkBlocked || !!p.walkWait} title={HELP.walk} onClick={p.onWalk}>
+          <button type="button" className="walk-go" data-dock data-variant="ghost" disabled={!!p.walkBlocked || !!p.walkWait} title={HELP.walk} onClick={p.onWalk}>
             <Icon name="walk" />
             <span>Walk</span>
           </button>

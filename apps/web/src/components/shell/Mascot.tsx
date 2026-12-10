@@ -16,14 +16,14 @@ export function Mascot({ ctx, ...about }: { ctx: CmdCtx } & About) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const close = () => {
+  const close = (refocus = true) => {
     setOpen(false);
-    btn.current?.focus();
+    if (refocus) btn.current?.focus(); // not after a click elsewhere: that click chose its own focus
   };
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) close();
+      if (!root.current?.contains(e.target as Node)) close(false);
     };
     document.addEventListener("click", onDown);
     return () => document.removeEventListener("click", onDown);
@@ -37,7 +37,7 @@ export function Mascot({ ctx, ...about }: { ctx: CmdCtx } & About) {
       {exit.mounted && (
         // leaving: out of reach at once, then gone
         <div data-closing={exit.closing || undefined} inert={exit.closing} aria-hidden={exit.closing || undefined}>
-          <MascotPopover key={opens} ctx={ctx} {...about} onClose={close} />
+          <MascotPopover key={opens} ctx={ctx} {...about} onClose={() => close()} />
         </div>
       )}
       <button ref={btn} type="button" data-variant="secondary" className={styles.launcher} aria-label="Mascot assistant" aria-expanded={open} aria-haspopup="dialog" onClick={() => { if (open) return close(); setOpens((n) => n + 1); setOpen(true); }}
