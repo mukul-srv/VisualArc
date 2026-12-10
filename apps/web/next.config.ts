@@ -32,6 +32,8 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
       },
+      // static assets in public/: a day fresh, a week stale-while-revalidate (names are not hashed)
+      { source: "/:dir(landing|furniture|materials|site|models)/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }] },
     ];
   },
   async rewrites() {

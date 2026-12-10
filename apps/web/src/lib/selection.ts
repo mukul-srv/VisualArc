@@ -2,6 +2,7 @@
 // `userData` (the canonical element's fields, written by the API exporter) and nothing
 // else: every displayed value and provenance comes straight from that element, never
 // from a default or another element.
+import { m2 as fmtM2 } from "./building-view";
 
 export type Provenance = "source_extracted" | "user_provided" | "defaulted" | "inferred" | "user_modified";
 export type Measured = { value: number; unit: string; source: Provenance };
@@ -142,7 +143,7 @@ export function describeOpening(o: OpeningData): Panel {
 }
 
 /** Square metres with the provenance; the canonical value stays in mm2. */
-export const m2 = (a: Area) => `${(a.value / 1e6).toFixed(2)} m²`;
+export const m2 = (a: Area) => fmtM2(a.value, 2);
 
 export function describeRoom(r: RoomData, floorId?: string): Panel {
   return {

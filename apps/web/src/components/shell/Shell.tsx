@@ -76,6 +76,9 @@ function parseLayout(raw: unknown): Layout {
   };
 }
 
+/** The set with `key` added or removed; the same set when nothing changes (no re-render). */
+const withKey = (s: ReadonlySet<string>, key: string, on: boolean) => (s.has(key) === on ? s : new Set(on ? [...s, key] : [...s].filter((k) => k !== key)));
+
 // The URL names the focused group's active tab (back button, refresh and deep links work); the open-tab list, the layout and
 // the second group live in localStorage per user.
 export function Shell({ userId, userName }: { userId: string; userName: string }) {
@@ -164,7 +167,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     const next = one ? change(cur, (s) => closeKeepingWelcome(s, key)) : closeInGroup(cur, key);
     latest.current = { ...latest.current, ws: next }; // synchronously, so a second close before the next render builds on this one
     setWs(next);
-    setDirtyKeys((d) => (d.has(key) ? new Set([...d].filter((k) => k !== key)) : d));
+    setDirtyKeys((d) => withKey(d, key, false));
     if (cur.tabs.active === key) go(next.tabs);
   };
   const requestClose = (key: string) => (dirty.has(key) ? setConfirmClose(key) : close(key));
@@ -232,7 +235,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     // tabs of a deleted project go; the caller navigates (to Welcome)
     unsavedPlans: (id: string) => keysOfProject(tabs, id).filter((k) => dirty.has(k)).length,
     closeProject: (id: string) => setTabs((s) => keysOfProject(s, id).reduce(closeKeepingWelcome, s)),
-    setDirty: (key: string, d: boolean) => setDirtyKeys((s) => (s.has(key) === d ? s : new Set(d ? [...s, key] : [...s].filter((k) => k !== key)))),
+    setDirty: (key: string, d: boolean) => setDirtyKeys((s) => withKey(s, key, d)),
   };
   const [stars, setStars] = useState(() => loadStars(userId));
   const [visits, setVisits] = useState(() => loadVisits(userId));

@@ -2,7 +2,7 @@
 const root = document.documentElement;
 const $$ = (s) => [...document.querySelectorAll(s)];
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const clamp = (v) => Math.min(1, Math.max(0, v));
+import { clamp01 as clamp } from './math.js';
 const wide = matchMedia('(min-width: 901px) and (pointer: fine)');
 
 const prov = document.querySelector('.prov');

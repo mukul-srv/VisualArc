@@ -24,6 +24,7 @@ from api.auth import router as auth_router
 from api.bakes import public_router as bakes_public
 from api.db import session
 from api.engine.canonical.model import ModelTooNew
+from api.engine.limits import Busy
 from api.generations import public_router as generations_public
 from api.generations import router as generations_router
 from api.jobs import recover_jobs
@@ -68,6 +69,13 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 app = FastAPI(title="Edifeye API", lifespan=_lifespan)
+
+
+@app.exception_handler(Busy)
+async def _busy(_: Request, e: Busy) -> JSONResponse:
+    return JSONResponse({"detail": str(e)}, status_code=429)
+
+
 # Browser origins allowed to call the API (local web dev by default).
 _ORIGINS = os.environ.get(
     "API_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"

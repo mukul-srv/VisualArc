@@ -23,6 +23,7 @@ from api.engine.canonical.model import (
     SourceRef,
     Swing,
 )
+from api.engine.geom import axis_of
 from api.engine.geometry2d.walls import (
     JunctionPiece,
     PairedWall,
@@ -65,13 +66,10 @@ def marker_rect(pts: list[Point2], tol: float) -> Rect | None:
         return None
     axes = []
     for a, b in zip(pts, pts[1:] + pts[:1], strict=True):
-        dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
-        if dy <= tol < dx:
-            axes.append("h")
-        elif dx <= tol < dy:
-            axes.append("v")
-        else:
+        i = axis_of(a, b, tol)
+        if i is None:
             return None
+        axes.append("hv"[i])
     if axes not in (["h", "v"] * 2, ["v", "h"] * 2):
         return None
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]

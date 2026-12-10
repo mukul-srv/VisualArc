@@ -8,6 +8,7 @@ fits no outline never gives a guessed direction: the flight is recorded without 
 from dataclasses import dataclass
 
 from api.engine.canonical.model import Issue, Point2, SourceRef
+from api.engine.geom import axis_of, inside
 from api.engine.settings import DEFAULTS, Settings
 
 Rect = tuple[float, float, float, float]
@@ -46,17 +47,10 @@ class Flight:
         return x1 - x0 if self.direction[1] == "x" else y1 - y0
 
 
-def _inside(rect: Rect, p: Point2, tol: float) -> bool:
-    return rect[0] - tol <= p[0] <= rect[2] + tol and rect[1] - tol <= p[1] <= rect[3] + tol
-
-
 def _direction(a: Arrow, tol: float) -> str | None:
     dx, dy = a.end[0] - a.start[0], a.end[1] - a.start[1]
-    if abs(dy) <= tol < abs(dx):
-        return "+x" if dx > 0 else "-x"
-    if abs(dx) <= tol < abs(dy):
-        return "+y" if dy > 0 else "-y"
-    return None
+    i = axis_of(a.start, a.end, tol)
+    return None if i is None else ("+" if (dx, dy)[i] > 0 else "-") + "xy"[i]
 
 
 def find_flights(
@@ -69,7 +63,7 @@ def find_flights(
     def within(o: Outline) -> list[Arrow]:
         return [
             a for a in arrows
-            if a.kind == o.kind and _inside(o.rect, a.start, tol) and _inside(o.rect, a.end, tol)
+            if a.kind == o.kind and inside(o.rect, a.start, tol) and inside(o.rect, a.end, tol)
         ]
 
     claims: dict[int, int] = {}  # arrow -> how many outlines contain it

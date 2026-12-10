@@ -32,6 +32,7 @@ from api.db import (
 )
 from api.draft import DraftRequest, run_draft
 from api.engine.edits import EditsRequest
+from api.engine.limits import Busy
 from api.generations import GenerationRequest, result, run_generation
 from api.projects import (
     FloorRequest,
@@ -124,6 +125,8 @@ def execute(job_id: str) -> None:
             _set(job_id, status="succeeded", stage="done", progress=100, result=out)
     except HTTPException as e:
         _fail(job_id, _detail(e))
+    except Busy as e:
+        _fail(job_id, str(e))
     except Exception:
         log.exception("job %s failed during %s", job_id, stage)
         _fail(job_id, f"Generation failed during {stage}. Try again; if it keeps failing, contact the operator.")
