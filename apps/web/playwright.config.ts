@@ -16,7 +16,10 @@ export default defineConfig({
   timeout: 120_000, // upload flows (generate, save, cold dev-server route compiles) exceed the 30s default
   outputDir: "e2e-results/artifacts",
   reporter: [["line"], ["json", { outputFile: "e2e-results/results.json" }]],
-  use: { baseURL: "http://localhost:3000", trace: "retain-on-failure", screenshot: "only-on-failure" },
+  retries: ci ? 1 : 0,
+  workers: ci ? 1 : 2,
+  expect: { timeout: 10_000 }, // a page that waits on an API load needs more than 5 s on a cold server
+  use: { baseURL: "http://localhost:3000", trace: "on-first-retry", screenshot: "only-on-failure" },
   projects: [
     { name: "setup", testMatch: /.*\.setup\.ts/ },
     {

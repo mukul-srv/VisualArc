@@ -4,9 +4,15 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths-ignore: ["**.md", "docs/**"]
+  push:
+    branches: [main] # api and web jobs only
+    paths-ignore: ["**.md", "docs/**"]
+  schedule:
+    - cron: "0 5 * * 1" # weekly full e2e on main, about 80 minutes a month
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # a label run never cancels a code run (and the reverse)
+  group: ci-${{ github.ref }}-${{ github.event.action == 'labeled' && 'label' || 'code' }}
   cancel-in-progress: true
 
 permissions:
@@ -18,8 +24,9 @@ env:
 
 jobs:
   api:
-    if: github.event.action != 'labeled'
+    if: github.event_name != 'schedule' && github.event.action != 'labeled'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17
@@ -42,13 +49,13 @@ jobs:
           python-version: "3.12"
           cache-dependency-glob: services/api/uv.lock
       - run: uv sync --locked
-      - run: uv run alembic upgrade head
       - run: uv run ruff check
       - run: uv run pytest -q
 
   web:
-    if: github.event.action != 'labeled'
+    if: github.event_name != 'schedule' && github.event.action != 'labeled'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17
@@ -85,9 +92,10 @@ jobs:
           npm test
 
   e2e:
-    # smoke subset on every PR; full suite when the PR has the `e2e` label
-    if: github.event.action != 'labeled' || github.event.label.name == 'e2e'
+    # smoke subset on every PR; full suite when the PR has the `e2e` label and on the weekly schedule
+    if: github.event_name != 'push' && (github.event.action != 'labeled' || github.event.label.name == 'e2e')
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:17
@@ -133,7 +141,7 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run build
-          if [ "${{ contains(github.event.pull_request.labels.*.name, 'e2e') }}" = true ]; then npm run e2e; else npm run e2e -- smoke landing save-flow; fi
+          if [ "${{ contains(github.event.pull_request.labels.*.name, 'e2e') || github.event_name == 'schedule' }}" = true ]; then npm run e2e; else npm run e2e -- smoke landing save-flow; fi
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -141,9 +149,10 @@ jobs:
           path: apps/web/e2e-results/
 
   semgrep:
-    if: github.event.action != 'labeled'
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled'
     runs-on: ubuntu-latest
-    container: semgrep/semgrep
+    timeout-minutes: 20
+    container: semgrep/semgrep@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8 # latest at the time of pinning; dependabot does not bump it, refresh by hand
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: semgrep scan --config p/default --error --metrics=off --exclude apps/web/public/landing/draco

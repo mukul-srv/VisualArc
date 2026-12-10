@@ -28,7 +28,7 @@ export function TopBar({ standalone, name, info, sub, shareProject, walking }: P
               <Wordmark size="menu" />
             </a>
           )}
-          {name && <h1 className="viewer-name" data-testid="viewer-name">{name}</h1>}
+          <h1 className="viewer-name" data-testid="viewer-name">{name || "Model"}</h1>
           {info && (
             <Pop label="Model info" trigger={<Icon name="info" />} triggerProps={{ "data-variant": "ghost", "data-size": "s", className: "viewer-icon" }} panelRole="dialog" className="vp-info">
               {info}
