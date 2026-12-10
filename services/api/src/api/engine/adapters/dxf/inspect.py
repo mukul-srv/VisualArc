@@ -9,8 +9,8 @@ from api.engine.adapters.dxf.reader import _unit_label, load_doc
 from api.engine.settings import DEFAULTS
 
 
-def build_inventory(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes) -> dict:
-    doc = load_doc(path, max_bytes)
+def build_inventory(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, doc=None) -> dict:
+    doc = load_doc(path, max_bytes) if doc is None else doc
     msp = doc.modelspace()
     insunits = doc.header.get("$INSUNITS", 0)
 

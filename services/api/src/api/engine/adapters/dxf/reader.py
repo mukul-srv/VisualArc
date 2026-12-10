@@ -19,7 +19,14 @@ from ezdxf import units
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
-from api.engine.adapters.dxf.arcs import Arc, arc_from_bulge, snap_markers, tessellate
+from api.engine.adapters.dxf.arcs import (
+    Arc,
+    arc_from_bulge,
+    bulge_is_flat,
+    chords_needed,
+    snap_markers,
+    tessellate,
+)
 from api.engine.adapters.dxf.interpret import classify_block, dimension_check
 from api.engine.adapters.dxf.split import FloorScope, detect_floors, strip_floor_prefix
 from api.engine.canonical.model import (
@@ -173,7 +180,45 @@ def _recognise(doc, e, k: float, cache: dict, settings: Settings):
     return cache[key]
 
 
-def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes):
+def _check_blocks(doc, settings: Settings) -> None:
+    """Bound what the modelspace INSERTs expand to, before anything walks them (inventory, floor split, read):
+    the nesting depth, and the virtual entities in total. A self-referencing block is nesting without end."""
+    msp_inserts = [e for e in doc.modelspace() if e.dxftype() == "INSERT"]
+    if not msp_inserts:
+        return
+    memo: dict[str, tuple[int, int]] = {}  # block -> (virtual entities, nesting height)
+    too_deep = InputError(f"blocks are nested more than {settings.max_block_depth} deep "
+                          "(provisional; see the T21 benchmark report)")
+
+    def expanded(name: str, path: tuple[str, ...]) -> tuple[int, int]:
+        if name in path:
+            raise InputError(f"block {name!r} contains itself; block nesting must end")
+        if len(path) >= settings.max_block_depth:
+            raise too_deep
+        if name not in memo:
+            total, height = 0, 1
+            for e in doc.blocks.get(name) or ():
+                if e.dxftype() == "INSERT":
+                    n, h = expanded(e.dxf.name, (*path, name))
+                    total, height = total + max(1, n), max(height, h + 1)
+                else:
+                    total += 1
+                if total > settings.max_block_expansion:
+                    break
+            memo[name] = total, height
+        if memo[name][1] + len(path) > settings.max_block_depth:
+            raise too_deep
+        return memo[name]
+
+    total = 0
+    for e in msp_inserts:
+        total += max(1, expanded(e.dxf.name, ())[0])
+        if total > settings.max_block_expansion:
+            raise InputError(f"blocks expand to over {settings.max_block_expansion} entities, limit is "
+                             f"{settings.max_block_expansion} (provisional; see the T21 benchmark report)")
+
+
+def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, settings: Settings = DEFAULTS):
     if not path.is_file():
         raise InputError(f"not a readable file: {path}")
     size = path.stat().st_size
@@ -182,7 +227,14 @@ def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes):
             f"file is {size / 2**20:.1f} MB, limit {max_bytes / 2**20:g} MB (provisional)"
         )
     try:
-        return ezdxf.readfile(path)
+        doc = ezdxf.readfile(path)
+        _check_blocks(doc, settings)
+        ext = ezbbox.extents(doc.modelspace())
+        if ext.has_data and not all(map(math.isfinite, (*ext.extmin, *ext.extmax))):
+            raise InputError("the drawing has coordinates that are not finite numbers (nan or inf)")
+        return doc
+    except InputError:
+        raise
     except ezdxf.DXFStructureError as e:
         raise InputError(f"corrupt or truncated DXF: {e}") from e
     except ezdxf.DXFError as e:
@@ -191,6 +243,8 @@ def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes):
         raise InputError(f"not a DXF file or unreadable: {e}") from e
     except StopIteration as e:  # ezdxf's tag loader runs out inside a header
         raise InputError("corrupt or truncated DXF: unexpected end of file") from e
+    except Exception as e:  # hostile content: ezdxf can raise IndexError, KeyError, RecursionError, MemoryError...
+        raise InputError("not a readable DXF") from e
 
 
 def check_complexity(doc, settings: Settings = DEFAULTS) -> None:
@@ -205,44 +259,91 @@ def check_complexity(doc, settings: Settings = DEFAULTS) -> None:
         )
     opening_layers = settings.door_layers | settings.window_layers
     segments = markers = 0
+    k = resolve_scale(doc) or 1.0  # drawing units -> mm, for the radii; unknown units are read again by read_dxf
     for e in msp:
         layer, kind = strip_floor_prefix(e.dxf.layer, settings).upper(), e.dxftype()
         if layer in settings.wall_layers:
             if kind == "LINE":
                 segments += 1
             elif kind == "LWPOLYLINE":
-                segments += len(e) if e.closed else len(e) - 1
+                pts = e.get_points("xyb")
+                edges = len(pts) if e.closed else len(pts) - 1
+                segments += sum(_edge_chords(pts[i], pts[(i + 1) % len(pts)], k, settings) for i in range(edges))
             elif kind == "POLYLINE":
-                segments += len(e.vertices)
-        elif layer in opening_layers and kind == "LWPOLYLINE":
+                vs = [(v.dxf.location.x, v.dxf.location.y, v.dxf.bulge) for v in e.vertices]
+                segments += len(vs) + sum(_edge_chords(vs[i], vs[(i + 1) % len(vs)], k, settings) - 1
+                                          for i in range(len(vs)) if vs[i][2])
+            elif kind in ("ARC", "CIRCLE") and e.dxf.radius * k > settings.tolerance_mm:
+                sweep = math.tau if kind == "CIRCLE" else (math.radians(e.dxf.end_angle - e.dxf.start_angle) % math.tau or math.tau)
+                segments += _curve_chords(sweep, e.dxf.radius * k, settings)
+        elif layer in opening_layers and kind in ("LWPOLYLINE", "INSERT"):
             markers += 1
-    for count, limit, what in (
-        (
-            segments,
-            settings.max_wall_segments,
-            f"wall segments on {settings.wall_label}",
-        ),
-        (markers, settings.max_opening_markers, "opening markers"),
-    ):
-        if count > limit:
-            raise InputError(
-                f"drawing has {count} {what}, limit is {limit} "
-                "(provisional; see the T21 benchmark report)"
-            )
+    _within(segments, settings.max_wall_segments, f"wall segments on {settings.wall_label}")
+    _within(markers, settings.max_opening_markers, "opening markers")
+
+
+def _curve_chords(sweep: float, radius_mm: float, settings: Settings) -> int:
+    """Wall segments one curve becomes: at most arc_max_chords (a curve that cannot be told from a line: 1)."""
+    if not (math.isfinite(sweep) and math.isfinite(radius_mm)):
+        return settings.arc_max_chords
+    return min(chords_needed(sweep, radius_mm, settings), settings.arc_max_chords)
+
+
+def _edge_chords(a, b, k: float, settings: Settings) -> int:
+    """Wall segments of the polyline edge a->b (x, y, bulge of each end): 1, or its chords when bulged."""
+    bulge = a[2]
+    d = math.dist(a[:2], b[:2]) * k
+    if not bulge or not (math.isfinite(bulge) and math.isfinite(d)):
+        return 1 if not bulge else settings.arc_max_chords
+    if d <= settings.tolerance_mm or bulge_is_flat((a[0] * k, a[1] * k), (b[0] * k, b[1] * k), bulge, settings):  # read as one straight edge
+        return 1
+    return _curve_chords(4 * math.atan(abs(bulge)), d * (1 + bulge**2) / (4 * abs(bulge)), settings)
+
+
+def _within(count: int, limit: int, what: str) -> None:
+    if count > limit:
+        raise InputError(
+            f"drawing has {count} {what}, limit is {limit} "
+            "(provisional; see the T21 benchmark report)"
+        )
+
+
+def resolve_units(doc, user_units: str | None = None, override: bool = False, settings: Settings = DEFAULTS):
+    """The one units rule: (k, blocking issues, overridden, from_user). k = drawing units -> mm, or None
+    with the blocking issue that says why (units missing, conflicting or unsupported). `override`: the
+    user's units replace a header they say is wrong. `from_user`: the scale depends on the user's units."""
+    insunits = doc.header.get("$INSUNITS", 0)
+    if isinstance(insunits, bool) or not isinstance(insunits, int):
+        return None, [_units_unsupported(insunits)], False, False
+    user_code = USER_UNITS[user_units] if user_units else None
+    conflict = bool(user_code and insunits and insunits != user_code)
+    if conflict and not override:
+        return None, [Issue(
+            code="units_conflict",
+            severity="blocking",
+            message=f"--units {user_units} conflicts with header $INSUNITS="
+            f"{insunits} ({_unit_label(insunits)}); fix the drawing or drop --units. "
+            "If the header is wrong, say so explicitly (--units-override) and your units are used",
+        )], False, False
+    if not insunits and not user_code:
+        return None, [*_no_plan_geometry(doc, settings), Issue(
+            code="units_missing",
+            severity="blocking",
+            message="$INSUNITS is not set; supply --units, refusing to guess",
+        )], False, False
+    # a header that agrees with --units stays source_extracted; only a missing header or an override
+    # makes the scale depend on the user
+    overridden = conflict
+    from_user = not insunits or overridden
+    try:
+        return units.conversion_factor(user_code if from_user else insunits, units.MM), [], overridden, from_user
+    except (TypeError, ValueError):  # e.g. 21 US survey feet, or a code not in the table
+        return None, [_units_unsupported(insunits)], False, False
 
 
 def resolve_scale(doc, user_units: str | None = None, override: bool = False) -> float | None:
-    """Drawing units -> mm, or None when the units are missing, conflicting or
-    unsupported (read_dxf reports those as blocking issues). `override`: the user's units
-    replace a header they say is wrong."""
-    code = doc.header.get("$INSUNITS", 0)
-    user = USER_UNITS[user_units] if user_units else None
-    if isinstance(code, bool) or not isinstance(code, int) or (code and user and code != user and not override):
-        return None
-    try:
-        return units.conversion_factor((user if override and user else code or user), units.MM) if code or user else None
-    except (TypeError, ValueError):
-        return None
+    """Drawing units -> mm, or None when the units are missing, conflicting or unsupported."""
+    return resolve_units(doc, user_units, override)[0]
 
 
 def _ref(e) -> SourceRef:
@@ -295,17 +396,30 @@ def _arc_issue(e) -> Issue:
     )
 
 
+def _straight_issue(e, n: int | None = None) -> Issue:
+    return Issue(
+        code="arc_treated_straight",
+        severity="warning",
+        message=f"{e.dxftype()} {e.dxf.handle} has {'a curve' if n is None else f'{n} bulged edge(s)'} too shallow "
+        "(a sagitta within the tolerance) or too large (a radius over the limit) to cut into chords; read as straight",
+        sources=[_ref(e)],
+    )
+
+
 def _bulged_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: Settings) -> Issue | None:
-    """A wall LWPOLYLINE with bulges: straight pieces stay wall lines, bulged ones become arcs. None when read."""
+    """A wall LWPOLYLINE with bulges: straight pieces stay wall lines, bulged ones become arcs. None when read
+    as drawn; a warning when a bulge was read as straight, or when it is a zero-length edge (not read)."""
     xy, raw, closed = _poly(e)
     pts = [mm(p) for p in xy]
     flip = -1 if e.dxf.extrusion[2] < 0 else 1  # a bulge turns the other way seen from the plan
     bulges = [flip * b for b in raw]
     n = len(pts) if closed else len(pts) - 1
     parts: list[Arc | Segment] = []
+    flat = 0
     for i in range(n):
         a, b = pts[i], pts[(i + 1) % len(pts)]
-        if not bulges[i]:
+        if not bulges[i] or bulge_is_flat(a, b, bulges[i], settings):
+            flat += bool(bulges[i])
             parts.append(Segment(e.dxf.handle, e.dxf.layer, a, b))
         elif arc := arc_from_bulge(_ref(e), a, b, bulges[i], settings):
             parts.append(arc)
@@ -313,7 +427,7 @@ def _bulged_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: Se
             return _arc_issue(e)  # a bulge on a zero-length piece: not guessed
     segments += [p for p in parts if isinstance(p, Segment)]
     curves += [p for p in parts if isinstance(p, Arc)]
-    return None
+    return _straight_issue(e, flat) if flat else None
 
 
 def _polyline_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: Settings) -> list[Issue]:
@@ -337,19 +451,25 @@ def _polyline_wall(e, mm, curves: list[Arc], segments: list[Segment], settings: 
     return issues
 
 
-def _wall_arc(e, k: float, mm, curves: list[Arc], settings: Settings) -> Issue | None:
+def _wall_arc(e, k: float, mm, curves: list[Arc], segments: list[Segment], settings: Settings) -> Issue | None:
     """A wall ARC or CIRCLE as an Arc in plan coordinates (mm). None when read."""
     r = e.dxf.radius * k
     if r <= settings.tolerance_mm:
         return _arc_issue(e)
     c = mm(e.ocs().to_wcs(e.dxf.center))
     if e.dxftype() == "CIRCLE":
+        if r > settings.arc_max_radius_mm:  # no chord of a circle that size is a wall: reported, not read
+            return _straight_issue(e)
         curves.append(Arc(_ref(e), c, r, 0.0, math.tau))
         return None
     a0, a1 = math.radians(e.dxf.start_angle), math.radians(e.dxf.end_angle)
     sweep = (a1 - a0) % math.tau or math.tau
     if e.dxf.extrusion[2] < 0:  # mirrored about the y axis: the arc runs from the mirrored end angle
         a0 = math.pi - a0 - sweep
+    if r > settings.arc_max_radius_mm:  # read as the straight chord between its end points
+        p = [(c[0] + r * math.cos(t), c[1] + r * math.sin(t)) for t in (a0, a0 + sweep)]
+        segments.append(Segment(e.dxf.handle, e.dxf.layer, p[0], p[1]))
+        return _straight_issue(e)
     curves.append(Arc(_ref(e), c, r, a0 % math.tau, sweep))
     return None
 
@@ -379,18 +499,13 @@ def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
     ]
 
 
-def _units_unsupported(project: dict, value) -> Project:
-    return Project(
-        **project,
-        issues=[
-            Issue(
-                code="units_unsupported",
-                severity="blocking",
-                message=f"header $INSUNITS={value!r} is not a supported unit "
-                "(supported: mm, cm, m, in, ft); supply a drawing in a supported "
-                "unit. --units only applies when the header is missing",
-            )
-        ],
+def _units_unsupported(value) -> Issue:
+    return Issue(
+        code="units_unsupported",
+        severity="blocking",
+        message=f"header $INSUNITS={value!r} is not a supported unit "
+        "(supported: mm, cm, m, in, ft); supply a drawing in a supported "
+        "unit. --units only applies when the header is missing",
     )
 
 
@@ -415,6 +530,7 @@ def read_dxf(
     roof: bool = True,  # False: not the top floor of its project, so no roof
     stairs_below: Sequence[tuple[str, Sequence]] = (),  # (id, polygon) of the stairs of the floor below, in this frame
     edits: Sequence = (),  # the user's edits of this floor, in order (engine/edits.py)
+    doc=None,  # an already loaded document of `path` (the upload parses once)
 ) -> Project:
     if building_type is not None and building_type not in dict(settings.building_presets):
         raise ValueError(f"unknown building type {building_type!r}")
@@ -443,7 +559,7 @@ def read_dxf(
         raise ValueError(f"unknown parameters {sorted(unknown)}")
     if given.get("slab_thickness", 1) <= 0:
         raise ValueError("slab thickness must be > 0 mm")
-    doc = load_doc(path, settings.max_dxf_bytes if max_bytes is None else max_bytes)
+    doc = load_doc(path, settings.max_dxf_bytes if max_bytes is None else max_bytes, settings) if doc is None else doc
     check_complexity(doc, settings)
     blank = doc.header.get("$PROJECTNAME") == BLANK_TRACE and len(doc.modelspace()) == 0  # see make_blank_dxf
     wall_layers, floor_layers = settings.wall_layers, settings.floor_layers
@@ -452,45 +568,9 @@ def read_dxf(
     project = {"id": path.stem, "source_file": path.name}
 
     insunits = doc.header.get("$INSUNITS", 0)
-    if isinstance(insunits, bool) or not isinstance(insunits, int):
-        return _units_unsupported(project, insunits)
-    user_code = USER_UNITS[user_units] if user_units else None
-    overridden = bool(user_code and insunits and insunits != user_code and units_override)
-    if user_code and insunits and insunits != user_code and not units_override:
-        return Project(
-            **project,
-            issues=[
-                Issue(
-                    code="units_conflict",
-                    severity="blocking",
-                    message=f"--units {user_units} conflicts with header $INSUNITS="
-                    f"{insunits} ({_unit_label(insunits)}); fix the drawing or drop --units. "
-                    "If the header is wrong, say so explicitly (--units-override) and your units are used",
-                )
-            ],
-        )
-    if not insunits and not user_code:
-        return Project(
-            **project,
-            issues=[
-                *_no_plan_geometry(doc, settings),
-                Issue(
-                    code="units_missing",
-                    severity="blocking",
-                    message="$INSUNITS is not set; supply --units, refusing to guess",
-                )
-            ],
-        )
-    # header agrees with --units: stays source_extracted; only a missing header
-    # makes the scale depend on the user
-    from_user = not insunits or overridden
-    try:
-        k = units.conversion_factor(user_code if from_user else insunits, units.MM)
-    except (
-        TypeError,
-        ValueError,
-    ):  # e.g. 21 US survey feet, or a code not in the table
-        return _units_unsupported(project, insunits)
+    k, blocked, overridden, from_user = resolve_units(doc, user_units, units_override, settings)
+    if k is None:
+        return Project(**project, issues=blocked)
 
     # The floor offset is applied here, at the single point where coordinates enter
     # (after unit scaling, before every geometry rule): downstream code sees plain
@@ -568,7 +648,9 @@ def read_dxf(
         if scope and e.dxf.handle not in scope.handles:
             continue
         layer, kind = strip_floor_prefix(e.dxf.layer, settings).upper(), e.dxftype()
-        if kind == "INSERT":  # a block holding an ARC may be a door symbol: evidence only, where a gap is
+        if kind == "INSERT" and layer not in wall_layers | floor_layers | ignored:
+            # a block holding an ARC may be a door symbol: evidence only, where a gap is (blocks on a wall,
+            # floor or ignored layer are no openings; their expansion is bounded by _check_blocks)
             try:
                 arc_centres += [mm(a.ocs().to_wcs(a.dxf.center)) for a in e.virtual_entities() if a.dxftype() == "ARC"]
             except (ValueError, TypeError, AttributeError, ezdxf.DXFError):
@@ -603,9 +685,9 @@ def read_dxf(
                     block_markers.setdefault(e.dxf.name, []).append(_ref(e))
             elif kind == "LWPOLYLINE" and _is_closed(e, settings.tolerance_mm):
                 pts = [mm(p) for p in _wcs_xy(e)]
-                if math.dist(pts[0], pts[-1]) <= settings.tolerance_mm:
+                if pts and math.dist(pts[0], pts[-1]) <= settings.tolerance_mm:
                     pts.pop()  # closed by repeating the first vertex
-                plain = not _extrusion_issue(e, settings) and not any(b for *_, b in e.get_points("xyb"))
+                plain = bool(pts) and not _extrusion_issue(e, settings) and not any(b for *_, b in e.get_points("xyb"))
                 rect = marker_rect(pts, settings.tolerance_mm) if plain else None
                 quad = (marker_quad(pts, settings.diagonal_tol_mm)
                         if plain and rect is None and settings.diagonal_walls else None)
@@ -658,7 +740,7 @@ def read_dxf(
         elif kind == "LWPOLYLINE" and any(b for *_, b in e.get_points("xyb")):
             issues.append(_arc_issue(e))
         elif layer in wall_layers and kind in ("ARC", "CIRCLE"):
-            if bad := _extrusion_issue(e, settings) or _wall_arc(e, k, mm, curves, settings):
+            if bad := _extrusion_issue(e, settings) or _wall_arc(e, k, mm, curves, segments, settings):
                 issues.append(bad)
         elif layer in wall_layers and kind == "LWPOLYLINE":
             pts = [mm(p) for p in _wcs_xy(e)]
@@ -787,6 +869,7 @@ def read_dxf(
     chords, chord_issues = tessellate(curves, settings, markers)
     segments += chords
     issues += chord_issues
+    _within(len(segments), settings.max_wall_segments, f"wall segments on {settings.wall_label} (after cutting curves into chords)")
     markers, snap_issues = snap_markers(markers, chords, settings)
     issues += snap_issues
     issues += dimension_check(
@@ -1343,15 +1426,15 @@ def read_dxf(
                         ridge_axis=pl.ridge_axis, ridge_deg=pl.ridge_deg, rise_deg=pl.rise_deg,
                         ridge_height=Measured(value=pl.ridge_height, source="inferred"),
                     )
-                roof = Roof(
+                new_roof = Roof(
                     id=pl.id, kind=pl.kind, requested=pl.requested, polygon=pl.outline.polygon,
                     outline_source=pl.outline.source, base_elevation=base,
                     type_param=Param(value=req_t, unit="none", source=t_src),
                     sources=pl.outline.refs, **kw)
-                roofs.append(roof)
-                if roof.kind != "terrace":  # a terrace is built after its stair is placed (below)
+                roofs.append(new_roof)
+                if new_roof.kind != "terrace":  # a terrace is built after its stair is placed (below)
                     notes: list = []
-                    build_roof_parts(roof, settings, notes)  # what the build repaired or left out is recorded, not silent
+                    build_roof_parts(new_roof, settings, notes)  # what the build repaired or left out is recorded, not silent
                     issues += [Issue(code=c, severity="warning", message=f"{pl.id}: {m}", sources=pl.outline.refs)
                                for c, m in dict(notes).items()]
             if plans and style_label:

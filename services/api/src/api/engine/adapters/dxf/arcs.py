@@ -42,6 +42,21 @@ def arc_from_bulge(ref: SourceRef, a: Point2, b: Point2, bulge: float, settings:
     return Arc(ref, c, r, math.atan2(a[1] - c[1], a[0] - c[0]), sweep, a, b)
 
 
+def bulge_is_flat(a: Point2, b: Point2, bulge: float, settings: Settings) -> bool:
+    """A bulge so small that its arc stays within tolerance_mm of the chord, or whose radius is above
+    arc_max_radius_mm: read as the straight chord. Exact: sagitta = chord * bulge / 2, radius = chord (1 + b^2) / 4b."""
+    d, bulge = math.dist(a, b), abs(bulge)
+    return bool(bulge) and d > settings.tolerance_mm and (
+        d * bulge / 2 <= settings.tolerance_mm or d * (1 + bulge**2) / (4 * bulge) > settings.arc_max_radius_mm)
+
+
+def chords_needed(sweep: float, radius: float, settings: Settings) -> int:
+    """Chords that keep an arc within arc_chord_sagitta_mm (before the arc_max_chords cap). An arc so flat that
+    the sagitta test cannot tell (acos of ~1) needs more than the cap."""
+    half = math.acos(1 - min(1.0, settings.arc_chord_sagitta_mm / radius))
+    return settings.arc_max_chords + 1 if half <= 0 else max(1, math.ceil(sweep / (2 * half) - 1e-9))
+
+
 def _same(a: Arc, b: Arc, settings: Settings) -> bool:
     near = math.radians(settings.diagonal_angle_tol_deg)
     turn = (a.start - b.start + math.pi) % math.tau - math.pi
@@ -138,7 +153,7 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
     for g in groups:
         sweep, rmax, rmin = g[0].sweep, max(a.radius for a in g), min(a.radius for a in g)
         radii = sorted({round(a.radius / tol) * tol for a in g})
-        n = max(1, math.ceil(sweep / (2 * math.acos(1 - min(1.0, sag / rmax))) - 1e-9))
+        n = chords_needed(sweep, rmax, settings)
         if n > settings.arc_max_chords:
             n = settings.arc_max_chords
             hold(g, f"limit of {settings.arc_max_chords} chords per arc")

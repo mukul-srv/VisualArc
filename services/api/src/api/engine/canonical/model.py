@@ -9,7 +9,7 @@ import json
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from api.engine.settings import DEFAULTS
 
@@ -57,7 +57,7 @@ class _Model(BaseModel):
 
 
 class Measured(_Model):
-    value: float
+    value: float = Field(allow_inf_nan=False)
     unit: Literal["mm"] = "mm"
     source: Provenance
 
@@ -147,9 +147,16 @@ class Param(_Model):
     unit: Literal["mm", "deg", "none"]
     source: Provenance
 
+    @field_validator("value")
+    @classmethod
+    def _finite(cls, v):
+        if isinstance(v, float) and not math.isfinite(v):
+            raise ValueError("value must be a finite number")
+        return v
+
 
 class Area(_Model):
-    value: float
+    value: float = Field(allow_inf_nan=False)
     unit: Literal["mm2"] = "mm2"
     source: Provenance
 

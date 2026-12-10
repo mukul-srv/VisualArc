@@ -21,7 +21,7 @@ from ezdxf import bbox as ezbbox
 from api.engine.canonical.model import Issue, SourceRef
 from api.engine.settings import DEFAULTS, Settings
 
-_ANCHOR_KINDS = ("LINE", "LWPOLYLINE")  # the geometry the reader builds walls/floors from
+_ANCHOR_KINDS = ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE")  # the geometry the reader builds walls/floors from
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,7 @@ class FloorScope:
 
 
 def strip_floor_prefix(layer: str, settings: Settings = DEFAULTS) -> str:
-    m = re.match(settings.floor_prefix_pattern, layer)
+    m = re.match(settings.floor_prefix_pattern, layer, re.IGNORECASE)
     return layer[m.end() :] if m else layer
 
 
@@ -143,7 +143,7 @@ def excluded_issue(c: Candidate) -> Issue:
 def detect_floors(doc, k: float, settings: Settings = DEFAULTS) -> Split:
     """`k` = drawing units -> mm. Candidates are sorted (natural key / left to right)."""
     wall_layers, floor_layers = settings.wall_layers, settings.floor_layers
-    pattern = re.compile(settings.floor_prefix_pattern)
+    pattern = re.compile(settings.floor_prefix_pattern, re.IGNORECASE)
     ents = list(doc.modelspace())
     prefixed = any(pattern.match(e.dxf.layer) for e in ents)
     left: dict[tuple[str, str], list] = defaultdict(list)
@@ -215,6 +215,10 @@ def detect_floors(doc, k: float, settings: Settings = DEFAULTS) -> Split:
                 left[("cluster without walls", e.dxf.layer)].append(e)
             continue
         anchor = [(e, b) for e in es if is_anchor(e) and (b := _box(e, k))]
+        if not anchor:  # walls without an extent (empty polylines): not a floor, reported with the rest
+            for e in es:
+                left[("cluster without walls", e.dxf.layer)].append(e)
+            continue
         candidates.append(
             Candidate(
                 key=key,
