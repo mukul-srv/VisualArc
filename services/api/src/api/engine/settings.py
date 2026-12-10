@@ -91,6 +91,7 @@ class Settings:
     terrace_railing_mm: float = 1100.0  # railing top above the deck (1000-1100 typical); a user's railing_height wins
     terrace_post_mm: float = 60.0  # square post section
     terrace_post_pitch_mm: float = 1500.0  # largest distance between post centres
+    terrace_max_bays: int = 2000  # railing bays on one roof (~3 km of railing); beyond it none is built and an issue says so
     terrace_handrail_w_mm: float = 60.0
     terrace_handrail_h_mm: float = 40.0
     terrace_baluster_mm: float = 16.0  # square baluster section

@@ -85,6 +85,7 @@ def test_defaults_match_document_08():
         "terrace_railing_mm": 1100.0,
         "terrace_post_mm": 60.0,
         "terrace_post_pitch_mm": 1500.0,
+        "terrace_max_bays": 2000,
         "terrace_handrail_w_mm": 60.0,
         "terrace_handrail_h_mm": 40.0,
         "terrace_baluster_mm": 16.0,

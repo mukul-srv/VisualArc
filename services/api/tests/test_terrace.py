@@ -4,6 +4,7 @@ Plans are synthetic and built from a few numbers; nothing here depends on a comm
 """
 
 import itertools
+from dataclasses import replace
 from pathlib import Path
 
 import ezdxf
@@ -168,6 +169,13 @@ def test_railing_is_continuous_round_the_deck_but_the_doorway(plan):
     posts = [Point(c[:2]) for c in parts["post"].triangles_center]
     assert any(p.distance(Polygon(r.gap)) < S.terrace_post_mm for p in posts)
     assert parts["handrail"].bounds[1][2] == pytest.approx(top + S.terrace_railing_mm)
+
+
+def test_a_railing_over_the_bay_cap_is_an_issue_not_a_crash(plan):
+    (r,) = floor(read(plan)).roofs
+    notes: list = []
+    parts = build_roof_parts(r, replace(S, terrace_max_bays=3), notes)
+    assert "post" not in parts and [n[0] for n in notes] == ["terrace_railing_too_long"]
 
 
 def test_railing_sizes_and_the_100_mm_rule():

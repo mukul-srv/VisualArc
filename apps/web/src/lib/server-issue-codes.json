@@ -141,6 +141,7 @@
   "stairwell_clipped",
   "terrace_no_stair",
   "terrace_railing_low",
+  "terrace_railing_too_long",
   "terrace_stair_inferred",
   "terrace_stair_level",
   "terrace_stair_no_landing",
