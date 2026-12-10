@@ -35,6 +35,8 @@ def _colour(c) -> str:
     if not c:
         return "000000"
     c = tuple(c) if isinstance(c, (tuple, list)) else (c,)
+    if not all(isinstance(v, (int, float)) for v in c):  # a pattern colour: ("P1",)
+        return "000000"
     if len(c) == 1:
         r = g = b = c[0]
     elif len(c) == 3:

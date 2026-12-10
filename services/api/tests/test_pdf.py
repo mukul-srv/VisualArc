@@ -174,6 +174,12 @@ def test_total_points_are_capped_too(monkeypatch, tmp_path):
         convert_pdf(PLAN, tmp_path / "x.dxf", 1, 1.0)
 
 
+def test_a_pattern_colour_falls_back_to_the_default():
+    from api.engine.adapters.pdf.reader import _colour
+
+    assert _colour(("P1",)) == "000000" and _colour(("P1", "x", "y")) == "000000" and _colour((1, 0, 0)) == "FF0000"
+
+
 def test_dimension_matching_is_bounded(monkeypatch):
     from api.engine.adapters.pdf import scale
 
