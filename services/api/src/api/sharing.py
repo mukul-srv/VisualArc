@@ -12,7 +12,13 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import func, select
 
 from api.access import MAX_COLLABORATORS, Who, owned
-from api.auth import CurrentUser, _norm_email, current_user, optional_user
+from api.auth import (
+    CurrentUser,
+    _norm_email,
+    current_user,
+    mutation_rate_limit,
+    optional_user,
+)
 from api.db import (
     ProjectGrantRow,
     ProjectInviteRow,
@@ -22,7 +28,7 @@ from api.db import (
     session,
 )
 
-router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user), Depends(mutation_rate_limit)])
 
 
 def principal(request: Request, share: str | None = None) -> Who:

@@ -162,6 +162,13 @@ def user_rate_limit(bucket: str, env: str, default: int):
     return dep
 
 
+def mutation_rate_limit(request: Request, user: CurrentUser) -> None:
+    """Router dependency: caps writes (not reads) per user per minute; each write may store a version."""
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        _hit(f"mutate:{user.id}", int(os.environ.get("MUTATION_RATE_LIMIT_PER_MIN", "60")),
+             "too many requests; try again in a minute")
+
+
 # ---- models -----------------------------------------------------------------------------
 
 

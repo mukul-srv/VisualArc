@@ -167,3 +167,18 @@ def test_import_owner_unknown_email(client, tmp_path):
     with pytest.raises(ValueError):
         import_projects("nobody@test.example")
     assert import_projects() == (1, 0)  # nothing was imported by the failed call
+
+
+def test_version_cap_is_429(client, proj, monkeypatch):
+    pid, _ = proj
+    monkeypatch.setenv("MAX_PROJECT_VERSIONS", str(len(client.get(f"{P}/{pid}/versions").json())))
+    r = client.post(f"{P}/{pid}/versions/1/restore")
+    assert r.status_code == 429 and "too many versions" in r.json()["detail"]
+
+
+def test_mutations_are_rate_limited_but_reads_are_not(other, monkeypatch):
+    monkeypatch.setenv("MUTATION_RATE_LIMIT_PER_MIN", "3")
+    pid = other.post(P, json={"name": "A"}).json()["project_id"]
+    codes = [other.patch(f"{P}/{pid}", json={"name": f"n{i}"}).status_code for i in range(3)]
+    assert codes == [200, 200, 429]
+    assert all(other.get(f"{P}/{pid}").status_code == 200 for _ in range(5))

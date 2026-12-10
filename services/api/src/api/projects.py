@@ -8,6 +8,7 @@ projects without HTTP.
 """
 
 import json
+import os
 import re
 import shutil
 from contextlib import contextmanager
@@ -21,7 +22,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from api.access import owned, project_role, via_link_only
-from api.auth import CurrentUser, current_user
+from api.auth import CurrentUser, current_user, mutation_rate_limit
 from api.bakes import delete_bakes
 from api.db import (
     CommentRow,
@@ -51,7 +52,7 @@ from api.generations import (
 from api.sharing import Principal
 from api.storage import blob_path, new_id
 
-router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user), Depends(mutation_rate_limit)])
 # read-only endpoints a share link may open (no session required)
 public_router = APIRouter(prefix="/api/v1")
 
@@ -84,8 +85,11 @@ NO_LIGHTING = {"location": None, "north_deg": 0.0, "lights": []}  # lighting set
 def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) -> ProjectVersionRow:
     """Append a version holding the row's current manifest. Caller holds the project row lock."""
     floors = row.data["floors"]
-    number = (db.scalar(select(func.max(ProjectVersionRow.number)).where(
-        ProjectVersionRow.project_id == row.id)) or 0) + 1
+    number, count = db.execute(select(func.max(ProjectVersionRow.number), func.count()).where(
+        ProjectVersionRow.project_id == row.id)).one()
+    if count >= int(os.environ.get("MAX_PROJECT_VERSIONS", "200")):
+        raise HTTPException(429, "this project has too many versions; delete it or start a new one")
+    number = (number or 0) + 1
     v = ProjectVersionRow(
         id=new_id(), project_id=row.id, number=number, created_by=user_id, message=message,
         snapshot={"floors": floors, "generation_ids": [f["generation_id"] for f in floors],

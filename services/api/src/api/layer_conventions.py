@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from api.access import owned
-from api.auth import CurrentUser, current_user
+from api.auth import CurrentUser, current_user, mutation_rate_limit
 from api.db import ProjectConventionsRow, ProjectRow, UploadRow, session
 from api.engine.adapters.dxf.reader import (
     USER_UNITS,
@@ -27,7 +27,7 @@ from api.storage import upload_path
 _NEEDS = {"units_missing": "units"}  # heights are never asked: presets fill them, tagged
 
 
-router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user), Depends(mutation_rate_limit)])
 
 
 def save_conventions(db: Session, pid: str, spec: ConventionsSpec) -> None:

@@ -22,7 +22,7 @@ from sqlalchemy import func, select, update
 
 from api import bakes
 from api.access import owned, project_role
-from api.auth import CurrentUser, current_user
+from api.auth import CurrentUser, current_user, mutation_rate_limit
 from api.db import (
     GenerationRow,
     JobRow,
@@ -46,7 +46,7 @@ from api.projects import (
 from api.storage import blob_path, new_id
 from api.uploads import _save
 
-router = APIRouter(prefix="/api/v1/jobs", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/api/v1/jobs", dependencies=[Depends(current_user), Depends(mutation_rate_limit)])
 log = logging.getLogger(__name__)
 
 STAGES = {"queued": 0, "parsing": 10, "building-model": 50, "exporting": 75, "done": 100}

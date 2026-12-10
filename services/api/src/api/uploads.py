@@ -6,6 +6,7 @@ used; the file is stored under a server-generated id.
 """
 
 
+import os
 import shutil
 import uuid
 from dataclasses import asdict
@@ -15,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import func, select
 
 from api.access import owned
 from api.auth import CurrentUser, current_user, user_rate_limit
@@ -102,6 +104,10 @@ async def _pdf_upload(path, upload_id: str, user, filename: str | None) -> dict:
 
 @router.post("/uploads", status_code=201, dependencies=[Depends(user_rate_limit("upload", "UPLOAD_RATE_LIMIT_PER_MIN", 30))])
 async def create_upload(request: Request, user: CurrentUser, filename: str | None = None) -> dict:
+    with session() as db:
+        if db.scalar(select(func.count()).select_from(UploadRow).where(UploadRow.owner_id == user.id)) >= int(
+                os.environ.get("MAX_USER_UPLOADS", "100")):
+            raise HTTPException(429, "too many uploads stored for this account")
     upload_id = new_id()
     path = request.state.path = upload_path(upload_id)
     try:
