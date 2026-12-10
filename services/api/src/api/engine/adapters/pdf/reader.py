@@ -19,7 +19,6 @@ from api.engine.adapters.dxf.reader import InputError
 from api.engine.canonical.model import Issue
 from api.engine.settings import DEFAULTS
 
-MM_PER_PT_AT_1 = 25.4 / 72  # one PDF point on paper, in mm
 MAX_PAGES = 50
 MAX_OBJECTS = 50_000  # vector objects per page: a backstop like the DXF entity limit, converted before reading
 

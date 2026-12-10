@@ -79,7 +79,7 @@ def _main(argv: list[str] | None) -> None:
         dest="max_bytes",
         type=_max_bytes,
         default=DEFAULTS.max_dxf_bytes,
-        help="input size limit in MB (provisional default 50)",
+        help=f"input size limit in MB (provisional default {DEFAULTS.max_dxf_bytes / 2**20:g})",
     )
     p.add_argument("--out", type=Path, help="write JSON here instead of stdout")
     p = sub.add_parser("interpret", help="DXF -> canonical model JSON")
@@ -89,7 +89,7 @@ def _main(argv: list[str] | None) -> None:
         dest="max_bytes",
         type=_max_bytes,
         default=DEFAULTS.max_dxf_bytes,
-        help="input size limit in MB (provisional default 50)",
+        help=f"input size limit in MB (provisional default {DEFAULTS.max_dxf_bytes / 2**20:g})",
     )
     p.add_argument("--wall-height", type=_positive_mm, help="wall height in mm")
     _opening_flags(p)
@@ -111,7 +111,7 @@ def _main(argv: list[str] | None) -> None:
         dest="max_bytes",
         type=_max_bytes,
         default=DEFAULTS.max_dxf_bytes,
-        help="input size limit in MB (provisional default 50)",
+        help=f"input size limit in MB (provisional default {DEFAULTS.max_dxf_bytes / 2**20:g})",
     )
     p.add_argument("--wall-height", type=_positive_mm, help="wall height in mm")
     _opening_flags(p)

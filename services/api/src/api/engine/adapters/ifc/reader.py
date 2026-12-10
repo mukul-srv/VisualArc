@@ -142,10 +142,6 @@ class _Ctx:
         return poly.simplify(self.s.ifc_snap_mm / 10), float(v[:, 2].min()), float(v[:, 2].max())
 
 
-def _snap(a: float, b: float, tol: float) -> tuple[float, float]:
-    return (a, a) if abs(a - b) <= tol else (a, b)
-
-
 def _rect_axes(poly: Polygon, tol: float):
     """(corners, long edge index) of the minimum rotated rectangle, axis-aligned corners snapped."""
     c = list(MultiPoint(list(poly.exterior.coords)).minimum_rotated_rectangle.exterior.coords)[:4]
@@ -158,7 +154,7 @@ def _rect_axes(poly: Polygon, tol: float):
     return list(zip(xs, ys, strict=True))
 
 
-def _wall(ctx: _Ctx, el, n: int):
+def _wall(ctx: _Ctx, el):
     fp = ctx.footprint(el)
     if fp is None:
         return None
@@ -264,7 +260,7 @@ def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_m
     roofs += of("IfcRoof")
     slab_fp = [(e, ctx.footprint(e)) for e in slabs]
     slab_fp = [(e, f) for e, f in slab_fp if f is not None]
-    walls = [(e, _wall(ctx, e, 0)) for e in of("IfcWall")]
+    walls = [(e, _wall(ctx, e)) for e in of("IfcWall")]
     walls = [(e, w) for e, w in walls if w is not None]
     if forced_elev is not None:
         own = None if st.Elevation is None else float(st.Elevation) * unit_mm
@@ -304,7 +300,7 @@ def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_m
     if low is not None and low < ctx.s.min_standard_wall_height_mm:
         ctx.issue("wall_height_below_standard", f"lowest wall height {low:g} mm is below the standard "
                   f"{ctx.s.min_standard_wall_height_mm:g} mm; kept as in the file, so tall furniture is lowered or left out")
-    openings = _openings(ctx, els, wall_of, finished, walls, wall_models)
+    openings = _openings(ctx, els, wall_of, finished, wall_models)
 
     rooms, heights = [], []
     for e in of("IfcSpace"):
@@ -324,7 +320,7 @@ def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_m
     else:
         ctx.issue("ifc_ceiling_height_missing", f"storey {st.Name or st.GlobalId} has no IfcSpace: no ceiling "
                   "height is known and none is assumed", [st])
-    cols = [c for e in of("IfcColumn") if (c := _column(ctx, e, finished)) is not None]
+    cols = [c for e in of("IfcColumn") if (c := _column(ctx, e)) is not None]
     stairs = [c for e in of("IfcStair") if (c := _stair(ctx, e)) is not None]
     roof_models = [c for e in roofs if (c := _roof(ctx, e)) is not None]
     for lst, pre in ((cols, "column"), (stairs, "stair"), (roof_models, "roof")):
@@ -335,7 +331,7 @@ def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_m
                  stairs=stairs, roofs=roof_models)
 
 
-def _openings(ctx: _Ctx, els, wall_of, finished, walls, wall_models) -> list[Opening]:
+def _openings(ctx: _Ctx, els, wall_of, finished, wall_models) -> list[Opening]:
     kept: list[Opening] = []
     cand = []
     for e in els:
@@ -416,7 +412,7 @@ def _detail(width: float, height: float, door: bool, s: Settings) -> OpeningDeta
                                  source="defaulted"))
 
 
-def _column(ctx: _Ctx, e, finished: float) -> Column | None:
+def _column(ctx: _Ctx, e) -> Column | None:
     fp = ctx.footprint(e)
     if fp is None:
         return None
