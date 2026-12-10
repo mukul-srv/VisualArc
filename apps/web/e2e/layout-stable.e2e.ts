@@ -32,3 +32,37 @@ for (const [name, viewport, touch] of [["desktop", { width: 1280, height: 800 },
     expect(seen[0]).toMatch(/scroll=0$/);
     await ctx.close();
   });
+
+// Saving shows the breadcrumb row, so the 3D view gets shorter at once while its canvas only follows after a debounce:
+// the stale canvas used to give the panel both scrollbars (and the new tab's slide-in one to the tab strip).
+for (const [name, viewport, deviceScaleFactor] of [["desktop", { width: 1366, height: 657 }, 1.25], ["narrow", { width: 911, height: 577 }, 1.5]] as const)
+  test(`saving a model as a project never shows scrollbars around the 3D view, ${name}`, async ({ browser }) => {
+    test.setTimeout(240_000);
+    const ctx = await browser.newContext({ storageState: "e2e/.auth/owner.json", viewport, deviceScaleFactor });
+    const page = await ctx.newPage();
+    await generateFixture(page);
+    await expect(page.getByRole("button", { name: "Model info" })).toBeVisible({ timeout: 90_000 });
+    await page.getByRole("note").getByRole("button", { name: "Save as project" }).click();
+    await page.getByLabel("Project name").fill(`e2e-still-${Date.now()}-${name}`);
+    await page.getByRole("tabpanel", { name: "Unsaved model" }).evaluate((first) => {
+      const seen = new Set<string>();
+      (window as unknown as { __seen: Set<string> }).__seen = seen;
+      const area = first.parentElement!;
+      const tick = () => {
+        for (const p of area.querySelectorAll('[role="tabpanel"]:not([hidden])'))
+          if (p.scrollWidth > p.clientWidth || p.scrollHeight > p.clientHeight) seen.add(`panel ${p.scrollWidth - p.clientWidth},${p.scrollHeight - p.clientHeight}`);
+        const strip = area.querySelector('[role="tablist"]')!.parentElement!;
+        if (getComputedStyle(strip).overflowY !== "hidden" && strip.scrollHeight > strip.clientHeight) seen.add("tab strip");
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/projects\/[^/]+\/model$/, { timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Model info" })).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+    // the debounced resize is done once the canvas fills the shorter view again
+    await expect.poll(() => page.locator("canvas:visible").first().evaluate((c) => c.clientWidth === c.parentElement!.clientWidth && c.clientHeight === c.parentElement!.clientHeight)).toBe(true);
+    expect(await page.evaluate(() => [...(window as unknown as { __seen: Set<string> }).__seen])).toEqual([]);
+    await ctx.close();
+  });
