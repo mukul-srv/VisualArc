@@ -16,3 +16,14 @@ test("one request per URL, shared by every reader; a failure is asked again; cle
   await fetchCanonical("/u", f);
   expect(f).toHaveBeenCalledTimes(2);
 });
+
+test("the cache is bounded: the least recently used URL is asked for again", async () => {
+  clearCanonical();
+  const f = vi.fn(async () => new Response("{}")) as unknown as typeof fetch;
+  for (let i = 0; i < 9; i++) await fetchCanonical(`/u${i}`, f);
+  expect(f).toHaveBeenCalledTimes(9);
+  await fetchCanonical("/u8", f); // still held
+  expect(f).toHaveBeenCalledTimes(9);
+  await fetchCanonical("/u0", f); // evicted
+  expect(f).toHaveBeenCalledTimes(10);
+});

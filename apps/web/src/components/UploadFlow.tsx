@@ -174,6 +174,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setBusy(true);
     const r = await splitUpload(pre.upload_id, { ...req.body, conventions: conv });
     setBusy(false);
+    if (r.ok && abort.current?.signal.aborted) return; // the user left: the Done toast opens it
     if (r.ok) done({ project: r.project_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);

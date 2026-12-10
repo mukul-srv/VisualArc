@@ -344,3 +344,18 @@ test("two stacked flights: up and down both, the flight overhead never blocks; t
   // the side of the lower flight is still a wall to someone standing beside it
   expect(resolveHeight(2, 0.05, 0, 0.05, supports, 0, limit)).toBeNull();
 });
+
+test("from one flight, stepping sideways into the side of a taller adjacent flight is blocked", () => {
+  const g = new THREE.Group();
+  for (let k = 1; k <= 19; k++) {
+    g.add(box("stair", (k - 1) * 0.25, k * 0.25, 0, k * 0.16, 0, 1, k === 1 ? { riser_height: { value: 160 } } : {})); // flight A, z 0..1
+    g.add(box("stair", (k - 1) * 0.25, k * 0.25, 0, k * 0.32, 1.2, 2.2)); // flight B beside it, twice as steep
+  }
+  g.add(box("floor_boundary", -3, 0, -0.001, 0, 0, 3));
+  g.updateMatrixWorld(true);
+  const supports = collectSupports(g);
+  const limit = stepUpLimit(g);
+  // on tread 8 of A (top 1.28 m), a step towards B lands at z 1.25 where B's tread is 2.56 m up
+  expect(stepOnto(2.0, 0.95, 1.28, 0.05, supports, 0, limit).ok).toBe(true); // along A: fine
+  expect(stepOnto(2.0, 1.25, 1.28, 0.3, supports, 0, limit).ok).toBe(false); // into B's side
+});

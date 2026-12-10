@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { buildPdfBody, EMPTY_PDF_FORM, type PdfBody, type PdfPage, type PdfScaleForm } from "../lib/pdf-scale";
+import { buildPdfBody, EMPTY_PDF_FORM, type PdfBody, type PdfPage, type PdfScaleForm } from "@/lib/pdf-scale";
 
 type Props = { pages: PdfPage[]; busy: boolean; onConvert: (body: PdfBody) => void };
 
