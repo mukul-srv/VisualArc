@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 mkdirSync("e2e-results", { recursive: true });
@@ -9,6 +10,8 @@ const ci = !!process.env.CI;
 const dbUrl = process.env.DATABASE_URL;
 if (!dbUrl || /\/visual_arc(\?|$)/.test(dbUrl))
   throw new Error("e2e writes to Postgres: set DATABASE_URL to a scratch database (not `visual_arc`), e.g. postgresql+psycopg://visual_arc:visual_arc@localhost:5432/visual_arc_agent");
+// CI has no Blender: a stub writes the bake outputs. E2E_BAKE_BLENDER runs a real one instead.
+const bakeBlender = process.env.E2E_BAKE_BLENDER ?? path.resolve(__dirname, "e2e", process.platform === "win32" ? "stub-bake.cmd" : "stub-bake.py");
 const api = "uv run uvicorn api.main:app --port 8000 > ../../apps/web/e2e-results/api.log 2>&1";
 
 export default defineConfig({
@@ -33,7 +36,7 @@ export default defineConfig({
     {
       command: api,
       cwd: "../../services/api",
-      env: { AUTH_RATE_LIMIT_PER_MIN: "200", UPLOAD_RATE_LIMIT_PER_MIN: "1000", MAX_USER_JOBS: "50", MUTATION_RATE_LIMIT_PER_MIN: "1000", MAX_USER_UPLOADS: "1000", MAX_PROJECT_VERSIONS: "1000", API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0" },
+      env: { BAKE_BLENDER: bakeBlender, AUTH_RATE_LIMIT_PER_MIN: "200", UPLOAD_RATE_LIMIT_PER_MIN: "1000", MAX_USER_JOBS: "50", MUTATION_RATE_LIMIT_PER_MIN: "1000", MAX_USER_UPLOADS: "1000", MAX_PROJECT_VERSIONS: "1000", API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0" },
       url: "http://127.0.0.1:8000/health",
       reuseExistingServer: false, // a reused API could carry the dev .env and DB
       timeout: 120_000,
