@@ -1,5 +1,4 @@
 import type { FormValues } from "./params";
-import type { ProjectTarget } from "../components/UploadForm";
 
 // What the upload page keeps and clears when the file or the project target changes. Everything
 // read from or typed for one file (heights, units, floor name and elevation, split rows) is cleared
@@ -14,6 +13,7 @@ export const EMPTY_FORM: FormValues = {
   windowHeight: "",
   windowSill: "",
 };
+export type ProjectTarget = { on: boolean; target: string; floorName: string; elevation: string };
 export const NO_TARGET: ProjectTarget = { on: false, target: "", floorName: "", elevation: "" };
 
 export function resetForNewFile(proj: ProjectTarget, locked: boolean) {

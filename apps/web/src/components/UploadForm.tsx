@@ -5,7 +5,8 @@ import { bboxSize, type SplitRow } from "../lib/split";
 import { HELP } from "../lib/help";
 import { Hint } from "./Hint";
 
-export type ProjectTarget = { on: boolean; target: string; floorName: string; elevation: string };
+import type { ProjectTarget } from "../lib/upload-state";
+export type { ProjectTarget };
 
 type Props = {
   pre: Preflight;
