@@ -47,14 +47,15 @@ def test_sweep_dry_run_lists_only_unreferenced_and_apply_removes_them(_data):
     fresh.write_bytes(b"x")
     for p in (orphan_gen, orphan_up):
         _age(p, 2)
+    sid = new_id() + new_id()
     with session() as db, db.begin():
-        db.add(SessionRow(id=new_id() + new_id(), user_id=c.get("/api/v1/auth/me").json()["id"], expires_at=datetime.now(UTC) - timedelta(days=1)))
+        db.add(SessionRow(id=sid, user_id=c.get("/api/v1/auth/me").json()["id"], expires_at=datetime.now(UTC) - timedelta(days=1)))
         db.add(EmailCodeRow(email="old@sweep.example", code_hash="x", attempts=0, sent_at=datetime.now(UTC) - timedelta(hours=2),
                             expires_at=datetime.now(UTC) - timedelta(hours=1)))
 
     found = sweep()
     assert found["generation_dirs"] == [orphan_gen.name] and found["upload_files"] == [orphan_up.name]
-    assert len(found["sessions"]) == 1 and found["email_codes"] == ["old@sweep.example"]
+    assert sid in found["sessions"] and "old@sweep.example" in found["email_codes"]  # the DB is shared with other tests
     assert orphan_gen.exists() and orphan_up.exists()  # dry run deletes nothing
 
     sweep(apply=True)
