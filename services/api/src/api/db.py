@@ -15,7 +15,7 @@ from sqlalchemy import (
     func,
     true,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 # compose credentials from docker-compose.yml / .env.example (local dev only)
@@ -95,12 +95,29 @@ class ProjectVersionRow(Base):
     snapshot: Mapped[dict] = mapped_column(JSONB)
 
 
+class ProjectGenerationRow(Base):
+    """Every generation any version of a project used (kept in step with project_versions.snapshot)."""
+
+    __tablename__ = "project_generations"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    generation_id: Mapped[str] = mapped_column(ForeignKey("generations.id"), primary_key=True, index=True)
+
+
+def link_generations(db: Session, version: ProjectVersionRow) -> None:
+    """Record the version's generations; call after the generation rows exist (flushes)."""
+    ids = set(version.snapshot.get("generation_ids", []))
+    if ids:
+        db.flush()
+        db.execute(insert(ProjectGenerationRow).values(
+            [{"project_id": version.project_id, "generation_id": g} for g in ids]).on_conflict_do_nothing())
+
+
 class ProjectGrantRow(Base):
     """A collaborator's role on a project ('viewer' | 'editor'); the owner is projects.owner_id."""
 
     __tablename__ = "project_grants"
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
     role: Mapped[str] = mapped_column(String(10))
     can_comment: Mapped[bool] = mapped_column(Boolean, server_default=true())  # restricts viewers only
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -111,7 +128,7 @@ class ProjectInviteRow(Base):
 
     __tablename__ = "project_invites"
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
-    email: Mapped[str] = mapped_column(String(254), primary_key=True)  # lowercased
+    email: Mapped[str] = mapped_column(String(254), primary_key=True, index=True)  # lowercased
     role: Mapped[str] = mapped_column(String(10))
     can_comment: Mapped[bool] = mapped_column(Boolean, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

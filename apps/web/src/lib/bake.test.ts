@@ -146,7 +146,7 @@ function setup(fetcher: () => Promise<Response>) {
   };
   const wall = scene.root.children[0] as THREE.Mesh;
   const original = wall.material;
-  return { baker: createBaker(host), host, states, baked: () => wall.material !== original, allow: (v: boolean) => (allowed = v) };
+  return { baker: createBaker(host), host, root: scene.root, states, baked: () => wall.material !== original, allow: (v: boolean) => (allowed = v) };
 }
 const settle = () => new Promise((r) => setTimeout(r, 250));
 
@@ -234,4 +234,24 @@ test("facade parts (skin, plinth) are baked like walls and change the key, so ol
   root.add(mesh(8, "facade_part"), mesh(9, "facade_part"));
   expect(bakeItems(root, new Set([pivot]))).toHaveLength(4); // wall, door leaf and the two parts
   expect(await keyOf(root, pivot)).not.toBe(before);
+});
+
+test("a bake no longer shown is freed once a newer one is, and the shown one is kept", async () => {
+  const t = setup(async () => reply(have));
+  const bakes = [fakeBake(2), fakeBake(2)];
+  const freed = bakes.map((b) => vi.spyOn(b.day.texture, "dispose"));
+  let n = 0;
+  t.host.load = async () => bakes[n++];
+  let generation = "a".repeat(32);
+  t.host.floors = () => [{ root: t.root, generation }];
+  t.baker.changed();
+  await settle();
+  expect(t.baked()).toBe(true);
+  generation = "b".repeat(32); // the scene now has another bake
+  t.baker.changed();
+  await settle();
+  expect(t.baked()).toBe(true);
+  expect(freed[0]).toHaveBeenCalledTimes(1);
+  expect(freed[1]).not.toHaveBeenCalled();
+  t.baker.dispose();
 });

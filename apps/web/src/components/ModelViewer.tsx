@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchCanonical } from "../lib/canonical";
+import { disposeModel } from "../lib/dispose-model";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -223,6 +225,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const applyView = useRef<(v: View, reframe: boolean) => void>(() => {});
   const floorId = view.activeId;
   const share = useRef<string | null>(null); // read-only link token
+  const syncSeq = useRef(0); // latest background manifest refresh; older answers are dropped
   const [sheetOpen, setSheetOpen] = useState(false); // the standalone model sheet: closed until something is selected or Info asks for it
   const [lightingOpen, setLightingOpen] = useState(false);
   const [shared, setShared] = useState<boolean | null>(null); // null until the URL is read; true: opened through a share link (no account pages)
@@ -285,8 +288,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   useEffect(() => {
     if (!roomsUrl || !roomsUrl.includes("/artifacts/glb")) return queueMicrotask(() => setRooms([]));
     let live = true;
-    fetch(canonicalUrl(roomsUrl), { credentials: "include" })
-      .then((r) => (r.ok ? r.json() : null))
+    fetchCanonical(canonicalUrl(roomsUrl))
       .then((c) => live && setRooms(c?.buildings?.[0]?.floors?.[0]?.rooms ?? []))
       .catch(() => live && setRooms([]));
     return () => {
@@ -788,7 +790,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     setTop.current = place;
 
     // the surroundings follow the building's footprint; they replace the grid while on
-    const lawnY = (b: THREE.Box3) => Math.min(groundLevel(model!, lowestMm.current), b.max.y) - 0.0015;
     const siteSync = () => {
       grid.visible = !around.isOn();
       if (!around.isOn() || !planBox) return;
@@ -1055,8 +1056,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const canonical = new Map(
           loads.filter((l) => l.url.includes("/artifacts/glb")).map((l) => [
             l.id,
-            fetch(canonicalUrl(l.url), { credentials: "include" })
-              .then((r) => (r.ok ? r.json() : null))
+            fetchCanonical(canonicalUrl(l.url))
               .then((c) => {
                 const floors = c?.buildings?.[0]?.floors;
                 return floors?.length === 1 ? floors[0] : null;
@@ -1138,7 +1138,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               stagers.push(stage);
               stage();
             })
-            .catch(() => {}); // no furniture is not an error: the model shows as before
+            .catch(() => settled(l.id)); // no furniture is not an error: the model shows as before; the floor must not wait for it
         });
         applyAll();
         applyLighting.current();
@@ -1240,13 +1240,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       clearTimeout(hintTimer);
       clearSelection();
       clearMeasure();
-      model?.traverse((o) => {
-        // free the previous floor's GPU memory when switching
-        const m = o as THREE.Mesh;
-        m.geometry?.dispose();
-        [m.material].flat().forEach((x) => x?.dispose());
-        (m.userData?.originalMaterial as THREE.Material | undefined)?.dispose();
-      });
+      if (model) disposeModel(model); // free the previous floor's GPU memory when switching
       cache.dispose();
       around.dispose();
       rig.dispose();
@@ -1255,6 +1249,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls.dispose();
       document.removeEventListener("theme", regrid);
       renderer.domElement.removeEventListener("webglcontextlost", onLost);
+      renderer.forceContextLoss(); // the browser caps live WebGL contexts: free this one now
       renderer.dispose();
       el.removeChild(renderer.domElement);
     };
@@ -1266,8 +1261,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     if (!manifest || viewing !== null) return;
     // offsets count too: they move the stairwells that furniture keeps clear on the floor above
     const key = (m: Manifest) => sortFloors(m.floors).map((f) => `${f.id}:${f.generation_id}:${f.offset?.x ?? 0}:${f.offset?.y ?? 0}`).join();
-    const onFocus = () =>
-      Promise.all([getProject(manifest.id, fetch, undefined, share.current), getBuilding(manifest.id, fetch, share.current)]).then(([r, br]) => {
+    const onFocus = () => {
+      const mine = ++syncSeq.current;
+      return Promise.all([getProject(manifest.id, fetch, undefined, share.current), getBuilding(manifest.id, fetch, share.current)]).then(([r, br]) => {
+        if (mine !== syncSeq.current) return; // a newer pass (or a changed manifest) owns the state
         const m = r.ok ? parseManifest(r.manifest) : null;
         if (!m || !br.ok || m.floors.length === 0) return;
         setBuilding((old) => (sameBuilding(old, br.building) ? old : br.building)); // only when offsets or pairings changed
@@ -1286,13 +1283,22 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setView((v) => (m.floors.some((f) => f.id === v.activeId) ? v : { ...v, activeId: pickFloor(m, null)!.id }));
         setTarget(projectTarget(m));
       });
+    };
+    let last = 0;
     const onVisible = () => document.visibilityState === "visible" && onFocus();
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisible); // coming back to this browser tab
+    const onWinFocus = () => {
+      if (Date.now() - last < 1000) return; // focus and visibilitychange fire together; at most one pass a second
+      last = Date.now();
+      onVisible();
+    };
     const offChanged = onProjectsChanged(onFocus); // a plan saved in this window; unsaved lighting is kept (above)
+    window.addEventListener("focus", onWinFocus);
+    document.addEventListener("visibilitychange", onVisible); // coming back to this browser tab
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- a counter, not a DOM node
+      syncSeq.current++; // a pass started for the old manifest must not write
       offChanged();
-      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("focus", onWinFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [manifest, viewing, setSite, setSavedSite, choices, views]);
@@ -1548,12 +1554,16 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       )}
       {live && (
         <div className="viewer-stack" data-walking={walking || undefined}>
-          {walking && (
-            <p role="status" className="glass viewer-walkhint">
-              <span className="fine-only">WASD or arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
-              <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
-            </p>
-          )}
+          {/* one live region that stays mounted, so a note or hint added later is announced */}
+          <div role="status" className="viewer-live">
+            {walking && (
+              <p className="glass viewer-walkhint">
+                <span className="fine-only">WASD or arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
+                <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
+              </p>
+            )}
+            {notes.map((n) => <p key={n} className="glass viewer-note">{n}</p>)}
+          </div>
           {hasTour && tour && (
             <TourControls
               tour={tour}
@@ -1565,7 +1575,6 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               onJump={(n) => tourApi.current.jump(n)}
             />
           )}
-          {notes.map((n) => <p key={n} role="status" className="glass viewer-note">{n}</p>)}
         </div>
       )}
       {walking && (

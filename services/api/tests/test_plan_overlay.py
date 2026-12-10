@@ -62,3 +62,16 @@ def test_overlay_roles():
     assert viewer.get(f"{P}/{pid}/floors/{fid}/plan").status_code == 200
     assert stranger.get(f"{P}/{pid}/floors/{fid}/plan").status_code == 404
     assert owner.get(f"{P}/{pid}/floors/nope/plan").status_code == 404
+
+
+def test_overlay_parses_source_and_model_once_across_gets(monkeypatch):
+    import api.plan_overlay as po
+
+    calls = []
+    real = po.load_doc
+    monkeypatch.setattr(po, "load_doc", lambda *a, **k: calls.append(1) or real(*a, **k))
+    c = TestClient(app)
+    pid, fid = _project(c)
+    a = c.get(f"{P}/{pid}/floors/{fid}/plan").json()
+    b = c.get(f"{P}/{pid}/floors/{fid}/plan").json()
+    assert a == b and len(calls) == 1

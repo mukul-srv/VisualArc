@@ -84,7 +84,8 @@ def straight_skeleton(
     max_events: int = DEFAULTS.roof_skeleton_max_events,
     max_queue: int = DEFAULTS.roof_skeleton_max_queue,
 ) -> Skeleton:
-    ring = clean_ring(points, tol)
+    span = max(max(p[0] for p in points) - min(p[0] for p in points), max(p[1] for p in points) - min(p[1] for p in points))
+    ring = clean_ring(points, max(tol, REL_COINCIDENT * span))  # relative, like every other tolerance here
     n = len(ring)
     size = max(max(p[0] for p in ring) - min(p[0] for p in ring), max(p[1] for p in ring) - min(p[1] for p in ring))
     eps = REL_EVENT * size + REL_EVENT  # event tolerance (time and distance)
@@ -167,7 +168,7 @@ def straight_skeleton(
                 kill(u)
             kill(v)
 
-    ztol = REL_COINCIDENT * size + REL_COINCIDENT
+    ztol = REL_COINCIDENT * size + REL_COINCIDENT  # also the node merge of _faces
 
     def settle(x):
         """Merge a new vertex with a neighbour at the same point (a zero-length edge, e.g. two reflex
@@ -298,7 +299,7 @@ def straight_skeleton(
             finish(v2)
     if alive:
         raise SkeletonError("the wavefront did not collapse (degenerate polygon)")
-    return replace(_faces(ring, nodes, arcs, tol), pushed=pushed)
+    return replace(_faces(ring, nodes, arcs, max(tol, ztol)), pushed=pushed)
 
 
 def _faces(ring, nodes, arcs, tol) -> Skeleton:
@@ -316,6 +317,8 @@ def _faces(ring, nodes, arcs, tol) -> Skeleton:
         for j in order[ai + 1 :]:
             if nodes[j][0] - nodes[i][0] > tol:
                 break
+            if i < n and j < n and (j - i) % n in (1, n - 1):
+                continue  # neighbours on the ring: its edges are longer than the tolerance
             if abs(nodes[j][2] - nodes[i][2]) <= tol and math.dist(nodes[i][:2], nodes[j][:2]) <= tol:
                 ri, rj = find(i), find(j)
                 parent[max(ri, rj)] = min(ri, rj)

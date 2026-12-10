@@ -39,12 +39,15 @@ def save_conventions(db: Session, pid: str, spec: ConventionsSpec) -> None:
         row.preset, row.mapping = spec.preset, spec.mapping
 
 
-def preflight(path, project, settings, units: str | None = None, units_override: bool = False) -> dict:
+def preflight(path, project, settings, units: str | None = None, units_override: bool = False, doc=None) -> dict:
     """What the form needs from a read of the upload: issues, required params, floor candidates."""
     codes = {i.code for i in project.issues}
     candidates = []
     if "floor_split_unconfirmed" in codes:  # read_dxf already checked the units
-        doc = load_doc(path)
+        try:
+            doc = load_doc(path) if doc is None else doc
+        except InputError as e:
+            raise HTTPException(422, str(e)) from e
         candidates = [c.to_dict() for c in detect_floors(doc, resolve_scale(doc, units, units_override), settings).candidates]
     return {
         "issues": [i.model_dump(mode="json") for i in project.issues],

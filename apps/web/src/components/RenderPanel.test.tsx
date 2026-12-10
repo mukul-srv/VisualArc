@@ -8,6 +8,7 @@ const render = (state: RenderState) =>
 
 test("idle: settings, start, screenshot and the approximation notes are shown", () => {
   const html = render(IDLE_RENDER);
+  expect(html).toMatch(/^<dialog[^>]*aria-label="Render"/); // a native modal dialog
   expect(html).toContain("Start render");
   expect(html).toContain("Screenshot (realtime PNG)");
   expect(html).toContain("1080p");

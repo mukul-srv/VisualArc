@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import threading
@@ -10,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from api import mail
 from api.db import EmailCodeRow, UserRow, session
 
+log = logging.getLogger(__name__)
 TTL = timedelta(minutes=10)
 COOLDOWN = timedelta(seconds=60)
 MAX_ATTEMPTS = 5
@@ -19,14 +21,20 @@ def _spawn(fn, *args) -> None:  # tests swap this for a direct call
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
+def _send_safely(*args) -> None:
+    try:
+        mail.send(*args)
+    except Exception:
+        log.exception("verification mail failed")
+
+
 def required() -> bool:
-    # a configured mailer turns verification on; REQUIRE_EMAIL_VERIFICATION=1/0 overrides
-    flag = os.environ.get("REQUIRE_EMAIL_VERIFICATION")
-    return mail.configured() if flag is None else flag == "1"
+    # fail safe: on unless REQUIRE_EMAIL_VERIFICATION=0
+    return os.environ.get("REQUIRE_EMAIL_VERIFICATION") != "0"
 
 
 def _hash(email: str, code: str) -> str:
-    key = (os.environ.get("SESSION_SECRET") or "dev-only").encode()
+    key = os.environ["SESSION_SECRET"].encode()  # startup refuses to run without it when verification is on
     return hmac.new(key, f"{email}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
@@ -48,7 +56,7 @@ def send_code(email: str) -> bool:
         db.commit()
     text, html = mail.code_email(code, int(TTL.total_seconds() // 60))
     # off the request thread: SMTP latency must not reveal which accounts exist
-    _spawn(mail.send, email, f"{code} is your Edifeye code", text, html)
+    _spawn(_send_safely, email, f"{code} is your Edifeye code", text, html)
     return True
 
 

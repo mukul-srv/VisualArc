@@ -101,7 +101,7 @@ def test_empty_floor_from_an_image_then_calibrate_and_trace(client):
     assert cal["source"] == "user_provided" and cal["distance_mm"] == 6000
     assert len(client.get(f"{P}/{pid}/versions").json()) == n + 1
     # trace a wall with the normal editing ops; the server builds the floor from them
-    edit = {"op": "add_wall", "id": "t1", "start": [0, 0], "end": [4000, 0], "thickness": 200}
+    edit = {"op": "add_wall", "id": "e1", "start": [0, 0], "end": [4000, 0], "thickness": 200}
     jid = client.put(f"/api/v1/jobs/projects/{pid}/floors/{fid}/edits", json={"edits": [edit]}).json()["job_id"]
     jobs.execute(jid)
     job = client.get(f"/api/v1/jobs/{jid}").json()
@@ -158,3 +158,15 @@ def test_a_stranger_cannot_add_a_traced_floor_and_leaves_nothing_behind(client, 
     r = other.post("/api/v1/trace/floors", params={"floor_name": "G", "project_id": pid}, content=_png())
     assert r.status_code == 404
     assert sorted(p.name for p in tmp_path.glob("*.dxf")) == before  # no blank DXF written for the refused request
+
+
+def test_failed_trace_floor_leaves_the_data_dir_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setenv("API_DATA_DIR", str(tmp_path))
+    c = TestClient(app)
+    first = c.post("/api/v1/trace/floors", params={"floor_name": "G", "project_name": "T", "elevation": 0}, content=_png())
+    assert first.status_code == 201, first.text
+    pid = first.json()["project_id"]
+    before = {str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")}
+    dup = c.post("/api/v1/trace/floors", params={"floor_name": "G", "project_id": pid, "elevation": 3000}, content=_png())
+    assert dup.status_code == 422
+    assert {str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")} == before

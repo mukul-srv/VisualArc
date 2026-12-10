@@ -9,6 +9,7 @@ projects without HTTP.
 
 import json
 import re
+import shutil
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -16,23 +17,26 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from api.access import owned, project_role
+from api.access import owned, project_role, via_link_only
 from api.auth import CurrentUser, current_user
 from api.bakes import delete_bakes
 from api.db import (
     CommentRow,
     GenerationRow,
     ProjectConventionsRow,
+    ProjectGenerationRow,
     ProjectGrantRow,
     ProjectRow,
     ProjectVersionRow,
     UserRow,
+    link_generations,
     session,
 )
 from api.engine.adapters.dxf.split import FloorScope
-from api.engine.canonical.model import Issue, Measured
+from api.engine.canonical.model import Issue, Measured, load_canonical_dict
 from api.engine.edits import EditsRequest
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS
@@ -94,6 +98,7 @@ def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) ->
     )
     db.add(v)
     db.flush()
+    link_generations(db, v)
     db.refresh(v)  # loads the server-side created_at
     return v
 
@@ -151,81 +156,88 @@ def add_floor(
     # the row lock serialises adds to one project, so no floor is lost (and floor ids
     # stay unique); generation runs inside it. shortcut: a long generation blocks
     # other adds to the same project, fine at this scale.
-    with _tx(db) as db:  # noqa: PLR1704
-        row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=True, need="editor")
-        manifest = row.data
-        # project parameters the user set apply to every floor unless this request gives its own
-        req = req.model_copy(update={k: v for k, v in manifest.get("parameters", {}).items()
-                                     if k not in req.model_fields_set})
-        stored = req.model_dump(mode="json")  # what regeneration replays (project conventions apply then)
-        saved = db.get(ProjectConventionsRow, pid)
-        if req.conventions is None and saved is not None:  # the project's conventions apply
-            req = req.model_copy(update={
-                "conventions": ConventionsSpec(preset=saved.preset, mapping=saved.mapping)})
-        name = req.floor_name.strip()
-        if any(f["name"].casefold() == name.casefold() for f in manifest["floors"]):
-            raise HTTPException(422, f"floor name {name!r} already exists in this project")
-        elevation = req.elevation
-        if elevation is None:
-            step = DEFAULTS.preset(req.building_type).floor_to_floor
-            top = max((f["elevation"]["value"] for f in manifest["floors"]), default=None)
-            elevation = 0.0 if top is None else top + step
-            assumed = f"Floor elevation assumed {elevation:g} mm " + (
-                "(first floor of the project)"
-                if top is None
-                else f"(highest floor {top:g} mm + {step:g} mm {req.building_type} floor-to-floor)"
+    gid = None  # set once run_generation wrote its directory; removed again if this call then fails
+    made: list[str] = []  # the old top floor's regenerated generation, likewise
+    try:
+        with _tx(db) as db:  # noqa: PLR1704
+            row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=True, need="editor")
+            manifest = row.data
+            # project parameters the user set apply to every floor unless this request gives its own
+            req = req.model_copy(update={k: v for k, v in manifest.get("parameters", {}).items()
+                                         if k not in req.model_fields_set})
+            stored = req.model_dump(mode="json")  # what regeneration replays (project conventions apply then)
+            saved = db.get(ProjectConventionsRow, pid)
+            if req.conventions is None and saved is not None:  # the project's conventions apply
+                req = req.model_copy(update={
+                    "conventions": ConventionsSpec(preset=saved.preset, mapping=saved.mapping)})
+            name = req.floor_name.strip()
+            if any(f["name"].casefold() == name.casefold() for f in manifest["floors"]):
+                raise HTTPException(422, f"floor name {name!r} already exists in this project")
+            elevation = req.elevation
+            if elevation is None:
+                step = DEFAULTS.preset(req.building_type).floor_to_floor
+                top = max((f["elevation"]["value"] for f in manifest["floors"]), default=None)
+                elevation = 0.0 if top is None else top + step
+                assumed = f"Floor elevation assumed {elevation:g} mm " + (
+                    "(first floor of the project)"
+                    if top is None
+                    else f"(highest floor {top:g} mm + {step:g} mm {req.building_type} floor-to-floor)"
+                )
+            if any(f["elevation"]["value"] == elevation for f in manifest["floors"]):
+                raise HTTPException(
+                    422, f"a floor at elevation {elevation:g} mm already exists in this project"
+                )
+            # id = creation index: deterministic, stable when the viewer sorts by elevation,
+            # unique within a version (a restore may reuse an id for a different generation)
+            # (next after the highest existing index, so ids stay unique after a floor was removed)
+            fid = f"floor-{1 + max((_floor_index(f['id']) for f in manifest['floors']), default=-1)}"
+            # a roof belongs to the highest floor only (an equal elevation is rejected above)
+            auto = roof is None
+            if auto:
+                roof = all(elevation > f["elevation"]["value"] for f in manifest["floors"])
+            gid, issues = run_generation(
+                req, owner_id, db=db, floor_id=fid, floor_name=name, floor_elevation=elevation,
+                elevation_assumed=assumed, scope=scope, progress=progress, roof=roof,
+                stairs_below=_stairs_below(db, manifest["floors"], {"elevation": {"value": elevation}}),
             )
-        if any(f["elevation"]["value"] == elevation for f in manifest["floors"]):
-            raise HTTPException(
-                422, f"a floor at elevation {elevation:g} mm already exists in this project"
-            )
-        # id = creation index: deterministic, stable when the viewer sorts by elevation,
-        # unique within a version (a restore may reuse an id for a different generation)
-        # (next after the highest existing index, so ids stay unique after a floor was removed)
-        fid = f"floor-{1 + max((_floor_index(f['id']) for f in manifest['floors']), default=-1)}"
-        # a roof belongs to the highest floor only (an equal elevation is rejected above)
-        auto = roof is None
-        if auto:
-            roof = all(elevation > f["elevation"]["value"] for f in manifest["floors"])
-        gid, issues = run_generation(
-            req, owner_id, db=db, floor_id=fid, floor_name=name, floor_elevation=elevation,
-            elevation_assumed=assumed, scope=scope, progress=progress, roof=roof,
-            stairs_below=_stairs_below(db, manifest["floors"], {"elevation": {"value": elevation}}),
-        )
-        if gid is None:
-            return blocked_response(issues)
-        floors = list(manifest["floors"])
-        if auto and roof and floors:
-            prev = max(floors, key=lambda f: f["elevation"]["value"])
-            if prev.get("roof"):  # the old top floor gives its roof up
-                moved = _replay(db, pid, prev, {}, False, owner_id, floors=manifest["floors"])[0]
-                if moved is None:
-                    issues = [*issues, {
-                        "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
-                        "message": f"floor {prev['name']!r} still has a roof; it could not be regenerated"}]
-                else:
-                    floors = [moved if f["id"] == prev["id"] else f for f in floors]
-        floor = {
-            "id": fid,
-            "name": name,
-            "elevation": Measured(
-                value=elevation, source="defaulted" if assumed else "user_provided"
-            ).model_dump(mode="json"),
-            "generation_id": gid,
-            "roof": roof,
-            "request": stored,
-            "elevation_assumed": assumed,
-            "scope": None if scope is None else {
-                "handles": sorted(scope.handles), "offset": list(scope.offset),
-                "notes": [i.model_dump(mode="json") for i in scope.notes]},
-        }
-        row.data = {
-            **manifest,
-            "floors": [*floors, floor],
-            "params": {**manifest.get("params", {}), fid: _params(req)},
-        }
-        if version:
-            _version(db, row, owner_id, f"Added floor {name}")
+            if gid is None:
+                return blocked_response(issues)
+            floors = list(manifest["floors"])
+            if auto and roof and floors:
+                prev = max(floors, key=lambda f: f["elevation"]["value"])
+                if prev.get("roof"):  # the old top floor gives its roof up
+                    moved = _replay(db, pid, prev, {}, False, owner_id, floors=manifest["floors"])[0]
+                    if moved is None:
+                        issues = [*issues, {
+                            "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
+                            "message": f"floor {prev['name']!r} still has a roof; it could not be regenerated"}]
+                    else:
+                        made.append(moved["generation_id"])
+                        floors = [moved if f["id"] == prev["id"] else f for f in floors]
+            floor = {
+                "id": fid,
+                "name": name,
+                "elevation": Measured(
+                    value=elevation, source="defaulted" if assumed else "user_provided"
+                ).model_dump(mode="json"),
+                "generation_id": gid,
+                "roof": roof,
+                "request": stored,
+                "elevation_assumed": assumed,
+                "scope": None if scope is None else {
+                    "handles": sorted(scope.handles), "offset": list(scope.offset),
+                    "notes": [i.model_dump(mode="json") for i in scope.notes]},
+            }
+            row.data = {
+                **manifest,
+                "floors": [*floors, floor],
+                "params": {**manifest.get("params", {}), fid: _params(req)},
+            }
+            if version:
+                _version(db, row, owner_id, f"Added floor {name}")
+    except BaseException:
+        _discard(([gid] if gid is not None else []) + made)
+        raise
     return {"floor": floor, **result(gid, issues)}
 
 
@@ -280,12 +292,12 @@ def project_from_generation(req: FromGeneration, user: CurrentUser):
     model's own canonical data, so nothing is restated; the model itself is not regenerated."""
     with session() as db, db.begin():
         g = owned(db, GenerationRow, req.generation_id, user.id, "unknown generation", lock=True)  # serialises concurrent saves of one model
-        used = db.scalar(select(ProjectVersionRow.id).where(
-            ProjectVersionRow.snapshot["generation_ids"].contains([g.id])).limit(1))
+        used = db.scalar(select(ProjectGenerationRow.project_id).where(
+            ProjectGenerationRow.generation_id == g.id).limit(1))
         if used is not None:
             raise HTTPException(409, "this model already belongs to a project")
         try:
-            canon = json.loads(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
+            canon = load_canonical_dict(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
             src = canon["buildings"][0]["floors"][0]
             elevation = Measured.model_validate(src["elevation"]).model_dump(mode="json")
             name = src["name"]
@@ -316,11 +328,18 @@ def list_projects(user: CurrentUser):
             ProjectRow.owner_id == user.id,
             ProjectRow.id.in_(select(ProjectGrantRow.project_id).where(
                 ProjectGrantRow.user_id == user.id))))).all()
+        ids = [r.id for r in rows]
+        latest = {v.project_id: v for v in db.scalars(
+            select(ProjectVersionRow).where(ProjectVersionRow.project_id.in_(ids))
+            .ext(distinct_on(ProjectVersionRow.project_id))
+            .order_by(ProjectVersionRow.project_id, ProjectVersionRow.number.desc()))}
+        roles = dict(db.execute(select(ProjectGrantRow.project_id, ProjectGrantRow.role).where(
+            ProjectGrantRow.user_id == user.id, ProjectGrantRow.project_id.in_(ids))).all())
         out = []
         for r in rows:
-            v = _latest(db, r.id)
+            v = latest.get(r.id)
             out.append({
-                "id": r.id, "role": project_role(db, r, user.id), "name": r.data["name"], "floor_count": len(r.data["floors"]),
+                "id": r.id, "role": "owner" if r.owner_id == user.id else roles.get(r.id), "name": r.data["name"], "floor_count": len(r.data["floors"]),
                 "version": v.number if v else 0,
                 "updated_at": (v.created_at if v else r.created_at).isoformat(),
                 "thumbnail": None,
@@ -338,6 +357,8 @@ def get_project(pid: str, who: Principal, version: int | None = None):
     """Current manifest, or the snapshot of `?version=N` (read-only history)."""
     with session() as db:
         row = owned(db, ProjectRow, pid, who, "unknown project", need="viewer")
+        if via_link_only(db, row, who):
+            version = None  # a share link shows the current state only, never history
         v = _latest(db, pid) if version is None else _version_row(db, pid, version)
         return _manifest(row, v, project_role(db, row, who))
 
@@ -550,7 +571,7 @@ def _element_ids(db: Session, generation_id: str) -> set[str]:
     """Ids a viewer can select in a generation's canonical model."""
     g = db.get(GenerationRow, generation_id)
     try:
-        canon = json.loads(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
+        canon = load_canonical_dict(blob_path(f"{g.blob_prefix}/model.canonical.json").read_text("utf-8"))
     except (AttributeError, OSError, ValueError) as e:
         raise HTTPException(503, "this floor's model data could not be read; try again later") from e
     ids: set[str] = set()
@@ -663,7 +684,7 @@ def _stairs_below(db: Session, floors: list[dict], f: dict) -> list[tuple[str, l
     off = lambda m: (m.get("offset", {}).get("x", 0.0), m.get("offset", {}).get("y", 0.0))
     dx, dy = off(below)[0] - off(f)[0], off(below)[1] - off(f)[1]
     try:
-        canon = json.loads(blob_path(f"{row.blob_prefix}/model.canonical.json").read_text("utf-8"))
+        canon = load_canonical_dict(blob_path(f"{row.blob_prefix}/model.canonical.json").read_text("utf-8"))
         stairs = canon["buildings"][0]["floors"][0]["stairs"]
     except (OSError, ValueError, KeyError, IndexError):
         return []
@@ -687,11 +708,17 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
     gid, found = run_generation(
         req, user_id, db=db, floor_id=f["id"], floor_name=f["name"],
         floor_elevation=f["elevation"]["value"], elevation_assumed=f.get("elevation_assumed"),
-        scope=scope, progress=progress, roof=roof, edits=EditsRequest(edits=f.get("edits", [])).edits,
+        scope=scope, progress=progress, roof=roof, edits=EditsRequest.model_validate({"edits": f.get("edits", [])}, context={"stored": True}).edits,
         stairs_below=_stairs_below(db, list(floors), f), check_upload=False)  # editor access to the project covers its stored uploads
     if gid is None:
         return None, found
     return {**f, "generation_id": gid, "roof": roof, "request": {**f["request"], **overrides}}, found
+
+
+def _discard(gids) -> None:
+    """Delete generation directories whose transaction failed (rows were never committed)."""
+    for g in gids:
+        shutil.rmtree(blob_path(f"generations/{g}"), ignore_errors=True)
 
 
 def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
@@ -701,6 +728,7 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     class _Blocked(Exception):
         pass
 
+    made: list[str] = []  # generations written by this attempt
     try:
         with session() as db, db.begin():
             row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
@@ -715,6 +743,7 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
                                        user_id, progress, floors=current)
                 issues += found
                 if moved is not None:
+                    made.append(moved["generation_id"])
                     floors.append(moved)
                     current = [moved if g["id"] == f["id"] else g for g in current]
             floors.sort(key=lambda g: [h["id"] for h in manifest["floors"]].index(g["id"]))  # manifest order
@@ -726,7 +755,11 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
             v = _version(db, row, user_id, f"Parameters changed: {names}"[:200])
             number = v.number
     except _Blocked:
+        _discard(made)
         return blocked_response(issues)
+    except BaseException:
+        _discard(made)
+        raise
     return {"project_id": pid, "version": number, "floors": floors, "issues": issues}
 
 
@@ -736,6 +769,7 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
     class _Blocked(Exception):
         pass
 
+    moved = None
     try:
         with session() as db, db.begin():
             row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
@@ -751,4 +785,8 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
             number = v.number
     except _Blocked:
         return blocked_response(issues)
+    except BaseException:
+        if moved is not None:
+            _discard([moved["generation_id"]])
+        raise
     return {"project_id": pid, "version": number, "floor": moved, "issues": issues}

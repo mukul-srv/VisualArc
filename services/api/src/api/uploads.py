@@ -7,6 +7,7 @@ used; the file is stored under a server-generated id.
 
 
 import shutil
+import uuid
 from dataclasses import asdict
 from typing import Literal
 
@@ -16,15 +17,16 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.access import owned
-from api.auth import CurrentUser, current_user
+from api.auth import CurrentUser, current_user, user_rate_limit
 from api.db import UploadRow, session
 from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
 from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, resolve_scale
 from api.engine.adapters.dxf.split import FloorScope, detect_floors, excluded_issue
-from api.engine.adapters.ifc.reader import is_ifc, read_ifc, storeys
+from api.engine.adapters.ifc.reader import is_ifc, open_ifc, read_ifc, storeys
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1, ratio_from_two_points
+from api.engine.canonical.model import Issue
 from api.engine.settings import DEFAULTS
 from api.generations import GenerationRequest, read_project, request_settings
 from api.layer_conventions import preflight, save_conventions
@@ -58,14 +60,26 @@ def get_presets() -> dict:
     return {k: asdict(v) for k, v in DEFAULTS.building_presets}
 
 
+def _ifc_read(path):
+    model = open_ifc(path)  # parsed once for both reads
+    project = read_ifc(path, model=model)
+    return project, [] if has_blocking(project) else storeys(path, model)
+
+
+def _dxf_preflight(path) -> tuple[dict, dict]:
+    """Inventory + read + preflight of a stored DXF, parsing the file once. Sync: CPU-bound, run in a thread."""
+    doc = load_doc(path)
+    project = read_dxf(path, building_type="residential", doc=doc)
+    return build_inventory(path, doc=doc), preflight(path, project, DEFAULTS, doc=doc)
+
+
 async def _ifc_upload(path, upload_id: str, user, filename: str | None) -> dict:
     """An IFC body: read once for the issues and the storeys; the project is made by POST /uploads/{id}/ifc."""
-    project = read_ifc(path)
+    project, floors = await run_in_threadpool(_ifc_read, path)
     with session() as db:
         name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
         db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user.id, filename=name))
         db.commit()
-    floors = [] if has_blocking(project) else storeys(path)
     return {"upload_id": upload_id, "kind": "ifc", "storeys": floors,
             "inventory": {"layers": [], "entity_counts": {}},  # DXF-only parts of the contract: empty
             "issues": [i.model_dump(mode="json") for i in project.issues], "needs": [],
@@ -86,7 +100,7 @@ async def _pdf_upload(path, upload_id: str, user, filename: str | None) -> dict:
             "needs": ["scale"], "floor_candidates": []}
 
 
-@router.post("/uploads", status_code=201)
+@router.post("/uploads", status_code=201, dependencies=[Depends(user_rate_limit("upload", "UPLOAD_RATE_LIMIT_PER_MIN", 30))])
 async def create_upload(request: Request, user: CurrentUser, filename: str | None = None) -> dict:
     upload_id = new_id()
     path = request.state.path = upload_path(upload_id)
@@ -99,8 +113,7 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
             await run_in_threadpool(convert_in_place, path)
         if is_ifc(path):
             return await _ifc_upload(path, upload_id, user, filename)
-        inventory = build_inventory(path)
-        project = read_dxf(path, building_type="residential")
+        inventory, pre = await run_in_threadpool(_dxf_preflight, path)
     except InputError as e:
         path.unlink(missing_ok=True)
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
@@ -117,7 +130,7 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
     except BaseException:
         path.unlink(missing_ok=True)  # no blob without its metadata row
         raise
-    return {"upload_id": upload_id, "inventory": inventory, **preflight(path, project, DEFAULTS)}
+    return {"upload_id": upload_id, "inventory": inventory, **pre}
 
 
 class FloorConfirm(BaseModel):
@@ -256,12 +269,13 @@ def import_ifc(upload_id: str, req: IfcImport, user: CurrentUser):
     path = upload_path(upload_id)
     if not path.is_file() or not is_ifc(path):
         raise HTTPException(422, "this upload is not an IFC file")
-    whole = read_ifc(path)
+    model = open_ifc(path)
+    whole = read_ifc(path, model=model)
     issues = [i.model_dump(mode="json") for i in whole.issues]
     if has_blocking(whole):
         return JSONResponse(status_code=409, content={"detail": "blocking issues; no project generated",
                                                       "issues": issues})
-    levels = storeys(path)
+    levels = storeys(path, model)
     elevs = [s["elevation"] for s in levels if s["elevation"] is not None]
     if len(set(elevs)) < len(elevs):
         raise HTTPException(422, "two storeys share an elevation; floors need unique elevations")
@@ -332,13 +346,24 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
             raise HTTPException(422, "this upload is not a PDF")
         s = req.scale
         ratio = s.ratio if s.kind == "ratio" else ratio_from_two_points(s.p1, s.p2, s.distance_mm)
-        tmp = path.with_name(path.name + ".tmp")
-        notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
-        tmp.replace(path)
-        inventory = build_inventory(path)
-        project = read_dxf(path, building_type="residential")
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # unique: two conversions never share a file
+        side = path.with_name(path.name + ".pdfscale.json")
+        try:
+            notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
+            side.unlink(missing_ok=True)  # the earlier conversion's scale note goes before its plan; rewritten on success
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        scale = Issue(code="pdf_scale_applied", severity="warning", message=(
+            f"PDF converted at your scale 1:{ratio:g} ({ratio * MM_PER_PT_AT_1:.4f} mm per PDF point, "
+            f"{'the ratio you entered' if s.kind == 'ratio' else 'two points a known distance apart'}); "
+            "every length of this plan depends on it, so wall thickness and openings are marked user provided"))
+        notes = [*notes, scale]
+        inventory, pre = _dxf_preflight(path)
+        side_tmp = side.with_name(f"{side.name}.{uuid.uuid4().hex}.tmp")
+        side_tmp.write_text(scale.model_dump_json(), "utf-8")  # only a conversion that read cleanly keeps its note
+        side_tmp.replace(side)  # atomic: a reader never sees half a note
     except ValueError as e:  # InputError is one; so is a bad two-point scale
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
-    pre = preflight(path, project, DEFAULTS)
     return {"upload_id": upload_id, "kind": "dxf", "inventory": inventory, "scale_ratio": ratio,
             **pre, "issues": [*(i.model_dump(mode="json") for i in notes), *pre["issues"]]}

@@ -70,15 +70,23 @@ export type Failure = {
 export type Result<T> = ({ ok: true } & T) | Failure;
 type Fetch = typeof fetch;
 
-async function detail(res: Response): Promise<string> {
+const UNREADABLE = "The server sent an unreadable answer.";
+
+function detail(body: unknown, status: number): string {
+  const d = (body as { detail?: unknown } | undefined)?.detail;
+  if (typeof d === "string") return d;
+  if (Array.isArray(d)) return d.map((x: { msg?: string }) => x?.msg ?? "invalid").join("; ");
+  return `server returned ${status}`;
+}
+
+/** A JSON reply re-wrapped as `{key: body}` for `send`; a body that is not JSON stays unreadable (send reports it), an error reply passes through. */
+export async function wrapJson(res: Response, key: string): Promise<Response> {
+  if (!res.ok) return res;
   try {
-    const body = await res.json();
-    if (typeof body.detail === "string") return body.detail;
-    if (Array.isArray(body.detail)) return body.detail.map((d: { msg: string }) => d.msg).join("; ");
+    return new Response(JSON.stringify({ [key]: await res.json() }));
   } catch {
-    /* not JSON */
+    return new Response("");
   }
-  return `server returned ${res.status}`;
 }
 
 export async function send<T>(call: () => Promise<Response>): Promise<Result<T>> {
@@ -93,13 +101,17 @@ export async function send<T>(call: () => Promise<Response>): Promise<Result<T>>
       issues: [],
     };
   }
-  if (res.ok) return { ok: true, ...(await res.json()) };
+  const body = await res.json().catch(() => undefined); // a proxy error page or an empty body is not JSON
+  if (res.ok) {
+    if (body === undefined) return { ok: false, kind: "error", message: UNREADABLE, issues: [] };
+    return { ok: true, ...body };
+  }
   if (res.status === 409) {
-    const body = await res.json();
-    return { ok: false, kind: "blocked", message: body.detail, issues: body.issues ?? [] };
+    if (!body || typeof body !== "object") return { ok: false, kind: "blocked", message: UNREADABLE, issues: [] };
+    return { ok: false, kind: "blocked", message: typeof body.detail === "string" ? body.detail : "The change was blocked.", issues: Array.isArray(body.issues) ? body.issues : [] };
   }
   const kind = res.status === 422 || res.status === 413 ? "rejected" : res.status === 401 ? "unauthorized" : res.status === 404 ? "not_found" : "error";
-  return { ok: false, kind, message: await detail(res), issues: [] };
+  return { ok: false, kind, message: detail(body, res.status), issues: [] };
 }
 
 /** A rejected upload says which file, what is accepted and what to do next (the server text names only "the uploaded file"). */
@@ -153,11 +165,6 @@ export const createProject = (name: string, f: Fetch = fetch) =>
   send<{ project_id: string }>(() => post("/projects", { name }, f));
 
 export type FloorParams = GenerationParams & { floor_name: string; elevation?: number }; // empty: assumed
-export const addFloor = (projectId: string, params: FloorParams, f: Fetch = fetch) =>
-  send<{ floor: Floor; generation_id: string; issues: Issue[] }>(() =>
-    post(`/projects/${projectId}/floors`, params, f),
-  );
-
 export const splitUpload = (uploadId: string, body: SplitBody, f: Fetch = fetch) =>
   send<{ project_id: string; floors: { key: string; floor: Floor; generation_id: string; issues: Issue[] }[]; issues: Issue[] }>(() =>
     post(`/uploads/${uploadId}/split`, body, f),
@@ -166,7 +173,7 @@ export const splitUpload = (uploadId: string, body: SplitBody, f: Fetch = fetch)
 export const getPresets = (f: Fetch = fetch) =>
   send<{ presets: Presets }>(async () => {
     const res = await f(`${API_BASE}/api/v1/presets`, { credentials: "include" });
-    return res.ok ? new Response(JSON.stringify({ presets: await res.json() })) : res;
+    return wrapJson(res, "presets");
   });
 
 export const getProject = (projectId: string, f: Fetch = fetch, version?: number, share?: string | null) =>
@@ -176,7 +183,7 @@ export const getProject = (projectId: string, f: Fetch = fetch, version?: number
     if (share) q.set("share", share);
     const res = await f(`${API_BASE}/api/v1/projects/${projectId}${q.size ? `?${q}` : ""}`, { credentials: "include" });
     // wrap so the shared `send` can spread it; the caller validates with parseManifest
-    return res.ok ? new Response(JSON.stringify({ manifest: await res.json() })) : res;
+    return wrapJson(res, "manifest");
   });
 
 export const glbUrl = (generationId: string, share?: string | null) =>

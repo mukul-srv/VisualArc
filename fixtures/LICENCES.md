@@ -20,6 +20,8 @@
 ## Dependency notes
 
 - PDF input (services/api): pypdfium2 (Apache-2.0 or BSD-3-Clause; bundles PDFium, BSD-3-Clause), pdfplumber (MIT), pdfminer.six (MIT), Pillow (MIT-CMU/HPND). No PyMuPDF (AGPL).
+- psycopg 3 (`psycopg[binary]`, services/api): LGPL-3.0. Used unmodified as a dynamically imported Python library for PostgreSQL access; not vendored or modified.
+- sharp / libvips (npm, optional image optimiser Next.js uses when present; not in `package.json`): sharp is Apache-2.0, its bundled libvips is LGPL-3.0-or-later. Used unmodified, dynamically loaded; nothing of it is shipped in the repo.
 - IfcOpenShell (`ifcopenshell`, services/api): LGPL-3.0-or-later. Used unmodified as a Python library for the IFC export and import (`engine/exporters/ifc.py`, `engine/adapters/ifc/reader.py`); not vendored or modified.
 
 ## Viewer material textures (committed)

@@ -245,3 +245,13 @@ def test_touching_openings_do_not_overlap():
         _opening(),
         _window(span=LineGeometry(start=(1900, 100), end=(2500, 100)), offset=_m(1900)),
     )
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_non_finite_numbers_are_refused(bad):
+    from api.engine.canonical.model import Area, Measured, Param
+
+    for make in (lambda: Measured(value=bad, source="defaulted"), lambda: Area(value=bad, source="inferred"),
+                 lambda: Param(value=bad, unit="mm", source="defaulted")):
+        with pytest.raises(ValueError):
+            make()

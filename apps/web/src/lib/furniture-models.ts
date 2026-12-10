@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { clamp } from "./site";
 
 // CC0 scans (public/furniture, built by scripts/build-furniture.py) that replace the parametric pieces when one fits.
 // Models are normalised: origin at floor centre-bottom, front toward +z, y up, metres. Everything here is staging.
@@ -9,7 +10,6 @@ export type Fit = { sx: number; sy: number; sz: number };
 export type Size = { w: number; d: number; h: number };
 
 const FREE = new Set(["plant"]); // free-standing: sized by height, the footprint may overrun its slot a little
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** FNV-1a: the same id always gives the same number, so a room looks the same on every load. */
 export function hashId(s: string): number {
@@ -71,6 +71,8 @@ function disposeTemplate(g: THREE.Object3D): void {
   });
 }
 
+const warned = new Set<string>();
+
 /** The loaded models of one staged group: each file is fetched once, everything is freed with the group. */
 export class Models {
   dead = false;
@@ -90,7 +92,14 @@ export class Models {
           this.owned.push(g);
           return g;
         })
-        .catch(() => null);
+        .catch((e) => {
+          this.files.delete(file); // a network error may pass: ask again next time, say so once
+          if (!warned.has(file)) {
+            warned.add(file);
+            console.warn("furniture model %s could not be loaded; the plain piece is shown", file, e);
+          }
+          return null;
+        });
       this.files.set(file, p);
     }
     return p;

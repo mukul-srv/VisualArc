@@ -99,9 +99,14 @@ const BODY_TYPES = ["stair", "ramp"];
 export function stepOnto(
   x: number, z: number, feetY: number, travel: number, supports: THREE.Mesh[], baseY: number, stepUp: number,
 ): Step {
-  const top = supportAt(x, z, feetY, supports.filter((m) => BODY_TYPES.includes(m.userData?.type)), 1000);
-  if (top && top.y > feetY + stepUp) return { ok: false };
   const s = supportAt(x, z, feetY, supports, stepUp);
+  // Standing on a flight or ramp (the ground within a step is its own surface): a flight of another floor
+  // lying above it is overhead, like a slab, and must not block (paired stairs stack, on the way up and down).
+  // From any other ground a body more than a step above is a wall: the side of a flight, a riser, the space under a ramp.
+  if (!(s && BODY_TYPES.includes(s.type))) {
+    const top = supportAt(x, z, feetY, supports.filter((m) => BODY_TYPES.includes(m.userData?.type)), 1000);
+    if (top && top.y > feetY + stepUp) return { ok: false };
+  }
   // a terrace deck has a railing round its edge: stay a body radius inside it (the stair head is deck-free
   // but has the stair under it, so it still counts as ground); four rays, only while standing on a deck
   if (s && s.type === "roof" && DECK_EDGE.some(([dx, dz]) => !supportAt(x + dx * WALK.deckEdge, z + dz * WALK.deckEdge, feetY, supports, stepUp))) return { ok: false };

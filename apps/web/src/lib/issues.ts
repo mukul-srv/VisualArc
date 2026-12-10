@@ -63,6 +63,49 @@ const CATALOG: Record<string, Entry> = {
   block_element_inferred: { title: "Element inferred from block geometry", help: "A door, window or stair was made from a block's shape alone (its name says nothing), so confidence is medium. Confirm it, or delete it in the plan editor." },
   dimension_unit_interpreted: { title: "Dimension text read in another unit", help: "These dimensions have no unit and only match the drawing if their text is in cm, in, ft or m. They were read that way; check the dimension style units." },
   dimension_text_unreadable: { title: "Dimension text not compared", help: "These dimensions carry text that is not a plain number with a unit, so they could not be checked against the drawing." },
+  edit_target_missing: { title: "Edit no longer applies", help: "An edit points at something that was changed in the drawing since it was made, so it was skipped. Redo it in the plan editor if it is still wanted." },
+  edit_opening_removed: { title: "Edit removed an opening", help: "A door or window was dropped because an edit made it impossible (the reason is listed). Check it in the plan editor." },
+  walls_above_ceiling: { title: "Walls taller than the ceiling", help: "The wall height is above the ceiling height, so walls would poke through the ceiling. Lower the wall height or raise the ceiling height." },
+  column_height_missing: { title: "Column height missing", help: "Columns have no height because there is no ceiling height to take it from (for example no walls). Set the ceiling height in Parameters." },
+  stair_rise_param_missing: { title: "Stair rise not set", help: "No stair rise setting was found. Choose a building type or set the stair rise in Parameters." },
+  ifc_no_storeys: { title: "IFC file has no storeys", help: "The IFC file contains no building storey, so there are no floors to read. Export it again with storeys." },
+  ifc_units_missing: { title: "IFC file has no length unit", help: "The IFC file does not say which length unit it uses, and it is not guessed. Export it again with units." },
+  pdf_curve_approximated: { title: "Curves read as straight lines", help: "Curved paths in the PDF were read as straight segments between their anchor points, so arcs are approximate." },
+  pdf_fill_ignored: { title: "Filled shapes read as outlines", help: "Shapes that are both outlined and filled were read by their outline only." },
+  pdf_images_ignored: { title: "Pictures in the PDF ignored", help: "Raster images on the page are not turned into a model. Only vector lines are read.", info: true },
+  pdf_page_rotated: { title: "PDF page is rotated", help: "The page is rotated; coordinates are used as drawn, unrotated. Check the result against the page." },
+  pdf_scale_applied: { title: "PDF drawn at your scale", help: "The PDF was converted at the scale you confirmed, so every length in the plan depends on it. If sizes look wrong, convert it again with the right scale.", info: true },
+  pdf_objects_skipped: { title: "Some PDF paths skipped", help: "Paths with fewer than two points cannot be walls or lines and were left out. Everything else was converted." },
+  arc_treated_straight: { title: "Very shallow or huge curve read as straight", help: "A curve that bends less than the tolerance, or has an enormous radius, cannot be cut into useful chords, so it was read as a straight line (or, for a circle, left out). Check that wall in the plan." },
+  ifc_roof_holes_ignored: { title: "Roof openings not imported", help: "The IFC roof has openings in plan. They are not carried over, so the roof is built solid. Check the roof." },
+  ifc_roof_approximated: { title: "Roof is not a rectangle", help: "The IFC roof is not a rectangle in plan, so it was imported as its bounding rectangle. Check the roof outline." },
+  ifc_stair_approximated: { title: "Stair is not a rectangle", help: "The IFC stair is not a rectangle in plan, so it was imported as its bounding rectangle. Check the stair." },
+  ifc_roof_fallback: { title: "Roof exported as a flat roof", help: "The IFC file shows this pitched roof as a flat sheet. The model in the viewer is the same." },
+  ifc_ceiling_height_missing: { title: "IFC storey has no ceiling height", help: "The storey has no room (IfcSpace) to take a ceiling height from, and none is assumed. Set the ceiling height in Parameters." },
+  ifc_column_approximated: { title: "Column is not a rectangle or circle", help: "The IFC column is neither a rectangle nor a circle in plan, so it was imported as its bounding rectangle. Check it." },
+  ifc_column_no_height: { title: "IFC column has no height", help: "The column has no height, so it was not imported." },
+  ifc_elevation_inferred: { title: "Storey level worked out", help: "The IFC storey has no elevation, so the lowest element level is used. Check the floor height.", info: true },
+  ifc_footprint_parts: { title: "Element has several separate parts", help: "The IFC element splits into separate parts in plan. Only the largest was imported." },
+  ifc_geometry_unreadable: { title: "IFC geometry could not be read", help: "The shape of this IFC element could not be read, so it was not imported. Export the file again if it matters." },
+  ifc_no_geometry: { title: "IFC element has no shape", help: "The element carries no geometry, so it was not imported." },
+  ifc_not_in_storey: { title: "IFC element outside every storey", help: "These elements are not placed in any building storey, so they were not imported. Assign them to a storey and export again." },
+  ifc_opening_invalid: { title: "IFC opening does not fit its wall", help: "A door or window does not fit its wall (the reason is listed), so it was not imported." },
+  ifc_opening_no_host: { title: "IFC door or window without a wall", help: "The door or window is not in an opening of an imported wall, so it was not imported." },
+  ifc_opening_not_axis_aligned: { title: "Opening in a turned wall", help: "Openings need a wall that runs along x or y. This one sits in a turned wall, so it was not imported." },
+  ifc_roof_unclassified: { title: "IFC roof type not imported", help: "Only flat, gable and hip roofs are imported. This roof has another type, or is not taller than a roof sheet, so it was left out." },
+  ifc_slab_no_thickness: { title: "IFC slab has no thickness", help: "The slab has no thickness, so it was not imported." },
+  ifc_slab_off_elevation: { title: "Slab does not start at the storey level", help: "The slab starts away from the storey elevation. The elevation is read as the underside of the floor slab. Check the heights.", info: true },
+  ifc_stair_steps_unreadable: { title: "IFC stair steps not read", help: "The stair's steps are uneven or unreadable (not a straight block stair), so it was imported as its footprint only." },
+  ifc_unsupported_entity: { title: "IFC elements not imported", help: "These IFC element types are not supported yet, so they were not imported. They are listed with the storey they belong to." },
+  ifc_wall_approximated: { title: "Wall is not a rectangle", help: "The IFC wall is not a rectangle in plan, so it was imported as its bounding rectangle. Check it." },
+  ifc_wall_degenerate: { title: "IFC wall has no height or thickness", help: "The wall has no height above the finished floor or no thickness, so it was not imported." },
+  roof_outline_repaired: { title: "Roof outline repaired", help: "The roof outline had a defect, so it was repaired before building. Check the roof shape." },
+  roof_overhang_closed: { title: "Roof overhang closed a notch", help: "The overhang would close a narrow notch of the outline, so the roof was built without an overhang." },
+  roof_ridge_cap_omitted: { title: "Ridge cap left out", help: "The ridge cap does not fit this roof, so it was left out. The roof itself is unchanged." },
+  roof_shed_simplified: { title: "Shed roof outline simplified", help: "The roof outline has many points, so the shed roof was built on a slightly simplified outline (within a few centimetres) to keep it fast.", info: true },
+  polyline_width_ignored: { title: "Polyline widths ignored", help: "A polyline has vertex widths. They are not wall thickness, so the wall thickness setting is used instead." },
+  trace_floor_empty: { title: "Nothing traced yet", help: "This floor was made from a picture and has no walls yet. Draw them over the picture in the plan editor." },
+  opening_chord_deviates: { title: "Opening on a curved wall", help: "A door or window marker sits on a curve, and its straight width differs from the curve. Check its width." },
   wall_gap_healed: { title: "Small wall gaps closed", help: "Gaps up to a few millimetres between two collinear wall lines were closed by joining the lines (size listed). Larger gaps are never closed; fix the drawing if a gap was meant." },
   elevation_defaulted: { title: "Floor elevation assumed", help: "No elevation was given, so one was derived. Enter the real elevation if you know it.", info: true },
   floor_alignment_mismatch: { title: "Floors do not line up", help: "The outlines of two adjacent floors are clearly offset or differ. Nothing was moved. If a floor is shifted, set its plan offset under Building on the project page." },
@@ -120,6 +163,9 @@ const CATALOG: Record<string, Entry> = {
   roof_on_lower_floor: { title: "A lower floor still has a roof", help: "The previous top floor could not be regenerated without its roof. Re-generate it from the project." },
   roof_outlines_overlap: { title: "Roof outlines overlap", help: "Two roof-plan outlines overlap. Both were built as drawn; check the drawing." },
   roof_pitch_defaulted: { title: "Roof pitch assumed", help: "No pitch was given, so the preset value was used. Set it under Parameters.", info: true },
+  roof_outline_invalid: { title: "Roof outline not usable", help: "The roof outline is not a closed shape with an area. A flat roof was built instead." },
+  roof_skeleton_failed: { title: "Roof shape too complex", help: "A sloped roof could not be built over this outline. A flat roof was built instead." },
+  roof_type_unsupported: { title: "Roof type not available", help: "This roof type is not available yet. A flat roof was built instead." },
   roof_pitch_invalid: { title: "Roof pitch not usable", help: "A gable or hip roof needs a pitch above 0 and below 90 degrees. A flat roof was built instead." },
   roof_pitch_unknown: { title: "Roof pitch needed", help: "A gable or hip roof needs a pitch. Choose a building type or set it under Parameters. A flat roof was built instead." },
   roof_ridge_ambiguous: { title: "Square gable roof", help: "On a square outline the ridge direction is unknown, so a flat roof was built. Use a hip roof or a rectangular outline.", info: true },
@@ -182,7 +228,7 @@ const CATALOG: Record<string, Entry> = {
   wall_role_inferred: { title: "Wall roles inferred", help: "No role layer was found, so exterior/interior was worked out from the geometry. Use role layers to be exact.", info: true },
 };
 
-export const catalogEntry = (code: string): { title: string; help: string } | undefined => (Object.hasOwn(CATALOG, code) ? CATALOG[code] : undefined);
+export const catalogEntry = (code: string): Entry | undefined => (Object.hasOwn(CATALOG, code) ? CATALOG[code] : undefined);
 
 const humanize = (code: string) => {
   const t = code.replace(/_/g, " ");
@@ -190,7 +236,7 @@ const humanize = (code: string) => {
 };
 
 export const levelOf = (i: Issue): Level =>
-  i.severity === "blocking" ? "error" : CATALOG[i.code]?.info || i.code.endsWith("_defaulted") ? "info" : "warning";
+  i.severity === "blocking" ? "error" : catalogEntry(i.code)?.info || i.code.endsWith("_defaulted") ? "info" : "warning";
 
 /** `info` groups are still engine *warnings* (severity is never changed); `tag` says why they are quieter. */
 export type IssueGroup = { code: string; title: string; help: string; level: Level; issues: Issue[]; tag?: string; action?: FixAction };
@@ -205,7 +251,7 @@ export function groupIssues(issues: Issue[]): IssueGroup[] {
     const key = `${level}:${i.code}`; // one code never mixes levels
     let g = by.get(key);
     if (!g) {
-      const e = CATALOG[i.code];
+      const e = catalogEntry(i.code);
       g = {
         code: i.code,
         title: e?.title ?? humanize(i.code),
@@ -213,7 +259,7 @@ export function groupIssues(issues: Issue[]): IssueGroup[] {
         level,
         issues: [],
         ...(i.code.endsWith("_defaulted") ? { tag: "assumed default" } : {}),
-        ...(ACTIONS[i.code] ? { action: ACTIONS[i.code] } : {}),
+        ...(Object.hasOwn(ACTIONS, i.code) ? { action: ACTIONS[i.code] } : {}),
       };
       by.set(key, g);
     }

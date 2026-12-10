@@ -32,7 +32,6 @@ projects). Not deployed. Limits below are provisional.
 ## Setup and tests
 ```bash
 docker compose up -d                             # Postgres (API tests need it)
-docker compose up -d                             # Postgres (API tests need it)
 cd services/api && uv sync && uv run pytest      # API + engine tests
 cd apps/web && npm ci && npm test                # web tests (builds fixtures via the API CLI, starts a real API)
 cd apps/web && npm run lint && npm run build     # type-check, lint, production build
@@ -83,7 +82,6 @@ corrupt, or over a limit).
 ## Browser workflow
 ```bash
 # terminal 0 (once): docker compose up -d && cd services/api && uv run alembic upgrade head
-# terminal 0 (once): docker compose up -d && cd services/api && uv run alembic upgrade head
 # terminal 1
 cd services/api && uv run uvicorn api.main:app --reload     # http://127.0.0.1:8000
 # terminal 2
@@ -118,7 +116,7 @@ OAuth is optional. Register an app and export the credentials before starting th
   `http://localhost:3000/api/v1/auth/oauth/google/callback`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
 A provider without credentials returns 503 and its login button is hidden. Other settings:
 `WEB_BASE_URL` (default `http://localhost:3000`), `AUTH_COOKIE_SECURE=true` behind HTTPS,
-`SESSION_SECRET` (set when running more than one worker), `AUTH_RATE_LIMIT_PER_MIN` (default 10).
+`SESSION_SECRET` (required unless verification is off and no OAuth provider is set), `AUTH_RATE_LIMIT_PER_MIN` (default 10).
 
 Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_ORIGINS`
 (comma-separated, default the local web origins), `NEXT_PUBLIC_API_URL` (web, default
@@ -127,7 +125,7 @@ Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_OR
 ## API
 | Method and path | Purpose |
 |---|---|
-| `GET /health` | liveness |
+| `GET /health`, `GET /health/live` | readiness (DB and data dir; 503 on failure), liveness |
 | `POST /api/v1/uploads` | body = raw DXF (`application/octet-stream`); returns `upload_id`, inventory, issues, `needs` (`wall_height`, `units`). 413 over size, 422 invalid or over a limit |
 | `POST /api/v1/uploads/{id}/split` | confirm floors of a consolidated DXF; 201 with one project and one generation per floor, 409 if any floor blocks |
 | `POST /api/v1/projects`, `POST /api/v1/projects/{pid}/floors`, `GET /api/v1/projects/{pid}` | multi-floor projects |
@@ -135,6 +133,11 @@ Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_OR
 | `GET /api/v1/generations/{id}/artifacts/{glb,meta,canonical,report}` | download artifacts |
 | `GET /api/v1/projects/{pid}/export/{obj,ifc}`, `GET /api/v1/generations/{id}/export/{obj,ifc}` | OBJ (metres, Y up, as the GLB) or IFC4 (mm; typed elements per storey, provenance property sets; unmappable elements become proxies with a recorded issue); viewer role or share link |
 | `POST /api/v1/uploads` (IFC body), `POST /api/v1/uploads/{id}/ifc` | an IFC upload is detected by its header; the second call makes a project with a floor per storey (unsupported entities are reported as issues) |
+
+## Deploy
+Set: `DATABASE_URL`, `SESSION_SECRET`, `AUTH_COOKIE_SECURE=true`, `API_CORS_ORIGINS` (the public web origin), `API_DATA_DIR` (persistent volume), `REQUIRE_EMAIL_VERIFICATION` (leave unset = on), `TRUSTED_PROXY_HOPS` (number of reverse proxies in front of the API), SMTP (`SMTP_HOST/PORT/USER/PASSWORD/FROM`) and OAuth (`GITHUB_*`, `GOOGLE_*`, `WEB_BASE_URL`) as needed.
+Without SMTP, verification codes are printed to the API log: production must set SMTP.
+Back up the database and `API_DATA_DIR` together: rows point at files in the data dir.
 
 ## Limits (provisional)
 Enforced before interpretation (CLI exit 3, API 422): **600** wall-layer segments,

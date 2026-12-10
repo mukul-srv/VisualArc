@@ -116,8 +116,7 @@ def resolve(preset: str, mapping: dict[str, str] | None = None) -> Settings:
 
 def layer_hint(layer: str, settings: Settings = DEFAULTS) -> str | None:
     """A suggestion for what an unmapped layer might be (from its name), or None. Never applied."""
-    name = strip_floor_prefix(layer, settings).upper()
-    role = next((r for word, r in settings.layer_name_hints if word in name), None)
+    role = layer_hint_role(layer, settings)
     return None if role is None else (
         f"the name suggests a {role} layer: map it to {role} under Layer conventions to include it"
     )

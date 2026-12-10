@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "../ThemeToggle";
 import Icon from "../Icon";
@@ -24,11 +23,12 @@ export function TopBar({ standalone, name, info, sub, shareProject, walking }: P
       <div className="viewer-id">
         <div className="viewer-id-row">
           {standalone && (
-            <Link href="/" aria-label="Edifeye home" className="viewer-brand">
+            // eslint-disable-next-line @next/next/no-html-link-for-pages -- the landing page is a separate document: load it whole
+            <a href="/" aria-label="Edifeye home" className="viewer-brand">
               <Wordmark size="menu" />
-            </Link>
+            </a>
           )}
-          {name && <h1 className="viewer-name" data-testid="viewer-name">{name}</h1>}
+          <h1 className="viewer-name" data-testid="viewer-name">{name || "Model"}</h1>
           {info && (
             <Pop label="Model info" trigger={<Icon name="info" />} triggerProps={{ "data-variant": "ghost", "data-size": "s", className: "viewer-icon" }} panelRole="dialog" className="vp-info">
               {info}

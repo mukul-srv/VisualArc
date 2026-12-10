@@ -1,4 +1,4 @@
-import { API_BASE, send, type Result } from "./api";
+import { API_BASE, send } from "./api";
 
 export type Comment = {
   id: string;
@@ -69,16 +69,11 @@ export function commentError(status: number, detail: string): string {
 type Fetch = typeof fetch;
 async function request<T>(path: string, init: RequestInit, f: Fetch): Promise<({ ok: true } & T) | ({ ok: false } & CommentError)> {
   let status = 0;
-  let r: Result<T>;
-  try {
-    r = await send<T>(async () => {
-      const res = await f(`${API_BASE}/api/v1${path}`, { credentials: "include", ...init });
-      status = res.status;
-      return res;
-    });
-  } catch {
-    return { ok: false, status, message: "The server sent an unreadable answer. Refresh to see what was saved." };
-  }
+  const r = await send<T>(async () => {
+    const res = await f(`${API_BASE}/api/v1${path}`, { credentials: "include", ...init });
+    status = res.status;
+    return res;
+  });
   return r.ok ? r : { ok: false, status, message: commentError(status, r.message) };
 }
 

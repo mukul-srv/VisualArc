@@ -17,6 +17,7 @@ Positions and sizes come from `Settings`.
 import math
 from dataclasses import dataclass
 
+import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
@@ -65,10 +66,16 @@ def _door(centre: Point2, along: Point2, width: float, back: float, front: float
     return pts
 
 
-def _drawn(roof: Roof, stairs: list[Stair], deck: Polygon, top: float, z_floor: float, s: Settings):
-    """The first drawn stair that serves the deck; the reasons the others do not."""
-    rise, pt, post = top - z_floor, s.roof_parapet_thickness_mm, s.terrace_post_mm
-    inner = deck.buffer(-(pt + post), join_style="mitre", mitre_limit=s.roof_mitre_limit)
+def _inner(deck: Polygon, s: Settings) -> Polygon:
+    return deck.buffer(-(s.roof_parapet_thickness_mm + s.terrace_post_mm), join_style="mitre", mitre_limit=s.roof_mitre_limit)
+
+
+def _drawn(roof: Roof, stairs: list[Stair], deck: Polygon, top: float, z_floor: float, s: Settings,
+           inner: Polygon | None = None):
+    """The first drawn stair that serves the deck; the reasons the others do not. `inner`: the deck inside
+    its parapet and posts, when the caller has it already (a loop of candidates builds it once)."""
+    rise, post = top - z_floor, s.terrace_post_mm
+    inner = _inner(deck, s) if inner is None else inner
     issues = []
     for st in stairs:
         if st.riser_count is None or st.direction is None or st.total_rise is None:
@@ -167,13 +174,16 @@ def infer_inside(
     the door and window zones, and that `accept` takes. None when no position is clear."""
     n = max(s.terrace_stair_min_risers, round(total / rise_p.value))
     length, width = (n - 1) * run_p.value, s.terrace_stair_width_mm
-    free = unary_union(floors).difference(unary_union(hard).buffer(s.terrace_stair_clearance_mm) if hard else Polygon())
+    floor_union = unary_union(floors)
+    free = floor_union.difference(unary_union(hard).buffer(s.terrace_stair_clearance_mm) if hard else Polygon())
     # inside, a window needs only the stair clearance; a door keeps a landing in front of it
     soft = unary_union([LineString([o.span.start, o.span.end]).buffer(
         s.terrace_landing_mm if o.kind == "door" else s.terrace_stair_clearance_mm) for o in openings]) if openings else Polygon()
     if free.is_empty:
         return None
-    edge = unary_union(floors).boundary
+    edge = floor_union.boundary
+    shapely.prepare(free)  # one test per candidate position, thousands of them
+    shapely.prepare(soft)
     x0, y0, x1, y1 = free.bounds
     step = s.terrace_stair_step_mm
     found = []
@@ -225,8 +235,10 @@ def plan_terrace(
                 suggestions=[Suggestion(kind="confirm_inferred", value="stair", label="keep the inferred roof stair")]))
             return TerracePlan(st, "inferred", None, gap, issues)
     if not ground and inside is not None:
+        inner = _inner(deck, settings)
+
         def reaches(c):
-            return _drawn(roof, [c], deck, top, z_floor, settings)[0] is not None
+            return _drawn(roof, [c], deck, top, z_floor, settings, inner)[0] is not None
         st = infer_inside(*inside, openings, top - z_floor, rise_p, run_p, f"stair-{roof.id}",
                           roof.sources[:1] or (walls[0].sources[:1] if walls else []), settings, reaches)
         if st is not None:

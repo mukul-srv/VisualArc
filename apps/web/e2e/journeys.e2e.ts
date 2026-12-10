@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { createProject, generateFixture, menuItem } from "./helpers";
+import { createProject, e2eEmail, generateFixture, menuItem } from "./helpers";
 
 // Known axe finding on the untouched dashboard and project pages: <details> summaries are under 24px (WCAG 2.5.8 target-size).
 const KNOWN_SUMMARY_SIZE = ["target-size"];
@@ -40,7 +40,7 @@ test.describe("viewer role", () => {
     const owner = await browser.newContext({ storageState: "e2e/.auth/owner.json" });
     const ownerPage = await owner.newPage();
     const id = await createProject(ownerPage, uid());
-    const res = await owner.request.put(`/api/v1/projects/${id}/access`, { data: { email: "viewer@e2e.test", role: "viewer" } });
+    const res = await owner.request.put(`/api/v1/projects/${id}/access`, { data: { email: e2eEmail("viewer"), role: "viewer" } });
     expect(res.ok()).toBeTruthy();
     await owner.close();
 
@@ -266,9 +266,9 @@ test("mascot: opens, traps focus, Esc returns focus, runs a command by navigatin
   await page.keyboard.press("Enter"); // empty query runs nothing
   await expect(popover).toBeVisible();
   await expect(page).toHaveURL(/\/app$/);
-  await page.getByRole("heading").first().click(); // outside click closes and returns focus
+  await page.getByRole("heading").first().click(); // outside click closes without taking focus back (E-6)
   await expect(popover).toHaveCount(0);
-  await expect(button).toBeFocused();
+  await expect(button).not.toBeFocused();
 
   await button.click();
   await popover.getByRole("combobox", { name: "Ask for a command" }).fill("profile");

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from api.db import (
     GenerationRow,
+    ProjectGenerationRow,
     ProjectGrantRow,
     ProjectInviteRow,
     ProjectRow,
@@ -51,6 +52,20 @@ def project_role(db: Session, p: ProjectRow, who: "str | Who") -> str | None:
     return "viewer" if who.link_project == p.id else None
 
 
+def via_link_only(db: Session, p: ProjectRow, who: "str | Who") -> bool:
+    """True when the share link is the caller's only way in: such a viewer sees the latest version only."""
+    who = _who(who)
+    if who.link_project != p.id:
+        return False
+    return not who.user_id or (p.owner_id != who.user_id and db.get(ProjectGrantRow, (p.id, who.user_id)) is None)
+
+
+def _latest_generation_ids(db: Session, pid: str) -> list[str]:
+    ids = db.scalar(select(ProjectVersionRow.snapshot["generation_ids"]).where(
+        ProjectVersionRow.project_id == pid).order_by(ProjectVersionRow.number.desc()).limit(1))
+    return ids or []
+
+
 def can_access(db: Session, row, who: "str | Who", need: str = "owner") -> bool:
     who = _who(who)
     if getattr(row, "deleted_at", None) is not None:  # soft-deleted: the same 404 as unknown
@@ -60,10 +75,11 @@ def can_access(db: Session, row, who: "str | Who", need: str = "owner") -> bool:
         return r is not None and RANK[r] >= RANK[need]
     if isinstance(row, GenerationRow) and need != "owner":
         ps = db.scalars(select(ProjectRow).join(
-            ProjectVersionRow, ProjectVersionRow.project_id == ProjectRow.id).where(
-            ProjectVersionRow.snapshot["generation_ids"].contains([row.id])).distinct()).all()
+            ProjectGenerationRow, ProjectGenerationRow.project_id == ProjectRow.id).where(
+            ProjectGenerationRow.generation_id == row.id)).all()
         if ps:  # project roles decide, so a removed editor loses the floors they generated
-            return any(RANK.get(project_role(db, p, who), 0) >= RANK[need] for p in ps)
+            return any(RANK.get(project_role(db, p, who), 0) >= RANK[need]
+                       and (not via_link_only(db, p, who) or row.id in _latest_generation_ids(db, p.id)) for p in ps)
     return row.owner_id is not None and row.owner_id == who.user_id
 
 

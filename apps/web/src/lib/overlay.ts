@@ -1,4 +1,4 @@
-import { API_BASE, send } from "./api";
+import { API_BASE, send, wrapJson } from "./api";
 import type { Underlay } from "./underlay";
 
 // Plan overlay: the source drawing's linework (grey) under what the engine built (coloured), one floor.
@@ -23,7 +23,7 @@ export type OverlayData = {
 export const getPlanOverlay = (pid: string, floorId: string, f: Fetch = fetch, share?: string | null) =>
   send<{ overlay: OverlayData }>(async () => {
     const res = await f(`${API_BASE}/api/v1/projects/${pid}/floors/${floorId}/plan${share ? `?share=${encodeURIComponent(share)}` : ""}`, { credentials: "include" });
-    return res.ok ? new Response(JSON.stringify({ overlay: await res.json() })) : res;
+    return wrapJson(res, "overlay");
   });
 
 export type Bounds = { minX: number; minY: number; maxX: number; maxY: number };

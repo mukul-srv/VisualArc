@@ -9,6 +9,7 @@ import styles from "./landing-auth.module.css";
 const MODES = [["login", "Log in"], ["register", "Sign up"]] as const;
 type Mode = (typeof MODES)[number][0];
 // a full load: the landing stylesheet is global and must not follow into the app
+// eslint-disable-next-line @next/next/no-location-assign-relative-destination -- deliberate full load, see above
 const toApp = () => window.location.assign("/app");
 
 function Panel({ mode, onSwitch }: { mode: Mode; onSwitch: () => void }) {

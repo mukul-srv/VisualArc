@@ -11,16 +11,16 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from api.access import owned
 from api.auth import CurrentUser, current_user
 from api.bakes import delete_bakes
-from api.db import GenerationRow, ProjectRow, ProjectVersionRow, UploadRow, session
+from api.db import GenerationRow, ProjectGenerationRow, ProjectRow, UploadRow, session
 from api.engine.adapters.dxf.reader import USER_UNITS, InputError, read_dxf
 from api.engine.adapters.ifc.reader import is_ifc, read_ifc
 from api.engine.adapters.pdf.reader import is_pdf
-from api.engine.canonical.model import Project
+from api.engine.canonical.model import Issue, Project
 from api.engine.conventions import resolve
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS
@@ -105,6 +105,12 @@ def request_settings(req: "GenerationRequest"):
     return DEFAULTS if c is None else resolve(c.preset, c.mapping)
 
 
+def pdf_scale_note(dxf_path) -> Issue | None:
+    """The `pdf_scale_applied` note stored with a PDF-derived upload (None for any other upload)."""
+    side = dxf_path.with_name(dxf_path.name + ".pdfscale.json")
+    return Issue.model_validate_json(side.read_text("utf-8")) if side.is_file() else None
+
+
 def read_project(req: GenerationRequest, user_id: str | None = None, check_upload: bool = True,
                  **floor) -> Project:
     """Read the upload (owned by `user_id`) into a Project; nothing is stored. `floor` =
@@ -126,6 +132,7 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
                             floor.get("elevation_assumed"))
         except InputError as e:
             raise HTTPException(422, str(e).replace(str(upload_path(req.upload_id)), "the uploaded file")) from e
+    pdf_scale = pdf_scale_note(upload_path(req.upload_id))
     try:
         project = read_dxf(
             upload_path(req.upload_id),
@@ -139,12 +146,15 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
             params={k: getattr(req, k) for k in EXTRA_PARAMS if getattr(req, k) is not None},
             building_type=req.building_type,
             settings=request_settings(req),
+            scale_from_user=pdf_scale is not None,
             **floor,
         )
     except InputError as e:
         raise HTTPException(
             422, str(e).replace(str(upload_path(req.upload_id)), "the uploaded file")
         ) from e
+    if pdf_scale is not None:
+        project = project.model_copy(update={"issues": [*project.issues, pdf_scale]})
     return project
 
 
@@ -210,29 +220,24 @@ def recent_generations(user: CurrentUser):
         for p in db.scalars(select(ProjectRow).where(ProjectRow.owner_id == user.id)):
             for f in p.data["floors"]:
                 where[f["generation_id"]] = (p, f)
+        hidden = [g for g, (p, _) in where.items() if p.deleted_at is not None]
         # every generation a project of mine ever used (older versions, deleted projects too) is the
         # project's, not a standalone model: it is changed through the project
-        used = {gid for (ids,) in db.execute(
-            select(ProjectVersionRow.snapshot["generation_ids"]).join(
-                ProjectRow, ProjectRow.id == ProjectVersionRow.project_id)
-            .where(ProjectRow.owner_id == user.id)) for gid in (ids or [])}
+        used = select(ProjectGenerationRow.generation_id).join(
+            ProjectRow, ProjectRow.id == ProjectGenerationRow.project_id).where(ProjectRow.owner_id == user.id)
         gens = db.scalars(select(GenerationRow).where(
-            GenerationRow.owner_id == user.id, GenerationRow.deleted_at.is_(None))
-            .order_by(GenerationRow.created_at.desc())).all()
+            GenerationRow.owner_id == user.id, GenerationRow.deleted_at.is_(None),
+            GenerationRow.id.not_in(hidden),
+            or_(GenerationRow.id.in_(list(where)), GenerationRow.id.not_in(used)))
+            .order_by(GenerationRow.created_at.desc()).limit(10)).all()
     out = []
     for g in gens:
         p, floor = where.get(g.id, (None, None))
-        if p is None and g.id in used:
-            continue
-        if p is not None and p.deleted_at is not None:
-            continue
         out.append({"generation_id": g.id, "created_at": g.created_at.isoformat(),
                     "name": g.name,
                     "project_id": p and p.id, "project_name": p and p.data["name"],
                     "floor_name": floor and floor["name"], "floor_id": floor and floor["id"],
                     "artifacts": result(g.id, [])["artifacts"]})
-        if len(out) == 10:
-            break
     return out
 
 
@@ -243,8 +248,8 @@ class GenerationRename(BaseModel):
 
 def _standalone(db, g: GenerationRow) -> None:
     """409 when a project uses the generation: those are changed through the project."""
-    used = db.scalar(select(ProjectVersionRow.id).where(
-        ProjectVersionRow.snapshot["generation_ids"].contains([g.id])).limit(1))
+    used = db.scalar(select(ProjectGenerationRow.project_id).where(
+        ProjectGenerationRow.generation_id == g.id).limit(1))
     if used is not None:
         raise HTTPException(409, "this model belongs to a project; change it there")
 

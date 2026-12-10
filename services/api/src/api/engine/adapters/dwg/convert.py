@@ -8,6 +8,7 @@ DXF pipeline. Without the converter, or when it fails, the user gets a plain Inp
 import glob
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,25 @@ def find_converter() -> Path | None:
     return None
 
 
+def _run(argv: list[str], timeout: float, **kw) -> subprocess.CompletedProcess:
+    """subprocess.run, but on POSIX the converter gets its own process group and a timeout kills the whole
+    group (the converter's helper processes included), not just the converter."""
+    group = os.name == "posix"
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=group, **kw) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if group:
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:  # Windows: the whole tree, or a helper holding the pipes keeps communicate() waiting
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+                proc.kill()
+            proc.communicate()
+            raise
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
 def convert_in_place(path: Path) -> None:
     """Replace the DWG at `path` by its DXF (same path, so the upload id and everything after it is unchanged)."""
     exe = find_converter()
@@ -74,14 +94,16 @@ def convert_in_place(path: Path) -> None:
         src_dir.mkdir()
         out_dir.mkdir()
         shutil.copyfile(path, src_dir / "drawing.dwg")  # fixed names: no client string reaches the command line
-        env = dict(os.environ)
-        if sys.platform != "win32":
+        # an untrusted file goes to a third-party binary: it sees no server secrets, only what it needs to run
+        env = {"PATH": os.environ.get("PATH", ""), "TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "HOME": tmp}
+        if sys.platform == "win32":
+            env.update({k: os.environ[k] for k in ("SystemRoot", "ProgramData", "SystemDrive") if k in os.environ})
+            env.update(USERPROFILE=tmp, APPDATA=tmp, LOCALAPPDATA=tmp)  # a private profile, not the server's
+        else:
             env["QT_QPA_PLATFORM"] = "offscreen"  # headless Linux; the Windows build has no such plugin and exits
         try:
-            r = subprocess.run(
-                [str(exe), str(src_dir), str(out_dir), OUTPUT_VERSION, "DXF", "0", "1", "drawing.dwg"],
-                capture_output=True, text=True, timeout=DEFAULTS.dwg_convert_timeout_s, check=False, shell=False,
-                env=env, cwd=tmp)
+            r = _run([str(exe), str(src_dir), str(out_dir), OUTPUT_VERSION, "DXF", "0", "1", "drawing.dwg"],
+                     timeout=DEFAULTS.dwg_convert_timeout_s, shell=False, env=env, cwd=tmp)
         except subprocess.TimeoutExpired as e:
             raise InputError(f"the DWG conversion took longer than {DEFAULTS.dwg_convert_timeout_s:g} s and was "
                              "stopped; save the drawing as DXF and upload that") from e
@@ -91,4 +113,7 @@ def convert_in_place(path: Path) -> None:
         if r.returncode != 0 or not dxf.is_file() or dxf.stat().st_size == 0:
             raise InputError("the ODA File Converter could not convert this DWG (corrupt, or a version it does "
                              "not read); save the drawing as DXF in your CAD program and upload that")
+        if dxf.stat().st_size > DEFAULTS.max_dxf_bytes:
+            raise InputError(f"the converted DXF is over the {DEFAULTS.max_dxf_bytes / 2**20:g} MB limit; "
+                             "save the drawing as a smaller DXF and upload that")
         shutil.copyfile(dxf, path)

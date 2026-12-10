@@ -1,6 +1,7 @@
 // Rule-based auto-furnish. Pure: canonical floor in, staged pieces out. Nothing here reads or changes a measurement:
 // pieces are `defaulted` (a catalogue size) or `inferred` (placed by rule from the room's walls and openings),
 // never source geometry. Same input, same output (no randomness). Units: plan mm, rot = direction the front faces.
+import { pointInPolygon as inside } from "./plan-edit";
 
 export type Pt = [number, number];
 // `as`: what the user chose to stage in a room whose name says nothing (lib/furnish-as.ts); never part of the drawing
@@ -59,14 +60,7 @@ export function typesOf(room: RoomIn): RoomType[] {
 
 // ---- geometry
 const area = (p: Pt[]) => p.reduce((s, a, i) => s + (a[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * a[1]), 0) / 2;
-export function inside(pt: Pt, poly: Pt[]): boolean {
-  let hit = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [x1, y1] = poly[i], [x2, y2] = poly[j];
-    if (y1 > pt[1] !== y2 > pt[1] && pt[0] < ((x2 - x1) * (pt[1] - y1)) / (y2 - y1) + x1) hit = !hit;
-  }
-  return hit;
-}
+export { inside };
 const cross = (a: Pt, b: Pt, c: Pt, d: Pt) => {
   const o = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
   return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
@@ -587,7 +581,7 @@ export function furnish(floor: FloorIn): Result {
       if (!inside(mid, poly) && poly.every((p, i) => distToSeg(mid, p, poly[(i + 1) % poly.length]) > 400)) return [];
       const rot = Math.atan2(ey - sy, ex - sx) - Math.PI / 2;
       const door = o.kind === "door";
-      return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 1800 : 300 }), tall: !door }];
+      return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 2 * Math.max(900, o.width.value) : 300 }), tall: !door }];
     });
     const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind === "door"));
     const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil: roomHeight(floor, poly), limited: 0 };

@@ -1,7 +1,9 @@
+import logging
 import math
 import os
 import secrets
 import sys
+import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,14 +12,18 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
+from api import auth, verification
 from api import building as _building  # noqa: F401  (registers its routes on the projects routers)
 from api import exports as _exports  # noqa: F401
 from api import plan_overlay as _plan_overlay  # noqa: F401
 from api import underlays as _underlays  # noqa: F401
 from api.auth import router as auth_router
 from api.bakes import public_router as bakes_public
+from api.db import session
+from api.engine.canonical.model import ModelTooNew
 from api.generations import public_router as generations_public
 from api.generations import router as generations_router
 from api.jobs import recover_jobs
@@ -26,20 +32,33 @@ from api.layer_conventions import router as conventions_router
 from api.projects import public_router as projects_public
 from api.projects import router as projects_router
 from api.sharing import router as sharing_router
+from api.storage import data_dir
 from api.uploads import router as uploads_router
+
+
+def check_secrets() -> None:
+    auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
+    if os.environ.get("SESSION_SECRET"):
+        return
+    if verification.required() or any(auth.configured_providers().values()):
+        raise RuntimeError("SESSION_SECRET must be set (email verification or OAuth is enabled)")
+
+
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    check_secrets()
     recover_jobs()  # single runner: jobs left running by a dead process can never finish
     yield
 
 
 def _load_dotenv() -> None:
     """Fill os.environ from the repo-root .env without overriding real env vars.
-    Skipped under pytest so a dev's OAuth/DB values never leak into tests."""
+    Skipped under pytest (or API_SKIP_DOTENV=1) so a dev's OAuth/DB values never leak into tests."""
     path = Path(__file__).resolve().parents[4] / ".env"
-    if "pytest" in sys.modules or not path.is_file():
+    if "pytest" in sys.modules or os.environ.get("API_SKIP_DOTENV") == "1" or not path.is_file():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
         key, sep, value = line.strip().partition("=")
@@ -57,7 +76,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_ORIGINS.split(","),
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type"],
 )
 # signed cookie that only carries OAuth state/next across the provider redirect
@@ -82,6 +101,11 @@ app.include_router(jobs_router)
 app.include_router(conventions_router)
 
 
+@app.exception_handler(ModelTooNew)
+async def _model_too_new(request: Request, exc: ModelTooNew):
+    return JSONResponse(status_code=409, content={"detail": "model is newer than this server"})
+
+
 @app.exception_handler(RequestValidationError)
 async def _validation_error(request: Request, exc: RequestValidationError):
     # NaN/inf cannot be JSON-encoded, so echo such inputs as strings ("nan", "inf")
@@ -94,6 +118,20 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
+@app.get("/health/live")
+def health_live() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/health")
+def health() -> JSONResponse:
+    """Ready = database answers and the data dir is writable."""
+    try:
+        with session() as db:
+            db.execute(text("SELECT 1"))
+        with tempfile.TemporaryFile(dir=data_dir()):
+            pass
+    except Exception:
+        log.exception("health check failed")
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+    return JSONResponse({"status": "ok"})

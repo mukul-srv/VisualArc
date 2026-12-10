@@ -21,7 +21,7 @@ from mathutils import Vector
 from mathutils.geometry import tessellate_polygon
 
 sys.path.append(str(pathlib.Path(__file__).parent))  # `blender -P` does not add the script's folder
-from bake_lamps import grid_spots
+from bake_lamps import grid_spots, lamp_height
 
 WORK = pathlib.Path(sys.argv[sys.argv.index("--") + 1])
 RES, SAMPLES = (int(v) for v in sys.argv[sys.argv.index("--") + 2:][:2])
@@ -108,7 +108,8 @@ def room_polygons(lo, hi):
     floor = json.loads((WORK / "canonical.json").read_text(encoding="utf-8"))["buildings"][0]["floors"][0]
     polys = [[(x / 1000, y / 1000) for x, y in r["polygon"]] for r in floor.get("rooms") or [] if len(r["polygon"]) >= 3]
     elevation = (floor.get("elevation") or {}).get("value", 0) / 1000
-    return polys or [[(lo.x, lo.y), (hi.x, lo.y), (hi.x, hi.y), (lo.x, hi.y)]], elevation
+    ceiling = (floor.get("ceiling_height") or {}).get("value")
+    return polys or [[(lo.x, lo.y), (hi.x, lo.y), (hi.x, hi.y), (lo.x, hi.y)]], lamp_height(ceiling, elevation)
 
 
 def inside_point(p):
@@ -137,8 +138,8 @@ def lights(ob):
     s.rotation_euler = (math.radians(42), 0, math.radians(-55))
     sc.collection.objects.link(s)
     day, eve = [s], []
-    polys, elevation = room_polygons(lo, hi)
-    z = min(hi.z, elevation + 2.7) - 0.15
+    polys, top = room_polygons(lo, hi)
+    z = min(hi.z, top) - 0.15
     for p in polys:
         x, y, area = inside_point(p)
         spots = grid_spots(p) or [(x, y)]
@@ -197,7 +198,8 @@ def save(img, state):
     scale = max(float(np.percentile(rgb, 99.7)), 1e-3)
     v = np.clip(rgb / scale, 0, 1)
     v = np.where(v <= 0.0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - 0.055)
-    assert v.mean() > 0.005, f"{state} atlas is black"
+    if v.mean() <= 0.005:
+        raise RuntimeError(f"the {state} light bake is black: no light reached the model (check the room outlines and lamps)")
     out = bpy.data.images.new(f"save-{state}", RES, RES, alpha=False)
     out.pixels.foreach_set(np.dstack([v, np.ones((RES, RES))]).astype(np.float32).ravel())
     out.filepath_raw = str(OUT / f"{state}.webp")

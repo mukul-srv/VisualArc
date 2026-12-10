@@ -362,3 +362,46 @@ def test_default_shed_is_low_and_capped_but_a_users_pitch_wins():
     assert [i.code for i in issues] == ["roof_shed_rise_high"]
     (pl,), issues = plan_roofs([Outline([(0, 0), (6000, 0), (6000, 3000), (0, 3000)], "walls", [])], "shed", 30.0, pitch_given=False)
     assert abs(pl.pitch - DEFAULTS.roof_shed_pitch_deg) < 1e-6 and not issues  # a small span keeps the default
+
+
+def test_shed_over_a_500_vertex_arc_is_simplified_fast_and_closed():
+    arc = [(8000 * math.cos(a / 500 * math.pi), 5000 * math.sin(a / 500 * math.pi)) for a in range(500)]
+    shed = _roof(RECT, "shed")[0].model_copy(update={"polygon": arc, "rise_deg": 90.0})
+    notes = []
+    parts = build_roof_parts(shed, notes=notes)
+    assert sheet(parts).is_watertight
+    assert len(parts["surface"].faces) <= 2 * DEFAULTS.roof_skeleton_max_vertices  # built on the capped outline, not 500 vertices
+    assert "roof_shed_simplified" in {c for c, _ in notes}
+
+
+def test_skeleton_of_large_symmetric_outlines_still_builds():
+    from api.engine.geometry2d.skeleton import straight_skeleton
+
+    for pts in ([(x * 6, y * 6) for x, y in L], [(x * 6, y * 6) for x, y in T]):  # 48 m and 54 m wide
+        sk = straight_skeleton(pts)
+        assert len(sk.faces) == len(sk.ring)
+    rot = math.radians(23.0)  # a rotated outline: collinear points carry float noise above 1e-6 mm
+    turned = [(x * math.cos(rot) - y * math.sin(rot), x * math.sin(rot) + y * math.cos(rot)) for x, y in T]
+    mid = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(turned, turned[1:] + turned[:1], strict=True)]
+    noisy = [p for pair in zip(turned, mid, strict=True) for p in pair]  # collinear midpoints on every edge
+    assert len(straight_skeleton(noisy).ring) == len(T)
+
+
+def test_shed_outline_that_cannot_be_simplified_enough_becomes_a_flat_roof_with_an_issue():
+    zig = [(i * 10.0, 0.0 if i % 2 else 400.0) for i in range(300)] + [(2990.0, 5000.0), (0.0, 5000.0)]  # jagged beyond the 50 mm step
+    (pl,), issues = plan_roofs([Outline(zig, "walls", [])], "shed", 30.0, DEFAULTS)
+    assert pl.kind == "flat" and "roof_skeleton_failed" in {i.code for i in issues}
+
+
+def test_shed_outline_that_collapses_to_a_line_is_a_flat_roof_not_a_crash():
+    sliver = [(i * 20.0, 0.0) for i in range(200)] + [(3980.0, 0.0), (0.0, 0.0)]  # 200 vertices on one line: no area left
+    (pl,), issues = plan_roofs([Outline(sliver, "walls", [])], "shed", 30.0, DEFAULTS)
+    assert pl.kind == "flat" and {i.code for i in issues} & {"roof_skeleton_failed", "roof_outline_invalid"}
+
+
+def test_the_node_merge_keeps_its_loud_error_for_coincident_ring_vertices():
+    from api.engine.geometry2d.skeleton import SkeletonError, _faces
+
+    ring = [(0.0, 0.0), (4000.0, 0.0), (2000.0, 2000.0), (4000.0, 4000.0), (0.0, 4000.0), (2000.0, 2000.0)]
+    with pytest.raises(SkeletonError, match="merged"):
+        _faces(ring, [(x, y, 0.0) for x, y in ring], [], 1e-6)  # vertices 2 and 5 are one point, not neighbours

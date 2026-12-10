@@ -6,6 +6,7 @@ its canonical id; its non-geometry fields (type, provenance, sources) ride
 along as glTF mesh `extras` so the viewer can show them.
 """
 
+import logging
 import struct
 
 import numpy as np
@@ -20,6 +21,10 @@ from api.engine.geometry3d.extrude import (
 )
 from api.engine.geometry3d.facade import build_facade
 from api.engine.settings import DEFAULTS
+
+# trimesh logs a traceback each time scipy is missing for vertex normals and uses its (valid, slower)
+# fallback. We do not depend on scipy, so drop exactly that record.
+logging.getLogger("trimesh.util").addFilter(lambda r: not str(r.msg).startswith("unable to use sparse matrix"))
 
 # rotation part has det +1, so triangle winding (and normals) survive the swap
 PLAN_MM_TO_GLTF_M = np.diag([0.001, 0.001, 0.001, 1.0]) @ np.array(
@@ -54,6 +59,7 @@ def box_uv(mesh: trimesh.Trimesh) -> None:
 
 
 def build_scene(project: Project) -> trimesh.Scene:
+    # Exporters (GLB, IFC, geometry3d) use DEFAULTS, not the reader's per-request settings, by design: the model carries every value they need.
     scene = trimesh.Scene()
     scene.metadata.update(
         schema_version=project.schema_version,
@@ -72,6 +78,18 @@ def build_scene(project: Project) -> trimesh.Scene:
         for k, (h, r) in DEFAULTS.material_palette
     }
     facade_issues = []
+    multi = sum(len(b.floors) for b in project.buildings) > 1
+    names: set[str] = set()
+
+    def add(mesh, el_id: str) -> None:
+        """One node per element; with several floors the floor id prefixes the name (ids repeat per floor).
+        The element's own id stays in its metadata (`userData.id` in the viewer)."""
+        name = f"{floor.id}/{el_id}" if multi else el_id
+        if name in names:  # a programming error, not user input: the second mesh would replace the first
+            raise ValueError(f"duplicate GLB node name {name!r}")
+        names.add(name)
+        scene.add_geometry(mesh, node_name=name, geom_name=name)
+
     for building in project.buildings:
         ground = min(f.elevation.value for f in building.floors)
         for floor in building.floors:
@@ -105,7 +123,7 @@ def build_scene(project: Project) -> trimesh.Scene:
                 if el.id in hosted:  # key absent otherwise: pre-T12 GLBs unchanged
                     mesh.metadata["openings"] = hosted[el.id]
                 box_uv(mesh)
-                scene.add_geometry(mesh, node_name=el.id, geom_name=el.id)
+                add(mesh, el.id)
             for pid, (bal, mesh) in build_balcony_railings(floor).items():
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)
                 mesh.visual = trimesh.visual.TextureVisuals(material=materials["balcony_railing"])
@@ -114,7 +132,7 @@ def build_scene(project: Project) -> trimesh.Scene:
                                  "thickness": bal.railing_thickness.model_dump(mode="json"),
                                  "sources": [s.model_dump(mode="json") for s in bal.sources]}
                 box_uv(mesh)
-                scene.add_geometry(mesh, node_name=pid, geom_name=pid)
+                add(mesh, pid)
             for pid, (part, roof, mesh) in build_roof_extras(floor).items():
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)
                 mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"roof_{part}"])
@@ -122,14 +140,14 @@ def build_scene(project: Project) -> trimesh.Scene:
                                  "roof_id": roof.id, "kind": roof.kind,
                                  "sources": [x.model_dump(mode="json") for x in roof.sources]}
                 box_uv(mesh)
-                scene.add_geometry(mesh, node_name=pid, geom_name=pid)
+                add(mesh, pid)
             for pid, fp in facade.parts.items():
                 fp.mesh.apply_transform(PLAN_MM_TO_GLTF_M)
                 fp.mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"facade_{fp.part}"])
                 fp.mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "facade_part", "part": fp.part,
                                     "host_id": fp.host, "source": "inferred"}
                 box_uv(fp.mesh)
-                scene.add_geometry(fp.mesh, node_name=pid, geom_name=pid)
+                add(fp.mesh, pid)
             for pid, (part, o, mesh) in build_opening_parts(floor, facade.insets).items():
                 mesh.apply_transform(PLAN_MM_TO_GLTF_M)
                 mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"opening_{part}"])
@@ -137,7 +155,7 @@ def build_scene(project: Project) -> trimesh.Scene:
                 mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "opening_part",
                                  "part": part, "opening": o.model_dump(mode="json")}
                 box_uv(mesh)
-                scene.add_geometry(mesh, node_name=pid, geom_name=pid)
+                add(mesh, pid)
     scene.metadata["facade_issues"] = [i.model_dump(mode="json") for i in facade_issues]
     return scene
 

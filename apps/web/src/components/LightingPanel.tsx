@@ -29,8 +29,8 @@ export function LightingPanel(p: Props) {
   const patch = (l: Partial<ArtificialLight>) => p.onSite({ ...p.site, lights: p.site.lights.map((x) => (x.id === p.selectedId ? { ...x, ...l } : x)) });
   const num = (v: string, fallback: number) => (v.trim() === "" || Number.isNaN(Number(v)) ? fallback : Number(v));
   return (
-    <details open aria-label="Lighting" style={{ marginTop: 8 }}>
-      <summary>Lighting</summary>
+    <div role="group" aria-label="Lighting" style={{ marginTop: 8 }}>
+      <h4 style={{ margin: 0 }}>Lighting</h4>
       <fieldset style={{ marginTop: 6 }}>
         <legend>Site (saved with the project)</legend>
         <label>
@@ -109,6 +109,6 @@ export function LightingPanel(p: Props) {
         </button>
       )}
       {!edit && <div>Location, north and lights are saved by editors; you can still change the quality (Scene menu).</div>}
-    </details>
+    </div>
   );
 }

@@ -99,7 +99,7 @@ test("pieces stay inside their room, off each other and out of door swings", () 
 test("an L-shaped room keeps pieces out of the missing corner", () => {
   const L: Pt[] = [[0, 0], [6000, 0], [6000, 2500], [2500, 2500], [2500, 6000], [0, 6000]];
   const { pieces } = furnish({ rooms: [room("Living", L)], openings: [] });
-  expect(pieces.length).toBeGreaterThan(0);
+  expect(pieces.length).toBe(17);
   for (const p of pieces) {
     for (const c of rectCorners(p)) expect(inside(c, L) || L.some((q) => Math.hypot(q[0] - c[0], q[1] - c[1]) < 1) || c[0] < 2501 || c[1] < 2501).toBe(true);
     // no edge crosses the notch edge at x = 2500..6000, y = 2500
@@ -126,7 +126,7 @@ test("a hole in a room is not built over", () => {
 
 test("furniture is decor: picking, collisions and supports ignore it, and it frees what it owns", () => {
   const { group, count } = buildFurniture({ rooms: [room("Living", rect(0, 0, 5000, 4000))], openings: [] }, 0.1);
-  expect(count).toBeGreaterThan(0);
+  expect(count).toBe(11);
   const root = new THREE.Group();
   const floor = new THREE.Mesh(new THREE.BoxGeometry(10, 0.1, 10), new THREE.MeshBasicMaterial());
   floor.userData = { type: "floor_boundary", id: "f" };
@@ -322,7 +322,7 @@ test("art hangs on a wall, off windows, curtains and other art", () => {
   const openings = [win([1000, -100], [3000, -100]), door([-100, 1500], [-100, 2400])];
   const pieces = of("Living / Dining", 8000, 5000, openings);
   const art = kind(pieces, "art");
-  expect(art.length).toBeGreaterThan(0);
+  expect(art.length).toBe(3);
   for (const a of art) {
     const toWall = Math.min(a.x, 8000 - a.x, a.y, 5000 - a.y);
     expect(toWall, a.id).toBeLessThan(25);
@@ -345,7 +345,7 @@ test("pendants hang over a table or bed and reach the ceiling", () => {
 test("a big kitchen gets an island with stools and a runner; flat things never overlap", () => {
   const pieces = of("Kitchen", 5000, 4500);
   expect(kind(pieces, "island")).toHaveLength(1);
-  expect(kind(pieces, "stool").length).toBeGreaterThan(0);
+  expect(kind(pieces, "stool").length).toBe(3);
   expect(kind(pieces, "dining-table")).toEqual([]);
   expect(kind(pieces, "runner")).toHaveLength(1);
   expect(kind(of("Kitchen", 3000, 3000), "island")).toEqual([]);
@@ -365,7 +365,7 @@ test("large rooms get a second seating group, side tables and a bench at the bed
   const big = of("Living", 8000, 6000), small = of("Living", 4000, 4000);
   expect(kind(big, "coffee-table")).toHaveLength(2);
   expect(kind(small, "coffee-table")).toHaveLength(1);
-  expect(kind(big, "side-table").length).toBeGreaterThan(0);
+  expect(kind(big, "side-table").length).toBe(2);
   expect(kind(of("Bedroom", 4000, 4500), "bench")).toHaveLength(1);
 });
 
@@ -381,9 +381,9 @@ test("wall-hung decor is cut with the walls on its own materials; pendants show 
     if (m.userData.overhead) pendants++;
     expect(m.layers.test(camera.layers)).toBe(!m.userData.overhead);
   });
-  expect(cut.size).toBeGreaterThan(0);
+  expect(cut.size).toBe(6);
   expect([...cut].filter((m) => whole.has(m))).toEqual([]);
-  expect(pendants).toBeGreaterThan(0);
+  expect(pendants).toBe(4);
   expect(bakeItems(new THREE.Group().add(group), new Set()).some((i) => i.mesh.userData.overhead)).toBe(false);
   disposeFurniture(group);
 });
@@ -453,7 +453,7 @@ test("on every fixture, with the walls set low, no piece (or its scanned model) 
   const { readFileSync, readdirSync } = await import("node:fs");
   const dir = new URL("../../../../fixtures/expected/", import.meta.url);
   const files = readdirSync(dir).filter((f) => f.endsWith(".canonical.json"));
-  expect(files.length).toBeGreaterThan(0);
+  expect(files.length).toBe(6);
   const names = ["Kitchen", "Living Room", "Bedroom", "Bathroom"];
   let placed = 0;
   for (const f of files) {
@@ -474,5 +474,13 @@ test("on every fixture, with the walls set low, no piece (or its scanned model) 
       }
     }
   }
-  expect(placed).toBeGreaterThan(0);
+  expect(placed).toBe(118);
+});
+
+test("a 1200 mm door keeps its whole swing clear of solid pieces", () => {
+  const o = door([2000, -100], [3200, -100]);
+  const { pieces } = furnish({ rooms: [room("Living", rect(0, 0, 6000, 5000))], openings: [o] } as FloorIn);
+  const solid = pieces.filter((p) => !flat(p) && !hung(p));
+  expect(solid.length).toBe(13);
+  for (let x = 2000; x <= 3200; x += 200) for (let n = 0; n <= 1100; n += 150) for (const p of solid) expect(hits(p, [x, n]), `${p.id} at ${x},${n}`).toBe(false);
 });

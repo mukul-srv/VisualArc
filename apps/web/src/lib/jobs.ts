@@ -37,6 +37,7 @@ async function poll<T>(
   f: Fetch,
   intervalMs: number,
   timeoutMs = POLL_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<Result<T>> {
   const started = await send<{ job_id: string }>(start);
   if (!started.ok) return started;
@@ -55,7 +56,7 @@ async function poll<T>(
     } else {
       errors = 0;
       progressJob(jobId, polled.stage, polled.progress);
-      onProgress?.({ stage: polled.stage, progress: polled.progress });
+      if (!signal?.aborted) onProgress?.({ stage: polled.stage, progress: polled.progress });
       if (polled.status === "succeeded") return { ok: true, ...(polled.result as object) } as Result<T>;
       if (polled.status === "failed") {
         const issues = polled.result?.issues ?? [];
@@ -68,10 +69,10 @@ async function poll<T>(
   }
 }
 
-async function run<T>(label: string, start: () => Promise<Response>, onProgress: ((p: JobProgress) => void) | undefined, f: Fetch, intervalMs: number, timeoutMs = POLL_TIMEOUT_MS): Promise<Result<T>> {
+async function run<T>(label: string, start: () => Promise<Response>, onProgress: ((p: JobProgress) => void) | undefined, f: Fetch, intervalMs: number, timeoutMs = POLL_TIMEOUT_MS, signal?: AbortSignal): Promise<Result<T>> {
   const id = startJob(label);
   try {
-    const r = await poll<T>(id, start, onProgress, f, intervalMs, timeoutMs);
+    const r = await poll<T>(id, start, onProgress, f, intervalMs, timeoutMs, signal);
     finishJob(id, r.ok ? null : r.message);
     return r;
   } catch (e) {
@@ -84,14 +85,14 @@ const startReq = (method: "POST" | "PUT") => (path: string, body: unknown, f: Fe
   f(url(path), { method, credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const startPost = startReq("POST");
 
-export const generateJob = (params: GenerationParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<{ generation_id: string; issues: Issue[] }>("Generate model", startPost("/generations", params, f), onProgress, f, intervalMs);
+export const generateJob = (params: GenerationParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
+  run<{ generation_id: string; issues: Issue[] }>("Generate model", startPost("/generations", params, f), onProgress, f, intervalMs, undefined, signal);
 
-export const changeParametersJob = (projectId: string, values: Record<string, number | string | null>, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<{ version: number; issues: Issue[] }>("Change parameters", startPost(`/projects/${projectId}/parameters`, values, f), onProgress, f, intervalMs);
+export const changeParametersJob = (projectId: string, values: Record<string, number | string | null>, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
+  run<{ version: number; issues: Issue[] }>("Change parameters", startPost(`/projects/${projectId}/parameters`, values, f), onProgress, f, intervalMs, undefined, signal);
 
-export const addFloorJob = (projectId: string, params: FloorParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<{ floor: Floor; generation_id: string; issues: Issue[] }>("Add floor", startPost(`/projects/${projectId}/floors`, params, f), onProgress, f, intervalMs);
+export const addFloorJob = (projectId: string, params: FloorParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
+  run<{ floor: Floor; generation_id: string; issues: Issue[] }>("Add floor", startPost(`/projects/${projectId}/floors`, params, f), onProgress, f, intervalMs, undefined, signal);
 
 // Guided review: nothing is stored; the result is per floor issues, stats and the plan overlay.
 export type DraftFloor = {
@@ -104,16 +105,16 @@ export type DraftFloor = {
 export type DraftResult = { floors: DraftFloor[]; blocking: boolean };
 export type DraftBody = Omit<GenerationParams, "upload_id"> & { floors?: unknown[]; conventions?: unknown };
 
-export const draftJob = (uploadId: string, body: DraftBody, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<DraftResult>("Review upload", startPost(`/uploads/${uploadId}/draft`, body, f), onProgress, f, intervalMs);
+export const draftJob = (uploadId: string, body: DraftBody, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
+  run<DraftResult>("Review upload", startPost(`/uploads/${uploadId}/draft`, body, f), onProgress, f, intervalMs, undefined, signal);
 
 /** Replace a floor's edits (the full ordered list) and regenerate that floor. A blocking edit comes back as a failed
  *  job with its issues (kind "blocked"); nothing is saved then. */
-export const saveEditsJob = (projectId: string, floorId: string, edits: unknown[], onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500) =>
-  run<{ version: number; issues: Issue[] }>("Save plan edits", startReq("PUT")(`/projects/${projectId}/floors/${floorId}/edits`, { edits }, f), onProgress, f, intervalMs);
+export const saveEditsJob = (projectId: string, floorId: string, edits: unknown[], onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
+  run<{ version: number; issues: Issue[] }>("Save plan edits", startReq("PUT")(`/projects/${projectId}/floors/${floorId}/edits`, { edits }, f), onProgress, f, intervalMs, undefined, signal);
 
 const BAKE_TIMEOUT_MS = 45 * 60 * 1000; // a CPU bake can take minutes, and waits behind other bakes
 
 /** Upload a furnished scene (binary glTF) and wait for its light bake. */
-export const bakeJob = (generationId: string, key: string, glb: ArrayBuffer, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 2000) =>
-  run<{ key: string }>("Bake lighting", () => f(url(`/generations/${generationId}/bake?key=${key}`), { method: "POST", credentials: "include", headers: { "Content-Type": "application/octet-stream" }, body: glb }), onProgress, f, intervalMs, BAKE_TIMEOUT_MS);
+export const bakeJob = (generationId: string, key: string, glb: ArrayBuffer, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 2000, signal?: AbortSignal) =>
+  run<{ key: string }>("Bake lighting", () => f(url(`/generations/${generationId}/bake?key=${key}`), { method: "POST", credentials: "include", headers: { "Content-Type": "application/octet-stream" }, body: glb }), onProgress, f, intervalMs, BAKE_TIMEOUT_MS, signal);

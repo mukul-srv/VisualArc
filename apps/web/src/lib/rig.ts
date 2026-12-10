@@ -180,7 +180,9 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       if (shadowsChanged) scene.traverse((o) => [(o as THREE.Mesh).material].flat().forEach((m) => m && (m.needsUpdate = true)));
       if (next.env && !env) {
         pmrem = new THREE.PMREMGenerator(renderer);
-        env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        const room = new RoomEnvironment();
+        env = pmrem.fromScene(room, 0.04).texture;
+        room.dispose(); // the PMREM texture holds the result
       }
       scene.environment = next.env && !input.baked ? env : null;
       scene.environmentIntensity = 0.35;
@@ -230,4 +232,3 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     },
   };
 }
-export type Rig = ReturnType<typeof createRig>;

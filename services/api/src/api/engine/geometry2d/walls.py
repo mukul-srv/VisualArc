@@ -9,10 +9,10 @@ union of the same points, nothing measured changes) and reported as a warning.
 
 import math
 from dataclasses import dataclass, replace
-from itertools import combinations, permutations
+from itertools import combinations
 
 from shapely import set_precision
-from shapely.geometry import LineString, MultiPoint, Polygon, box
+from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
 from shapely.strtree import STRtree
@@ -320,6 +320,23 @@ def _dominant(
     return groups[best], [b for k in others for b in groups[k]]
 
 
+def _overlap_pairs(axial: list[_Axial], tol: float) -> list[tuple[int, int]]:
+    """Index pairs (i < j) of parallel lines whose spans may overlap by more than tol, found by a sweep over
+    the start of each line per axis (not every pair), sorted as the plain double loop would visit them."""
+    by_axis: dict[str, list[int]] = {}
+    for i, a in enumerate(axial):
+        by_axis.setdefault(a.axis, []).append(i)
+    close = []
+    for members in by_axis.values():
+        members.sort(key=lambda i: axial[i].lo)
+        for n, i in enumerate(members):
+            for j in members[n + 1 :]:
+                if axial[j].lo >= axial[i].hi - tol:  # starts after this line ends: nothing further overlaps it
+                    break
+                close.append((min(i, j), max(i, j)))
+    return sorted(close)
+
+
 def pair_walls(
     segments: list[Segment], settings: Settings = DEFAULTS
 ) -> tuple[list[PairedWall], list[Issue]]:
@@ -331,31 +348,30 @@ def pair_walls(
     issues += merged
 
     cands: dict[_Axial, list[_Axial]] = {a: [] for a in axial}
-    for i, a in enumerate(axial):
-        for b in axial[i + 1 :]:
-            if a.axis != b.axis:
-                continue
-            shared = min(a.hi, b.hi) - max(a.lo, b.lo)
-            if shared <= tol:  # disjoint or touching end-to-end (split faces)
-                continue
-            if abs(a.c - b.c) <= tol:
-                # same-layer overlaps were merged above, so this is the same line on two layers
-                # (e.g. exterior vs interior role): the roles cannot both hold, never auto-resolved
-                issues.append(
-                    Issue(
-                        code="overlapping_wall_lines",
-                        severity="blocking",
-                        message=f"segments {a.seg.handle} ({a.seg.layer}) and {b.seg.handle} "
-                        f"({b.seg.layer}) overlap by {shared:.1f} mm on the same line but lie on "
-                        "different layers; keep one",
-                        sources=[a.seg.ref, b.seg.ref],
-                    )
+    close = _overlap_pairs(axial, tol)
+    for i, j in close:
+        a, b = axial[i], axial[j]
+        shared = min(a.hi, b.hi) - max(a.lo, b.lo)
+        if shared <= tol:  # disjoint or touching end-to-end (split faces)
+            continue
+        if abs(a.c - b.c) <= tol:
+            # same-layer overlaps were merged above, so this is the same line on two layers
+            # (e.g. exterior vs interior role): the roles cannot both hold, never auto-resolved
+            issues.append(
+                Issue(
+                    code="overlapping_wall_lines",
+                    severity="blocking",
+                    message=f"segments {a.seg.handle} ({a.seg.layer}) and {b.seg.handle} "
+                    f"({b.seg.layer}) overlap by {shared:.1f} mm on the same line but lie on "
+                    "different layers; keep one",
+                    sources=[a.seg.ref, b.seg.ref],
                 )
-                continue
-            if not thk_min - tol <= abs(a.c - b.c) <= thk_max + tol:
-                continue
-            cands[a].append(b)
-            cands[b].append(a)
+            )
+            continue
+        if not thk_min - tol <= abs(a.c - b.c) <= thk_max + tol:
+            continue
+        cands[a].append(b)
+        cands[b].append(a)
 
     # One long face pairing with several split faces at the same offset is fine, and so are
     # partners at different offsets along different stretches (the wall changes thickness).
@@ -484,18 +500,26 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
             sources=[s.ref for k in (i, *others) for s in raw[k][3]],
         )
 
+    tree = STRtree(rects)
+
+    def near(i: int) -> list[int]:  # footprints that touch rect i, in order: only these can equal or cover it
+        return sorted(int(j) for j in tree.query(rects[i], predicate="intersects"))
+
     for i in range(len(raw)):  # equal footprints of real walls (a square box): the first stays
-        if not cross[i] and any(j < i and not cross[j] and j not in drop and same(i, j) for j in range(i)):
+        before = [j for j in near(i) if j < i]
+        if not cross[i] and any(not cross[j] and j not in drop and same(i, j) for j in before):
             drop.add(i)
-            twin = next(j for j in range(i) if not cross[j] and j not in drop and same(i, j))
+            twin = next(j for j in before if not cross[j] and j not in drop and same(i, j))
             issues.append(note("short_cross_pair_ignored", i, [twin], "the same footprint as another pair, kept once"))
     real = [i for i in range(len(raw)) if not cross[i] and i not in drop]
+    real_set = set(real)
     covered = unary_union([rects[i] for i in real]).buffer(tol) if real else Polygon()
     for i in range(len(raw)):
         if not cross[i]:
             continue
-        under = [j for j in real if rects[j].intersects(rects[i]) and rects[j].intersection(rects[i]).area > tol]
-        twin = next((j for j in range(i) if cross[j] and j not in drop and same(i, j)), None)
+        close = near(i)
+        under = [j for j in close if j in real_set and rects[j].intersection(rects[i]).area > tol]
+        twin = next((j for j in close if j < i and cross[j] and j not in drop and same(i, j)), None)
         left = rects[i].difference(covered)  # what no wall covers: nothing, or at most one corner square of
         # the walls' own thickness (the cross pair's length), which junction detection fills
         gap = left.is_empty or max(left.bounds[2] - left.bounds[0], left.bounds[3] - left.bounds[1]) <= math.dist(raw[i][0], raw[i][1]) + tol
@@ -599,10 +623,14 @@ def find_junctions(
     horiz = lambda w: w.start[1] == w.end[1] and w.start[0] != w.end[0]
     vert = lambda w: w.start[0] == w.end[0] and w.start[1] != w.end[1]
     ends = [(w, e) for w in walls if horiz(w) or vert(w) for e in (w.start, w.end)]
+    end_pts = [Point(e) for _, e in ends]
+    end_tree = STRtree(end_pts)  # a horizontal and a vertical wall end at the same point
     squares = [
         box(p[0] - v.thickness / 2, p[1] - h.thickness / 2, p[0] + v.thickness / 2, p[1] + h.thickness / 2)
-        for (h, p), (v, q) in permutations(ends, 2)
-        if horiz(h) and vert(v) and math.dist(p, q) <= tol
+        for a, (h, p) in enumerate(ends) if horiz(h)
+        for b in sorted(int(k) for k in end_tree.query(end_pts[a].buffer(tol)))
+        for v, q in [ends[b]]
+        if b != a and vert(v) and math.dist(p, q) <= tol
     ]
     inferred = unary_union(squares).difference(covered).difference(leftover) if squares else None
     if squares:
@@ -624,10 +652,12 @@ def find_junctions(
     ]
     parts.sort(key=lambda g: (g.bounds[1], g.bounds[0]))
 
+    wall_ids = list(rects)
+    rect_tree = STRtree(list(rects.values()))
     junctions, issues = [], []
     for p in parts:
         x0, y0, x1, y1 = p.bounds
-        touching = [wid for wid, r in rects.items() if r.distance(p) <= tol]
+        touching = [wall_ids[i] for i in sorted(int(k) for k in rect_tree.query(p, predicate="dwithin", distance=tol))]
         if _min_side(p) <= thk_max + tol and touching and not p.interiors:
             junctions.append(
                 JunctionPiece(f"junction-{len(junctions) + 1:03d}", _ring(p), touching)

@@ -325,7 +325,14 @@ class Settings:
     underlay_pdf_dpi: float = 150.0
     max_entities: int = 5000  # all modelspace entities; backstop
     max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer (~7 s)
-    max_opening_markers: int = 120  # LWPOLYLINEs on door/window layers (ratio-derived)
+    max_opening_markers: int = 120  # LWPOLYLINEs and INSERTs on door/window layers (ratio-derived)
+    # Block expansion (PROVISIONAL, round values far above the fixtures): total virtual entities the modelspace
+    # INSERTs expand to, and the nesting depth. A block that nests blocks can otherwise expand to millions.
+    max_block_expansion: int = 100_000
+    max_block_depth: int = 8
+    # A curved wall of a larger radius (or a bulge whose sagitta is within tolerance_mm) is read as straight and
+    # reported (`arc_treated_straight`): its chord count would otherwise be a division by ~0. 1000 km.
+    arc_max_radius_mm: float = 1e9
 
     # An unmapped_layer issue lists at most this many entity refs per layer (the
     # total count is still in the message) so one noisy layer, e.g. thousands of

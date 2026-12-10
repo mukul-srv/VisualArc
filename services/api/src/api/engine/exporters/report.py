@@ -8,6 +8,8 @@ number is read from the model. Values are mm, the canonical unit (ADR-001).
 from collections import Counter
 from collections.abc import Iterator
 
+from shapely.geometry import LineString
+
 from api.engine.canonical.model import Measured, Project, SourceRef
 
 
@@ -62,12 +64,13 @@ def _footprint(project: Project) -> tuple[float, float] | None:
     for b in project.buildings:
         for f in b.floors:
             for w in f.walls:
-                h = w.thickness.value / 2
-                (x0, y0), (x1, y1) = w.centreline.start, w.centreline.end
-                # thickness extends perpendicular to the centreline
-                hx, hy = (0, h) if abs(x1 - x0) >= abs(y1 - y0) else (h, 0)
-                xs += [x0 - hx, x1 + hx, x0 + hx, x1 - hx]
-                ys += [y0 - hy, y1 + hy, y0 + hy, y1 - hy]
+                # the wall's rectangle: thickness extends perpendicular to the centreline, at any angle
+                a, e = w.centreline.start, w.centreline.end
+                x0, y0, x1, y1 = LineString([a, e]).buffer(w.thickness.value / 2, cap_style="flat").bounds if a != e \
+                    else (a[0] - w.thickness.value / 2, a[1] - w.thickness.value / 2,
+                          a[0] + w.thickness.value / 2, a[1] + w.thickness.value / 2)  # zero length: no direction
+                xs += [x0, x1]
+                ys += [y0, y1]
     return (max(xs) - min(xs), max(ys) - min(ys)) if xs else None
 
 

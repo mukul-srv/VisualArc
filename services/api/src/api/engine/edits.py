@@ -9,10 +9,18 @@ what an earlier op made (its handle is that op's id). A target that is no longer
 """
 
 import math
+import re
 from collections.abc import Sequence
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from shapely.geometry import Point, Polygon
 
 from api.engine.canonical.model import Issue, Room, SourceRef
@@ -24,9 +32,9 @@ F = Annotated[float, Field(allow_inf_nan=False)]
 Pt = tuple[F, F]
 
 
-def _axis(a: Pt, b: Pt) -> str | None:
-    """"h" (constant y), "v" (constant x) or None (skewed or zero length), within the edit tolerance."""
-    tol = DEFAULTS.edit_match_tolerance_mm
+def _axis(a: Pt, b: Pt, tol: float = DEFAULTS.edit_match_tolerance_mm) -> str | None:
+    """"h" (constant y), "v" (constant x) or None (skewed or zero length), within the edit tolerance
+    (the settings' value where the caller has settings)."""
     dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
     if dy <= tol < dx:
         return "h"
@@ -94,6 +102,14 @@ class OpeningRef(_M):
 
 class _Op(_M):
     id: str = Field(min_length=1, max_length=64)  # chosen by the client; becomes the edit's source handle
+
+    @field_validator("id")
+    @classmethod
+    def _web_id(cls, v: str, info: ValidationInfo) -> str:
+        # new requests use the web's `e<n>` (plan-edit.ts nextId); edits stored before that rule replay as saved
+        if not (info.context or {}).get("stored") and not re.fullmatch(r"e[0-9]+", v):
+            raise ValueError("edit id must look like e1, e2, ...")
+        return v
 
 
 class _Dims(_M):
@@ -238,7 +254,8 @@ def _make(handle: str, layer: str, axis: str, c: float, lo: float, hi: float) ->
 
 
 def _wall(start: Pt, end: Pt, t: float):
-    """(axis, centre coordinate, lo, hi, rect) of a wall."""
+    """(axis, centre coordinate, lo, hi, rect) of a wall. shortcut: the axis test uses the default edit tolerance
+    (no settings reach here); thread `settings` through its callers if the tolerance ever becomes a request setting."""
     if _axis(start, end) == "h":
         c, lo, hi = (start[1] + end[1]) / 2, min(start[0], end[0]), max(start[0], end[0])
         return "h", c, lo, hi, (lo, c - t / 2, hi, c + t / 2)
@@ -421,16 +438,16 @@ def apply_geometry_edits(
 
     for op in ops:
         turned = (
-            (op.op in ("remove_wall", "set_wall") and (_axis(op.target.start, op.target.end) is None
-                                                       or (op.op == "set_wall" and _axis(op.start, op.end) is None)))
-            or (op.op == "add_opening" and _axis(op.wall.start, op.wall.end) is None)
-            or (op.op in ("remove_opening", "set_opening") and _axis(op.target.start, op.target.end) is None)
+            (op.op in ("remove_wall", "set_wall") and (_axis(op.target.start, op.target.end, tol) is None
+                                                       or (op.op == "set_wall" and _axis(op.start, op.end, tol) is None)))
+            or (op.op == "add_opening" and _axis(op.wall.start, op.wall.end, tol) is None)
+            or (op.op in ("remove_opening", "set_opening") and _axis(op.target.start, op.target.end, tol) is None)
         )
         if turned:  # a wall or opening off the axes: the same edit in the wall's own frame
             if op.op in ("remove_wall", "set_wall"):
                 t = op.target
                 fr = _Frame(t.start, t.end)
-                if _axis(t.start, t.end) is None:
+                if _axis(t.start, t.end, tol) is None:
                     clipped, layer, ok = _clip_diag(segs, t, tol)
                     poly = Polygon(_quad(fr, 0, fr.length, -t.thickness / 2, t.thickness / 2))
                     if ok:
@@ -519,7 +536,7 @@ def apply_geometry_edits(
                 moved = (a, n_rect[1], b, n_rect[3]) if n_axis == "h" else (n_rect[0], a, n_rect[2], b)
                 mks.append(Marker(m.kind, m.ref, moved, m.inferred))
         elif op.op == "add_wall":
-            segs += (faces_of if _axis(op.start, op.end) else _faces_any)(op.id, wall_layer, op.start, op.end, op.thickness)
+            segs += (faces_of if _axis(op.start, op.end, tol) else _faces_any)(op.id, wall_layer, op.start, op.end, op.thickness)
         elif op.op == "add_opening":
             w = op.wall
             axis, c, _, _, _ = _wall(w.start, w.end, w.thickness)
@@ -538,7 +555,7 @@ def apply_geometry_edits(
             if m is None:
                 issues.append(_missing(op, "the opening"))
                 continue
-            axis = _axis(t.start, t.end)
+            axis = _axis(t.start, t.end, tol)
             lo, hi = (m.rect[0], m.rect[2]) if axis == "h" else (m.rect[1], m.rect[3])
             faces = (m.rect[1], m.rect[3]) if axis == "h" else (m.rect[0], m.rect[2])
             layer = next((s.layer for s in segs if s.layer in settings.wall_layers), wall_layer)
@@ -552,30 +569,30 @@ def apply_geometry_edits(
     return segs, mks, issues
 
 
-def opening_dimensions(ops: Sequence) -> dict[str, tuple[float | None, float | None, bool, bool]]:
+def opening_dimensions(ops: Sequence, settings: Settings = DEFAULTS) -> dict[str, tuple[float | None, float | None, bool, bool]]:
     """Per edited opening (its marker handle = the op id): the height and sill the user gave, if any, and whether
     its width and its offset really changed against the snapshot the edit started from (a new opening: both)."""
-    tol = DEFAULTS.edit_match_tolerance_mm
+    tol = settings.edit_match_tolerance_mm
     out = {}
     for o in ops:
         if o.op == "add_opening":
             out[o.id] = (o.height, o.sill_height, True, True)
         elif o.op == "set_opening":
-            if _axis(o.start, o.end) is None:  # turned: the span's own length, and where its lower-y end lies
+            if _axis(o.start, o.end, tol) is None:  # turned: the span's own length, and where its lower-y end lies
                 lo = lambda a, b: min((a, b), key=lambda p: (p[1], p[0]))
                 width = abs(math.dist(o.start, o.end) - math.dist(o.target.start, o.target.end)) > tol
                 moved = math.dist(lo(o.start, o.end), lo(o.target.start, o.target.end)) > tol
                 out[o.id] = (o.height, o.sill_height, width, moved)
                 continue
-            i = 0 if _axis(o.start, o.end) == "h" else 1
+            i = 0 if _axis(o.start, o.end, tol) == "h" else 1
             new, old = sorted((o.start[i], o.end[i])), sorted((o.target.start[i], o.target.end[i]))
             out[o.id] = (o.height, o.sill_height, abs((new[1] - new[0]) - (old[1] - old[0])) > tol, abs(new[0] - old[0]) > tol)
     return out
 
 
-def modified_thickness(ops: Sequence) -> set[str]:
+def modified_thickness(ops: Sequence, settings: Settings = DEFAULTS) -> set[str]:
     """Ids of the edits that give a wall a thickness the user chose (a new wall, or a changed thickness)."""
-    tol = DEFAULTS.edit_match_tolerance_mm
+    tol = settings.edit_match_tolerance_mm
     return {o.id for o in ops if o.op == "add_wall" or (o.op == "set_wall" and abs(o.thickness - o.target.thickness) > tol)}
 
 

@@ -122,3 +122,7 @@ test("closing is blocked exactly where the leaf would sweep, not by a fixed dist
   expect(at(7.9, 0.5)).toBe(true); // the other side of the wall
   expect(d.hinge.length).toBeCloseTo(0.8); // 900 mm opening - 2 x 50 mm frame
 });
+
+test("an unknown opens_toward gives no hinge", () => {
+  expect(hingeOf(door({ swing: { hinge: "start", opens_toward: "constructor" as never, source: { layer: "A-DOOR", entity_handle: "1" } } }))).toBeNull();
+});

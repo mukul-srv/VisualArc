@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import index from "../../public/furniture/index.json";
 import type { Piece } from "./furnish";
 import { chooseModel, cloneModel, fitModel, hashId, Models, propsFor, type Entry } from "./furniture-models";
@@ -104,4 +104,16 @@ test("a fitted model is never taller than its slot (the slot is cut to the walls
     const f = fitModel(e.kind, e, { w: e.w * 1.1, d: e.d * 0.95, h: hh });
     if (f) expect(e.h * f.sy, `${e.file} ${hh}`).toBeLessThanOrEqual(hh + 1e-9);
   }
+});
+
+test("a failed load is not cached and warns once; a later try can succeed", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  let fail = true;
+  const m = new Models(async () => { if (fail) throw new Error("net"); return new THREE.Group(); });
+  expect(await m.get("x.glb")).toBeNull();
+  expect(await m.get("x.glb")).toBeNull();
+  expect(warn).toHaveBeenCalledTimes(1);
+  fail = false;
+  expect(await m.get("x.glb")).toBeInstanceOf(THREE.Group);
+  warn.mockRestore();
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchCanonical } from "../lib/canonical";
 import { useEffect, useState } from "react";
 import type { Issue } from "../lib/api";
 import { issuesFor, whyIssue, whySource, type CanonicalFloor } from "../lib/provenance-why";
@@ -13,8 +14,7 @@ export function useCanonical(url: string | null): Canonical | null | undefined {
   useEffect(() => {
     if (!url) return;
     let live = true;
-    fetch(url, { credentials: "include" })
-      .then((r) => (r.ok ? r.json() : null))
+    fetchCanonical(url)
       .then((c) => {
         const floor = c?.buildings?.[0]?.floors?.[0];
         return floor ? { floor, issues: c.issues ?? [] } : null;

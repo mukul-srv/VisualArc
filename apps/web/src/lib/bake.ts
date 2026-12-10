@@ -10,7 +10,7 @@ import { API_BASE, send } from "./api";
 import { bakeJob, STAGE_LABEL } from "./jobs";
 
 /** Part of the scene key: bump when the bake script or the export below changes what a bake looks like. */
-export const BAKE_VERSION = 2;
+export const BAKE_VERSION = 3; // 3: room lamps hang under the floor's own ceiling height
 // Facade parts (`facade_part`: skin, plinth, sills ...) are closed solids and are baked like walls (not open-top). They add
 // meshes to the signature of every model with walls, so a bake made before them has another key and is never reused:
 // no version bump was needed.
@@ -230,6 +230,7 @@ export function createBaker(host: BakeHost) {
   let current: { root: THREE.Object3D; items: BakeItem[]; bake: Loaded }[] | null = null;
   let shown: { light: Light; undo: (() => void)[] } | null = null;
   let found = false;
+  const settled = new Set<string>(); // cache keys whose load has finished: only those can be evicted
   const cache = new Map<string, Promise<Loaded>>(); // the promise, so a second check joins a load in flight
   const set = (change: Partial<BakeState>) => {
     s = { ...s, ...change };
@@ -289,12 +290,20 @@ export function createBaker(host: BakeHost) {
         if (!load) {
           load = (host.load ?? loadBake)((name) => `${base(f.generation, f.key)}/${name}${query}`, ready[i], f.items);
           cache.set(at, load);
-          load.catch(() => cache.delete(at)); // try again next time
+          load.then(() => settled.add(at), () => cache.delete(at)); // a failed load is tried again next time
         }
         return { root: f.root, items: f.items, bake: await load };
       }));
       if (mine !== token || dead) return;
+      off(); // live materials while stale bakes are freed; sync below shows the new one
       current = loaded;
+      const keep = new Set(scanned.map((f) => `${f.generation}/${f.key}`));
+      for (const [k, load] of cache) {
+        if (keep.has(k) || !settled.has(k)) continue; // shown now, or still loading (a later check may join it)
+        cache.delete(k);
+        settled.delete(k);
+        void load.then(disposeBake, () => {});
+      }
       set({ available: true, note: null });
       if (!found) {
         found = true;

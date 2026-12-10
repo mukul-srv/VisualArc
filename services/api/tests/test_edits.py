@@ -93,7 +93,7 @@ def test_removing_a_wall_keeps_the_lines_of_a_wall_crossing_it(tmp_path):
     crossing = next(w for w in f0.walls if w.centreline.start[1] == 2500)
     part = [w for w in f0.walls if w.centreline.start[0] == 4100]
     assert part and crossing.centreline.end[0] - crossing.centreline.start[0] > 7000
-    ops = [{"op": "remove_wall", "id": f"r{i}", "target": _wall_ref(w)} for i, w in enumerate(part)]
+    ops = [{"op": "remove_wall", "id": f"e{i}", "target": _wall_ref(w)} for i, w in enumerate(part)]
     p, f = _read(path, ops)
     after = next(w for w in f.walls if w.centreline.start[1] == 2500)
     assert (after.centreline.start, after.centreline.end) == (crossing.centreline.start, crossing.centreline.end)
@@ -330,3 +330,21 @@ def test_overlay_reports_edited_openings_with_their_details(client, tmp_path):
     (o,) = _plan(client, pid, fid)["model"]["openings"]
     assert (o["width"], o["height"], o["sill"], o["provenance"], o["handles"][0]) == (1000, 1100, 900, "user_modified", "e1")
     assert o["wall_id"].startswith("wall-")
+
+
+def test_stored_edits_replay_with_their_legacy_ids():
+    from api.engine.edits import EditsRequest
+
+    stored = {"edits": [{"op": "add_wall", "id": "legacy-1", "start": [0, 0], "end": [10, 0], "thickness": 200}]}
+    assert EditsRequest.model_validate(stored, context={"stored": True}).edits[0].id == "legacy-1"
+    with pytest.raises(ValueError):
+        EditsRequest.model_validate(stored)
+
+
+@pytest.mark.parametrize("bad", ["1F", "e", "e1x", "wall-1", ""])
+def test_op_ids_must_be_the_webs_e_number(bad):
+    from api.engine.edits import AddWall
+
+    with pytest.raises(ValueError):
+        AddWall(op="add_wall", id=bad, start=(0, 0), end=(10, 0), thickness=200)
+    assert AddWall(op="add_wall", id="e12", start=(0, 0), end=(10, 0), thickness=200)

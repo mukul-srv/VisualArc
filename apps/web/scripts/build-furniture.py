@@ -1,5 +1,6 @@
 """Build the staged-furniture GLBs (build time only, never shipped).
 
+Needs `bpy` (Blender as a Python module) and the local, gitignored `.maverloom/` tools and source cache: it cannot run in CI or a fresh clone.
 Run with Blender's Python module (bpy), e.g. from the repo root:
   .maverloom/tools/venv/Scripts/python.exe apps/web/scripts/build-furniture.py
 

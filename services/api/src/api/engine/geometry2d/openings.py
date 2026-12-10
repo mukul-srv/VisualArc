@@ -185,35 +185,33 @@ def _plugs(walls: list[PairedWall], tol: float) -> list[Issue]:
     """gap_closed_by_jamb_pair: a wall whose two faces are the facing end caps of
     two flanking collinear equal walls (ADR-002 §6, probe 2)."""
     issues = []
+    pairs = []  # (wa, wb, end cap of wa, start cap of wb): collinear, equal, a gap apart; independent of p
+    for wa in walls:
+        for wb in walls:
+            if wa is wb:
+                continue
+            (ax, ca, _, hi_a), (bx, cb, lo_b, _) = _geom(wa), _geom(wb)
+            if ax == bx and abs(ca - cb) <= tol and abs(wa.thickness - wb.thickness) <= tol and lo_b - hi_a > tol:
+                pairs.append((wa, wb, _caps(wa)[1], _caps(wb)[0]))
     for p in walls:
         s1, s2 = p.sources[:2]
-        for wa in walls:
-            for wb in walls:
-                if p is wa or p is wb or wa is wb:
-                    continue
-                (ax, ca, _, hi_a), (bx, cb, lo_b, _) = _geom(wa), _geom(wb)
-                if (
-                    ax != bx
-                    or abs(ca - cb) > tol
-                    or abs(wa.thickness - wb.thickness) > tol
-                    or lo_b - hi_a <= tol
-                ):
-                    continue
-                end_a, start_b = _caps(wa)[1], _caps(wb)[0]
-                if (_coincide(s1, end_a, tol) and _coincide(s2, start_b, tol)) or (
-                    _coincide(s2, end_a, tol) and _coincide(s1, start_b, tol)
-                ):
-                    issues.append(
-                        Issue(
-                            code="gap_closed_by_jamb_pair",
-                            severity="blocking",
-                            message=f"jamb lines {s1.handle} and {s2.handle} pair into "
-                            f"a {p.thickness:g} mm wall closing the gap between "
-                            f"{_geom(wa)[3]:g} and {_geom(wb)[2]:g}; ambiguous: solid "
-                            "plug or opening. Mark an opening or remove the jambs",
-                            sources=_refs([p, wa, wb]),
-                        )
+        for wa, wb, end_a, start_b in pairs:
+            if p is wa or p is wb:
+                continue
+            if (_coincide(s1, end_a, tol) and _coincide(s2, start_b, tol)) or (
+                _coincide(s2, end_a, tol) and _coincide(s1, start_b, tol)
+            ):
+                issues.append(
+                    Issue(
+                        code="gap_closed_by_jamb_pair",
+                        severity="blocking",
+                        message=f"jamb lines {s1.handle} and {s2.handle} pair into "
+                        f"a {p.thickness:g} mm wall closing the gap between "
+                        f"{_geom(wa)[3]:g} and {_geom(wb)[2]:g}; ambiguous: solid "
+                        "plug or opening. Mark an opening or remove the jambs",
+                        sources=_refs([p, wa, wb]),
                     )
+                )
     return issues
 
 
