@@ -6,7 +6,8 @@
 .viewer-loading { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; pointer-events: none; color: var(--ink); font: 12px var(--mono); }
 
 /* ---- viewer chrome: three quiet surfaces (top-left name, top-right actions, bottom dock). Spacing 4 / 8 / 12 / 16. ---- */
-.viewer-root { container-type: size; /* cqh = the room the viewer really has, whatever a phone's URL bar does to vh */ --edge: 12px; color: var(--ink); }
+/* clip: the canvas keeps its old pixel size until the debounced resize, and must never give the panel around it scrollbars */
+.viewer-root { overflow: clip; container-type: size; /* cqh = the room the viewer really has, whatever a phone's URL bar does to vh */ --edge: 12px; color: var(--ink); }
 .viewer-top { position: absolute; z-index: 3; top: max(var(--edge), env(safe-area-inset-top)); left: max(var(--edge), env(safe-area-inset-left)); right: max(var(--edge), env(safe-area-inset-right)); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; pointer-events: none; }
 .viewer-top > * { min-width: 0; pointer-events: auto; }
 .viewer-id { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
@@ -33,7 +34,7 @@
 
 /* popover: a small panel that grows from its button */
 .vp { position: relative; display: flex; }
-.vp-panel { position: absolute; z-index: 5; box-sizing: border-box; min-width: 220px; max-width: min(340px, calc(100vw - 24px)); max-height: min(62cqh, 520px); overflow: auto; padding: 6px; border-radius: 14px; background: color-mix(in srgb, var(--raised) 94%, transparent); box-shadow: var(--glass-edge), var(--shadow-2); color: var(--ink); font: 13px/18px var(--ui); animation: vp-in 150ms var(--ease-out); }
+.vp-panel { position: absolute; z-index: 5; box-sizing: border-box; min-width: 220px; max-width: min(340px, calc(100cqw - 24px)); max-height: min(62cqh, 520px); overflow: auto; padding: 6px; border-radius: 14px; background: color-mix(in srgb, var(--raised) 94%, transparent); box-shadow: var(--glass-edge), var(--shadow-2); color: var(--ink); font: 13px/18px var(--ui); animation: vp-in 150ms var(--ease-out); }
 .vp-panel[hidden] { display: none; }
 .vp-up .vp-panel { bottom: calc(100% + 16px); }
 .vp-down .vp-panel { top: calc(100% + 8px); animation-name: vp-in-down; }
@@ -78,6 +79,9 @@
 .viewer-dock > * { pointer-events: auto; max-width: 100%; }
 .viewer-bar { position: relative; display: flex; align-items: stretch; gap: 4px; padding: 6px; border-radius: 16px; }
 .viewer-bar > button, .viewer-bar > .vp > button { min-height: 44px; gap: 8px; padding: 0 14px; border-radius: 10px; font: 500 13px/1 var(--ui); white-space: nowrap; }
+/* split panes: the root clips, so menus hang from the whole bar (not their button), and a very narrow bar stacks icon over label */
+@container (max-width: 640px) { .viewer-bar .vp, .viewer-id .vp { position: static; } }
+@container (max-width: 359px) { .viewer-bar > button, .viewer-bar > .vp > button { flex-direction: column; justify-content: center; gap: 4px; padding: 0 6px; font-size: 11px; } }
 .viewer-bar .walk-go, .viewer-bar .walk-exit { background: var(--accent); color: var(--on-accent); }
 .viewer-bar .walk-go::after, .viewer-bar .walk-exit::after { display: none; }
 .viewer-bar .walk-go:hover:not(:disabled), .viewer-bar .walk-exit:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
