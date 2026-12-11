@@ -17,11 +17,13 @@ dependencies = [
     "ifcopenshell>=0.9.0.post1",
     "itsdangerous>=2.2.0",
     "mapbox-earcut>=2.1.0",
+    "opencv-python-headless>=5.1.0.95",
     "pdfplumber>=0.11.11",
     "pillow>=13.0.0",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pypdfium2>=5.15.2",
+    "rapidocr-onnxruntime>=1.4.4",
     "shapely>=2.2.0",
     "sqlalchemy>=2.1.9",
     "trimesh>=5.2.1",
@@ -41,6 +43,11 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
+
+[tool.uv]
+# rapidocr-onnxruntime asks for the GUI build of OpenCV (needs libGL on a server); the headless build
+# provides the same cv2 and is listed in the dependencies.
+override-dependencies = ["opencv-python ; sys_platform == 'never'"]
 
 [tool.pytest.ini_options]
 markers = ["anon: client stays unauthenticated (auth tests)"]
