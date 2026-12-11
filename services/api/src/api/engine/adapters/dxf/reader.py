@@ -88,6 +88,8 @@ from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
+from api.engine.perceive.primitives import _poly, _wcs_xy, floor_prefixes
+from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
 
 # user-facing --units choices -> $INSUNITS code (kept small and explicit)
@@ -369,18 +371,6 @@ def _ref(e) -> SourceRef:
     return SourceRef(layer=e.dxf.layer, entity_handle=e.dxf.handle)
 
 
-def _wcs_xy(e) -> list[tuple[float, float]]:
-    """LWPOLYLINE vertices in world XY (applies OCS extrusion and elevation)."""
-    return [(v.x, v.y) for v in e.vertices_in_wcs()]
-
-
-def _poly(e) -> tuple[list[tuple[float, float]], list[float], bool]:
-    """World XY vertices, bulges and closed flag of an LWPOLYLINE or a 2D POLYLINE."""
-    if e.dxftype() == "LWPOLYLINE":
-        return _wcs_xy(e), [b for *_, b in e.get_points("xyb")], bool(e.closed)
-    return [(p.x, p.y) for p in e.points_in_wcs()], [v.dxf.bulge for v in e.vertices], bool(e.is_closed)
-
-
 def _extrusion_issue(e, settings: Settings) -> Issue | None:
     """Only extrusion (0,0,+-1) maps onto the plan; anything else is not guessed."""
     x, y, _ = e.dxf.extrusion
@@ -501,11 +491,15 @@ def _unit_label(code: int) -> str:
         return "unknown"
 
 
+def _on_plan_layer(entities, settings: Settings) -> bool:
+    plan = settings.wall_layers | settings.floor_layers
+    return any(strip_floor_prefix(e.dxf.layer, settings).upper() in plan for e in entities)
+
+
 def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
     """Blocking issue when nothing in the file lies on a layer the reader builds a plan from: a title
     sheet, a detail or a differently layered drawing. Nothing is interpreted."""
-    plan = settings.wall_layers | settings.floor_layers
-    if any(e.dxf.layer.upper() in plan for e in doc.modelspace()):
+    if _on_plan_layer(doc.modelspace(), settings):
         return []
     return [
         Issue(
@@ -640,7 +634,17 @@ def read_dxf(
                 ],
             )
 
-    segments: list[Segment] = []
+    # No entity on any wall or floor layer: read the walls from whatever layers hold them (engine/perceive/).
+    # Not for several floor prefixes in one read: their floors may lie on top of each other.
+    entities = [e for e in doc.modelspace() if not scope or e.dxf.handle in scope.handles]
+    auto = None
+    if settings.auto_walls and not blank and not _on_plan_layer(entities, settings) and (
+            scope or len(floor_prefixes(entities, settings)) < 2):
+        auto = find_walls(entities, mm, settings)
+    inferred_walls = bool(auto and auto.segments)
+    if inferred_walls:
+        settings = replace(settings, merge_across_layers=True)
+    segments: list[Segment] = list(auto.segments) if auto else []
     curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
     floor_layer_seen = False  # anything on a floor-outline layer: the user's own outline rules, no autofill
@@ -665,9 +669,7 @@ def read_dxf(
     roof_polys: list[tuple] = []  # (ref, ring) on the roof-plan layer
     rec_cache: dict[tuple, object] = {}  # (block name, scale) -> its recognition, classified once
     symbols: dict[tuple, list] = {}  # (block name, layer, recognition) -> its INSERTs
-    for e in doc.modelspace():
-        if scope and e.dxf.handle not in scope.handles:
-            continue
+    for e in entities:
         layer, kind = strip_floor_prefix(e.dxf.layer, settings).upper(), e.dxftype()
         if kind == "INSERT" and layer not in wall_layers | floor_layers | ignored:
             # a block holding an ARC may be a door symbol: evidence only, where a gap is (blocks on a wall,
@@ -744,6 +746,11 @@ def read_dxf(
                 at = e.ocs().to_wcs(e.dxf.insert) if kind == "TEXT" else e.dxf.insert
                 labels.append(Label(text, mm(at), _ref(e)))
         floor_layer_seen |= layer in floor_layers
+        if inferred_walls:
+            if e.dxf.handle in auto.handles:  # taken as walls, or reported as noise
+                continue
+            if kind == "ARC":  # not a wall, but evidence that a gap beside it is a door
+                arc_centres.append(mm(e.ocs().to_wcs(e.dxf.center)))
         if layer not in wall_layers | floor_layers | column_layers | balcony_layers | stair_layers | ramp_layers | settings.roof_layers:
             unmapped.setdefault(e.dxf.layer, []).append(e)
             continue
@@ -893,8 +900,9 @@ def read_dxf(
     _within(len(segments), settings.max_wall_segments, f"wall segments on {settings.wall_label} (after cutting curves into chords)")
     markers, snap_issues = snap_markers(markers, chords, settings)
     issues += snap_issues
-    issues += dimension_check(
-        (e for e in doc.modelspace() if not scope or e.dxf.handle in scope.handles), k, settings)
+    issues += dimension_check(entities, k, settings)
+    if auto:
+        issues += auto.issues
     for (bname, blayer, rec), ents in symbols.items():
         refs = [_ref(e) for e in ents]
         if rec.confident:
@@ -1032,6 +1040,10 @@ def read_dxf(
             i = i.model_copy(update={
                 "severity": "warning",
                 "message": f"{i.message} (the marker is a block's bounding box: no opening made from it)"})
+        # walls inferred from unmapped layers are a partial build: an unclear gap is flagged, not blocking
+        if inferred_walls and i.code in ("gap_closed_by_jamb_pair", "partial_wall_gap"):
+            i = i.model_copy(update={"severity": "warning",
+                                     "message": f"{i.message} (inferred walls: built as the lines read; check it)"})
         issues.append(i)
     roles, role_issues = resolve_roles(paired, pieces, settings)
     if segments:  # the extent of every wall line, so a drawing whose walls could not be paired is checked too
@@ -1164,7 +1176,7 @@ def read_dxf(
             thickness=Measured(
                 value=w.thickness,
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
-                else "user_provided" if from_user else "source_extracted",
+                else "inferred" if inferred_walls else "user_provided" if from_user else "source_extracted",
             ),
             height=height,
             sources=[edit_ref(s.ref, edit_ids) for s in w.sources],

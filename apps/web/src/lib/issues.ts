@@ -45,7 +45,10 @@ export function focusSelector(a: FixAction): string {
 // What each engine code means in plain language and what to do about it. `info` = a value the
 // engine assumed or a note about the input, not a defect (still counted and listed).
 const CATALOG: Record<string, Entry> = {
-  ambiguous_pairing: { title: "Wall line has partners at different distances", help: "A wall line pairs with more than one parallel line. Check the wall lines are drawn once, as clean pairs." },
+  ambiguous_pairing: { title: "Unclear wall lines left out", help: "A line pairs with more than one parallel line, so no wall was made from it. Add the wall in the plan editor, or draw it once as a clean pair." },
+  layers_auto_mapped: { title: "Walls found without layer names", help: "Nothing was on a wall layer, so walls were worked out from parallel lines. Map your layers under Layer conventions to override.", info: true },
+  layers_auto_map_skipped: { title: "Walls could not be worked out", help: "Nothing was on a wall layer and the walls could not be inferred (the note says why). Check the drawing units or map your wall layer." },
+  noise_segments_skipped: { title: "Lines not read as walls", help: "Lettering, stair treads, frames and other lines that cannot be wall faces were left out of the walls.", info: true },
   balcony_detached: { title: "Balcony not attached to a wall", help: "A balcony outline touches no wall. It was built as drawn; check the outline and its layer." },
   balcony_overlaps_room: { title: "Balcony overlaps a room", help: "A balcony outline lies over a room, so it is not outside the walls. It was built as drawn; check the layer." },
   ceiling_above_walls: { title: "Ceiling is higher than the walls", help: "Assumed walls were raised to the ceiling so the model stays whole. If you gave the wall height, it was kept and there is a gap above the walls: raise the wall height or lower the ceiling." },
