@@ -346,18 +346,26 @@ def _consensus(candidates: list[Candidate]) -> list[Candidate] | None:
 
 
 def estimate_scale(
-    segments: list[Segment], arcs=(), texts=(), *, unit_mm: float = 1.0, user_ratio: float | None = None
+    segments: list[Segment], arcs=(), texts=(), *, unit_mm: float = 1.0, user_ratio: float | None = None,
+    plans: list[list[Segment]] | None = None,
 ) -> ScaleResult:
-    """`segments`, `arcs` (`.radius`, `.sweep` in radians) and `texts` (`.text`, `.x`, `.y`) in drawing units."""
+    """`segments`, `arcs` (`.radius`, `.sweep` in radians) and `texts` (`.text`, `.x`, `.y`) in drawing units.
+    `plans`: the sheet's plans, each measured on its own (a line pair across two plans means nothing)."""
     if user_ratio is not None and not (math.isfinite(user_ratio) and user_ratio > 0):
         raise ValueError("the scale ratio must be a positive number")
     paper = 0 < _span(segments) * unit_mm <= T.paper_max_mm
-    stair, treads = _stair_cue(segments, unit_mm)
+    parts = plans or [segments]
+    stairs = [_stair_cue(p, unit_mm) for p in parts]
+    swings = _door_cue(arcs, unit_mm)
     found = [
-        *_dimension_cue(segments, texts, unit_mm), *_note_cues(texts, paper), *_room_cue(segments, texts, unit_mm),
-        *(_door_cue(arcs, unit_mm) or _gap_cue(segments, unit_mm)),  # one door cue: swings, else gaps
-        *stair, *_wall_cue(segments, unit_mm, treads),
+        *(c for p in parts for c in _dimension_cue(p, texts, unit_mm)),
+        *_note_cues(texts, paper),
+        *(c for p in parts for c in _room_cue(p, texts, unit_mm)),
+        *(swings or [c for p in parts for c in _gap_cue(p, unit_mm)]),  # one door cue: swings, else gaps
+        *(c for cue, _ in stairs for c in cue),
+        *(c for p, (_, treads) in zip(parts, stairs, strict=True) for c in _wall_cue(p, unit_mm, treads)),
     ]
+
     def rank(c: Candidate) -> float:  # a gap may be an archway or a wide opening: it is trusted after the stair
         return _STRENGTH.index("stair") + 0.5 if c.detail.endswith("doorway gaps") else _STRENGTH.index(c.source)
 
@@ -374,6 +382,14 @@ def estimate_scale(
 
     if user_ratio is not None:
         return result(user_ratio, True, "user_provided")
+    stated = {"dimensions", "note", "room"}
+    if paper and len({c.source for c in found}) >= 2 and not stated & {c.source for c in found}:
+        # sizes of things are only the middle of their spread: when the header's units give an impossible building,
+        # one standard unit inside the spread of EVERY cue beats a ratio two of them happen to share
+        fits = [(name, mm) for name, mm in UNIT_MM.items()
+                if mm != unit_mm and all(c.low <= mm / unit_mm <= c.high for c in found)]
+        if len(fits) == 1:
+            return result(fits[0][1] / unit_mm, True, "inferred", fits[0][0])
     agreed = _consensus(list(found))
     value = None
     if agreed:

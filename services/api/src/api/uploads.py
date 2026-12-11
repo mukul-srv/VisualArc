@@ -23,14 +23,20 @@ from api.auth import CurrentUser, current_user, user_rate_limit
 from api.db import GenerationRow, UploadRow, session
 from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
-from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, resolve_scale
-from api.engine.adapters.dxf.split import FloorScope, detect_floors, excluded_issue
+from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, read_scale
+from api.engine.adapters.dxf.split import FloorScope, excluded_issue
 from api.engine.adapters.ifc.reader import is_ifc, open_ifc, read_ifc, storeys
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1, ratio_from_two_points
 from api.engine.canonical.model import Issue
+from api.engine.perceive.reading import floor_split
 from api.engine.settings import DEFAULTS
-from api.generations import GenerationRequest, read_project, request_settings
+from api.generations import (
+    GenerationRequest,
+    pdf_scale_note,
+    read_project,
+    request_settings,
+)
 from api.layer_conventions import preflight, save_conventions
 from api.pipeline import has_blocking
 from api.projects import FloorRequest, add_floor, create_project, record_version
@@ -179,10 +185,13 @@ def split_plan(upload_id: str, req: GenerationRequest, rows: list[FloorConfirm],
     except InputError as e:
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
     settings = request_settings(req)
-    k = resolve_scale(doc, req.units, req.units_override)
+    k, reading = read_scale(doc, settings, req.units, req.units_override, req.scale_ratio,
+                            scale_from_user=pdf_scale_note(path) is not None)
     if k is None:
         raise HTTPException(422, "units missing, conflicting or unsupported; supply units")
-    split = detect_floors(doc, k, settings)
+    if reading.blocked:
+        raise HTTPException(422, reading.blocked.message)
+    split = floor_split(doc, k, settings, reading)
     cands = {c.key: c for c in split.candidates}
     if len(cands) < 2:
         raise HTTPException(422, "this upload has no floor split to confirm")

@@ -64,8 +64,8 @@ def test_the_users_mapping_wins(tmp_path):
 
 def test_a_sheet_scale_drawing_is_not_guessed_at(tmp_path):
     p = read_dxf(_plan(tmp_path, scale=0.01), **H)
-    assert "sheet scale" in _issue(p, "layers_auto_map_skipped").message
-    assert "no_walls" in {i.code for i in p.issues} and not p.buildings[0].floors[0].walls
+    asked = _issue(p, "scale_unconfirmed")  # one cue (the stair) is not enough: asked, nothing is built
+    assert asked.severity == "blocking" and asked.suggestions[0].kind == "scale" and not p.buildings
 
 
 def test_a_floor_prefixed_wall_layer_is_plan_geometry(tmp_path):

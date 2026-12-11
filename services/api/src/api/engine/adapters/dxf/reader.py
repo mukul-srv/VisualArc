@@ -28,7 +28,7 @@ from api.engine.adapters.dxf.arcs import (
     tessellate,
 )
 from api.engine.adapters.dxf.interpret import classify_block, dimension_check
-from api.engine.adapters.dxf.split import FloorScope, detect_floors, strip_floor_prefix
+from api.engine.adapters.dxf.split import FloorScope, strip_floor_prefix
 from api.engine.canonical.model import (
     FLAT_ROOFS,
     Area,
@@ -90,6 +90,7 @@ from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
 from api.engine.perceive.complete import complete, doors_from_jambs
 from api.engine.perceive.primitives import _poly, _wcs_xy, floor_prefixes
+from api.engine.perceive.reading import Reading, floor_split, read_drawing
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
 
@@ -368,6 +369,18 @@ def resolve_scale(doc, user_units: str | None = None, override: bool = False) ->
     return resolve_units(doc, user_units, override)[0]
 
 
+def read_scale(doc, settings: Settings = DEFAULTS, user_units: str | None = None, override: bool = False,
+               scale_ratio: float | None = None, scale_from_user: bool = False) -> tuple[float | None, Reading]:
+    """(mm per drawing unit as `read_dxf` uses it, the reading that gave it). None as `resolve_scale`."""
+    k, _, _, from_user = resolve_units(doc, user_units, override, settings)
+    if k is None:
+        return None, Reading()
+    if scale_from_user and scale_ratio is None:  # a PDF converted at the user's scale
+        return k, Reading()
+    reading = read_drawing(doc, k, settings, scale_ratio, from_user)
+    return k * reading.factor, reading
+
+
 def _ref(e) -> SourceRef:
     return SourceRef(layer=e.dxf.layer, entity_handle=e.dxf.handle)
 
@@ -546,6 +559,7 @@ def read_dxf(
     edits: Sequence = (),  # the user's edits of this floor, in order (engine/edits.py)
     scale_from_user: bool = False,  # the scale is the user's, whatever the header says (a PDF converted at their scale)
     doc=None,  # an already loaded document of `path` (the upload parses once)
+    scale_ratio: float | None = None,  # the user's scale (real size / size in the drawing's units): always wins
 ) -> Project:
     if building_type is not None and building_type not in dict(settings.building_presets):
         raise ValueError(f"unknown building type {building_type!r}")
@@ -565,6 +579,8 @@ def read_dxf(
     ):
         if v is not None and v <= 0:
             raise ValueError(f"{name} must be > 0 mm, got {v}")
+    if scale_ratio is not None and not (math.isfinite(scale_ratio) and scale_ratio > 0):
+        raise ValueError("the scale ratio must be a positive number")
     if window_sill is not None and window_sill < 0:
         raise ValueError(f"window sill must be >= 0 mm, got {window_sill}")
     given = {k: v for k, v in {"ceiling_height": ceiling_height, "window_sill": window_sill,
@@ -587,6 +603,14 @@ def read_dxf(
     from_user = from_user or scale_from_user
     if k is None:
         return Project(**project, issues=blocked)
+
+    # A drawing at a sheet scale or in the wrong units (engine/perceive/reading.py; `read_scale` for other callers).
+    # A converted PDF already has the user's scale.
+    reading = Reading()
+    if not blank and (scale_ratio is not None or not scale_from_user):
+        reading = read_drawing(doc, k, settings, scale_ratio, from_user)
+        k *= reading.factor
+    scaled = reading.source == "inferred"  # lengths then rest on an inference, not on the file alone
 
     # The floor offset is applied here, at the single point where coordinates enter
     # (after unit scaling, before every geometry rule): downstream code sees plain
@@ -615,12 +639,17 @@ def read_dxf(
                 f"--units {user_units}",
             )
         )
+    if reading.blocked:
+        return Project(**project, issues=[*issues, reading.blocked, *reading.issues])
+    issues += reading.issues
+    from_user = from_user or reading.source == "user_provided"  # after the units notes: they are about the units
     if scope is None:  # a consolidated file must be split and confirmed first
-        split = detect_floors(doc, k, settings)
+        split = floor_split(doc, k, settings, reading)
         if len(split.candidates) > 1:
             keys = ", ".join(c.key for c in split.candidates)
             return Project(
                 **project,
+                parameters=reading.params(),
                 issues=[
                     *issues,  # the units note too: the form keys the units override on it
                     Issue(
@@ -637,7 +666,10 @@ def read_dxf(
 
     # No entity on any wall or floor layer: read the walls from whatever layers hold them (engine/perceive/).
     # Not for several floor prefixes in one read: their floors may lie on top of each other.
-    entities = [e for e in doc.modelspace() if not scope or e.dxf.handle in scope.handles]
+    only = scope.handles if scope else reading.plans[0].handles if reading.plans else None
+    entities = [e for e in doc.modelspace() if only is None or e.dxf.handle in only]
+    if not scope:
+        issues += reading.leftover
     auto = None
     if settings.auto_walls and not blank and not _on_plan_layer(entities, settings) and (
             scope or len(floor_prefixes(entities, settings)) <= settings.auto_walls_max_floor_prefixes):
@@ -661,6 +693,8 @@ def read_dxf(
     swings = []  # ARCs on the door layer (orphan check)
     arc_centres: list[tuple[float, float]] = list(auto.swings) if auto else []  # centres of door-swing-like ARCs (mm)
     labels: list[Label] = []  # TEXT/MTEXT: room-name candidates, placed later
+    labels += [Label(word, mm(at), ref, inferred=True) for word, at, ref in reading.labels
+               if only is None or ref.entity_handle in only]
     column_layers, balcony_layers = settings.column_layers, settings.balcony_layers
     cols: list[tuple] = []  # (ref, "rect", Rect) | (ref, "circle", centre, radius mm)
     balc: list[tuple] = []  # (ref, ring)
@@ -1161,6 +1195,9 @@ def read_dxf(
         opening_dimensions(edits, settings),
     )
     issues += opening_issues
+    if scaled:
+        openings = [o.model_copy(update={"width": Measured(value=o.width.value, source="inferred")})
+                    if o.width.source == "source_extracted" else o for o in openings]
     arcs = []
     for e in swings:  # extrusion-aware: the arc's midpoint and centre in world coordinates
         t = e.construction_tool()
@@ -1184,7 +1221,7 @@ def read_dxf(
             thickness=Measured(
                 value=w.thickness,
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
-                else "inferred" if inferred_walls else "user_provided" if from_user else "source_extracted",
+                else "inferred" if inferred_walls or scaled else "user_provided" if from_user else "source_extracted",
             ),
             height=height,
             sources=[edit_ref(s.ref, edit_ids) for s in w.sources],
@@ -1303,12 +1340,19 @@ def read_dxf(
     issues += room_issues
     rooms = [
         Room(
-            id=p.id, name=p.name, name_source="source_extracted" if p.name_from_label else "defaulted",
+            id=p.id, name=p.name,
+            name_source="inferred" if p.name_inferred else "source_extracted" if p.name_from_label else "defaulted",
             polygon=p.polygon, holes=p.holes, area=Area(value=p.area, source="inferred"),
             label_sources=[x.ref for x in p.labels],
         )
         for p in found
     ]
+    if named := [p for p in found if p.name_inferred]:
+        issues.append(Issue(
+            code="room_names_from_text", severity="warning",
+            message="room name(s) read from lettering traced as lines (inferred): "
+            + ", ".join(f"{p.id} {p.name}" for p in named),
+            sources=[p.labels[0].ref for p in named[:ref_cap]]))
     rooms, rename_issues = apply_room_edits(rooms, edits)
     issues += rename_issues
     columns = []
@@ -1322,7 +1366,8 @@ def read_dxf(
         else:
             columns.append(Column(
                 id=f"col-{n:03d}", shape="circle", centre=c[2],
-                radius=Measured(value=c[3], source="user_provided" if from_user else "source_extracted"),
+                radius=Measured(value=c[3], source="user_provided" if from_user
+                                else "inferred" if scaled else "source_extracted"),
                 height=ceil_h, sources=[ref]))
     if columns and ceil_h is None:
         issues.append(Issue(
@@ -1648,6 +1693,7 @@ def read_dxf(
         for name, unit in PARAMS.items()
         if name in given or preset
     }
+    parameters |= reading.params()
     floor = Floor(
         id=floor_id,
         name=floor_name,

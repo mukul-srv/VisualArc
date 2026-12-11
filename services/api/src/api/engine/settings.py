@@ -57,10 +57,11 @@ class ScaleThresholds:
     agree_tol: float = 0.10  # owner decision: 2+ independent cues within 10 % are applied
     paper_max_mm: float = 2000.0  # a drawing no longer than this is a sheet (A0 is 1189); above it, it is drawn full size
     axis_slope: float = 0.02  # off-axis run/rise still read as horizontal or vertical (traced lines wobble)
-    door_mm: tuple[float, ...] = (750.0, 850.0, 950.0)  # (low, typical, high) leaf width
+    door_mm: tuple[float, ...] = (650.0, 850.0, 950.0)  # (low, typical, high) leaf width; bathroom doors are narrow
     tread_mm: tuple[float, ...] = (250.0, 275.0, 300.0)
     wall_mm: tuple[float, ...] = (100.0, 200.0, 350.0)  # interior partition to exterior wall: the weakest cue
     swing_deg: tuple[float, ...] = (75.0, 105.0)
+    swing_min_share: float = 0.005  # of the drawing's size: a smaller arc is a fillet, not a door swing
     min_doors: int = 2
     min_treads: int = 5
     tread_rel_tol: float = 0.12  # spacing and line ends within this share of the spacing
@@ -531,6 +532,18 @@ class Settings:
         ("opening_glass", ("#9fd0e6", 0.1)),
         ("ceiling", ("#f4f4f0", 0.95)),
     )
+
+    # Perception of drawings the rules above cannot read (engine/perceive/reading.py). PROVISIONAL.
+    # A drawing with more straight edges than this is not examined (sheet, text and scale reading grow with it).
+    perception_max_segments: int = 20_000
+    # Room names read from traced lettering (OCR): only a close match to one of these words names a room.
+    room_words: tuple[str, ...] = (
+        "BALCONY", "BATH", "BATHROOM", "BEDROOM", "CHAMBER", "CLOSET", "DINING", "DINING ROOM", "DRESSING ROOM",
+        "ENTRANCE HALL", "FAMILY ROOM", "FOYER", "GARAGE", "HALL", "HALLWAY", "KITCHEN", "LAUNDRY", "LIBRARY",
+        "LIVING", "LIVING ROOM", "LOBBY", "MASTER BEDROOM", "NURSERY", "OFFICE", "PANTRY", "PARLOR", "PORCH",
+        "SITTING ROOM", "STAIR HALL", "STAIRCASE HALL", "STORE", "STUDY", "TERRACE", "TOILET",
+    )
+    room_word_min_ratio: float = 0.75  # difflib similarity of the letters read to the word
 
     # Regional roof style: a drawn room label containing one of these whole words (case-insensitive;
     # Gulf-style plans) makes the default roof flat with a parapet. Only strong regional words: STORE or

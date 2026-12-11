@@ -29,26 +29,26 @@ from api.storage import blob_path, upload_path
 # Caches hold only derived plain data (tuples of segments, a floor dict copied on return). The ezdxf
 # Document is never cached: it is large and not proven thread-safe across the threadpool. Bounds are small.
 @lru_cache(maxsize=32)
-def _segments(path: str, mtime: float, units, override: bool, handles, offset):
+def _segments(path: str, mtime: float, units, override: bool, handles, offset, ratio: float):
     """Source segments of one floor of an upload (immutable input; mtime in the key so a replaced file is
     never served stale), or None when its units cannot be resolved. Errors are not cached."""
-    return segments_in_doc(load_doc(Path(path)), units, override, handles, offset)
+    return segments_in_doc(load_doc(Path(path)), units, override, handles, offset, ratio)
 
 
-def segments_in_doc(doc, units, override: bool, handles, offset) -> tuple | None:
+def segments_in_doc(doc, units, override: bool, handles, offset, ratio: float = 1.0) -> tuple | None:
     """Uncached: for a caller (one draft job) that holds the Document on its own thread for a few floors."""
     k = resolve_scale(doc, units, override)
     if k is None:
         return None
-    return tuple(segments_of(doc, None if handles is None else set(handles), k, offset))
+    return tuple(segments_of(doc, None if handles is None else set(handles), k * ratio, offset))
 
 
-def source_segments(upload_id: str, units, override: bool, scope) -> tuple | None:
+def source_segments(upload_id: str, units, override: bool, scope, ratio: float = 1.0) -> tuple | None:
     """Cached `segments_of` for a floor (scope = FloorScope or None). InputError/DXFError when unreadable."""
     p = upload_path(upload_id)
     return _segments(str(p), p.stat().st_mtime if p.is_file() else 0.0, units, bool(override),
                      None if scope is None else tuple(sorted(scope.handles)),
-                     (0.0, 0.0) if scope is None else tuple(scope.offset))
+                     (0.0, 0.0) if scope is None else tuple(scope.offset), ratio)
 
 
 @lru_cache(maxsize=16)
@@ -116,7 +116,8 @@ def get_plan_overlay(pid: str, floor_id: str, who: Principal):
     sc = f.get("scope")
     try:
         segs = source_segments(req["upload_id"], req.get("units"), bool(req.get("units_override")),
-                               None if sc is None else SimpleNamespace(handles=sc["handles"], offset=sc["offset"]))
+                               None if sc is None else SimpleNamespace(handles=sc["handles"], offset=sc["offset"]),
+                               (f.get("scale") or {}).get("ratio", 1.0))
     except (InputError, ezdxf.DXFError) as e:
         raise HTTPException(409, "the source drawing of this floor is missing or unreadable") from e
     if segs is None:

@@ -31,10 +31,12 @@ class Candidate:
     entity_counts: dict[str, int]  # every entity assigned to this floor, by DXF type
     sources: list[SourceRef]  # wall/boundary entities, capped at unmapped_ref_cap
     handles: frozenset[str]  # every entity assigned to this floor
+    title: str | None = None  # a floor title read by the plan: a suggested name
 
     def to_dict(self) -> dict:
         x0, y0, x1, y1 = self.bbox
         return {
+            **({"title": self.title} if self.title else {}),
             "key": self.key,
             "bbox": {"min": [x0, y0], "max": [x1, y1]},
             "entity_counts": dict(sorted(self.entity_counts.items())),

@@ -22,6 +22,7 @@ class Label:
     text: str
     point: Point2  # plan mm
     ref: SourceRef
+    inferred: bool = False  # read from traced strokes (OCR): names a closed room only where no drawn text does
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class RoomPiece:
     holes: list[list[Point2]]  # free-standing wall pieces inside; the area excludes them
     area: float  # mm2, to the inner wall faces
     labels: list[Label]  # every label inside, in reading order
+    name_inferred: bool = False
 
 
 def _reading(lab: Label) -> tuple[float, float]:
@@ -135,7 +137,10 @@ def find_rooms(
     lost = []
     for lab in labels:
         hit = next((i for i, g in enumerate(regions) if g.covers(Point(lab.point))), None)
-        (lost if hit is None else inside[hit]).append(lab)
+        if hit is not None:
+            inside[hit].append(lab)
+        elif not lab.inferred:
+            lost.append(lab)
     if lost:
         cap = settings.unmapped_ref_cap
         issues.append(Issue(
@@ -148,6 +153,7 @@ def find_rooms(
     rooms, unnamed = [], []
     for i, g in enumerate(regions):
         rid, labs = f"room-{i + 1:03d}", sorted(inside[i], key=_reading)
+        labs = [x for x in labs if not x.inferred] or labs
         if labs:
             name = labs[0].text
             if len(labs) > 1:
@@ -161,7 +167,8 @@ def find_rooms(
             name = f"Room {i + 1}"
             unnamed.append(name)
         holes = [_ring(Polygon(h)) for h in g.interiors]
-        rooms.append(RoomPiece(rid, name, bool(labs), _ring(Polygon(g.exterior)), holes, g.area, labs))
+        rooms.append(RoomPiece(rid, name, bool(labs), _ring(Polygon(g.exterior)), holes, g.area, labs,
+                               bool(labs) and labs[0].inferred))
     if unnamed:
         issues.append(Issue(
             code="room_name_defaulted", severity="warning",
