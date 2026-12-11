@@ -1,3 +1,4 @@
+import time
 from itertools import pairwise
 
 import pytest
@@ -24,11 +25,12 @@ SHEET = OUTLINE + traced("HALL", 400, 300, 1.5)
 
 
 def test_only_separate_small_strokes_cluster():
-    (cluster,) = t.text_clusters(SHEET)
+    (cluster,), skipped = t.text_clusters(SHEET)
+    assert skipped == 0
     assert sum(map(len, cluster)) == len(SHEET) - len(OUTLINE)
     dashes = [((100 + i * 8, 100), (104 + i * 8, 100)) for i in range(20)]
-    assert t.text_clusters(OUTLINE + dashes) == []
-    assert t.text_clusters([]) == []
+    assert t.text_clusters(OUTLINE + dashes) == ([], 0)
+    assert t.text_clusters([]) == ([], 0)
 
 
 def test_ocr_reads_traced_word_in_drawing_units():
@@ -74,7 +76,7 @@ def test_cluster_picture_is_capped():
         seen.append(image.shape[0] * image.shape[1])
         return None, 0
 
-    (cluster,) = t.text_clusters(SHEET)
+    (cluster,), _ = t.text_clusters(SHEET)
     t._read_cluster(spy, cluster, t.TextSettings(max_cluster_px=20_000))
     assert seen[0] <= 20_500
 
@@ -90,7 +92,9 @@ def test_scale_note(note, n):
 @pytest.mark.parametrize(("label", "found"), [
     ("15 x 20", ((15, 20), None)), ("12'-6\"", ((12.5,), "ft")), ("15'0\" × 20'6\"", ((15, 20.5), "ft")),
     ("12' x 14", ((12, 14), "ft")), ('6"', ((6,), "in")), ("3,5 m", ((3.5,), "m")),
-    ("3500mm x 4000mm", ((3500, 4000), "mm")), ("3 m x 4 ft", None), ("177", None), ("BATH 2", None),
+    ("3500mm x 4000mm", ((3500, 4000), "mm")),
+    ("1,200 x 2,400", ((1200, 2400), None)), ("1,200 mm", ((1200,), "mm")), ("1,200", None), ("1,200 m", None),
+    ("0,500 m", ((0.5,), "m")), ("3 m x 4 ft", None), ("177", None), ("BATH 2", None),
 ])
 def test_dimension(label, found):
     assert t.parse_dimension(label) == found
@@ -108,3 +112,23 @@ def test_split_words_of_one_line_are_joined():
     words = [((130, 10, 180, 30), "ROOM", 12), ((10, 10, 120, 30), "LIVING", 14), ((10, 50, 120, 70), "PANTRY", 14),
              ((400, 10, 450, 30), "CLOS", 14)]
     assert [(i.text, i.height) for i in t._lines(words)] == [("LIVING ROOM", 14), ("PANTRY", 14), ("CLOS", 14)]
+
+
+def test_dense_lettering_clusters_in_linear_time():
+    # 40 000 glyphs sharing the same x range: pairwise comparison would take minutes
+    dense = [((x, y * 0.01), (x + 3, y * 0.01 + 3)) for x in (100, 110) for y in range(20_000)]
+    start = time.monotonic()
+    clusters, skipped = t.text_clusters(OUTLINE + dense)
+    assert time.monotonic() - start < 20
+    assert (len(clusters), skipped) == (1, 0)
+
+
+@pytest.mark.parametrize(("limits", "code"), [
+    ({"max_total_px": 1}, "text_budget_reached"), ({"max_seconds": 0}, "text_budget_reached"),
+    ({"max_glyphs": 3}, "text_glyphs_capped"),
+])
+def test_limits_are_reported(monkeypatch, limits, code):
+    monkeypatch.setattr(t, "_engine", lambda: lambda _image, **_: (None, 0))
+    two = SHEET + traced("LAH", 100, 100, 1.5)
+    _, issues = t.read_text(two, settings=t.TextSettings(**limits))
+    assert code in [i.code for i in issues]
