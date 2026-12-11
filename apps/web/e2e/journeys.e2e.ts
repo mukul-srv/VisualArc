@@ -171,6 +171,7 @@ test("panel: a blocked plan save lists its issues and the failed job, and the st
   await canvas.click({ position: { x: 200, y: 60 } });
   await page.getByRole("button", { name: /^Save \(1 change\)/ }).click();
   await expect(page.getByText("Nothing was saved:")).toBeVisible({ timeout: 90_000 }); // an unbuildable wall blocks the save
+  await expect(page.getByRole("alert").filter({ hasText: "Nothing was saved:" })).toContainText("Wall cannot be built as drawn");
 
   await menuItem(page, "View", "Toggle panel");
   await expect(page.getByRole("tab", { name: /^Issues \(\d+\)/ })).toBeVisible(); // the active tab's issues
