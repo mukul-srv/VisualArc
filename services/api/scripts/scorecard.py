@@ -1,35 +1,70 @@
 """How much of each real drawing the engine understands. `uv run python scripts/scorecard.py [--scale N] [extra.dxf ...]`
 A drawing with several floors is read floor by floor, as the confirmed split would; counts are summed. `--scale` gives
-the user's scale for the extra files only."""
+the user's scale for the extra files only.
 
+`--corpus [DIR]` scores every drawing under DIR (default fixtures/local; never committed) with an outcome: full,
+partial or fail, and why. DWG goes through the app's converter, vector PDF through the PDF adapter at the first
+scale it suggests. `DIR/answers.json` ({file name: scale ratio}) answers the scale question for a file. "full" is
+a candidate only: the owner confirms it by eye."""
+
+import json
+import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
+from api.engine.adapters.dwg.convert import convert_in_place
 from api.engine.adapters.dxf.reader import load_doc, read_dxf, read_scale
 from api.engine.adapters.dxf.split import FloorScope
+from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf
+from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1
 from api.engine.perceive.reading import floor_split
 from api.engine.settings import DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[3] / "fixtures"
-COLUMNS = ("file", "floors", "walls", "rooms", "openings", "blocking", "warnings", "mm_per_unit", "scale")
+COLUMNS = ("file", "floors", "walls", "rooms", "openings", "blocking", "warnings", "mm_per_unit", "scale",
+           "labelled", "unclosed", "outcome", "reason")
+KINDS = (".dxf", ".dwg", ".pdf", ".png", ".jpg", ".jpeg")
+ROOM_WORD = re.compile(r"\b(" + "|".join(DEFAULTS.room_words) + r")\b", re.IGNORECASE)
 
 
-def score(path: Path, ratio: float | None = None) -> dict:
+def outcome(blocking: list[str], walls: int, rooms: int, unclosed: int) -> tuple[str, str]:
+    if blocking:
+        return "fail", blocking[0]
+    if not walls or not rooms:
+        return "fail", "no rooms" if walls else "no walls"
+    return ("partial", "rooms missing") if unclosed else ("full", "")
+
+
+def score(path: Path, ratio: float | None = None, from_pdf: bool = False) -> dict:
     doc = load_doc(path)
     k, reading = read_scale(doc, scale_ratio=ratio)
     split = floor_split(doc, k, DEFAULTS, reading) if k and not reading.blocked else None
     cands = split.candidates if split else []
     scopes = [FloorScope(c.handles, c.bbox[:2], tuple(split.issues)) for c in cands] if len(cands) > 1 else [None]
     # heights given so the counts measure reading the drawing, not missing user parameters
-    projects = [read_dxf(path, wall_height=3000, ceiling_height=2700, scope=s, scale_ratio=ratio, doc=doc)
+    projects = [read_dxf(path, wall_height=3000, ceiling_height=2700, scope=s, scale_ratio=ratio, doc=doc,
+                         scale_from_user=from_pdf)
                 for s in scopes]
     floors = [f for p in projects for b in p.buildings for f in b.floors]
     issues = [i for p in projects for i in p.issues]
+    # shortcut: only modelspace TEXT/MTEXT with an English room word counts as a labelled room
+    labelled = {e.dxf.handle for e in doc.modelspace().query("TEXT MTEXT")
+                if ROOM_WORD.search(e.plain_text())}
+    closed = {r.entity_handle for f in floors for room in f.rooms for r in room.label_sources}
+    walls, rooms = sum(len(f.walls) for f in floors), sum(len(f.rooms) for f in floors)
+    result, reason = outcome([i.code for i in issues if i.severity == "blocking"], walls, rooms,
+                             len(labelled - closed))
     return {
         "file": path.name[:44],
         "floors": len(cands),
-        "walls": sum(len(f.walls) for f in floors),
-        "rooms": sum(len(f.rooms) for f in floors),
+        "walls": walls,
+        "rooms": rooms,
+        "labelled": len(labelled),
+        "unclosed": len(labelled - closed),
+        "outcome": result,
+        "reason": reason,
         "openings": sum(len(f.openings) for f in floors),
         "blocking": sum(i.severity == "blocking" for i in issues),
         "warnings": sum(i.severity == "warning" for i in issues),
@@ -39,18 +74,57 @@ def score(path: Path, ratio: float | None = None) -> dict:
     }
 
 
-def main(args: list[str]) -> None:
-    ratio = None
-    if args[:1] == ["--scale"]:
-        ratio, args = float(args[1]), args[2:]
-    print("| " + " | ".join(COLUMNS) + " |\n|" + "---|" * len(COLUMNS))
-    for path, r in [*((p, None) for p in sorted(ROOT.glob("**/*.dxf"))), *((Path(a), ratio) for a in args)]:
-        try:
-            row = score(path, r)
-        except Exception as e:  # noqa: BLE001 - one unreadable file is a result, not a stop
-            row = {"file": path.name[:44], "floors": f"{type(e).__name__}: {e}"[:80]}
-        print("| " + " | ".join(str(row.get(c, "")) for c in COLUMNS) + " |", flush=True)
+def score_corpus_file(path: Path, ratio: float | None = None) -> dict:
+    """Score one file of any accepted kind the way an upload would read it."""
+    kind = path.suffix.lower()
+    fail = {"file": path.name[:44], "outcome": "fail"}
+    if kind == ".dxf":
+        return score(path, ratio)
+    if kind not in (".dwg", ".pdf"):
+        return {**fail, "reason": "picture: trace by hand only"}
+    with tempfile.TemporaryDirectory() as tmp:
+        dxf = Path(tmp, path.stem + ".dxf")
+        if kind == ".dwg":
+            shutil.copyfile(path, dxf)
+            convert_in_place(dxf)
+            return {**score(dxf, ratio), "file": path.name[:44]}
+        pages = [p for p in inspect_pdf(path)["pages"] if not p["raster_only"]]
+        if not pages:
+            return {**fail, "reason": "scanned PDF: trace by hand only"}
+        # shortcut: reads one page, the first with a suggested scale; a user could pick another
+        page = next((p for p in pages if p["scale_candidates"]), pages[0])
+        ratio = ratio or next((c["ratio"] for c in page["scale_candidates"]), None)
+        if not ratio:
+            return {**fail, "reason": "scale asked, none suggested"}
+        convert_pdf(path, dxf, page["number"], ratio * MM_PER_PT_AT_1)
+        return {**score(dxf, from_pdf=True), "file": path.name[:44], "scale": f"1:{ratio:g} pdf"}
 
+
+def main(args: list[str]) -> None:
+    ratio, answers, corpus = None, {}, args[:1] == ["--corpus"]
+    if corpus:
+        root = Path(args[1]) if args[1:] else ROOT / "local"
+        if (root / "answers.json").is_file():
+            answers = json.loads((root / "answers.json").read_text("utf-8"))
+        # one row per drawing: copies and a DXF converted from a DWG share its stem; the DWG is what a user uploads
+        found = sorted((p for p in root.rglob("*") if p.suffix.lower() in KINDS), key=lambda p: p.suffix.lower() == ".dwg")
+        files = [(p, answers.get(p.name)) for p in sorted({p.stem.lower(): p for p in found}.values())]
+        read = score_corpus_file
+    else:
+        if args[:1] == ["--scale"]:
+            ratio, args = float(args[1]), args[2:]
+        files = [*((p, None) for p in sorted(ROOT.glob("**/*.dxf"))), *((Path(a), ratio) for a in args)]
+        read = score
+    print("| " + " | ".join(COLUMNS) + " |\n|" + "---|" * len(COLUMNS))
+    tally = {"full": 0, "partial": 0, "fail": 0}
+    for path, r in files:
+        try:
+            row = read(path, r)
+        except Exception as e:  # noqa: BLE001 - one unreadable file is a result, not a stop
+            row = {"file": path.name[:44], "outcome": "fail", "reason": f"{type(e).__name__}: {e}"[:80]}
+        tally[row["outcome"]] += 1
+        print("| " + " | ".join(str(row.get(c, "")) for c in COLUMNS) + " |", flush=True)
+    print(f"\n{len(files)} files: " + ", ".join(f"{n} {k}" for k, n in tally.items()))
 
 if __name__ == "__main__":
     main(sys.argv[1:])
