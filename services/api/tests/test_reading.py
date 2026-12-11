@@ -155,3 +155,12 @@ def test_the_scale_is_a_versioned_floor_parameter_that_keeps_edits(tmp_path, mon
     plan, taller = wall_ys()
     assert taller == pytest.approx(2 * top, rel=0.01)
     assert [r["name"] for r in plan["model"]["rooms"]].count("Study") == 1
+
+    def change(values):
+        job = c.post(f"/api/v1/jobs/projects/{pid}/parameters", json=values).json()
+        jobs.execute(job["job_id"])
+        return c.get(f"/api/v1/projects/{pid}").json()["floors"][0]["scale"]
+
+    # the user's scale survives a later rebuild; null hands the scale back to the drawing
+    assert change({"wall_height": 3200}) == {"ratio": ratio, "source": "user_provided", "units": None}
+    assert change({"scale_ratio": None})["source"] == "inferred"
