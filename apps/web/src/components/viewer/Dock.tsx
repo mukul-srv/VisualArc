@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyboardEvent, ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { BakeState, Light } from "../../lib/bake";
 import { STYLES, type StyleId } from "../../lib/finishes";
 import { HELP } from "../../lib/help";
@@ -53,6 +53,35 @@ type Props = {
   exports?: { obj: string; ifc: string } | null;
 };
 
+// The shown dock's height (plus a gap) as --dock-clear on <html>, so job toasts stay above it. A hidden tab's dock
+// (kept mounted) measures 0 and never takes the value from the shown one.
+let owner: Element | null = null;
+function useDockClearance(el: RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const node = el.current;
+    if (!node) return;
+    const root = document.documentElement;
+    const ro = new ResizeObserver(() => {
+      const h = node.offsetHeight;
+      if (h > 0) {
+        owner = node;
+        root.style.setProperty("--dock-clear", `${h + 8}px`);
+      } else if (owner === node) {
+        owner = null;
+        root.style.removeProperty("--dock-clear");
+      }
+    });
+    ro.observe(node);
+    return () => {
+      ro.disconnect();
+      if (owner === node) {
+        owner = null;
+        root.style.removeProperty("--dock-clear");
+      }
+    };
+  }, [el]);
+}
+
 type ItemProps = { label: ReactNode; tip?: string; pressed?: boolean; disabled?: boolean; once?: boolean; onClick?: () => void };
 /** `once`: an action rather than a switch, so its menu closes after it. */
 const Item = ({ label, tip, pressed, disabled, once, onClick }: ItemProps) => (
@@ -74,6 +103,8 @@ const Row = ({ label, tip, children }: { label: string; tip?: string; children: 
 export function Dock(p: Props) {
   const compact = useCompact();
   const furnish = !!p.staged || !!p.furnishAs;
+  const dock = useRef<HTMLDivElement>(null);
+  useDockClearance(dock);
 
   const viewBody = (
     <>
@@ -163,7 +194,7 @@ export function Dock(p: Props) {
   };
 
   return (
-    <div className="viewer-dock" data-walking={p.walking || undefined}>
+    <div ref={dock} className="viewer-dock" data-walking={p.walking || undefined}>
       {!p.walking && p.editBar}
       <div role="toolbar" aria-label="Viewer tools" className="glass viewer-bar" onKeyDown={roving}>
         {p.walking ? (

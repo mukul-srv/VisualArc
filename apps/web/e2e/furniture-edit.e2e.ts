@@ -71,4 +71,7 @@ test("furniture: edit a piece, reload, the edit survives and an earlier bake is 
   expect(b.x).toBeGreaterThanOrEqual(0);
   expect(b.x + b.width).toBeLessThanOrEqual(400);
   expect(b.y + b.height).toBeLessThanOrEqual(dock.y + 1);
+  // job toasts are lifted by the whole dock, edit bar included
+  const clear = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dock-clear")));
+  expect(clear).toBeGreaterThanOrEqual(b.height + dock.height);
 });

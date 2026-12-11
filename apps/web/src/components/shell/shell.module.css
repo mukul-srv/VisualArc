@@ -128,8 +128,7 @@
   /* the demo's phone frame: editor, then a labelled bar of instruments */
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: 56px minmax(0, 1fr) auto 56px 28px; grid-template-areas: "menu" "editor" "bottom" "activity" "status"; }
   .shell > .inspector { grid-area: auto; }
-  .toasts { bottom: 84px; } /* above the activity bar and the status bar */
-  :global(body):has(:global(.viewer-dock)) .toasts { bottom: calc(84px + 80px + env(safe-area-inset-bottom)); } /* a 3D tab: also above its dock (56px bar + 8px padding + 8px gap) */
+  .toasts { bottom: calc(84px + var(--dock-clear, 0px)); } /* above the activity bar and the status bar, and above the shown 3D tab's dock (--dock-clear: components/viewer/Dock.tsx) */
   .menu { gap: 4px; padding: 0 8px; }
   .menu :global(.wordmark) { display: none; }
   .brandMark { display: block; }
