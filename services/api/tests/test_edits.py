@@ -617,17 +617,22 @@ def test_the_removed_walls_own_role_says_whether_rooms_may_open_outside(two):
     assert _room_codes(floor, {**floor, "rooms": []}, remove) == ["edit_room_lost"]
 
 
-def test_a_closed_over_save_allows_a_removal_alone(two):
+def test_a_closed_over_save_is_blocked_even_for_a_removal(two):
     floor = _read(two)[1].model_dump(mode="json")
     w = _partition(_read(two)[1])
     remove = [{"op": "remove_wall", "id": "e1", "target": _wall_ref(w)}]
     merged = _read(two, remove)[1].model_dump(mode="json")
+    issues = unbuilt_walls(floor, merged, [], remove, set(), closed_over=True)
+    assert "edit_room_lost" in [i.code for i in issues]
 
-    def codes(ops):
-        return [i.code for i in unbuilt_walls(floor, merged, [], ops, set(), closed_over=True)]
 
-    assert "edit_room_lost" not in codes(remove)
-    assert "edit_room_lost" in codes([*remove, _add("e2", 6000)])
+@pytest.mark.parametrize("side", [min, max])
+def test_removing_a_side_wall_leaves_the_other_room_closed_as_drawn(two, side):
+    walls = _read(two)[1].walls
+    wall = side(walls, key=lambda w: w.centreline.start[0] + w.centreline.end[0])
+    project, floor = _read(two, [{"op": "remove_wall", "id": "e1", "target": _wall_ref(wall)}])
+    assert len(floor.rooms) == 1
+    assert "room_closed_over_gaps" not in [i.code for i in project.issues]
 
 
 def test_undoing_a_wall_edit_may_merge_the_rooms_it_parted():
