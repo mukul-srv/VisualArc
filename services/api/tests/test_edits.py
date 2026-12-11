@@ -539,3 +539,30 @@ def test_swing_of_a_reversed_opening_drag_is_read_against_its_own_direction(two)
     fwd = _read(two, [door([1000, y], [1900, y], "start", "left")])[1].openings[0].swing
     rev = _read(two, [door([1900, y], [1000, y], "end", "right")])[1].openings[0].swing  # the same door, dragged backwards
     assert (rev.hinge, rev.opens_toward) == (fwd.hinge, fwd.opens_toward) == ("start", "+y")
+
+
+@pytest.mark.parametrize("move, thicker", [(0, 20), (0, -20), (50, 0), (-50, 0)])
+def test_joined_lines_follow_an_edited_wall_and_no_room_opens(move, thicker):
+    drawn = _read(OPENINGS)[1]
+    for w in drawn.walls:
+        across = 1 if w.centreline.start[1] == w.centreline.end[1] else 0
+        start, end = (tuple(v + move * (i == across) for i, v in enumerate(p))
+                      for p in (w.centreline.start, w.centreline.end))
+        t = w.thickness.value + thicker
+        p, f = _read(OPENINGS, [{"op": "set_wall", "id": "e1", "target": _wall_ref(w), "start": start, "end": end,
+                                 "thickness": t}])
+        assert len(f.rooms) == len(drawn.rooms), w.id
+        assert "room_closed_over_gaps" not in _codes(p), w.id  # closed by the joints, not by the reader's fallback
+        assert any(x.centreline.start == start and x.centreline.end == end and x.thickness.value == t
+                   for x in f.walls), w.id  # the edited value is exact
+
+
+def test_a_save_that_loses_a_room_is_blocked_and_a_removal_is_not(two):
+    floor = _read(two)[1].model_dump(mode="json")
+    one = {**floor, "rooms": floor["rooms"][:1]}
+    assert [i.code for i in unbuilt_walls(floor, one, [], [], set())] == ["edit_room_lost"]
+    assert [i.code for i in unbuilt_walls(floor, floor, [], [], set(), closed_over=True)] == ["edit_room_lost"]
+    w = _partition(_read(two)[1])
+    remove = {"op": "remove_wall", "id": "e1", "target": _wall_ref(w)}
+    merged = {**one, "walls": [x for x in floor["walls"] if x["id"] != w.id]}
+    assert "edit_room_lost" not in [i.code for i in unbuilt_walls(floor, merged, [], [remove], set())]

@@ -78,6 +78,7 @@ const CATALOG: Record<string, Entry> = {
   edit_opening_removed: { title: "Edit removed an opening", help: "A door or window was dropped because an edit made it impossible (the reason is listed). Check it in the plan editor." },
   edit_wall_not_built: { title: "Wall cannot be built as drawn", help: "The added or moved wall clashes with the lines around it, so nothing was saved. Move it clear of other walls, or draw it exactly onto them." },
   edit_wall_lost: { title: "Edit would remove walls", help: "Saving would also lose walls that no edit removes, so nothing was saved. Remove them too if that is intended, or change the edit." },
+  edit_room_lost: { title: "Edit would open up a room", help: "Saving would leave walls apart so a room no longer closes, so nothing was saved. Keep the walls joined, or remove the wall to merge rooms." },
   walls_above_ceiling: { title: "Walls taller than the ceiling", help: "The wall height is above the ceiling height, so walls would poke through the ceiling. Lower the wall height or raise the ceiling height." },
   column_height_missing: { title: "Column height missing", help: "Columns have no height because there is no ceiling height to take it from (for example no walls). Set the ceiling height in Parameters." },
   stair_rise_param_missing: { title: "Stair rise not set", help: "No stair rise setting was found. Choose a building type or set the stair rise in Parameters." },
