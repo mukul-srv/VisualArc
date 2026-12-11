@@ -124,7 +124,7 @@ export function createPieceEditor(o: Opts) {
     if (drag && e.pointerId === drag.id) {
       const d = drag;
       drag = null;
-      o.controls.enabled = true;
+      if (o.enabled()) o.controls.enabled = true; // walking took the controls meanwhile: leave them off
       o.canvas.releasePointerCapture?.(e.pointerId);
       if (d.moved && sel && e.type === "pointerup") o.onMove(sel, Math.round(d.at[0]), Math.round(d.at[1]));
       else if (d.moved && sel) { // cancelled: back where it was
@@ -155,6 +155,11 @@ export function createPieceEditor(o: Opts) {
     },
     /** After the floor's furniture was rebuilt: find the selected piece again (it may be gone). */
     reattach() {
+      if (drag && !drag.group.parent?.parent) { // its floor was rebuilt under the finger (a failed save): that drag is over
+        o.canvas.releasePointerCapture?.(drag.id);
+        drag = null;
+        if (o.enabled()) o.controls.enabled = true;
+      }
       if (!sel) return;
       const g = find(sel.floor, sel.piece.id);
       const floor = sel.floor;

@@ -569,6 +569,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (on) {
         clearSelection();
         setPanel(null);
+        pieceEditor.current?.select("", null);
+        setRoomCtx(null);
       } else clearMeasure();
       setMeasuring(on);
     };
@@ -1177,7 +1179,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               const stage = () => {
                 const floor = withChoices({ ...fl, stairs }, l.id ?? "", choicesRef.current);
                 const ops = furnitureRef.current[l.id ?? ""] ?? [];
-                const sig = floor.rooms.map((r: RoomIn) => r.as ?? "").join() + "|" + JSON.stringify(ops) + (loadedIndex() ? "|c" : "");
+                const sig = floor.rooms.map((r: RoomIn) => r.as ?? "").join() + "|" + JSON.stringify(ops) + (loadedIndex() === undefined ? "" : "|c");
                 if (sig === drawn) return;
                 drawn = sig;
                 const mine = ++round; // an older build's models landing late must not settle this one
@@ -1531,7 +1533,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
   });
   const editBar =
-    canEdit && !walking && (selPiece || barRoom) ? (
+    canEdit && !walking && !measuring && (selPiece || barRoom) ? (
       <FurnitureBar
         piece={selPiece ? { kind: selPiece.piece.kind, model: selPiece.piece.model, rotDeg: Math.round((((nowOf(selPiece.floor, selPiece.piece).rot * 180) / Math.PI) % 360 + 360) % 360) } : null}
         inRoom={!!barRoom}

@@ -126,9 +126,10 @@ test("a swap to a model that is not in the catalogue is dropped, not used", () =
   expect(r.pieces[0].model).toBe("sofa-1.glb");
 });
 
-test("a swap with a model waits for the catalogue: not applied, not dropped", () => {
+test("a swap with a model waits while the catalogue loads, and is dropped when it could not be loaded", () => {
   const op: FurnitureOp = { op: "swap", piece: sofa.id, at, kind: "sofa", model: "sofa-1.glb" };
-  expect(applyFurnitureOps(base, [op], [A, B], null)).toEqual({ pieces: base.pieces, dropped: [] });
+  expect(applyFurnitureOps(base, [op], [A, B])).toEqual({ pieces: base.pieces, dropped: [] });
+  expect(applyFurnitureOps(base, [op], [A, B], null)).toEqual({ pieces: base.pieces, dropped: [{ op, why: "model_unknown" }] });
 });
 
 test("later ops reach a piece added earlier in the same list, and each piece keeps its own order", () => {
@@ -148,4 +149,16 @@ test("later ops reach a piece added earlier in the same list, and each piece kee
   expect(pieces[1]).toMatchObject({ kind: "island", x: 2000, y: 2000, rot: 2 });
   const gone = applyFurnitureOps(base, [add, { op: "delete", piece: "user-1", at }, { op: "move", piece: "user-1", at, x: 1, y: 1, rot: 0 }], [A, B]);
   expect(gone.dropped.map((d) => d.why)).toEqual(["piece_gone"]);
+});
+
+test("a reset during a save is applied once the queue drains if the save failed, and ignored if it succeeded", async () => {
+  const del = (n: number): FurnitureOp[] => Array.from({ length: n }, (_, i) => ({ op: "delete", piece: `p${i}`, at: [1, 1] }));
+  for (const ok of [false, true]) {
+    const e = createFurnitureEdits(() => {}, () => {});
+    const saving = e.set(del(1), async (o) => (ok ? { ok: true, furniture: { f: o } } : { ok: false, message: "no" }), "f");
+    e.reset(del(3)); // a manifest refresh lands mid-save
+    expect(e.ops).toHaveLength(1);
+    await saving;
+    expect(e.ops).toHaveLength(ok ? 1 : 3);
+  }
 });

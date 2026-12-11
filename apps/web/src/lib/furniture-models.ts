@@ -44,15 +44,15 @@ export function chooseModel(index: readonly Entry[] | null, kind: string, id: st
 }
 
 let indexP: Promise<Entry[] | null> | null = null;
-let indexNow: Entry[] | null = null;
-/** The model list if it has loaded already (a synchronous look; null before that or when it is missing). */
+let indexNow: Entry[] | null | undefined;
+/** A synchronous look at the model list: undefined while it loads, null when it could not be loaded. */
 export const loadedIndex = () => indexNow;
 /** The model list, fetched once; null when it is missing or broken (the parametric pieces stay). */
 export function loadIndex(): Promise<Entry[] | null> {
   indexP ??= fetch("/furniture/index.json")
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => (indexNow = Array.isArray(j) ? (j as Entry[]) : null))
-    .catch(() => null);
+    .catch(() => (indexNow = null));
   return indexP;
 }
 

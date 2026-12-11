@@ -80,8 +80,8 @@ export function keepInRoom(r: RoomIn, b: Foot): { x: number; y: number } {
 const sizeOf = (kind: Kind) => ({ w: SIZES[kind][0], d: SIZES[kind][1], h: SIZES[kind][2] });
 const roomOf = (rooms: readonly RoomIn[], at: Pt) => rooms.find((r) => inRoom(r, at));
 
-/** The staged pieces with the ops applied in order. `rooms`: the floor's current rooms (their ids and outlines decide what an op still means). `catalogue`: the model list once loaded (a swap to a model not in it is dropped). */
-export function applyFurnitureOps(result: Pick<Result, "pieces">, ops: readonly FurnitureOp[], rooms: readonly RoomIn[], catalogue: readonly Entry[] | null = null): { pieces: Piece[]; dropped: Dropped[] } {
+/** The staged pieces with the ops applied in order. `rooms`: the floor's current rooms (their ids and outlines decide what an op still means). `catalogue`: undefined while it loads, null when it failed (a swap to a model not found in it is dropped). */
+export function applyFurnitureOps(result: Pick<Result, "pieces">, ops: readonly FurnitureOp[], rooms: readonly RoomIn[], catalogue?: readonly Entry[] | null): { pieces: Piece[]; dropped: Dropped[] } {
   const pieces = result.pieces.map((p) => ({ ...p }));
   const dropped: Dropped[] = [];
   for (const op of ops) {
@@ -97,7 +97,7 @@ export function applyFurnitureOps(result: Pick<Result, "pieces">, ops: readonly 
       }
       continue;
     }
-    if (op.op === "swap" && op.model && !catalogue) continue; // not checkable yet: replayed once the catalogue has loaded (not a drop)
+    if (op.op === "swap" && op.model && catalogue === undefined) continue; // not checkable yet: replayed once the catalogue has loaded (not a drop)
     const i = pieces.findIndex((p) => p.id === op.piece);
     const room = i < 0 ? null : rooms.find((r) => r.id === pieces[i].room);
     if (i < 0) dropped.push({ op, why: "piece_gone" });
@@ -176,13 +176,14 @@ export function createFurnitureEdits(show: (ops: FurnitureOp[]) => void, failed:
   let saved: FurnitureOp[] = [];
   let want: FurnitureOp[] = [];
   let waiting = 0;
+  let late: FurnitureOp[] | null = null; // a reset that arrived mid-save: applied once the queue drains
   let queue = Promise.resolve();
   const same = (a: readonly FurnitureOp[], b: readonly FurnitureOp[]) => JSON.stringify(a) === JSON.stringify(b);
   return {
     get ops() { return want; },
-    /** What the server holds (load or refresh). Ignored while a save is on its way: its answer is newer. */
+    /** What the server holds (load or refresh). Held back while a save is on its way (a save that succeeds is newer). */
     reset(ops: FurnitureOp[]) {
-      if (waiting) return;
+      if (waiting) return void (late = ops);
       saved = want = ops;
       show(want);
     },
@@ -193,13 +194,19 @@ export function createFurnitureEdits(show: (ops: FurnitureOp[]) => void, failed:
       return (queue = queue.then(async () => {
         if (!same(want, saved)) {
           const r = await put(want);
-          if (r.ok) saved = parseFurniture(r.furniture)[floorId] ?? [];
-          else {
+          if (r.ok) {
+            saved = parseFurniture(r.furniture)[floorId] ?? [];
+            late = null; // our save answered after it: this is newer, and a stale list must not be saved back over it
+          } else {
             failed(r.message);
             if (waiting === 1) want = saved; // nothing newer queued: show what the server holds
           }
         }
         waiting--;
+        if (!waiting && late) {
+          saved = want = late;
+          late = null;
+        }
         show(want);
       }));
     },
