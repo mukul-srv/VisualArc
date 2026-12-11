@@ -8,7 +8,10 @@ import type { FloorCandidate, SplitBody } from "./split";
 export const API_BASE = "";
 
 // A fix the engine derived; shown, never applied (the user confirms through the units choice or layer mapping).
-export type Suggestion = { kind: "units" | "layer_role" | "gap_close"; value: string; label: string };
+export type Suggestion = { kind: "units" | "layer_role" | "gap_close" | "scale"; value: string; label: string };
+
+// real size = size in the drawing's units x ratio; `units` set = a units correction, not a 1:N scale
+export type DrawingScale = { ratio: number; source: "inferred" | "user_provided"; units: string | null };
 
 export type Issue = {
   code: string;
@@ -22,6 +25,7 @@ export type Preflight = {
   upload_id: string;
   issues: Issue[];
   needs: ("units" | "scale")[]; // only what can never be defaulted
+  scale?: DrawingScale | null; // set when the drawing was read at a sheet scale or in corrected units
   inventory: { layers: string[]; entity_counts: Record<string, number> };
   kind?: "ifc" | "pdf"; // pdf: nothing is read until the user confirms a scale (convertPdf)
   pages?: import("./pdf-scale").PdfPage[];
