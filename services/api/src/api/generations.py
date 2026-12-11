@@ -111,6 +111,12 @@ def pdf_scale_note(dxf_path) -> Issue | None:
     return Issue.model_validate_json(side.read_text("utf-8")) if side.is_file() else None
 
 
+def dwg_note(dxf_path) -> Issue | None:
+    """The `dwg_converted` note stored with a DWG-derived upload (None for any other upload)."""
+    side = dxf_path.with_name(dxf_path.name + ".dwg.json")
+    return Issue.model_validate_json(side.read_text("utf-8")) if side.is_file() else None
+
+
 def read_project(req: GenerationRequest, user_id: str | None = None, check_upload: bool = True,
                  **floor) -> Project:
     """Read the upload (owned by `user_id`) into a Project; nothing is stored. `floor` =
@@ -154,8 +160,8 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
         raise HTTPException(
             422, str(e).replace(str(upload_path(req.upload_id)), "the uploaded file")
         ) from e
-    if pdf_scale is not None:
-        project = project.model_copy(update={"issues": [*project.issues, pdf_scale]})
+    if notes := [n for n in (pdf_scale, dwg_note(upload_path(req.upload_id))) if n]:
+        project = project.model_copy(update={"issues": [*project.issues, *notes]})
     return project
 
 

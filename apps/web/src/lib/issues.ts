@@ -88,6 +88,7 @@ const CATALOG: Record<string, Entry> = {
   pdf_fill_ignored: { title: "Filled shapes read as outlines", help: "Shapes that are both outlined and filled were read by their outline only." },
   pdf_images_ignored: { title: "Pictures in the PDF ignored", help: "Raster images on the page are not turned into a model. Only vector lines are read.", info: true },
   pdf_page_rotated: { title: "PDF page is rotated", help: "The page is rotated; coordinates are used as drawn, unrotated. Check the result against the page." },
+  dwg_converted: { title: "Converted from DWG", help: "DWG conversion is not always reliable. Check the plan against your drawing; if something is missing, save it as DXF in your CAD program and upload that.", info: true },
   pdf_scale_applied: { title: "PDF drawn at your scale", help: "The PDF was converted at the scale you confirmed, so every length in the plan depends on it. If sizes look wrong, convert it again with the right scale.", info: true },
   pdf_objects_skipped: { title: "Some PDF paths skipped", help: "Paths with fewer than two points cannot be walls or lines and were left out. Everything else was converted." },
   arc_treated_straight: { title: "Very shallow or huge curve read as straight", help: "A curve that bends less than the tolerance, or has an enormous radius, cannot be cut into useful chords, so it was read as a straight line (or, for a circle, left out). Check that wall in the plan." },

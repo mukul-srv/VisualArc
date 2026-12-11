@@ -21,6 +21,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(convert, "_candidates", list)
     monkeypatch.setattr(convert.shutil, "which", lambda _: None)
     monkeypatch.delenv(convert.ENV, raising=False)
+    monkeypatch.delenv(convert.LIBREDWG_ENV, raising=False)
     return TestClient(app)
 
 
@@ -79,6 +80,7 @@ def test_dwg_upload_is_converted_and_read_as_dxf(client, fake):
     g = client.post("/api/v1/generations", json={"upload_id": r.json()["upload_id"], "wall_height": 3000,
                                                  "ceiling_height": 3000})
     assert g.status_code == 201  # the stored file is the DXF: the rest of the pipeline is unchanged
+    assert "dwg_converted" in [i["code"] for i in g.json()["issues"]]
 
 
 def test_missing_converter_explains_how_to_install(client):
@@ -144,3 +146,22 @@ def test_windows_converter_gets_a_private_profile_and_no_secrets(client, fake, t
     env = fake[0][1]["env"]
     assert env["USERPROFILE"] == env["APPDATA"] == env["LOCALAPPDATA"] == env["TMP"]
     assert "SESSION_SECRET" not in env and "QT_QPA_PLATFORM" not in env
+
+
+def test_libredwg_is_picked_before_oda(client, fake, tmp_path, monkeypatch):
+    exe = tmp_path / "dwg2dxf"
+    exe.write_text("")
+    exe.chmod(0o755)
+    monkeypatch.setenv(convert.LIBREDWG_ENV, str(exe))
+    argvs = []
+
+    def run(argv, **kw):
+        argvs.append(argv)
+        Path(argv[3]).write_bytes((INPUT / "fixture_a.dxf").read_bytes())
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(convert, "_run", run)
+    f = tmp_path / "plan.dwg"
+    f.write_bytes(DWG)
+    convert.convert_in_place(f)
+    assert argvs[0][0] == str(exe.resolve()) and Path(argvs[0][4]).name == "drawing.dwg"
