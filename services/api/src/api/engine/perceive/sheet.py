@@ -21,6 +21,7 @@ PLAN_GAP = 0.03  # strokes closer than this share of the content size belong tog
 PLAN_MIN_SIDE = 0.15  # a plan is at least this share of the content size both ways
 PLAN_MIN_LINE = 0.10  # ... and has a line this long for its size (a block of lettering does not)
 TITLE_REACH = 0.10  # a floor title is at most this share of the content size from its plan
+MAX_TITLES = 100  # floor titles read from one sheet
 
 _FLOOR = re.compile(r"\b(basement|cellar|ground|first|second|third|fourth|attic)\s+(?:floor|story|storey)\b", re.IGNORECASE)
 _RANK = {"basement": 0, "cellar": 0, "ground": 1, "first": 2, "second": 3, "third": 4, "fourth": 5, "attic": 6}
@@ -38,6 +39,7 @@ class Sheet:
     plans: tuple[Plan, ...]  # suggested floor order, lowest first
     frame: tuple[Segment, ...]
     furniture: tuple[Segment, ...]  # caption, title block, lettering: for `content_not_reconstructed`
+    limits: tuple[str, ...] = ()  # what was left out because of a size cap, for an issue
 
 
 def _box(s: Segment):
@@ -104,9 +106,7 @@ def _reading_order(plans: list[Plan]) -> list[Plan]:
 def _titles(boxes, texts, reach: float) -> dict[int, str]:
     """plan index -> the nearest floor title within reach."""
     best: dict[int, tuple[float, str]] = {}
-    for t in texts:
-        if not _FLOOR.search(t.text) or not boxes:
-            continue
+    for t in [t for t in texts if _FLOOR.search(t.text)][:MAX_TITLES] if boxes else ():
         d, i = min((math.hypot(max(x0 - t.x, 0, t.x - x1), max(y0 - t.y, 0, t.y - y1)), i)
                    for i, (x0, y0, x1, y1) in enumerate(boxes))
         if d <= reach and (i not in best or d < best[i][0]):
@@ -145,4 +145,6 @@ def read_sheet(segments: list[Segment], texts=()) -> Sheet:
     plans = _reading_order([Plan(b, segs, titles.get(i)) for i, (b, segs) in enumerate(groups)])
     if plans and all(p.title for p in plans):  # titles say it better than the position
         plans.sort(key=lambda p: _RANK[_FLOOR.search(p.title)[1].lower()])
-    return Sheet(tuple(plans), tuple(s for s in segments if id(s) in framed), tuple(furniture))
+    n = sum(1 for t in texts if _FLOOR.search(t.text))
+    limits = (f"only {MAX_TITLES} of {n} floor titles were read",) if n > MAX_TITLES else ()
+    return Sheet(tuple(plans), tuple(s for s in segments if id(s) in framed), tuple(furniture), limits)
