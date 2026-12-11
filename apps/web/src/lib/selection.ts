@@ -87,7 +87,8 @@ export type Panel = { title: string; id: string; quietId?: true; rows: Row[]; so
 const mm = (v: number) => `${Number(v.toFixed(3))} mm`;
 const measured = (label: string, m: Measured | null | undefined): Row =>
   m ? { label, value: mm(m.value), provenance: m.source } : { label, value: "not set" };
-export const refs = (s: SourceRef[] | undefined) => (s ?? []).map((r) => `${r.layer}:${r.entity_handle}`);
+// each entity once: an edited wall has two faces under one edit id, and the panels key their rows by this text
+export const refs = (s: SourceRef[] | undefined) => [...new Set((s ?? []).map((r) => `${r.layer}:${r.entity_handle}`))];
 
 /** Which opening, if any, a click on a host wall landed in (wall bore or reveal surface).
  *  `hit` is the three.js world point in metres (Y up, plan y -> -z); `baseY` the wall's
@@ -138,7 +139,7 @@ export function describeOpening(o: OpeningData): Panel {
         : [{ label: "Frame and panel", value: "not modelled (opening too small)" }]),
     ],
     sourcesLabel: "Source entities (marker first, then jamb lines, then swing arc)",
-    sources: [...refs(o.sources), ...(o.swing ? refs([o.swing.source]) : [])],
+    sources: refs([...(o.sources ?? []), ...(o.swing ? [o.swing.source] : [])]),
   };
 }
 

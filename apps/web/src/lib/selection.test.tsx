@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MetadataPanel } from "../components/MetadataPanel";
 import { pickElement } from "./pick";
-import { PROVENANCE_LABEL, describeElement, describeOpening, describeRoom, pickOpening, type ElementData, type OpeningData } from "./selection";
+import { PROVENANCE_LABEL, describeElement, describeOpening, describeRoom, pickOpening, type ElementData, type OpeningData, refs as entityRefs } from "./selection";
 
 const root = path.resolve(__dirname, "../../../..");
 type Canon = {
@@ -249,4 +249,9 @@ test("describeElement shows a roof's type and pitch with provenance, and a fallb
 
 test("an edited value is labelled user_modified, never as extracted", () => {
   expect(PROVENANCE_LABEL.user_modified).toMatch(/edited by you/);
+});
+
+test("refs names each source entity once", () => {
+  const face = { layer: "A-WALL", entity_handle: "e2" };
+  expect(entityRefs([face, face])).toEqual(["A-WALL:e2"]);
 });
