@@ -23,11 +23,12 @@ from pydantic import (
     model_validator,
 )
 from shapely.geometry import Point, Polygon
+from shapely.ops import unary_union
 
 from api.engine.canonical.model import Issue, Room, SourceRef
 from api.engine.geom import axis_of, inside
 from api.engine.geometry2d.openings import Marker, Rect
-from api.engine.geometry2d.walls import Segment
+from api.engine.geometry2d.walls import PairedWall, Segment
 from api.engine.settings import DEFAULTS, Settings
 
 COORD_MAX = 1e10  # mm: far beyond survey/UTM origins (~5e8); only an absurd value is refused
@@ -220,6 +221,96 @@ class EditsRequest(_M):
         if len(set(ids)) < len(ids):
             raise ValueError("edit ids must be unique")
         return self
+
+
+def rescale(edits: list[dict], factor: float) -> list[dict]:
+    """Stored edits after the drawing's scale changed: positions and the drawing's own wall thicknesses follow it;
+    a thickness, height or sill the user typed is a real measurement and stays. `edits` are in the order made."""
+    def pt(p):
+        return [p[0] * factor, p[1] * factor]
+
+    out = []
+    typed: set[str] = set()  # ids of the edits whose wall has the user's thickness, also after later moves
+    for op in edits:
+        new = {**op, **{k: pt(op[k]) for k in ("start", "end", "point") if k in op}}
+        for key in ("target", "wall"):
+            if ref := op.get(key):
+                moved = {**ref, "start": pt(ref["start"]), "end": pt(ref["end"])}
+                if "thickness" in ref:
+                    users = not typed.isdisjoint(ref["handles"])  # an earlier edit's value, not the drawing's
+                    if not users:
+                        moved["thickness"] = ref["thickness"] * factor
+                    if op.get("thickness") == ref["thickness"]:  # carried over, so it is what the target's was
+                        new["thickness"] = moved["thickness"]
+                        if users:
+                            typed.add(op["id"])
+                    elif "thickness" in op:
+                        typed.add(op["id"])
+                new[key] = moved
+        if op["op"] == "add_wall":
+            typed.add(op["id"])
+        out.append(new)
+    return out
+
+
+def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], missing: set[str],
+                  settings: Settings = DEFAULTS) -> list[Issue]:
+    """Blocking issues when a save would lose walls: a wall the user added or moved is not built, or wall material
+    that was there and that no edit removes is gone. Reading a drawing may build in part; saving an edit may not.
+    `before`/`after` = canonical floors, `old`/`ops` = the stored and the new edits, `missing` = ids not applied."""
+    tol = settings.edit_match_tolerance_mm
+
+    def rect(start, end, t):
+        return PairedWall("", tuple(start), tuple(end), t, ()).rect()
+
+    def union(shapes):
+        return unary_union(list(shapes)).buffer(tol, join_style="mitre")
+
+    def walls(floor):
+        return [(w, rect(w["centreline"]["start"], w["centreline"]["end"], w["thickness"]["value"]))
+                for w in floor["walls"]]
+
+    def taken(some):  # the footprints these ops take away
+        return [rect(o["target"]["start"], o["target"]["end"], o["target"]["thickness"])
+                for o in some if o["op"] in ("remove_wall", "set_wall") and o["id"] not in missing]
+
+    made = ("add_wall", "set_wall")
+    now = walls(after)
+    solid = union(r for _, r in now)
+    filled = union([*(r for _, r in now), *(Polygon(j["polygon"]) for j in after["junctions"])])
+
+    def unbuilt(part, own, start, end) -> bool:
+        """`part` of the wall `own` (start->end) is not there. A corner or T fill only completes a wall that is
+        built running the same way: a fill alone does not stand for a wall."""
+        if part.difference(solid).area <= tol * tol:
+            return False
+        if part.difference(filled).area > tol * tol:
+            return True
+        return not any(_parallel(start, end, w["centreline"]["start"], w["centreline"]["end"])
+                       and r.intersection(own).area > tol * tol for w, r in now)
+
+    out = []
+    for n, op in enumerate(ops):
+        if op["op"] not in made or op["id"] in missing:
+            continue
+        own = rect(op["start"], op["end"], op["thickness"])
+        if unbuilt(own.difference(union(taken(ops[n + 1:]))), own, op["start"], op["end"]):
+            out.append(Issue(
+                code="edit_wall_not_built", severity="blocking",
+                message=f"edit {op['id']} ({op['op']}): the wall cannot be built as drawn (it clashes with the "
+                "lines around it); move it clear of other walls or onto them",
+                sources=[_ref(op["id"])]))
+    kept = {o["id"] for o in ops}
+    undone = [rect(o["start"], o["end"], o["thickness"]) for o in old if o["op"] in made and o["id"] not in kept]
+    allowed = union([*taken(ops), *undone])
+    lost = [w for w, r in walls(before)
+            if unbuilt(r.difference(allowed), r, w["centreline"]["start"], w["centreline"]["end"])]
+    if lost:
+        out.append(Issue(
+            code="edit_wall_lost", severity="blocking",
+            message=f"{len(lost)} wall(s) that were there would be lost by this save",
+            sources=[SourceRef.model_validate(x) for w in lost for x in w["sources"]][:settings.unmapped_ref_cap]))
+    return out
 
 
 def _ref(op_id: str) -> SourceRef:

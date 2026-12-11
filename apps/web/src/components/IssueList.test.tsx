@@ -100,3 +100,16 @@ test("an issue's suggested fix is shown as not applied, with the units fix actio
   expect(html).toContain("Suggested (not applied): choose units mm (scale factor x0.001)");
   expect(html).toContain("Choose units");
 });
+
+test("info sits in a nested collapsed group; the help mark is outside its summary; titles still render", () => {
+  const html = renderToStaticMarkup(<IssueList issues={[mk("wall_role_inferred", "warning"), mk("unmapped_layer", "warning")]} />);
+  expect(html).toContain('<details class="issue-info"');
+  expect(html).toContain("1 info");
+  expect(html).toContain("Wall roles inferred"); // info group title is listed, not hidden
+  expect(html).toContain("Info (engine warning):");
+  expect(html).toContain('aria-label="Help"');
+  const summary = html.slice(html.indexOf("<summary", html.indexOf('class="issue-info"')), html.indexOf("</summary>", html.indexOf('class="issue-info"')));
+  expect(summary).not.toContain('aria-label="Help"'); // no focusable control inside summary
+  expect(html).not.toContain("Info items are engine warnings");
+  expect(html.indexOf("Layers not mapped")).toBeLessThan(html.indexOf('class="issue-info"')); // warnings first
+});

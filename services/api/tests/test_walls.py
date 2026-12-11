@@ -97,12 +97,12 @@ def test_unpaired_line_warns_with_handle():
     ]
 
 
-def test_ambiguous_triple_line_is_blocking_not_guessed():
+def test_ambiguous_triple_line_is_left_out_not_guessed():
     walls, _, issues = run(
         [((0, 0), (1000, 0)), ((0, 200), (1000, 200)), ((0, 400), (1000, 400))]
     )
     assert walls == []
-    assert issues and all(i.severity == "blocking" for i in issues)
+    assert issues and all(i.severity == "warning" for i in issues)
     assert "H1" in {s.entity_handle for i in issues for s in i.sources}
 
 
@@ -203,17 +203,19 @@ def test_stray_line_beside_an_existing_wall_is_left_unpaired_not_blocking():
     assert not [i for i in issues if i.severity == "blocking"]
 
 
-def test_equally_strong_competing_partners_stay_blocking():
+def test_equally_strong_competing_partners_are_left_out_and_flagged():
     # existing rule, with partners sharing the same long stretch: no rule picks one
-    _, _, issues = run([((0, 0), (2000, 0)), ((0, 200), (2000, 200)), ((0, 400), (2000, 400))])
-    assert {i.code for i in issues if i.severity == "blocking"} == {"ambiguous_pairing"}
+    walls, _, issues = run([((0, 0), (2000, 0)), ((0, 200), (2000, 200)), ((0, 400), (2000, 400))])
+    assert not walls and not [i for i in issues if i.severity == "blocking"]
+    assert all(i.severity == "warning" and i.sources for i in issues if i.code == "ambiguous_pairing")
+    assert any(i.code == "ambiguous_pairing" for i in issues)
 
 
-def test_stray_line_between_partners_too_far_apart_to_be_a_wall_stays_blocking():
+def test_stray_line_between_partners_too_far_apart_to_be_a_wall_stays_unclear():
     # the long lines 800 mm apart cannot pair with each other (max wall thickness 600), so they do not
     # make the 50 mm stub between them a stray line beside a wall: no rule picks one
-    _, _, issues = run([((0, 0), (50, 0)), ((0, -400), (2000, -400)), ((0, 400), (2000, 400))])
-    assert {i.code for i in issues if i.severity == "blocking"} == {"ambiguous_pairing"}
+    walls, _, issues = run([((0, 0), (50, 0)), ((0, -400), (2000, -400)), ((0, 400), (2000, 400))])
+    assert not walls and ("ambiguous_pairing", "warning") in {(i.code, i.severity) for i in issues}
 
 
 def _walls_and_codes(lines):
@@ -328,3 +330,24 @@ def test_diagonal_wall_meeting_an_orthogonal_one_is_left_to_the_enclosed_region_
         ((70.71068, 70.71068), (-629.28932, 770.71068)), ((-70.71068, -70.71068), (-770.71068, 629.28932)),
     ])
     assert "corner_square_inferred" not in codes(issues)
+
+
+def test_a_clash_is_settled_by_the_thickness_the_clear_walls_use():
+    # two clear 200 mm walls set the mode; the third wall has a stray line 120 mm outside one face
+    walls, _, issues = run([
+        ((0, 0), (2000, 0)), ((0, 200), (2000, 200)),
+        ((0, 2000), (2000, 2000)), ((0, 2200), (2000, 2200)),
+        ((0, 4000), (2000, 4000)), ((0, 4200), (2000, 4200)), ((0, 4320), (2000, 4320)),
+    ])
+    assert [w.thickness for w in walls] == [200, 200, 200]
+    assert "ambiguous_pairing" not in {i.code for i in issues}
+    assert any("rest of the drawing" in i.message for i in issues if i.code == "ambiguous_pairing_resolved")
+
+
+def test_one_split_wall_is_not_a_thickness_the_drawing_uses():
+    # the only clear 200 mm pairs are two pieces of one wall: no support to settle the other line's clash
+    walls, _, issues = run([
+        ((0, 0), (900, 0)), ((0, 200), (900, 200)), ((1500, 0), (2000, 0)), ((1500, 200), (2000, 200)),
+        ((0, 4000), (2000, 4000)), ((0, 4200), (2000, 4200)), ((0, 4320), (2000, 4320)),
+    ])
+    assert len(walls) == 2 and "ambiguous_pairing" in {i.code for i in issues}

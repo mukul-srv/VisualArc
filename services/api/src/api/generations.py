@@ -79,6 +79,9 @@ class ParamFields(BaseModel):
     stair_run: float | None = Field(None, gt=0, allow_inf_nan=False, description="mm")
     lintel_height: float | None = Field(None, gt=0, allow_inf_nan=False, description="mm")
     railing_height: float | None = Field(None, gt=0, allow_inf_nan=False, description="mm")
+    # N of 1:N (real size / size in the drawing's units). None = as read (engine/perceive); a value always wins.
+    # Not a project parameter (engine/parameters.py): it belongs to a floor's drawing.
+    scale_ratio: float | None = Field(None, gt=0, le=100_000, allow_inf_nan=False)
 
 
 class GenerationRequest(ParamFields):
@@ -144,6 +147,7 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
             building_type=req.building_type,
             settings=request_settings(req),
             scale_from_user=pdf_scale is not None,
+            scale_ratio=req.scale_ratio,
             **floor,
         )
     except InputError as e:

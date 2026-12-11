@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from api import jobs
 from api.db import GenerationRow, ProjectVersionRow, session
 from api.engine.adapters.dxf.reader import read_dxf
-from api.engine.edits import EditsRequest
+from api.engine.edits import EditsRequest, unbuilt_walls
 from api.main import app
 
 INPUT = Path(__file__).resolve().parents[3] / "fixtures" / "input"
@@ -318,6 +318,109 @@ def test_blocking_edit_saves_nothing(client, tmp_path):
     assert "opening_exceeds_wall_height" in {i["code"] for i in j["result"]["issues"]}
     assert _versions(pid) == before and _plan(client, pid, fid)["edits"] == []
     assert client.get(f"{P}/{pid}").json() == manifest and _generations() == gens  # the block rolled everything back
+
+
+def _add(i, x):
+    return {"op": "add_wall", "id": i, "start": [x, 200], "end": [x, 5000], "thickness": 200}
+
+
+def test_an_edit_that_would_lose_walls_saves_nothing(client, tmp_path):
+    pid, fid = _project(client, tmp_path)
+    manifest, versions, gens = client.get(f"{P}/{pid}").json(), _versions(pid), _generations()
+    j = _edit(client, pid, fid, [_add("e1", 4500)])  # as far from the partition as it is thick: pairing is unclear
+    assert j["status"] == "failed"
+    issues = j["result"]["issues"]
+    assert {"edit_wall_not_built", "edit_wall_lost"} <= {i["code"] for i in issues if i["severity"] == "blocking"}
+    assert next(i for i in issues if i["code"] == "edit_wall_not_built")["sources"][0]["entity_handle"] == "e1"
+    assert client.get(f"{P}/{pid}").json() == manifest and _versions(pid) == versions and _generations() == gens
+    # a clear wall saves, and so does taking it out again
+    assert _edit(client, pid, fid, [_add("e1", 6000)])["status"] == "succeeded"
+    assert len(_plan(client, pid, fid)["model"]["walls"]) == 6
+    assert _edit(client, pid, fid, [])["status"] == "succeeded"
+    assert _areas(client, pid, fid) == [3800 * 4800] * 2
+
+
+def test_a_corner_fill_does_not_stand_for_a_wall(two):
+    floor = _read(two)[1].model_dump(mode="json")  # its outer corners are junction fills
+    stub = {"op": "add_wall", "id": "e1", "start": [0, 100], "end": [200, 100], "thickness": 200}  # inside one
+    assert [i.code for i in unbuilt_walls(floor, floor, [], [stub], set())] == ["edit_wall_not_built"]
+    short = {**floor["walls"][0], "centreline": {"start": [0, 100], "end": [200, 100]}}
+    had = {**floor, "walls": [*floor["walls"], short]}
+    assert [i.code for i in unbuilt_walls(had, floor, [], [], set())] == ["edit_wall_lost"]
+    through = {**stub, "end": [8200, 100]}  # the bottom wall drawn corner to corner: the fills only complete it
+    assert unbuilt_walls(floor, floor, [], [through], set()) == []
+
+
+def test_undoing_part_of_a_walls_moves_saves(client, tmp_path):
+    pid, fid = _project(client, tmp_path)
+    first = _move(client, pid, fid)
+    assert _edit(client, pid, fid, first)["status"] == "succeeded"
+    w = next(w for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == 3100)
+    ref = {k: w[k] for k in ("start", "end", "thickness", "handles")}
+    again = {"op": "set_wall", "id": "e2", "target": ref, "start": [2100, 200], "end": [2100, 5000], "thickness": 200}
+    assert _edit(client, pid, fid, [*first, again])["status"] == "succeeded"
+    j = _edit(client, pid, fid, first)  # only the second move is undone
+    assert j["status"] == "succeeded", j
+    assert _areas(client, pid, fid) == [2800 * 4800, 4800 * 4800]
+
+
+def test_undoing_a_wall_added_onto_a_drawn_one_saves(client, tmp_path):
+    path = _two_rooms(tmp_path / "stub.dxf")
+    doc = ezdxf.readfile(path)
+    for x in (5900, 6100):  # a free-standing wall off the bottom wall
+        doc.modelspace().add_line((x, 200), (x, 3000), dxfattribs={"layer": "A-WALL"})
+    doc.saveas(path)
+    pid = client.post(P, json={"name": "S"}).json()["project_id"]
+    up = client.post("/api/v1/uploads", content=path.read_bytes()).json()["upload_id"]
+    r = client.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    assert r.status_code == 201, r.text
+    fid = r.json()["floor"]["id"]
+
+    def stub():
+        (w,) = [w for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == 6000]
+        return w["start"][1], w["end"][1]
+
+    op = {"op": "add_wall", "id": "e1", "start": [6000, 2000], "end": [6000, 4000], "thickness": 200}
+    assert _edit(client, pid, fid, [op])["status"] == "succeeded"
+    assert stub() == (200, 4000)  # one wall: the drawn one and the added one
+    j = _edit(client, pid, fid, [])
+    assert j["status"] == "succeeded", j
+    assert stub() == (200, 3000)
+
+
+def test_stored_edits_of_a_rescaled_floor_save_again(client, tmp_path):
+    pid, fid = _project(client, tmp_path)
+    assert _edit(client, pid, fid, _move(client, pid, fid))["status"] == "succeeded"
+    j = _job(client, client.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"scale_ratio": 1.5}))
+    assert j["status"] == "succeeded", j
+    stored = _plan(client, pid, fid)["edits"]
+    assert stored[0]["start"] == [4650, 300]  # the edit followed the drawing
+    areas = _areas(client, pid, fid)
+    add = {"op": "add_wall", "id": "e2", "start": [9000, 300], "end": [9000, 7500], "thickness": 200}
+    j = _edit(client, pid, fid, [*stored, add])
+    assert j["status"] == "succeeded", j
+    j = _edit(client, pid, fid, stored)  # the add undone: both models are at the new scale
+    assert j["status"] == "succeeded", j
+    assert _areas(client, pid, fid) == areas
+    j = _edit(client, pid, fid, [])
+    assert j["status"] == "succeeded", j
+    assert _areas(client, pid, fid) == [5700 * 7200] * 2
+
+
+def test_reading_keeps_a_partial_build_and_it_can_still_be_edited(client, tmp_path):
+    path = _two_rooms(tmp_path / "unclear.dxf")
+    doc = ezdxf.readfile(path)
+    for x in (4400, 4600):  # the same unclear lines, this time in the drawing itself
+        doc.modelspace().add_line((x, 200), (x, 5000), dxfattribs={"layer": "A-WALL"})
+    doc.saveas(path)
+    pid = client.post(P, json={"name": "U"}).json()["project_id"]
+    up = client.post("/api/v1/uploads", content=path.read_bytes()).json()["upload_id"]
+    r = client.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    assert r.status_code == 201, r.text  # built in part, the unclear lines reported
+    assert "ambiguous_pairing" in {i["code"] for i in r.json()["issues"]}
+    op = {"op": "add_wall", "id": "e1", "start": [200, 2500], "end": [4000, 2500], "thickness": 200}
+    j = _edit(client, pid, r.json()["floor"]["id"], [op])
+    assert j["status"] == "succeeded", j  # what the drawing already lacked does not block the user's edit
 
 
 def test_edits_api_validation_and_access(client, tmp_path):

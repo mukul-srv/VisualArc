@@ -62,9 +62,10 @@ def _summary(p):
 
 def test_nonstandard_fixture_needs_mapping():
     path = INPUT / "fixture_nonstandard.dxf"
-    bare = read_dxf(path, **H)
+    bare = read_dxf(path, **H)  # walls are inferred from the layer named WALLS; the rest stays unmapped
     codes = {i.code for i in bare.issues}
-    assert "unmapped_layer" in codes and any(i.severity == "blocking" for i in bare.issues)
+    assert {"unmapped_layer", "layers_auto_mapped"} <= codes and not [i for i in bare.issues if i.severity == "blocking"]
+    assert {w.thickness.source for w in bare.buildings[0].floors[0].walls} == {"inferred"}
     mapped = read_dxf(path, **H, settings=resolve("custom", MAP))
     assert not [i for i in mapped.issues if i.severity == "blocking"]
     assert "unmapped_layer" not in {i.code for i in mapped.issues}
@@ -159,11 +160,14 @@ def test_layers_endpoint_and_generation_through_jobs():
     r = c.post(f"/api/v1/uploads/{up}/layers", json={"mapping": {"A-WALL": "door"}})
     assert r.status_code == 422
     bare = c.post(f"/api/v1/uploads/{up}/layers", json={}).json()
-    assert any(i["severity"] == "blocking" for i in bare["issues"])
+    assert "layers_auto_mapped" in {i["code"] for i in bare["issues"]}
+    none = {"preset": "custom", "mapping": {"WALLS": "ignore", "ROOMS": "ignore"}}
+    refused = c.post(f"/api/v1/uploads/{up}/layers", json=none).json()
+    assert any(i["severity"] == "blocking" for i in refused["issues"])
     fixed = c.post(f"/api/v1/uploads/{up}/layers", json={"preset": "custom", "mapping": MAP}).json()
     assert not any(i["severity"] == "blocking" for i in fixed["issues"])
 
-    s = _run(c, "/generations", {"upload_id": up, **H})
+    s = _run(c, "/generations", {"upload_id": up, **H, "conventions": none})
     assert s["status"] == "failed" and s["result"]["issues"]
     s = _run(c, "/generations", {"upload_id": up, **H, "conventions": {"preset": "custom", "mapping": MAP}})
     assert s["status"] == "succeeded", s

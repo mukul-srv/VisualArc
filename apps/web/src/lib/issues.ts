@@ -11,6 +11,7 @@ export type FixAction =
   | { kind: "layer"; label: string }
   | { kind: "param"; label: string; field: "wallHeight" | "ceilingHeight" }
   | { kind: "units"; label: string }
+  | { kind: "scale"; label: string }
   | { kind: "split"; label: string };
 
 type Entry = { title: string; help: string; info?: true };
@@ -24,6 +25,7 @@ const ACTIONS: Record<string, FixAction> = {
   units_missing: SET_UNITS,
   units_conflict: SET_UNITS,
   units_implausible: SET_UNITS,
+  scale_unconfirmed: { kind: "scale", label: "Set scale" },
   dimension_scale_mismatch: SET_UNITS,
   block_symbol_ambiguous: MAP_LAYER,
   wall_height_missing: { kind: "param", label: "Set wall height", field: "wallHeight" },
@@ -38,6 +40,7 @@ export function focusSelector(a: FixAction): string {
     case "layer": return 'section[aria-label="Layer conventions"] select';
     case "param": return `#f-${a.field}`;
     case "units": return "#f-units";
+    case "scale": return '[aria-label="Change scale"]';
     case "split": return 'input[aria-label^="Name "]';
   }
 }
@@ -45,7 +48,15 @@ export function focusSelector(a: FixAction): string {
 // What each engine code means in plain language and what to do about it. `info` = a value the
 // engine assumed or a note about the input, not a defect (still counted and listed).
 const CATALOG: Record<string, Entry> = {
-  ambiguous_pairing: { title: "Wall line has partners at different distances", help: "A wall line pairs with more than one parallel line. Check the wall lines are drawn once, as clean pairs." },
+  ambiguous_pairing: { title: "Unclear wall lines left out", help: "A line pairs with more than one parallel line, so no wall was made from it. Add the wall in the plan editor, or draw it once as a clean pair." },
+  layers_auto_mapped: { title: "Walls found without layer names", help: "Nothing was on a wall layer, so walls were worked out from parallel lines. Map your layers under Layer conventions to override." },
+  layers_auto_map_skipped: { title: "Walls could not be worked out", help: "Nothing was on a wall layer and the walls could not be inferred (the note says why). Check the drawing units or map your wall layer." },
+  noise_segments_skipped: { title: "Lines not read as walls", help: "Lettering, stair treads, frames and other lines that cannot be wall faces were left out of the walls.", info: true },
+  traced_lines_straightened: { title: "Traced lines straightened", help: "The drawing looks traced from a picture, so wobbly pieces were joined into straight wall lines. Check the walls against the drawing.", info: true },
+  window_from_inner_lines: { title: "Windows found inside walls", help: "A line drawn inside a wall was read as a window. Delete or change it in the plan editor if it is something else.", info: true },
+  window_lines_not_read: { title: "Some windows not read", help: "Lines inside a wall looked like windows but did not fit an opening. Add those windows in the plan editor if they are there." },
+  wall_ends_joined: { title: "Wall ends joined", help: "Wall ends that almost met another wall were joined to it. Worked out by us, not drawn.", info: true },
+  room_closed_virtually: { title: "Rooms closed across doorways", help: "Where a wall stops a doorway short of another wall, the room outline was closed there. Nothing solid was added.", info: true },
   balcony_detached: { title: "Balcony not attached to a wall", help: "A balcony outline touches no wall. It was built as drawn; check the outline and its layer." },
   balcony_overlaps_room: { title: "Balcony overlaps a room", help: "A balcony outline lies over a room, so it is not outside the walls. It was built as drawn; check the layer." },
   ceiling_above_walls: { title: "Ceiling is higher than the walls", help: "Assumed walls were raised to the ceiling so the model stays whole. If you gave the wall height, it was kept and there is a gap above the walls: raise the wall height or lower the ceiling." },
@@ -65,6 +76,8 @@ const CATALOG: Record<string, Entry> = {
   dimension_text_unreadable: { title: "Dimension text not compared", help: "These dimensions carry text that is not a plain number with a unit, so they could not be checked against the drawing." },
   edit_target_missing: { title: "Edit no longer applies", help: "An edit points at something that was changed in the drawing since it was made, so it was skipped. Redo it in the plan editor if it is still wanted." },
   edit_opening_removed: { title: "Edit removed an opening", help: "A door or window was dropped because an edit made it impossible (the reason is listed). Check it in the plan editor." },
+  edit_wall_not_built: { title: "Wall cannot be built as drawn", help: "The added or moved wall clashes with the lines around it, so nothing was saved. Move it clear of other walls, or draw it exactly onto them." },
+  edit_wall_lost: { title: "Edit would remove walls", help: "Saving would also lose walls that no edit removes, so nothing was saved. Remove them too if that is intended, or change the edit." },
   walls_above_ceiling: { title: "Walls taller than the ceiling", help: "The wall height is above the ceiling height, so walls would poke through the ceiling. Lower the wall height or raise the ceiling height." },
   column_height_missing: { title: "Column height missing", help: "Columns have no height because there is no ceiling height to take it from (for example no walls). Set the ceiling height in Parameters." },
   stair_rise_param_missing: { title: "Stair rise not set", help: "No stair rise setting was found. Choose a building type or set the stair rise in Parameters." },
@@ -106,7 +119,7 @@ const CATALOG: Record<string, Entry> = {
   polyline_width_ignored: { title: "Polyline widths ignored", help: "A polyline has vertex widths. They are not wall thickness, so the wall thickness setting is used instead." },
   trace_floor_empty: { title: "Nothing traced yet", help: "This floor was made from a picture and has no walls yet. Draw them over the picture in the plan editor." },
   opening_chord_deviates: { title: "Opening on a curved wall", help: "A door or window marker sits on a curve, and its straight width differs from the curve. Check its width." },
-  wall_gap_healed: { title: "Small wall gaps closed", help: "Gaps up to a few millimetres between two collinear wall lines were closed by joining the lines (size listed). Larger gaps are never closed; fix the drawing if a gap was meant." },
+  wall_gap_healed: { title: "Small wall gaps closed", help: "Gaps up to a few millimetres between two collinear wall lines were closed by joining the lines (size listed). Larger gaps are never closed; fix the drawing if a gap was meant.", info: true },
   elevation_defaulted: { title: "Floor elevation assumed", help: "No elevation was given, so one was derived. Enter the real elevation if you know it.", info: true },
   floor_alignment_mismatch: { title: "Floors do not line up", help: "The outlines of two adjacent floors are clearly offset or differ. Nothing was moved. If a floor is shifted, set its plan offset under Building on the project page." },
   floor_data_unreadable: { title: "Floor data unreadable", help: "The stored model of a floor is missing or unreadable, so it was left out of the building checks." },
@@ -146,8 +159,8 @@ const CATALOG: Record<string, Entry> = {
   opening_spans_multiple_gaps: { title: "Marker covers several gaps", help: "One marker must fill exactly one wall gap." },
   opening_symbol_ignored: { title: "Door and window symbols skipped", help: "Swings, leaves, glass lines and tags on opening layers are never geometry, so they were skipped.", info: true },
   orphan_door_swing: { title: "Door swing without a marker", help: "A door swing arc is not on any door marker. There may be an unmarked door." },
-  ambiguous_pairing_resolved: { title: "Ambiguous wall line resolved", help: "A wall line had partners at different distances; one clearly shared the line and the others only touched it, so it was paired and the others listed as rejected. Check the walls if one looks wrong." },
-  floor_boundary_inferred: { title: "Floor outline inferred", help: "The drawing has no floor outline, so one was derived from the closed wall perimeter (the inside faces of the walls). Draw a closed polyline on the floor layer to replace it." },
+  ambiguous_pairing_resolved: { title: "Ambiguous wall line resolved", help: "A wall line had partners at different distances; one clearly shared the line and the others only touched it, so it was paired and the others listed as rejected. Check the walls if one looks wrong.", info: true },
+  floor_boundary_inferred: { title: "Floor outline inferred", help: "The drawing has no floor outline, so one was derived from the closed wall perimeter (the inside faces of the walls). Draw a closed polyline on the floor layer to replace it.", info: true },
   floor_boundary_not_inferred: { title: "No floor outline", help: "The drawing has no floor outline and its walls do not close, so no floor, slab or walking surface was made. Close the wall outline or draw the floor as a closed polyline." },
   opening_cut_into_wall: { title: "Wall cut for an opening", help: "A door or window marker lay exactly across a solid wall, so the wall was cut at the marker and the opening made from it. Check the opening if the marker was only decoration.", info: true },
   short_cross_pair_ignored: { title: "Wall end caps not built as a wall", help: "Two short lines further apart than they are long covered the same material as a real wall: they are its end caps, not a second wall, so nothing was built from them." },
@@ -183,7 +196,7 @@ const CATALOG: Record<string, Entry> = {
   ifc_railing_proxy: { title: "Railing exported as a proxy", help: "Terrace railings have no fitting IFC type here and are exported as generic building elements.", info: true },
   roof_type_defaulted: { title: "Roof type assumed", help: "No roof type was given, so the building-type preset was used (flat for commercial, gable for residential). Set it under Parameters.", info: true },
   roof_shape_fallback: { title: "Roof built flat", help: "The roof type was assumed (gable) but the outline is not a plain rectangle, or is square, so the roof is flat. Choose a roof type under Parameters to change it.", info: true },
-  roof_type_unknown: { title: "No roof type", help: "Choose a building type or set the roof type under Parameters to get a roof." },
+  roof_type_unknown: { title: "No roof type", help: "Choose a building type or set the roof type under Parameters to get a roof.", info: true },
   roof_without_walls: { title: "Roof outline without walls", help: "There are no walls, so no roof was built (its height comes from the walls)." },
   room_has_obstruction: { title: "Free-standing wall inside a room", help: "A wall piece not joined to the room's walls stands inside it; its area is excluded from the room." },
   room_label_unplaced: { title: "Text outside any closed room", help: "These text labels lie in no closed room: the room outline may be open, or the text is outside the walls. The text is not used as a name." },
@@ -202,6 +215,20 @@ const CATALOG: Record<string, Entry> = {
   stair_run_mismatch: { title: "Drawn stair does not match the tread parameter", help: "The drawn length over the number of treads differs from the stair run parameter. Built as drawn; adjust the drawing or the parameter." },
   stair_too_low: { title: "Rise too small for a stair", help: "The total rise is under 1.5 risers, so no steps were built." },
   unexplained_region: { title: "Enclosed area left empty", help: "An area enclosed by wall lines is neither a wall nor a junction, so it was left empty." },
+  scale_unconfirmed: { title: "Drawing scale needed", help: "The drawing looks like a sheet, and its real size could not be worked out for certain. Give the scale (the best guess is suggested), or 1 if the sizes are already right." },
+  scale_inferred: { title: "Scale worked out", help: "The drawing is at a sheet scale, and the scale was worked out from things of known size such as doors and stairs. Change it if a length you know is different." },
+  units_corrected: { title: "Units corrected", help: "The drawing's stated units give an impossible building, so another unit was used. Change the scale if a length you know is different." },
+  scale_user_provided: { title: "Your scale used", help: "The drawing was read at the scale you gave, so every length depends on it.", info: true },
+  scale_cues_limited: { title: "Part of the drawing measured", help: "The drawing is very dense, so only part of it was used to work out the scale. Check a length you know." },
+  sheet_titles_limited: { title: "Some floor titles not read", help: "The sheet has more floor titles than are read. Check the floor names." },
+  perception_skipped: { title: "Drawing too dense to interpret", help: "The drawing has too many lines to work out its sheet, text and scale. Clean it up, or give the scale yourself." },
+  room_names_from_text: { title: "Room names read from the picture", help: "These names were read from lettering traced as lines. Rename any that are wrong in the plan editor.", info: true },
+  traced_text_unread: { title: "Some lettering not read", help: "Some groups of small strokes could not be read as text. Nothing else depends on them.", info: true },
+  text_glyphs_capped: { title: "Some strokes not checked for text", help: "The drawing has more small strokes than are examined for text, so a label may be missing." },
+  text_clusters_capped: { title: "Some lettering skipped", help: "Only the largest groups of traced lettering were read, so a label may be missing." },
+  text_budget_reached: { title: "Text reading stopped early", help: "Reading traced lettering reached its time or size limit, so a label or note may be missing." },
+  ocr_unavailable: { title: "Traced text not read", help: "The text reader could not start, so lettering drawn as lines was not read. The geometry is unaffected." },
+  ocr_failed: { title: "Some traced text failed", help: "Some groups of lettering could not be read. Check room names and notes." },
   units_conflict: { title: "Units conflict", help: "The units you gave contradict the drawing's header. Fix the drawing or drop the units." },
   units_missing: { title: "Units needed", help: "The drawing has no units. Choose them in the form." },
   units_unsupported: { title: "Unsupported drawing units", help: "The drawing uses units that are not supported (mm, cm, m, in, ft). Re-export it in a supported unit." },

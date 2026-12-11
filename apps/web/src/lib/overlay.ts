@@ -7,7 +7,7 @@ type Fetch = typeof fetch;
 export type OverlayData = {
   floor_id: string;
   unit: "mm";
-  source: { segments: { layer: string; wall: boolean; p: [number, number, number, number] }[]; total: number; truncated: boolean };
+  source: { segments: { layer: string; wall: boolean; p: [number, number, number, number]; handle?: string }[]; total: number; truncated: boolean };
   model: {
     // handles, provenance, wall_id, width/height/sill and rooms come with the backend's editing support (older data lacks them)
     walls: { id: string; start: [number, number]; end: [number, number]; thickness: number; handles?: string[]; provenance?: string }[];

@@ -8,6 +8,7 @@ export type FloorCandidate = {
   bbox: { min: [number, number]; max: [number, number] };
   entity_counts: Record<string, number>;
   proposed_offset: { x: number; y: number; source: "inferred" };
+  title?: string; // read from the sheet: a suggested name
 };
 
 export type SplitRow = { key: string; exclude: boolean; name: string; elevation: string; offsetX: string; offsetY: string };
@@ -23,11 +24,18 @@ export const initialRows = (cs: FloorCandidate[]): SplitRow[] =>
   cs.map((c) => ({
     key: c.key,
     exclude: false,
-    name: c.key,
+    name: c.title ?? c.key,
     elevation: "",
     offsetX: String(c.proposed_offset.x),
     offsetY: String(c.proposed_offset.y),
   }));
+
+/** After a new read: a changed floor count starts every row over; otherwise the rows keep what the user typed. A new
+ *  scale or unit moves the proposed offsets (they are in mm), so those are taken again even for kept rows. */
+export function refreshRows(rows: SplitRow[], cs: FloorCandidate[], rescaled: boolean): SplitRow[] {
+  if (rows.length !== cs.length) return initialRows(cs);
+  return rescaled ? rows.map((r, i) => ({ ...r, offsetX: String(cs[i].proposed_offset.x), offsetY: String(cs[i].proposed_offset.y) })) : rows;
+}
 
 export type SplitBody = Omit<GenerationParams, "upload_id"> & {
   project_name: string;

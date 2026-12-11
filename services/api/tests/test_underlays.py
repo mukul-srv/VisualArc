@@ -170,3 +170,12 @@ def test_failed_trace_floor_leaves_the_data_dir_unchanged(tmp_path, monkeypatch)
     dup = c.post("/api/v1/trace/floors", params={"floor_name": "G", "project_id": pid, "elevation": 3000}, content=_png())
     assert dup.status_code == 422
     assert {str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")} == before
+
+
+def test_a_scale_change_leaves_a_traced_floor_alone(client, monkeypatch):
+    monkeypatch.setattr(jobs, "submit", lambda _: None)
+    pid = _trace(client).json()["project_id"]
+    job = client.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"scale_ratio": 50}).json()
+    jobs.execute(job["job_id"])
+    assert client.get(f"/api/v1/jobs/{job['job_id']}").json()["status"] == "succeeded"
+    assert "scale" not in client.get(f"/api/v1/projects/{pid}").json()["floors"][0]

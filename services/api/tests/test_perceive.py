@@ -1,0 +1,78 @@
+"""Layer-agnostic walls (engine/perceive/): a synthetic plan on a layer whose name says nothing."""
+
+from pathlib import Path
+
+import ezdxf
+
+from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.conventions import resolve
+
+H = {"wall_height": 2700, "ceiling_height": 2700}
+LAYER = "SCAN_PAGE_1"
+
+
+def _plan(tmp_path: Path, scale: float = 1.0, layer: str = LAYER) -> Path:
+    """A 6 x 4 m room with 200 mm walls (two closed polylines), traced lettering, a stair and a sheet frame."""
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+
+    def poly(pts, close=True):
+        msp.add_lwpolyline([(x * scale, y * scale) for x, y in pts], close=close, dxfattribs={"layer": layer})
+
+    def rect(x0, y0, x1, y1):
+        poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+    rect(0, 0, 6000, 4000)
+    rect(200, 200, 5800, 3800)
+    rect(-3000, -3000, 9000, 7000)  # sheet frame
+    for i in range(10):  # lettering
+        poly([(1000 + 90 * i, 2000), (1030 + 90 * i, 2100), (1060 + 90 * i, 2000)], close=False)
+    for i in range(7):  # stair treads
+        poly([(3000 + 280 * i, 800), (3000 + 280 * i, 1900)], close=False)
+    path = tmp_path / "scan.dxf"
+    doc.saveas(path)
+    return path
+
+
+def _issue(p, code):
+    (i,) = [i for i in p.issues if i.code == code]
+    return i
+
+
+def test_walls_are_inferred_from_an_unknown_layer_and_the_noise_is_reported(tmp_path):
+    p = read_dxf(_plan(tmp_path), **H)
+    floor = p.buildings[0].floors[0]
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    assert sorted(w.thickness.value for w in floor.walls) == [200] * 4
+    assert {w.thickness.source for w in floor.walls} == {"inferred"}
+    assert len(floor.rooms) == 1
+    assert LAYER in _issue(p, "layers_auto_mapped").message
+    noise = _issue(p, "noise_segments_skipped")
+    for part in ("4 sheet frame", "20 text-like strokes", "7 stair treads"):
+        assert part in noise.message
+    assert noise.sources and "unmapped_layer" not in {i.code for i in p.issues}
+
+
+def test_the_users_mapping_wins(tmp_path):
+    p = read_dxf(_plan(tmp_path), **H, settings=resolve("custom", {LAYER: "ignore"}))
+    codes = {i.code for i in p.issues}
+    assert "layers_auto_mapped" not in codes and {"layer_ignored_by_user", "no_walls"} <= codes
+    mapped = read_dxf(_plan(tmp_path), **H, settings=resolve("custom", {LAYER: "wall"}))
+    assert "layers_auto_mapped" not in {i.code for i in mapped.issues}
+
+
+def test_a_sheet_scale_drawing_is_not_guessed_at(tmp_path):
+    p = read_dxf(_plan(tmp_path, scale=0.01), **H)
+    asked = _issue(p, "scale_unconfirmed")  # one cue (the stair) is not enough: asked, nothing is built
+    assert asked.severity == "blocking" and asked.suggestions[0].kind == "scale" and not p.buildings
+
+
+def test_a_floor_prefixed_wall_layer_is_plan_geometry(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    doc.modelspace().add_line((0, 0), (3000, 0), dxfattribs={"layer": "L1|A-WALL"})
+    path = tmp_path / "prefixed.dxf"
+    doc.saveas(path)
+    codes = {i.code for i in read_dxf(path, **H).issues}
+    assert "no_walls" in codes and not codes & {"no_plan_geometry", "layers_auto_mapped"}

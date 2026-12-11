@@ -2,6 +2,7 @@ import { parseFurnishAs, type FurnishMap } from "./furnish-as";
 import { parseMaterials } from "./material-library";
 import { parseLightingReport, type SiteLighting } from "./site-lighting";
 import type { Measured } from "./selection";
+import type { DrawingScale } from "./api";
 import { parseViewpoints, type Viewpoint } from "./viewpoints";
 
 // Pure project helpers (no DOM/three.js). The manifest comes from GET /api/v1/projects/{id}.
@@ -11,6 +12,8 @@ export type Floor = {
   elevation: Measured;
   generation_id: string;
   offset?: { x: number; y: number; unit: "mm"; source: "user_provided" | "defaulted" }; // manual plan offset (building assembly)
+  scale?: DrawingScale; // absent: the drawing's units stand
+  underlay?: unknown; // traced from a picture
 };
 export type Role = "owner" | "editor" | "viewer";
 

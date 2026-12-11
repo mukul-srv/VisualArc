@@ -46,7 +46,7 @@ from api.engine.settings import DEFAULTS
 # Older files read unchanged.
 # 0.16.0: stairwell openings. Ceiling.holes: the ceiling is open over each stair of its floor (footprint plus
 # `Settings.stairwell_clearance_mm`), as are the slab and floor boundary of a floor over its own stair.
-SCHEMA_VERSION = "0.16.0"
+SCHEMA_VERSION = "0.17.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -71,9 +71,9 @@ class SourceRef(_Model):
 
 class Suggestion(_Model):
     """A fix the engine derived. Shown to the user, who confirms it through the existing control
-    (units choice, layer mapping); never applied by the engine."""
-    kind: Literal["units", "layer_role", "gap_close", "confirm_inferred"]
-    value: str  # units: mm|cm|m|in|ft; layer_role: door|window|stair|wall...; gap_close: the gap in mm; confirm_inferred: the element kind
+    (units choice, layer mapping, scale); never applied by the engine."""
+    kind: Literal["units", "layer_role", "gap_close", "confirm_inferred", "scale"]
+    value: str  # units: mm|cm|m|in|ft; layer_role: door|window|stair|wall...; gap_close: the gap in mm; confirm_inferred: the element kind; scale: N of 1:N
     label: str  # plain-language fix, e.g. "choose units mm (scale x0.001)"
 
 

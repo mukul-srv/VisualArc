@@ -37,9 +37,11 @@ from api.db import (
     link_generations,
     session,
 )
+from api.engine.adapters.dxf.reader import InputError, load_doc, read_scale
 from api.engine.adapters.dxf.split import FloorScope
+from api.engine.adapters.ifc.reader import is_ifc
 from api.engine.canonical.model import Issue, Measured, load_canonical_dict
-from api.engine.edits import EditsRequest
+from api.engine.edits import EditsRequest, rescale, unbuilt_walls
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS
 from api.generations import (
@@ -47,11 +49,14 @@ from api.generations import (
     GenerationRequest,
     ParamFields,
     blocked_response,
+    pdf_scale_note,
+    request_settings,
     result,
     run_generation,
 )
+from api.layer_conventions import scale_of
 from api.sharing import Principal
-from api.storage import blob_path, new_id
+from api.storage import blob_path, new_id, upload_path
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user), Depends(mutation_rate_limit)])
 # read-only endpoints a share link may open (no session required)
@@ -153,6 +158,17 @@ def record_version(db: Session, pid: str, user_id: str, message: str) -> None:
              user_id, message)
 
 
+def _stored_model(gid: str) -> dict:
+    return load_canonical_dict(blob_path(f"generations/{gid}/model.canonical.json").read_text("utf-8"))
+
+
+def _scale_entry(gid: str) -> dict:
+    """The floor manifest's `scale` {ratio, source, units}, from its model; {} when the file's units stand."""
+    canon = _stored_model(gid)
+    scale = scale_of(canon.get("parameters", {}))
+    return {"scale": scale} if scale else {}
+
+
 def add_floor(
     pid: str,
     req: FloorRequest,
@@ -238,6 +254,7 @@ def add_floor(
                 "roof": roof,
                 "request": stored,
                 "elevation_assumed": assumed,
+                **_scale_entry(gid),
                 "scope": None if scope is None else {
                     "handles": sorted(scope.handles), "offset": list(scope.offset),
                     "notes": [i.model_dump(mode="json") for i in scope.notes]},
@@ -320,7 +337,8 @@ def project_from_generation(req: FromGeneration, user: CurrentUser):
         pid = create_project(req.name, user.id, version=False, db=db)
         row = db.get(ProjectRow, pid)
         floor = {"id": "floor-0", "name": name, "elevation": elevation, "generation_id": g.id,
-                 "roof": True}  # the only floor is the top one
+                 "roof": True,  # the only floor is the top one
+                 **_scale_entry(g.id)}
         params = {}
         if g.request:  # regenerable: the request the model was built from, now as a floor request
             req_floor = {**g.request, "floor_name": name, "elevation": elevation["value"]}
@@ -694,6 +712,25 @@ def _stairs_below(db: Session, floors: list[dict], f: dict) -> list[tuple[str, l
     return [(s["id"], [(x + dx, y + dy) for x, y in s["polygon"]]) for s in stairs if not s.get("roof_id")]
 
 
+def _rescaled(f: dict, req: FloorRequest) -> dict:
+    """`f` with its split offset and edits (both mm) following the scale `req` will be read at."""
+    path = upload_path(req.upload_id)
+    if not path.is_file() or is_ifc(path):
+        return f
+    try:
+        _, reading = read_scale(load_doc(path), request_settings(req), req.units, req.units_override,
+                                req.scale_ratio, scale_from_user=pdf_scale_note(path) is not None)
+    except InputError as e:
+        raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
+    factor = reading.factor / (f.get("scale") or {}).get("ratio", 1.0)
+    if factor == 1.0:
+        return f
+    out = {**f, "edits": rescale(f.get("edits", []), factor)}
+    if sc := f.get("scope"):
+        out["scope"] = {**sc, "offset": [v * factor for v in sc["offset"]]}
+    return out
+
+
 def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id: str, progress=None, floors=()):
     """Regenerate one floor from its stored request (+ overrides). (new floor dict, issues), or
     None when blocking issues stopped it. 422 when the floor predates stored requests."""
@@ -704,6 +741,8 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
     if req.conventions is None and saved is not None:
         req = req.model_copy(update={"conventions": ConventionsSpec(
             preset=saved.preset, mapping=saved.mapping)})
+    if "scale_ratio" in overrides:
+        f = _rescaled(f, req)
     sc = f.get("scope")
     scope = None if sc is None else FloorScope(
         frozenset(sc["handles"]), tuple(sc["offset"]),
@@ -715,7 +754,9 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
         stairs_below=_stairs_below(db, list(floors), f), check_upload=False)  # editor access to the project covers its stored uploads
     if gid is None:
         return None, found
-    return {**f, "generation_id": gid, "roof": roof, "request": {**f["request"], **overrides}}, found
+    kept = {k: v for k, v in f.items() if k != "scale"}
+    return {**kept, "generation_id": gid, "roof": roof, "request": {**f["request"], **overrides},
+            **_scale_entry(gid)}, found
 
 
 def _discard(gids) -> None:
@@ -737,12 +778,17 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
             row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
             manifest = row.data
             params = {k: v for k, v in {**manifest.get("parameters", {}), **overrides}.items()
-                      if v is not None}
+                      if v is not None and k != "scale_ratio"}
+            # a scale belongs to a drawing: it goes to the floors read at a scale, or to all when none was
+            scaled = {f["id"] for f in manifest["floors"] if f.get("scale")}
             floors, issues = [], []
             top = max(f["elevation"]["value"] for f in manifest["floors"]) if manifest["floors"] else None
             current = list(manifest["floors"])  # lowest first, so each floor sees the fresh stairs below it
             for f in sorted(manifest["floors"], key=lambda g: g["elevation"]["value"]):
-                moved, found = _replay(db, pid, f, overrides, f["elevation"]["value"] == top,
+                # a traced floor's walls are already real millimetres (its picture is calibrated): never rescaled
+                own = overrides if (not scaled or f["id"] in scaled) and not f.get("underlay") else {
+                    k: v for k, v in overrides.items() if k != "scale_ratio"}
+                moved, found = _replay(db, pid, f, own, f["elevation"]["value"] == top,
                                        user_id, progress, floors=current)
                 issues += found
                 if moved is not None:
@@ -768,7 +814,8 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
 
 def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progress=None):
     """Replace one floor's stored edits and regenerate only that floor, as one new version. A blocking
-    result (e.g. an edit that makes a bad opening) changes nothing and returns the 409 response."""
+    result (e.g. an edit that makes a bad opening, or walls that would be lost) changes nothing and returns
+    the 409 response."""
     class _Blocked(Exception):
         pass
 
@@ -783,10 +830,17 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
                                     user_id, progress, floors=manifest["floors"])
             if moved is None:
                 raise _Blocked  # leaving the transaction by exception rolls it back
+            before, after = (_stored_model(g["generation_id"])["buildings"][0]["floors"][0] for g in (f, moved))
+            missing = {r["entity_handle"] for i in issues if i["code"] == "edit_target_missing" for r in i["sources"]}
+            if found := unbuilt_walls(before, after, f.get("edits", []), edits, missing):
+                issues = [*(i.model_dump(mode="json") for i in found), *issues]
+                raise _Blocked
             row.data = {**manifest, "floors": [moved if g["id"] == floor_id else g for g in manifest["floors"]]}
             v = _version(db, row, user_id, f"Edited {f['name']}: {len(edits)} changes"[:200])
             number = v.number
     except _Blocked:
+        if moved is not None:  # built, then refused
+            _discard([moved["generation_id"]])
         return blocked_response(issues)
     except BaseException:
         if moved is not None:

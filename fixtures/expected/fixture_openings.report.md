@@ -1,7 +1,7 @@
 # Verification report: fixture_openings
 
 - Source file: `fixture_openings.dxf`
-- Schema version: 0.16.0
+- Schema version: 0.17.0
 - Units: mm
 - Result: **OK** (0 blocking, 8 warnings)
 

@@ -4,8 +4,9 @@ Viewers read a project's conventions; owners and editors change them (same rules
 """
 
 from collections import Counter
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from api.access import owned
@@ -16,15 +17,16 @@ from api.engine.adapters.dxf.reader import (
     InputError,
     load_doc,
     read_dxf,
-    resolve_scale,
+    read_scale,
 )
-from api.engine.adapters.dxf.split import detect_floors
 from api.engine.conventions import PRESETS, ROLES, known_roles, layer_roles, resolve
+from api.engine.perceive.reading import floor_split
 from api.generations import ConventionsSpec
 from api.storage import upload_path
 
 # preflight issues that mean "the user must supply this parameter"
-_NEEDS = {"units_missing": "units"}  # heights are never asked: presets fill them, tagged
+# heights are never asked: presets fill them, tagged
+_NEEDS = {"units_missing": "units", "scale_unconfirmed": "scale"}
 
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user), Depends(mutation_rate_limit)])
@@ -39,7 +41,17 @@ def save_conventions(db: Session, pid: str, spec: ConventionsSpec) -> None:
         row.preset, row.mapping = spec.preset, spec.mapping
 
 
-def preflight(path, project, settings, units: str | None = None, units_override: bool = False, doc=None) -> dict:
+def scale_of(parameters: dict) -> dict | None:
+    """{ratio, source, units} of a reading that scaled the drawing; None when the file's units stand."""
+    ratio = parameters.get("scale_ratio")
+    if ratio is None:
+        return None
+    return {"ratio": ratio["value"], "source": ratio["source"],
+            "units": parameters.get("units_read", {}).get("value")}
+
+
+def preflight(path, project, settings, units: str | None = None, units_override: bool = False, doc=None,
+              scale_ratio: float | None = None) -> dict:
     """What the form needs from a read of the upload: issues, required params, floor candidates."""
     codes = {i.code for i in project.issues}
     candidates = []
@@ -48,8 +60,10 @@ def preflight(path, project, settings, units: str | None = None, units_override:
             doc = load_doc(path) if doc is None else doc
         except InputError as e:
             raise HTTPException(422, str(e)) from e
-        candidates = [c.to_dict() for c in detect_floors(doc, resolve_scale(doc, units, units_override), settings).candidates]
+        k, reading = read_scale(doc, settings, units, units_override, scale_ratio)
+        candidates = [c.to_dict() for c in floor_split(doc, k, settings, reading).candidates]
     return {
+        "scale": scale_of(project.model_dump(mode="json")["parameters"]),
         "issues": [i.model_dump(mode="json") for i in project.issues],
         "needs": sorted(v for k, v in _NEEDS.items() if k in codes),
         "floor_candidates": candidates,
@@ -84,7 +98,8 @@ def put_project_conventions(pid: str, spec: ConventionsSpec, user: CurrentUser):
 
 @router.post("/uploads/{upload_id}/layers")
 def upload_layers(upload_id: str, spec: ConventionsSpec, user: CurrentUser,
-                  units: str | None = None, units_override: bool = False):
+                  units: str | None = None, units_override: bool = False,
+                  scale_ratio: Annotated[float | None, Query(gt=0, le=100_000, allow_inf_nan=False)] = None):
     """Every layer of the upload with its entity count and role under these conventions;
     `role: null` = unmapped (the engine will report it, never drop it silently)."""
     with session() as db:
@@ -99,10 +114,10 @@ def upload_layers(upload_id: str, spec: ConventionsSpec, user: CurrentUser,
         doc = load_doc(path, settings=settings)  # parsed once; the read and the preflight reuse it
         counts = Counter(e.dxf.layer for e in doc.modelspace())
         project = read_dxf(path, building_type="residential", settings=settings,
-                           user_units=units, units_override=units_override, doc=doc)
+                           user_units=units, units_override=units_override, doc=doc, scale_ratio=scale_ratio)
     except InputError as e:
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
     roles = layer_roles(spec.preset, spec.mapping, sorted(counts))
     # the preflight under these conventions, so the form sees the issues the mapping resolves
     return {"layers": [{**r, "entities": counts[r["layer"]]} for r in roles],
-            **preflight(path, project, settings, units, units_override, doc=doc)}
+            **preflight(path, project, settings, units, units_override, doc=doc, scale_ratio=scale_ratio)}
