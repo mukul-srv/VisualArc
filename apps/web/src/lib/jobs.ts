@@ -88,7 +88,7 @@ const startPost = startReq("POST");
 export const generateJob = (params: GenerationParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
   run<{ generation_id: string; issues: Issue[] }>("Generate model", startPost("/generations", params, f), onProgress, f, intervalMs, undefined, signal);
 
-export const changeParametersJob = (projectId: string, values: Record<string, number | string | null>, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
+export const changeParametersJob = (projectId: string, values: Record<string, number | string | null | Record<string, number>>, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
   run<{ version: number; issues: Issue[] }>("Change parameters", startPost(`/projects/${projectId}/parameters`, values, f), onProgress, f, intervalMs, undefined, signal);
 
 export const addFloorJob = (projectId: string, params: FloorParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
