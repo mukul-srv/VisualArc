@@ -275,13 +275,26 @@ def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], m
                 for o in some if o["op"] in ("remove_wall", "set_wall") and o["id"] not in missing]
 
     made = ("add_wall", "set_wall")
-    built = union([*(r for _, r in walls(after)), *(Polygon(j["polygon"]) for j in after["junctions"])])
+    now = walls(after)
+    solid = union(r for _, r in now)
+    filled = union([*(r for _, r in now), *(Polygon(j["polygon"]) for j in after["junctions"])])
+
+    def unbuilt(part, own, start, end) -> bool:
+        """`part` of the wall `own` (start->end) is not there. A corner or T fill only completes a wall that is
+        built running the same way: a fill alone does not stand for a wall."""
+        if part.difference(solid).area <= tol * tol:
+            return False
+        if part.difference(filled).area > tol * tol:
+            return True
+        return not any(_parallel(start, end, w["centreline"]["start"], w["centreline"]["end"])
+                       and r.intersection(own).area > tol * tol for w, r in now)
+
     out = []
     for n, op in enumerate(ops):
         if op["op"] not in made or op["id"] in missing:
             continue
-        left = rect(op["start"], op["end"], op["thickness"]).difference(union(taken(ops[n + 1:]))).difference(built)
-        if left.area > tol * tol:
+        own = rect(op["start"], op["end"], op["thickness"])
+        if unbuilt(own.difference(union(taken(ops[n + 1:]))), own, op["start"], op["end"]):
             out.append(Issue(
                 code="edit_wall_not_built", severity="blocking",
                 message=f"edit {op['id']} ({op['op']}): the wall cannot be built as drawn (it clashes with the "
@@ -290,7 +303,8 @@ def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], m
     kept = {o["id"] for o in ops}
     undone = [rect(o["start"], o["end"], o["thickness"]) for o in old if o["op"] in made and o["id"] not in kept]
     allowed = union([*taken(ops), *undone])
-    lost = [w for w, r in walls(before) if r.difference(allowed).difference(built).area > tol * tol]
+    lost = [w for w, r in walls(before)
+            if unbuilt(r.difference(allowed), r, w["centreline"]["start"], w["centreline"]["end"])]
     if lost:
         out.append(Issue(
             code="edit_wall_lost", severity="blocking",
