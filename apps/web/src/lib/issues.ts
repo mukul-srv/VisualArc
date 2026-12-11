@@ -158,6 +158,7 @@ const CATALOG: Record<string, Entry> = {
   opening_marker_without_gap: { title: "Marker over solid wall", help: "Break the wall lines so the marker exactly fills a gap." },
   opening_spans_multiple_gaps: { title: "Marker covers several gaps", help: "One marker must fill exactly one wall gap." },
   opening_symbol_ignored: { title: "Door and window symbols skipped", help: "Swings, leaves, glass lines and tags on opening layers are never geometry, so they were skipped.", info: true },
+  cavity_wall_read: { title: "Cavity wall read as one wall", help: "A wall drawn as 3-4 parallel lines over the same run was read as one wall as thick as its outer faces. Check it against the drawing.", info: true },
   orphan_door_swing: { title: "Door swing without a marker", help: "A door swing arc is not on any door marker. There may be an unmarked door." },
   ambiguous_pairing_resolved: { title: "Ambiguous wall line resolved", help: "A wall line had partners at different distances; one clearly shared the line and the others only touched it, so it was paired and the others listed as rejected. Check the walls if one looks wrong.", info: true },
   floor_boundary_inferred: { title: "Floor outline inferred", help: "The drawing has no floor outline, so one was derived from the closed wall perimeter (the inside faces of the walls). Draw a closed polyline on the floor layer to replace it.", info: true },

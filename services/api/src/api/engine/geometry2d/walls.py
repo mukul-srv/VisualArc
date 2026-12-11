@@ -9,7 +9,7 @@ union of the same points, nothing measured changes) and reported as a warning.
 
 import math
 from dataclasses import dataclass, replace
-from itertools import combinations
+from itertools import combinations, pairwise
 
 from shapely import set_precision
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
@@ -48,7 +48,8 @@ class PairedWall:
     start: Point2
     end: Point2
     thickness: float
-    sources: tuple[Segment, ...]  # 2 face segments; more after an opening merge
+    sources: tuple[Segment, ...]  # 2 face segments; more after an opening merge or for a cavity wall (outer faces first)
+    cavity: bool = False  # drawn as 3-4 parallel lines: thickness = the outer faces, inferred
 
     def rect(self) -> Polygon:
         h = self.thickness / 2
@@ -358,6 +359,48 @@ def _thickness_modes(cands: dict[_Axial, list[_Axial]], settings: Settings, tol:
             if len({at for *_, at in g}) > 1 and sum(length for _, length, _ in g) >= need]
 
 
+def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple[list[_Axial], list[tuple]]:
+    """Walls drawn as 3-4 parallel lines (a brick cavity, a lined wall): lines with the same run (both ends within
+    tol), each within the wall thickness range of the next, 3 or 4 in all, outer faces within that range, one gap
+    thinner than a wall could be (a cavity, a lining), and no other line between the outer ones. Returns (the other lines, raw walls (start, end, thickness, sources)).
+    Anything else is left for the pairing, which blocks it as ambiguous."""
+    lo_t, hi_t = settings.wall_thickness_min_mm - tol, settings.wall_thickness_max_mm + tol
+    used: set[_Axial] = set()
+    out: list[tuple] = []
+    for axis in ("h", "v"):
+        lines = sorted((a for a in axial if a.axis == axis), key=lambda a: (a.lo, a.hi, a.c))
+        runs: list[list[_Axial]] = []
+        for a in lines:
+            for r in runs:
+                if abs(r[0].lo - a.lo) <= tol and abs(r[0].hi - a.hi) <= tol:
+                    r.append(a)
+                    break
+            else:
+                runs.append([a])
+        for run in runs:
+            run.sort(key=lambda a: a.c)
+            chains = [[run[0]]]
+            for a in run[1:]:
+                chains[-1].append(a) if a.c - chains[-1][-1].c <= hi_t else chains.append([a])
+            for ch in chains:
+                if not 3 <= len(ch) <= 4 or not lo_t <= ch[-1].c - ch[0].c <= hi_t:
+                    continue
+                gaps = [b.c - a.c for a, b in pairwise(ch)]
+                # distinct lines (one line on two layers is a conflict), and one gap too thin for a wall:
+                # evenly spaced lines are two walls sharing a line, which stays ambiguous
+                if min(gaps) <= tol or min(gaps) > settings.wall_thickness_min_mm + tol:
+                    continue
+                if any(b not in ch and ch[0].c + tol < b.c < ch[-1].c - tol and min(b.hi, ch[0].hi) - max(b.lo, ch[0].lo) > tol
+                       for b in axial if b.axis == axis):
+                    continue
+                lo, hi, mid = max(a.lo for a in ch), min(a.hi for a in ch), (ch[0].c + ch[-1].c) / 2
+                start, end = ((lo, mid), (hi, mid)) if axis == "h" else ((mid, lo), (mid, hi))
+                inner = tuple(a.seg for a in ch[1:-1])
+                out.append((start, end, ch[-1].c - ch[0].c, (ch[0].seg, ch[-1].seg, *inner)))
+                used.update(ch)
+    return [a for a in axial if a not in used], out
+
+
 def pair_walls(
     segments: list[Segment], settings: Settings = DEFAULTS
 ) -> tuple[list[PairedWall], list[Issue]]:
@@ -367,6 +410,7 @@ def pair_walls(
     axial, issues = _usable(segments, tol)
     axial, merged = _merge_overlaps(axial, tol, settings.merge_across_layers)
     issues += merged
+    axial, stacks = _cavity_stacks(axial, settings, tol)
 
     cands: dict[_Axial, list[_Axial]] = {a: [] for a in axial}
     close = _overlap_pairs(axial, tol)
@@ -471,8 +515,16 @@ def pair_walls(
 
     raw, box_issues = _one_wall_per_box(raw, tol)
     issues += box_issues
-    raw.sort(key=lambda r: wall_order(r[0], r[1]))
+    cavity = [(*r, True) for r in stacks]
+    raw = sorted([*raw, *cavity], key=lambda r: wall_order(r[0], r[1]))
     walls = [PairedWall(f"wall-{n:03d}", *r) for n, r in enumerate(raw, 1)]
+    if stacks:
+        cap = settings.unmapped_ref_cap
+        issues.append(Issue(
+            code="cavity_wall_read", severity="warning",
+            message=f"{len(stacks)} wall(s) drawn as 3-4 parallel lines over the same run, read as one wall each "
+            "(thickness = the outer faces, inferred); check against the drawing",
+            sources=[s.ref for r in stacks[:cap] for s in r[3]]))
     if groups:  # each direction group is paired in its own frame (its lines horizontal), then turned back
         local = replace(settings, tolerance_mm=settings.diagonal_tol_mm, diagonal_walls=False)
         found = []
@@ -481,7 +533,7 @@ def pair_walls(
             ws, iss = pair_walls([turn(sg, -angle) for sg in segs], local)
             issues += iss
             found += [PairedWall("", rotate(w.start, angle), rotate(w.end, angle), w.thickness,
-                                 tuple(turn(sg, angle) for sg in w.sources)) for w in ws]
+                                 tuple(turn(sg, angle) for sg in w.sources), w.cavity) for w in ws]
         walls += found
         walls = [replace(w, id=f"wall-{n:03d}") for n, w in enumerate(walls, 1)]
     caps = [a for a in unpaired if any(_is_end_cap(a, w, tol) for w in walls)]

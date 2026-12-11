@@ -1251,7 +1251,7 @@ def read_dxf(
             thickness=Measured(
                 value=w.thickness,
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
-                else "inferred" if inferred_walls or scaled else "user_provided" if from_user else "source_extracted",
+                else "inferred" if inferred_walls or scaled or w.cavity else "user_provided" if from_user else "source_extracted",
             ),
             height=height,
             sources=[edit_ref(s.ref, edit_ids) for s in w.sources],

@@ -486,7 +486,7 @@ def resolve_openings(
         lres = _lane(local_in, lm_list,
                      local, tuple(rotate(p, -angle) for p in door_hints), len(walls) + 1)
         walls += [PairedWall(w.id, rotate(w.start, angle), rotate(w.end, angle), w.thickness,
-                             tuple(drawn(x) for x in w.sources)) for w in lres.walls]
+                             tuple(drawn(x) for x in w.sources), w.cavity) for w in lres.walls]
         for o in lres.openings:
             world = lm.get(id(o.marker)) or _world_marker(o.marker, angle)
             ends = tuple(rotate(p, angle) for p in ((o.lo, o.c), (o.hi, o.c)))
@@ -619,13 +619,13 @@ def _resolve(
         end = (end[0], chain[0].start[1]) if _geom(chain[0])[0] == "h" else (chain[0].start[0], end[1])
         m = PairedWall(
             "", chain[0].start, end, w.thickness,
-            tuple(s for c in chain for s in c.sources),
+            tuple(s for c in chain for s in c.sources), w.cavity,
         )  # fmt: skip
         merged.append(m)
         host_of.update({id(c): m for c in chain})
     merged.sort(key=lambda w: wall_order(w.start, w.end))
     final = {
-        id(m): PairedWall(f"wall-{n:03d}", m.start, m.end, m.thickness, m.sources)
+        id(m): PairedWall(f"wall-{n:03d}", m.start, m.end, m.thickness, m.sources, m.cavity)
         for n, m in enumerate(merged, id_start)
     }
     out_walls = [final[id(m)] for m in merged]
