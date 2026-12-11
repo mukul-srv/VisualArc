@@ -557,12 +557,45 @@ def test_joined_lines_follow_an_edited_wall_and_no_room_opens(move, thicker):
                    for x in f.walls), w.id  # the edited value is exact
 
 
+def _room_codes(before, after, ops):
+    return [i.code for i in unbuilt_walls(before, after, [], ops, set()) if i.code == "edit_room_lost"]
+
+
 def test_a_save_that_loses_a_room_is_blocked_and_a_removal_is_not(two):
     floor = _read(two)[1].model_dump(mode="json")
     one = {**floor, "rooms": floor["rooms"][:1]}
-    assert [i.code for i in unbuilt_walls(floor, one, [], [], set())] == ["edit_room_lost"]
+    assert _room_codes(floor, one, []) == ["edit_room_lost"]
     assert [i.code for i in unbuilt_walls(floor, floor, [], [], set(), closed_over=True)] == ["edit_room_lost"]
     w = _partition(_read(two)[1])
-    remove = {"op": "remove_wall", "id": "e1", "target": _wall_ref(w)}
-    merged = {**one, "walls": [x for x in floor["walls"] if x["id"] != w.id]}
-    assert "edit_room_lost" not in [i.code for i in unbuilt_walls(floor, merged, [], [remove], set())]
+    remove = [{"op": "remove_wall", "id": "e1", "target": _wall_ref(w)}]
+    merged = _read(two, remove)[1].model_dump(mode="json")
+    assert len(merged["rooms"]) == 1 and _room_codes(floor, merged, remove) == []
+
+
+def test_a_removal_does_not_excuse_a_room_lost_elsewhere_in_the_same_save():
+    drawn = _read(OPENINGS)[1]
+    floor = drawn.model_dump(mode="json")
+    left, mid = sorted((w for w in drawn.walls if w.role == "interior"), key=lambda w: w.centreline.start[0])
+    remove = [{"op": "remove_wall", "id": "e1", "target": _wall_ref(left)}]
+    after = _read(OPENINGS, remove)[1].model_dump(mode="json")
+    assert len(after["rooms"]) == 2 and _room_codes(floor, after, remove) == []
+    move = {"op": "set_wall", "id": "e2", "target": _wall_ref(mid), "start": mid.centreline.start,
+            "end": mid.centreline.end, "thickness": mid.thickness.value}
+    by_x = sorted(after["rooms"], key=lambda r: min(p[0] for p in r["polygon"]))
+    gone = {**after, "rooms": by_x[:1]}  # the third room opened up while the removal merged the other two
+    assert _room_codes(floor, gone, [*remove, move]) == ["edit_room_lost"]
+    xs, ys = zip(*(p for r in floor["rooms"] for p in r["polygon"]), strict=True)
+    box = [[min(xs), min(ys)], [max(xs), min(ys)], [max(xs), max(ys)], [min(xs), max(ys)]]
+    all_in_one = {**after, "rooms": [{**by_x[0], "polygon": box, "holes": []}]}  # or leaked into the merged one
+    assert _room_codes(floor, all_in_one, [*remove, move]) == ["edit_room_lost"]
+
+
+def test_an_opening_only_save_is_never_blocked():
+    drawn = _read(OPENINGS)[1]
+    floor = drawn.model_dump(mode="json")
+    assert drawn.openings
+    for o in drawn.openings:
+        ops = [{"op": "remove_opening", "id": "e1", "target": _ref(o)}]
+        after = _read(OPENINGS, ops)[1].model_dump(mode="json")
+        assert unbuilt_walls(floor, after, [], ops, set()) == [], o.id
+        assert unbuilt_walls(floor, {**after, "rooms": []}, [], ops, set(), closed_over=True) == [], o.id

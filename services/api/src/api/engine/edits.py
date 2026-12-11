@@ -270,7 +270,8 @@ def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], m
                   settings: Settings = DEFAULTS, closed_over: bool = False) -> list[Issue]:
     """Blocking issues when a save would lose walls or rooms: a wall the user added or moved is not built, wall
     material that was there and that no edit removes is gone, or a room no removal explains is gone (`closed_over` =
-    the rooms now only close through the reader's inferred gap closing, which the stored floor did not need). Reading a drawing may build in part; saving an edit may not.
+    the rooms now only close through the reader's inferred gap closing, which the stored floor did not need).
+    Reading a drawing may build in part; saving an edit may not.
     `before`/`after` = canonical floors, `old`/`ops` = the stored and the new edits, `missing` = ids not applied."""
     tol = settings.edit_match_tolerance_mm
 
@@ -324,19 +325,59 @@ def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], m
             code="edit_wall_lost", severity="blocking",
             message=f"{len(lost)} wall(s) that were there would be lost by this save",
             sources=[SourceRef.model_validate(x) for w in lost for x in w["sources"]][:settings.unmapped_ref_cap]))
-    # shortcut: a removal excuses as many lost rooms as it borders; compare room by room if that proves too lax
-    removed = [*taken(o for o in ops if o["op"] == "remove_wall" and o not in old), *undone]
-    gone = union(removed)
-    excused = sum(Polygon(r["polygon"], r["holes"]).intersects(gone) for r in before["rooms"]) if removed else 0
-    fewer = len(before["rooms"]) - len(after["rooms"])
-    if fewer > excused or (closed_over and not removed):
+    changed = [o for o in ops if o not in old] + [o for o in old if o not in ops]
+    if changed and all(o["op"] not in (*made, "remove_wall") for o in changed):
+        return out  # openings and room names move no wall: never refused for rooms
+    removed = [o["target"] for o in ops if o["op"] == "remove_wall" and o not in old and o["id"] not in missing]
+    removed += [o for o in old if o["op"] == "add_wall" and o["id"] not in kept]
+    lost, outside = _rooms_lost(before, after, [(rect(o["start"], o["end"], o["thickness"]), o["thickness"])
+                                                for o in removed], tol)
+    if lost or (closed_over and not outside):
         out.append(Issue(
             code="edit_room_lost", severity="blocking",
             message="this save would open up the walls so that "
-            + (f"{fewer} room(s) are lost" if fewer > excused else "rooms no longer close")
+            + (f"{lost} room(s) are lost" if lost else "rooms no longer close")
             + "; keep the walls joined, or remove the wall to merge rooms",
             sources=[_ref(o["id"]) for o in ops if o not in old][:settings.unmapped_ref_cap]))
     return out
+
+
+def _rooms_lost(before: dict, after: dict, removed: list[tuple[Polygon, float]], tol: float) -> tuple[int, bool]:
+    """(rooms of `before` that are gone and no removal explains, whether a removal opened an outer wall). Every room
+    needs a room of its own in `after`; without one it must have merged, across a removed wall, into the room of a
+    neighbour of that wall, or have been opened to the outside by removing a wall that is not interior."""
+    was, now = ([Polygon(r["polygon"], r["holes"]) for r in f["rooms"]] for f in (before, after))
+    group = [{i} for i in range(len(was))]
+    opened: set[int] = set()
+    outside = False
+    for shape, thickness in removed:
+        reach = shape.buffer(tol, join_style="mitre")
+        # more shared edge than the wall is thick: beside the wall, not just at its end
+        beside = [i for i, r in enumerate(was) if r.boundary.intersection(reach).length > thickness + 10 * tol]
+        merged = set().union(*(group[i] for i in beside))
+        for i in merged:
+            group[i] = merged
+        if any(w.get("role") != "interior" and PairedWall(
+                "", tuple(w["centreline"]["start"]), tuple(w["centreline"]["end"]), w["thickness"]["value"], ()
+        ).rect().intersection(shape).area > tol * thickness for w in before["walls"]):
+            outside = True
+            opened.update(beside)
+    # a room covers another when they share more than half of the smaller one (a moved wall's strip does not count)
+    cover = [[j for j, q in enumerate(now) if r.intersection(q).area > 0.5 * min(r.area, q.area)] for r in was]
+    owner: dict[int, int] = {}
+
+    def place(i: int, seen: set[int]) -> bool:  # one-to-one matching, so a shrunk room does not look merged
+        for j in cover[i]:
+            if j not in seen:
+                seen.add(j)
+                if j not in owner or place(owner[j], seen):
+                    owner[j] = i
+                    return True
+        return False
+
+    unmatched = [i for i in range(len(was)) if not place(i, set())]
+    lost = sum(not (any(owner[j] in group[i] for j in cover[i]) or (not cover[i] and i in opened)) for i in unmatched)
+    return lost, outside
 
 
 def _ref(op_id: str) -> SourceRef:
@@ -585,6 +626,23 @@ def _follow(segs: list[Segment], op, layer: str, settings: Settings) -> list[Seg
     return out
 
 
+def _rejoin(segs: list[Segment], ref: WallRef, tol: float) -> list[Segment]:
+    """Where a removed wall met a face line that stopped at both its sides, make the two pieces one line again."""
+    fr, half = _Frame(ref.start, ref.end), ref.thickness / 2
+    for end in (0.0, fr.length):
+        stops = {}  # side of the removed wall -> (index of the line stopping there, its far end)
+        for i, sg in enumerate(segs):
+            for near, far in ((sg.start, sg.end), (sg.end, sg.start)):
+                (s, v), (so, vo) = fr.to(near), fr.to(far)
+                if (abs(s - end) <= tol and abs(so - end) <= tol and abs(abs(v) - half) <= tol
+                        and abs(vo) > abs(v) + tol and v * vo > 0):
+                    stops[v > 0] = (i, far)
+        if len(stops) == 2:
+            (i, a), (j, b) = stops[False], stops[True]
+            segs = [*(sg for k, sg in enumerate(segs) if k not in (i, j)), Segment(segs[i].handle, segs[i].layer, a, b)]
+    return segs
+
+
 def apply_geometry_edits(
     segments: list[Segment], markers: list[Marker], ops: Sequence, settings: Settings = DEFAULTS
 ) -> tuple[list[Segment], list[Marker], list[Issue]]:
@@ -630,6 +688,7 @@ def apply_geometry_edits(
                 on_wall = [m for m in mks if box.contains(Point(centre(m)))]
                 mks = [m for m in mks if m not in on_wall]
                 if op.op == "remove_wall":
+                    segs = _rejoin(segs, t, tol)
                     issues += [_gone(op, m, "it was in the removed wall") for m in on_wall]
                     continue
                 new = _Frame(op.start, op.end)
@@ -688,6 +747,7 @@ def apply_geometry_edits(
             on_wall = _markers_in(mks, rect, tol)
             mks = [m for m in mks if m not in on_wall]
             if op.op == "remove_wall":
+                segs = _rejoin(segs, t, tol)
                 issues += [_gone(op, m, "it was in the removed wall") for m in on_wall]
                 continue
             n_axis, _, n_lo, n_hi, n_rect = _wall(op.start, op.end, op.thickness)
