@@ -22,12 +22,31 @@ const TOWARD: Record<string, Plan> = { "+x": [1, 0], "-x": [-1, 0], "+y": [0, 1]
  *  closed leaf; toward: the side it opens to (unit, horizontal); length: the leaf's width (m). */
 export type Hinge = { pivot: THREE.Vector3; angle: number; along: THREE.Vector3; toward: THREE.Vector3; length: number };
 
+/** A swing given as a side (diagonal hosts): hinge at the span's start or end, the leaf opening to the left or right of
+ *  start -> end (plan, y up). Same rotation rule as the axis case, along the span's own direction. */
+function sideHinge(o: OpeningData, side: "left" | "right"): Hinge | null {
+  const [sx, sy] = o.span.start;
+  const [ex, ey] = o.span.end;
+  const len = Math.hypot(ex - sx, ey - sy);
+  if (len < 1e-6) return null;
+  const fw = o.detail?.frame_width.value ?? 0;
+  const d: Plan = [(ex - sx) / len, (ey - sy) / len];
+  const atStart = o.swing!.hinge === "start";
+  const u: Plan = atStart ? d : [-d[0], -d[1]];
+  const t: Plan = side === "left" ? [-d[1], d[0]] : [d[1], -d[0]];
+  const [px, py] = atStart ? [sx + d[0] * fw, sy + d[1] * fw] : [ex - d[0] * fw, ey - d[1] * fw];
+  const [ux, uz, tx, tz] = [u[0], -u[1], t[0], -t[1]];
+  const angle = Math.abs(uz - tx) < 1e-9 && Math.abs(-ux - tz) < 1e-9 ? Math.PI / 2 : -Math.PI / 2;
+  return { pivot: new THREE.Vector3(px / 1000, 0, -py / 1000), angle, along: new THREE.Vector3(ux, 0, uz), toward: new THREE.Vector3(tx, 0, tz), length: Math.max(0, len - 2 * fw) / 1000 };
+}
+
 /** Pivot (three.js metres, on the wall centreline) and the signed quarter-turn about +Y that swings
  *  the closed leaf towards `opens_toward`. Null when the opening has no swing record or is no door. */
 export function hingeOf(o: OpeningData): Hinge | null {
   if (o.kind !== "door" || !o.swing) return null;
   const [sx, sy] = o.span.start;
   const [ex, ey] = o.span.end;
+  if (!o.swing.opens_toward) return o.swing.side ? sideHinge(o, o.swing.side) : null;
   const alongX = Math.abs(ex - sx) >= Math.abs(ey - sy);
   const fw = o.detail?.frame_width.value ?? 0; // the leaf is hung inside the frame
   const lo = alongX ? Math.min(sx, ex) : Math.min(sy, ey);
@@ -35,7 +54,7 @@ export function hingeOf(o: OpeningData): Hinge | null {
   const hingeAtStart = o.swing.hinge === "start";
   const a = hingeAtStart ? lo + fw : hi - fw; // along the wall, plan mm
   const u: Plan = alongX ? [hingeAtStart ? 1 : -1, 0] : [0, hingeAtStart ? 1 : -1]; // pivot -> free edge, plan
-  const t = o.swing.opens_toward && Object.hasOwn(TOWARD, o.swing.opens_toward) ? TOWARD[o.swing.opens_toward] : undefined; // diagonal (side) swings: viewer work
+  const t = Object.hasOwn(TOWARD, o.swing.opens_toward) ? TOWARD[o.swing.opens_toward] : undefined;
   if (!t) return null;
   // plan (x, y) -> three (x, -y); rotation about +Y by q maps (x, z) to (x cos q + z sin q, -x sin q + z cos q)
   const [ux, uz] = [u[0], -u[1]];
