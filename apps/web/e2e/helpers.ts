@@ -1,5 +1,5 @@
 import path from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type CDPSession, type Page } from "@playwright/test";
 import { COMMANDS, keyHint } from "../src/lib/commands";
 
 /** Per-run test accounts: a fresh owner and viewer each run, so the shared scratch DB does not pile up one user's projects. */
@@ -72,4 +72,28 @@ export async function openDock(page: Page, menu: string) {
   if (!(await panel.isVisible())) await bar.getByRole("button", { name: menu, exact: true }).click();
   await expect(panel).toBeVisible();
   return panel;
+}
+
+type Point = { x: number; y: number; id: number };
+export const touch = (cdp: CDPSession, type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", touchPoints: Point[]) =>
+  cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+
+/** The middle band of the screen, clear of the controls: what the walker sees. */
+const view = (page: Page) => {
+  const { width, height } = page.viewportSize()!;
+  return page.screenshot({ clip: { x: width * 0.3, y: height * 0.45, width: width * 0.4, height: height * 0.2 } });
+};
+export const changed = async (page: Page, from: Buffer) => expect.poll(async () => (await view(page)).equals(from), { timeout: 20_000 }).toBe(false);
+/** Waits until two frames in a row are the same: nothing is moving. */
+export async function still(page: Page) {
+  let last = await view(page);
+  await expect
+    .poll(async () => {
+      const now = await view(page);
+      const same = now.equals(last);
+      last = now;
+      return same;
+    }, { timeout: 30_000, intervals: [500] })
+    .toBe(true);
+  return last;
 }

@@ -21,7 +21,7 @@ export const HELP = {
   furniture: "Staged furniture, trim and default finishes, set by rule from the room names or the types chosen under Furnish as. Not in your drawing; your own material choices win.",
   style: "Colour scheme of the staged finishes. For this visit only; your own material choices stay as they are.",
   bake: "Compute soft light and shadow for the staged rooms on the server. It takes a few minutes; any change to the furniture or finishes needs a new bake.",
-  light: "Baked light shows the open-top view. Walking, measuring, the roof and the Accuracy quality use the live light.",
+  light: "Baked light shows the open-top view and walking. Measuring, the roof and the Accuracy quality use the live light.",
   topdown: "Look straight down at the plan.",
   measure: "Click two points to measure the distance between them.",
   quality: "How much detail the view draws. Lower is smoother on a phone; Accuracy is the flat drawing look with no textures, shadows or added lights.",

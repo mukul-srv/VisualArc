@@ -86,3 +86,6 @@
 
 /* clear of the phone instrument bar */
 @media (max-width: 900px) { .root { bottom: 92px; right: 8px; } }
+
+/* on a phone a 3D tab's dock fills the bottom: the launcher would cover its last button */
+@media (max-width: 640px), (pointer: coarse) { .root[data-3d] { display: none; } }
