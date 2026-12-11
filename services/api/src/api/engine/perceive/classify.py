@@ -47,7 +47,7 @@ def _frame(segments: list[Segment], settings: Settings) -> list[Segment]:
     """Lines on all four sides of everything drawn with no parallel line within a wall thickness inside them:
     a sheet frame, not an outer wall (which has its inner face there).
     shortcut: a double-line frame is not found; S3 (sheet understanding) handles sheets."""
-    if len(segments) < 5:  # nothing but the rectangle itself: nothing to frame
+    if len(segments) < settings.frame_min_segments:  # nothing but the rectangle itself: nothing to frame
         return []
     tol = settings.tolerance_mm
     boxes = [_box(s) for s in segments]
@@ -65,6 +65,29 @@ def _frame(segments: list[Segment], settings: Settings) -> list[Segment]:
     return found
 
 
+def _dashes(segments: list[Segment], settings: Settings) -> list[Segment]:
+    tol, rel = settings.diagonal_tol_mm, settings.dash_rel_tolerance
+    lines: dict[tuple, list] = {}
+    for axis, c, lo, hi, s in _axis_lines(segments, tol):
+        lines.setdefault((axis, round(c / tol)), []).append((lo, hi, s))
+    out = []
+    for g in lines.values():
+        g.sort(key=lambda x: x[0])
+        run = g[:1]
+        for item in [*g[1:], (math.inf, math.inf, None)]:
+            gap, length = item[0] - run[-1][1], item[1] - item[0]
+            first = run[0][1] - run[0][0]
+            if (tol < gap <= settings.dash_gap_max_mm and first <= settings.dash_max_mm
+                    and abs(length - first) <= rel * first
+                    and (len(run) < 2 or abs(gap - (run[1][0] - run[0][1])) <= rel * gap)):
+                run.append(item)
+            else:
+                if len(run) >= settings.dash_min_pieces:
+                    out += [s for *_, s in run]
+                run = [item]
+    return out
+
+
 def separate(segments: list[Segment], settings: Settings) -> tuple[list[Segment], dict[str, list[Segment]]]:
     """(wall-like segments, noise by reason). Every segment is in exactly one of them."""
     noise: dict[str, list[Segment]] = {}
@@ -76,6 +99,7 @@ def separate(segments: list[Segment], settings: Settings) -> tuple[list[Segment]
             gone.update(map(id, found))
 
     drop("sheet frame", _frame(segments, settings))
+    drop("dashed (overhead or hidden)", _dashes(segments, settings))
     short = [s for s in segments if math.dist(s.start, s.end) < settings.text_stroke_max_mm]
     clusters = _clusters([_box(s) for s in short], settings.text_cluster_gap_mm)
     drop("text-like strokes", [short[i] for g in clusters if len(g) >= settings.text_cluster_min for i in g])

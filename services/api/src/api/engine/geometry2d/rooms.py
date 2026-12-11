@@ -43,11 +43,10 @@ def _where(lab: Label) -> str:
     return f"{lab.text!r} at ({lab.point[0]:g}, {lab.point[1]:g})"
 
 
-def _open_ends(
+def free_ends(
     walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings
-) -> list[Issue]:
-    """Wall ends not joined to any other wall or junction: the outline is open there, so no
-    room closes through it (a room elsewhere may still close)."""
+) -> list[tuple[PairedWall, Point2]]:
+    """(wall, end point) of every wall end not joined to another wall or junction."""
     tol, free = settings.tolerance_mm, []
     diagonal = any(w.start[0] != w.end[0] and w.start[1] != w.end[1] for w in walls)
     geoms = [(v.id, v.rect()) for v in walls] + [(None, Polygon(j.polygon)) for j in pieces]
@@ -63,6 +62,15 @@ def _open_ends(
                 others = others.buffer(tol * 1000, join_style="mitre")
             if cap.intersection(others).length < w.thickness - tol:
                 free.append((w, (x, y)))
+    return free
+
+
+def _open_ends(
+    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings
+) -> list[Issue]:
+    """Open wall ends: the outline is open there, so no room closes through them (a room elsewhere may still
+    close)."""
+    free = free_ends(walls, pieces, settings)
     if not free:
         return []
     cap_n = settings.unmapped_ref_cap

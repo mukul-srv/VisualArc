@@ -24,7 +24,7 @@ export const unitsDoubtful = (pre: Pick<Preflight, "issues">) =>
 
 // Blocking issues a wrong unit can cause (walls too thin or too small to pair, markers missing their gaps)
 const UNIT_SYMPTOMS = [
-  "no_walls", "ambiguous_pairing", "overlapping_wall_lines", "partial_wall_gap", "opening_marker_without_gap",
+  "no_walls", "overlapping_wall_lines", "partial_wall_gap", "opening_marker_without_gap",
   "opening_marker_mismatch", "opening_marker_outside_wall", "opening_spans_multiple_gaps", "opening_host_mismatch",
 ];
 

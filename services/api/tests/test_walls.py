@@ -342,3 +342,12 @@ def test_a_clash_is_settled_by_the_thickness_the_clear_walls_use():
     assert [w.thickness for w in walls] == [200, 200, 200]
     assert "ambiguous_pairing" not in {i.code for i in issues}
     assert any("rest of the drawing" in i.message for i in issues if i.code == "ambiguous_pairing_resolved")
+
+
+def test_one_split_wall_is_not_a_thickness_the_drawing_uses():
+    # the only clear 200 mm pairs are two pieces of one wall: no support to settle the other line's clash
+    walls, _, issues = run([
+        ((0, 0), (900, 0)), ((0, 200), (900, 200)), ((1500, 0), (2000, 0)), ((1500, 200), (2000, 200)),
+        ((0, 4000), (2000, 4000)), ((0, 4200), (2000, 4200)), ((0, 4320), (2000, 4320)),
+    ])
+    assert len(walls) == 2 and "ambiguous_pairing" in {i.code for i in issues}
