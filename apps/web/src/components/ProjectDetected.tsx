@@ -43,23 +43,30 @@ export function ProjectDetected({ projectId, floors, canEdit, unsavedPlans, onCh
   if (!floors.length || read?.key !== key) return null; // never another version's numbers
   // traced floors (calibrated picture) and IFC floors carry real sizes: no drawing scale to change
   const drawn = sortFloors(floors).filter((f) => !f.underlay && !read.ifc.has(f.id));
+  if (!drawn.length) return null; // all traced or IFC: nothing to set a scale on
   const scaled = drawn.filter((f) => f.scale);
   const scale = commonScale((scaled.length ? scaled : drawn).map((f) => f.scale));
   const target = scaled[0] ?? drawn[0];
 
   const loadPlan = async (): Promise<MeasurePlan> => {
+    if (!target) return "The floor is gone. Close this and open it again.";
     const r = await getPlanOverlay(projectId, target.id);
     return r.ok ? { segments: r.overlay.source.segments, ratio: target.scale?.ratio ?? 1 } : r.message;
   };
   async function apply(ratio: number | null) {
     setBusy(true);
     setError(null);
-    const r = await changeParametersJob(projectId, { scale_ratio: ratio }, undefined, undefined, undefined, abort.current?.signal);
-    setBusy(false);
-    if (!r.ok) return setError([r.message, ...r.issues.filter((i) => i.severity === "blocking").map((i) => i.message)].join(" "));
-    setOpen(false);
-    emitProjectsChanged();
-    onChanged();
+    try {
+      const r = await changeParametersJob(projectId, { scale_ratio: ratio }, undefined, undefined, undefined, abort.current?.signal);
+      if (!r.ok) return setError([r.message, ...r.issues.filter((i) => i.severity === "blocking").map((i) => i.message)].join(" "));
+      setOpen(false);
+      emitProjectsChanged();
+      onChanged();
+    } catch {
+      setError("Could not change the scale. Try again.");
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <>

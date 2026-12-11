@@ -48,7 +48,7 @@ test("upload, detected chip, change the scale before and after the build", async
   await dialog.getByLabel("Real distance, mm").fill("6000");
   await dialog.getByRole("button", { name: "Apply" }).click();
   await expect(dialog).toBeHidden({ timeout: 90_000 });
-  await expect(detected(page)).not.toContainText("1:100 ", { timeout: 60_000 });
+  await expect(detected(page)).toHaveText(/scale 1:(?!100\b)\d/, { timeout: 60_000 });
 
   await page.getByRole("button", { name: "Change scale" }).click();
   await setScale(page, "80");
