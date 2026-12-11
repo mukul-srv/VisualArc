@@ -11,6 +11,8 @@ import {
   removeOpeningOp, removeWallOp, setOpeningOp, setWallOp, slideOpening, snap, toEditModel, undo, type AngleMode, type EditModel, type EditOp, type EditOpening, type EditWall, type Pt, type Selection,
 } from "../lib/plan-edit";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Hint } from "./Hint";
+import { checkHandles } from "../lib/scale";
 import { IssueList } from "./IssueList";
 import { UnderlayPanel, type Calibrating } from "./UnderlayPanel";
 import { API_BASE, canonicalUrl, glbUrl } from "../lib/api";
@@ -92,7 +94,8 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       b = b ? { minX: Math.min(b.minX, q.x0), minY: Math.min(b.minY, q.y0), maxX: Math.max(b.maxX, q.x1), maxY: Math.max(b.maxY, q.y1) } : { minX: q.x0, minY: q.y0, maxX: q.x1, maxY: q.y1 };
     }
     if (b) setView(fit(b, W, H));
-  }, [projectId, floor.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new generation is a new plan
+  }, [projectId, floor.id, floor.generation_id]);
   useEffect(() => {
     queueMicrotask(load);
   }, [load]);
@@ -150,6 +153,15 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     document.addEventListener("theme", bump);
     return () => document.removeEventListener("theme", bump);
   }, []);
+
+  const inShell = useInShell();
+  const tabFocused = useTabFocused();
+  const canonical = useCanonical(inShell && tabFocused ? canonicalUrl(glbUrl(floor.generation_id)) : null);
+  const [showCheck, setShowCheck] = useState(true);
+  const toCheck = useMemo(() => {
+    const handles = checkHandles(canonical?.issues ?? []);
+    return data?.source.segments.filter((s) => s.handle && handles.has(s.handle)) ?? [];
+  }, [canonical, data]);
 
   // draw
   useEffect(() => {
@@ -210,6 +222,18 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       path([o.start, o.end], false);
       ctx.stroke();
     }
+    if (showCheck && toCheck.length) { // over the walls: lines left out, or read as something not drawn
+      ctx.strokeStyle = themeColor("warn");
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (const s of toCheck) {
+        ctx.moveTo(...S([s.p[0], s.p[1]]));
+        ctx.lineTo(...S([s.p[2], s.p[3]]));
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     const w = sel?.kind === "wall" ? now.walls.find((x) => x.id === sel.id) : undefined;
     if (w) {
       ctx.fillStyle = color.accent;
@@ -224,7 +248,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev]);
+  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev, showCheck, toCheck]);
 
   const point = (e: RPointerEvent<HTMLCanvasElement>): { s: [number, number]; p: Pt } | null => {
     const c = canvas.current;
@@ -331,14 +355,11 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     else setError(r.message);
   }
 
-  const inShell = useInShell();
-  const tabFocused = useTabFocused();
   useEffect(() => {
     if (!tabFocused || busy) return;
     return onEditCommand((k) => setHist((h) => (k === "undo" ? undo(h) : redo(h)))); // Edit menu, palette and shortcuts
   }, [tabFocused, busy]);
   useReportIssues(blocked ?? saved);
-  const canonical = useCanonical(inShell && tabFocused ? canonicalUrl(glbUrl(floor.generation_id)) : null);
   // provenance comes from the saved model, not the local preview
   const record = sel && canonical ? planElement(canonical.floor, sel) : null;
   useTabAnchor({ projectId, floorId: floor.id, floorName: floor.name, generationId: floor.generation_id, ...(record ? { elementId: record.id, elementLabel: record.title } : {}) });
@@ -376,6 +397,12 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
           }}>
           Discard {hist.done.length} unsaved change{hist.done.length === 1 ? "" : "s"}?
         </ConfirmDialog>
+      )}
+      {toCheck.length > 0 && (
+        <div className="detected">
+          <label><input type="checkbox" checked={showCheck} onChange={(e) => setShowCheck(e.target.checked)} /> Lines to check</label>
+          <Hint text="Dashed lines were left out, or read as something that was not drawn that way. Fix them with the wall, door, window and delete tools, then save." />
+        </div>
       )}
       {busy && <p role="status">{job ? `${STAGE_LABEL[job.stage] ?? job.stage} (${job.progress}%)` : "Saving…"}</p>}
       {error && <p role="alert" className="error-text">{error}</p>}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getProject } from "../../lib/api";
 import { parseManifest, type Floor } from "../../lib/project";
-import { emitProjectsChanged, emitShare } from "../../lib/shell-events";
+import { emitProjectsChanged, emitShare, onProjectsChanged } from "../../lib/shell-events";
 import { PlanEditor } from "../PlanEditor";
 import { useTabCrumbs, useTabTitle } from "./slots";
 
@@ -30,13 +30,14 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
   useEffect(() => {
     queueMicrotask(load);
   }, [load]);
-  // a save makes a new generation: re-read the floor so provenance follows it (a failed read keeps the editor as it is)
-  const onSaved = async () => {
-    emitProjectsChanged();
+  // a save or a rebuild elsewhere (scale, parameters) makes a new generation: re-read the floor so the plan and its
+  // provenance follow it (a failed read keeps the editor as it is)
+  const refresh = useCallback(async () => {
     const r = await getProject(projectId);
     const f = r.ok ? parseManifest(r.manifest)?.floors.find((x) => x.id === floorId) : undefined;
     if (f) setFloor(f);
-  };
+  }, [projectId, floorId]);
+  useEffect(() => onProjectsChanged(refresh), [refresh]);
   if (error)
     return (
       <main>
@@ -55,7 +56,7 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
   return (
     <main style={{ padding: "16px 24px 32px" }}>
       <h1>Edit plan: {floor.name}{owner && <button type="button" data-size="s" style={{ marginLeft: 12, verticalAlign: "middle" }} onClick={() => emitShare(projectId)}>Share</button>}</h1>
-      <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={onSaved} onRoomChange={setRoom} />
+      <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={emitProjectsChanged} onRoomChange={setRoom} />
     </main>
   );
 }

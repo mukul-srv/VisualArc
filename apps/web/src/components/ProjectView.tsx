@@ -15,6 +15,7 @@ import { BuildingPanel } from "./BuildingPanel";
 import { TraceFloorForm } from "./TraceFloorForm";
 import { PlanOverlay } from "./PlanOverlay";
 import { ParametersPanel } from "./ParametersPanel";
+import { ProjectDetected } from "./ProjectDetected";
 import { VersionList } from "./lists";
 import { can, FloorList, ProjectTabs, ProjectToolbar, tabsFor, type TabId } from "./ProjectParts";
 import { useTabTitle } from "./shell/slots";
@@ -153,6 +154,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
       <section role="tabpanel" tabIndex={-1} id={`panel-${shown}`} aria-labelledby={`tab-${shown}`}>
         {shown === "floors" && (
           <>
+            <ProjectDetected projectId={id} floors={manifest.floors} canEdit={edit} unsavedPlans={nav.unsavedPlans} onChanged={load} />
             <FloorList projectId={id} floors={manifest.floors} role={role} busy={busy}
               onRename={(fid, n) => run(() => renameFloor(id, fid, n), load)}
               onRemove={(fid) => { run(() => removeFloor(id, fid), load); }}
