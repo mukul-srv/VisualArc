@@ -362,6 +362,13 @@ class Settings:
     # edge only (a doorway beside a corner), nothing solid is built. PROVISIONAL: round values.
     complete_snap_mm: float = 350.0
     complete_virtual_max_mm: float = 1500.0
+    # Drawn (mapped) walls that close no room: try the completion above before giving up on rooms.
+    close_rooms_when_none: bool = True
+    # A traced room name that lies in no closed room: the walls grown by each radius (up to half a 900 mm door)
+    # close doorways and broken wall lines; the smallest that encloses the name makes the room, if its area (m2)
+    # is plausible. PROVISIONAL: round values.
+    room_seed_closing_mm: tuple[float, ...] = (100.0, 200.0, 350.0, 450.0)
+    room_seed_area_m2: tuple[float, float] = (2.0, 60.0)
     # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
     merge_across_layers: bool = False
 
