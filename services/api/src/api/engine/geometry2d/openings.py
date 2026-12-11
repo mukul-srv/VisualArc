@@ -266,7 +266,7 @@ class Resolution:
 def _analyse(segments, markers, consumed, settings):
     tol = settings.tolerance_mm
     pair_in = [s for i, s in enumerate(segments) if i not in consumed]
-    walls, issues = pair_walls(pair_in, settings)
+    walls, issues = pair_walls(pair_in, settings, [m.rect for m in markers])
     gaps = _gaps(walls, tol)
     assoc = [_associate(m, gaps, walls, tol) for m in markers]
     confirmed = {
@@ -308,7 +308,12 @@ def cut_walls_at_markers(
                 for c in (c0, c1)
             ]
             if all(len(f) == 1 for f in faces):
-                hits.append((axis, lo, hi, [f[0] for f in faces]))
+                inner = [  # a cavity or lined wall: the lines between the faces are cut as well
+                    i for i, s in enumerate(segs)
+                    if (a := _axial(s, tol)) and a.axis == axis and c0 + tol < a.c < c1 - tol
+                    and a.lo < lo - tol and a.hi > hi + tol
+                ]
+                hits.append((axis, lo, hi, [f[0] for f in faces] + inner))
         if len(hits) != 1:  # none, or a square marker that could cut either way: not guessed
             continue
         axis, lo, hi, idx = hits[0]
@@ -321,7 +326,7 @@ def cut_walls_at_markers(
                         (q, a.c) if axis == "h" else (a.c, q))
                 for p, q in pieces
             ]))
-        faces_cut = [segs[i] for i in idx]
+        faces_cut = [segs[i] for i in idx[:2]]
         for i, pieces in sorted(cut, reverse=True):
             segs[i : i + 1] = pieces
         issues.append(
@@ -486,7 +491,7 @@ def resolve_openings(
         lres = _lane(local_in, lm_list,
                      local, tuple(rotate(p, -angle) for p in door_hints), len(walls) + 1)
         walls += [PairedWall(w.id, rotate(w.start, angle), rotate(w.end, angle), w.thickness,
-                             tuple(drawn(x) for x in w.sources)) for w in lres.walls]
+                             tuple(drawn(x) for x in w.sources), w.cavity) for w in lres.walls]
         for o in lres.openings:
             world = lm.get(id(o.marker)) or _world_marker(o.marker, angle)
             ends = tuple(rotate(p, angle) for p in ((o.lo, o.c), (o.hi, o.c)))
@@ -619,13 +624,13 @@ def _resolve(
         end = (end[0], chain[0].start[1]) if _geom(chain[0])[0] == "h" else (chain[0].start[0], end[1])
         m = PairedWall(
             "", chain[0].start, end, w.thickness,
-            tuple(s for c in chain for s in c.sources),
+            tuple(s for c in chain for s in c.sources), any(c.cavity for c in chain),
         )  # fmt: skip
         merged.append(m)
         host_of.update({id(c): m for c in chain})
     merged.sort(key=lambda w: wall_order(w.start, w.end))
     final = {
-        id(m): PairedWall(f"wall-{n:03d}", m.start, m.end, m.thickness, m.sources)
+        id(m): PairedWall(f"wall-{n:03d}", m.start, m.end, m.thickness, m.sources, m.cavity)
         for n, m in enumerate(merged, id_start)
     }
     out_walls = [final[id(m)] for m in merged]
