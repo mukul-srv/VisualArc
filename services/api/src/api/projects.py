@@ -90,7 +90,7 @@ NO_LIGHTING = {"location": None, "north_deg": 0.0, "lights": []}  # lighting set
 
 # the project state besides floors; absent in old snapshots, which read as these (so they are not differences)
 _SNAPSHOT_DEFAULTS = {"params": {}, "parameters": {}, "pairings": [], "materials": {}, "lighting": NO_LIGHTING,
-                      "furnish_as": {}, "viewpoints": []}
+                      "furnish_as": {}, "furniture": {}, "viewpoints": []}
 
 
 def _state(data: dict) -> dict:
@@ -458,10 +458,11 @@ def remove_floor(pid: str, floor_id: str, user: CurrentUser):
         lighting = row.data.get("lighting", NO_LIGHTING)
         lighting = {**lighting, "lights": [x for x in lighting["lights"] if x["floor_id"] != floor_id]}
         furnish_as = {k: c for k, c in row.data.get("furnish_as", {}).items() if not k.startswith(f"{floor_id}/")}
+        furniture = {k: v for k, v in row.data.get("furniture", {}).items() if k != floor_id}
         viewpoints = [x for x in row.data.get("viewpoints", []) if x["floor_id"] != floor_id]
         row.data = {**row.data, "params": params, "floors": left, "pairings": pairings,
                     "materials": materials, "lighting": lighting, "furnish_as": furnish_as,
-                    "viewpoints": viewpoints}
+                    "furniture": furniture, "viewpoints": viewpoints}
         _version(db, row, user.id, f"Removed floor {gone['name']}")
     if issues:  # nothing is lost silently: the removal went through, the roof did not move
         return JSONResponse({"issues": issues})
