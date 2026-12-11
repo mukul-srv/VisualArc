@@ -3,7 +3,7 @@ import type { OverlayData } from "./overlay";
 import {
   EDIT, EMPTY_HISTORY, dragOpeningOp, openingDims, addWallOp, applyOps, axisOf, canAdd, dragEndpoint, endpointAt, dragged, hitTest, inspectorRows, isNoop, moveWall, nextId,
   openingFromFields, orthogonal, push, redo, removeOpeningOp, removeWallOp, renameRoomOp, setOpeningOp, setWallOp, slideOpening, snap, snapMove, toEditModel,
-  undo, wallFromFields, type EditModel, type EditWall,
+  undo, wallFromFields, doorSymbol, flippedSwing, swingOf, type EditModel, type EditWall,
 } from "./plan-edit";
 
 // a 8000 x 5000 plan: a bottom wall with a window, a partition and a room each side
@@ -200,4 +200,37 @@ test("sliding an opening stops at its neighbours on the same wall", () => {
   const b = { ...a, id: "other", start: [3000, 100] as [number, number], end: [3800, 100] as [number, number], wall_id };
   expect(slideOpening(a, host, [5000, 0], [a, b])).toEqual({ start: [1800, 100], end: [3000, 100] }); // 1000 + 800 gap
   expect(slideOpening(b, host, [-5000, 0], [a, b])).toEqual({ start: [2200, 100], end: [3000, 100] });
+});
+
+test("a read swing becomes hinge and side against start -> end; flipping changes one thing", () => {
+  expect(swingOf([0, 0], [900, 0], { hinge: "start", opens_toward: "+y" })).toEqual({ hinge: "start", side: "left" });
+  expect(swingOf([0, 0], [900, 0], { hinge: "end", opens_toward: "-y" })).toEqual({ hinge: "end", side: "right" });
+  expect(swingOf([3250, 1000], [3250, 1900], { hinge: "start", opens_toward: "-x" })).toEqual({ hinge: "start", side: "left" });
+  expect(swingOf([0, 0], [500, 500], { hinge: "start", side: "right" })).toEqual({ hinge: "start", side: "right" });
+  expect(swingOf([0, 0], [900, 0], null)).toBeNull();
+  expect(swingOf([0, 0], [900, 0], { hinge: "start", opens_toward: "up" })).toBeNull();
+  expect(flippedSwing({ hinge: "start", side: "left" }, "hinge")).toEqual({ hinge: "end", side: "left" });
+  expect(flippedSwing({ hinge: "start", side: "left" }, "side")).toEqual({ hinge: "start", side: "right" });
+});
+
+test("a door flip is a set_opening with the swing, shows in the preview and undoes", () => {
+  const door = { id: "opening-002", kind: "door" as const, start: [5000, 100] as [number, number], end: [5900, 100] as [number, number], wall_id: "wall-001", width: 900, height: 2100, sill: 0, provenance: "source_extracted", handles: ["M2"], swing: { hinge: "start" as const, side: "left" as const } };
+  const base: EditModel = { ...m, openings: [...m.openings, door] };
+  const op = setOpeningOp("e1", door, { swing: flippedSwing(door.swing, "hinge") });
+  expect(op).toMatchObject({ op: "set_opening", start: door.start, end: door.end, swing: { hinge: "end", side: "left" } });
+  expect(isNoop(op)).toBe(false);
+  expect(applyOps(base, [op]).openings.find((o) => o.id === "opening-002")?.swing).toEqual({ hinge: "end", side: "left" });
+  expect(applyOps(base, []).openings.find((o) => o.id === "opening-002")?.swing).toEqual(door.swing); // undo = the op list without it
+  expect(isNoop(setOpeningOp("e2", door))).toBe(true); // no swing given: still a no-op
+});
+
+test("the door symbol hangs at the hinge and opens to its side", () => {
+  const s = doorSymbol({ start: [0, 0], end: [900, 0], swing: { hinge: "start", side: "left" } })!;
+  expect(s.hinge).toEqual([0, 0]);
+  expect(s.closed[0]).toBeCloseTo(900); expect(s.closed[1]).toBeCloseTo(0);
+  expect(s.open[0]).toBeCloseTo(0); expect(s.open[1]).toBeCloseTo(900); // left of +x, y up
+  const e = doorSymbol({ start: [0, 0], end: [900, 0], swing: { hinge: "end", side: "right" } })!;
+  expect(e.hinge).toEqual([900, 0]);
+  expect(e.open[0]).toBeCloseTo(900); expect(e.open[1]).toBeCloseTo(-900); // hinge at the end, leaf toward -y
+  expect(doorSymbol({ start: [0, 0], end: [900, 0], swing: null })).toBeNull();
 });

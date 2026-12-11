@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import {
-  ANGLE_MODES, EDIT, angleDeg, frameOf, inspectorRows, nextId, openingFromFields, removeOpeningOp, removeWallOp, renameRoomOp, setOpeningOp, setWallOp, toS, wallFromFields, wallFromPolar,
+  ANGLE_MODES, EDIT, angleDeg, frameOf, inspectorRows, nextId, openingFromFields, flippedSwing, removeOpeningOp, removeWallOp, renameRoomOp, setOpeningOp, setWallOp, toS, wallFromFields, wallFromPolar,
   type AngleMode, type EditModel, type EditOp, type InspectorRow, type Kind, type Selection,
 } from "../lib/plan-edit";
 
@@ -98,7 +98,8 @@ export function PlanInspector(p: {
             if (!r.ok) return setError(r.error);
             setError(null);
             p.onOp(setOpeningOp(id, opening, { ...r.value, kind }));
-          }} onDelete={() => p.onOp(removeOpeningOp(id, opening))} />}
+          }} onDelete={() => p.onOp(removeOpeningOp(id, opening))}
+            onFlip={opening.kind === "door" && opening.swing ? (which) => p.onOp(setOpeningOp(id, opening, { swing: flippedSwing(opening.swing!, which) })) : undefined} />}
           {room && <RoomField name={room.name} onApply={(n) => {
             const op = renameRoomOp(id, room, n);
             if (!op) return setError("A room name cannot be empty.");
@@ -136,7 +137,7 @@ function WallFields(p: { wall: EditModel["walls"][number]; onApply: (f: WallPoin
   );
 }
 
-function OpeningFields(p: { o: EditModel["openings"][number]; host?: EditModel["walls"][number]; onApply: (f: { offset: string; width: string; height: string; sill: string }, kind: Kind) => void; onDelete: () => void }) {
+function OpeningFields(p: { o: EditModel["openings"][number]; host?: EditModel["walls"][number]; onApply: (f: { offset: string; width: string; height: string; sill: string }, kind: Kind) => void; onDelete: () => void; onFlip?: (which: "hinge" | "side") => void }) {
   const { o, host } = p;
   const horiz = Math.abs(o.end[1] - o.start[1]) <= EDIT.tolMm;
   const vert = Math.abs(o.end[0] - o.start[0]) <= EDIT.tolMm;
@@ -154,6 +155,13 @@ function OpeningFields(p: { o: EditModel["openings"][number]; host?: EditModel["
       {fieldRow("Offset on wall (mm)", f.offset, set("offset"))}{fieldRow("Width (mm)", f.width, set("width"))}
       {fieldRow("Height (mm)", f.height, set("height"))}{fieldRow("Sill (mm)", f.sill, set("sill"))}
       <small>Leave height or sill empty to keep the current value.</small><br />
+      {p.o.kind === "door" && (
+        <span style={{ display: "block", margin: "4px 0" }}>
+          <button type="button" aria-label="Flip hinge" title="Flip hinge: hang the door on the other jamb. It still opens to the same side." disabled={!p.onFlip} onClick={() => p.onFlip?.("hinge")}>⇄</button>{" "}
+          <button type="button" aria-label="Flip side" title="Flip side: open the door to the other side of the wall." disabled={!p.onFlip} onClick={() => p.onFlip?.("side")}>⇅</button>
+          {!p.onFlip && <small> No swing was read for this door.</small>}
+        </span>
+      )}
       <button type="button" onClick={() => p.onApply(f, kind)}>Apply</button>{" "}
       <button type="button" onClick={p.onDelete}>Delete opening</button>
     </>

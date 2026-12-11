@@ -12,7 +12,7 @@ export type OverlayData = {
     // handles, provenance, wall_id, width/height/sill and rooms come with the backend's editing support (older data lacks them)
     walls: { id: string; start: [number, number]; end: [number, number]; thickness: number; handles?: string[]; provenance?: string }[];
     junctions: [number, number][][];
-    openings: { id: string; kind: string; start: [number, number]; end: [number, number]; inferred: boolean; wall_id?: string; width?: number; height?: number; sill?: number; provenance?: string; handles?: string[] }[];
+    openings: { id: string; kind: string; start: [number, number]; end: [number, number]; inferred: boolean; wall_id?: string; width?: number; height?: number; sill?: number; provenance?: string; handles?: string[]; swing?: { hinge: "start" | "end"; opens_toward?: string | null; side?: "left" | "right" | null; provenance?: string } | null }[];
     boundaries: { polygon: [number, number][]; inferred: boolean }[];
     rooms?: { id: string; polygon: [number, number][]; name: string; name_source: string; area: number; label_point: [number, number] }[];
   };
