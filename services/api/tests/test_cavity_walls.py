@@ -113,7 +113,7 @@ def test_a_marker_across_a_cavity_wall_cuts_every_line_and_makes_one_opening(tmp
     codes = _codes(p.issues)
     assert [o.kind for o in f.openings] == [kind] and f.openings[0].width.value == pytest.approx(1000)
     assert "ambiguous_pairing" not in codes and not [i for i in p.issues if i.severity == "blocking"]
-    assert len([w for w in f.walls if w.thickness.value == pytest.approx(south[-1])]) == 2  # the two pieces either side
+    assert len([w for w in f.walls if w.thickness.value == pytest.approx(south[-1])]) == 1  # one wall, the opening cut in it
 
 
 def test_thin_gap_must_be_thinner_than_a_wall_not_equal_to_the_thinnest():
