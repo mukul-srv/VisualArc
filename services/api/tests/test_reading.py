@@ -125,6 +125,35 @@ def test_rescale_moves_positions_and_keeps_typed_sizes():
     assert thick["thickness"] == 250 and added["height"] == 2100 and added["end"] == [80, 0]
 
 
+@pytest.mark.parametrize("first", [
+    {"op": "add_wall", "id": "e1", "start": [0, 0], "end": [100, 0], "thickness": 200},
+    {"op": "set_wall", "id": "e1", "target": {"start": [0, 0], "end": [100, 0], "thickness": 20, "handles": ["A"]},
+     "start": [0, 0], "end": [100, 0], "thickness": 200},
+])
+def test_rescale_never_changes_a_typed_thickness_through_later_edits(first):
+    def ref(handle):
+        return {"start": [0, 0], "end": [100, 0], "thickness": 200, "handles": [handle]}
+
+    _, moved, again, removed = rescale([
+        first,
+        {"op": "set_wall", "id": "e2", "target": ref("e1"), "start": [0, 10], "end": [100, 10], "thickness": 200},
+        {"op": "set_wall", "id": "e3", "target": ref("e2"), "start": [0, 20], "end": [100, 20], "thickness": 200},
+        {"op": "remove_wall", "id": "e4", "target": ref("e3")},
+    ], 2.0)
+    assert [moved["thickness"], again["thickness"]] == [200, 200]
+    assert [o["target"]["thickness"] for o in (moved, again, removed)] == [200, 200, 200]
+    assert moved["start"] == [0, 20]
+
+
+def test_rescale_follows_a_drawing_thickness_through_a_move():
+    ref = {"start": [0, 0], "end": [100, 0], "thickness": 20, "handles": ["A"]}
+    _, later = rescale([
+        {"op": "set_wall", "id": "e1", "target": ref, "start": [0, 10], "end": [100, 10], "thickness": 20},
+        {"op": "set_wall", "id": "e2", "target": {**ref, "handles": ["e1"]}, "start": [0, 0], "end": [100, 0], "thickness": 20},
+    ], 2.0)
+    assert later["thickness"] == later["target"]["thickness"] == 40
+
+
 def test_the_scale_is_a_versioned_floor_parameter_that_keeps_edits(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "submit", lambda _: None)
     c = TestClient(app)

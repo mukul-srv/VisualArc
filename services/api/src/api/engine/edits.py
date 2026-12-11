@@ -224,21 +224,30 @@ class EditsRequest(_M):
 
 def rescale(edits: list[dict], factor: float) -> list[dict]:
     """Stored edits after the drawing's scale changed: positions and the drawing's own wall thicknesses follow it;
-    a thickness, height or sill the user typed is a real measurement and stays."""
+    a thickness, height or sill the user typed is a real measurement and stays. `edits` are in the order made."""
     def pt(p):
         return [p[0] * factor, p[1] * factor]
 
     out = []
+    typed: set[str] = set()  # ids of the edits whose wall has the user's thickness, also after later moves
     for op in edits:
         new = {**op, **{k: pt(op[k]) for k in ("start", "end", "point") if k in op}}
         for key in ("target", "wall"):
             if ref := op.get(key):
                 moved = {**ref, "start": pt(ref["start"]), "end": pt(ref["end"])}
                 if "thickness" in ref:
-                    moved["thickness"] = ref["thickness"] * factor
-                    if op.get("thickness") == ref["thickness"]:  # the edit did not change it
+                    users = not typed.isdisjoint(ref["handles"])  # an earlier edit's value, not the drawing's
+                    if not users:
+                        moved["thickness"] = ref["thickness"] * factor
+                    if op.get("thickness") == ref["thickness"]:  # carried over, so it is what the target's was
                         new["thickness"] = moved["thickness"]
+                        if users:
+                            typed.add(op["id"])
+                    elif "thickness" in op:
+                        typed.add(op["id"])
                 new[key] = moved
+        if op["op"] == "add_wall":
+            typed.add(op["id"])
         out.append(new)
     return out
 
