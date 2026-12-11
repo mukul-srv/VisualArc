@@ -765,6 +765,20 @@ def _discard(gids) -> None:
         shutil.rmtree(blob_path(f"generations/{g}"), ignore_errors=True)
 
 
+def _replay_losses(f: dict, moved: dict, found: list[dict]) -> list[Issue]:
+    """The `unbuilt_walls` guard for a scale-change replay: the stored floor `f` against its replay `moved`, both
+    in the new scale's millimetres (the old walls and the stored edits are scaled by the change)."""
+    factor = (moved.get("scale") or {}).get("ratio", 1.0) / (f.get("scale") or {}).get("ratio", 1.0)
+    before, after = (_stored_model(g["generation_id"])["buildings"][0]["floors"][0] for g in (f, moved))
+    before = {**before, "walls": [
+        {**w, "centreline": {**w["centreline"], "start": [c * factor for c in w["centreline"]["start"]],
+                             "end": [c * factor for c in w["centreline"]["end"]]},
+         "thickness": {**w["thickness"], "value": w["thickness"]["value"] * factor}} for w in before["walls"]]}
+    edits = rescale(f.get("edits", []), factor)
+    missing = {r["entity_handle"] for i in found if i["code"] == "edit_target_missing" for r in i["sources"]}
+    return unbuilt_walls(before, after, edits, edits, missing)
+
+
 def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     """Apply parameter overrides (None resets one) to the project and regenerate every floor from
     its stored request, as one new version. All-or-nothing: a blocking floor changes nothing and
@@ -793,6 +807,9 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
                 issues += found
                 if moved is not None:
                     made.append(moved["generation_id"])
+                    if "scale_ratio" in own and (lost := _replay_losses(f, moved, found)):  # as a plan-edit save
+                        issues = [*(i.model_dump(mode="json") for i in lost), *issues]
+                        raise _Blocked
                     floors.append(moved)
                     current = [moved if g["id"] == f["id"] else g for g in current]
             floors.sort(key=lambda g: [h["id"] for h in manifest["floors"]].index(g["id"]))  # manifest order

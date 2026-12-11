@@ -487,3 +487,22 @@ def test_door_edit_without_a_swing_keeps_the_read_swing_and_a_set_one_replaces_i
     s = next(o for o in f.openings if o.sources[0].entity_handle == "e1").swing
     assert s.provenance == "user_provided" and s.opens_toward != d.swing.opens_toward
 
+
+def test_scale_change_that_would_drop_a_wall_is_blocked_like_a_plan_save(client, tmp_path, monkeypatch):
+    from api import projects
+    pid, fid = _project(client, tmp_path)
+    old = projects._stored_model
+    stored = client.get(f"{P}/{pid}").json()["floors"][0]["generation_id"]
+
+    def losing(gid):  # the replayed floor comes back without its partition
+        m = old(gid)
+        if gid != stored:
+            f = m["buildings"][0]["floors"][0]
+            f["walls"] = [w for w in f["walls"] if not w["centreline"]["start"][0] == w["centreline"]["end"][0] == 6150]  # 4100 x the new scale
+        return m
+
+    monkeypatch.setattr(projects, "_stored_model", losing)
+    versions, rooms = _versions(pid), _plan(client, pid, fid)["model"]["rooms"]
+    j = _job(client, client.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"scale_ratio": 1.5}))
+    assert j["status"] == "failed" and "edit_wall_lost" in {i["code"] for i in j["result"]["issues"]}
+    assert _versions(pid) == versions and _plan(client, pid, fid)["model"]["rooms"] == rooms
