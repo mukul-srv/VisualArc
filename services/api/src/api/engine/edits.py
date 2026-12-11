@@ -122,8 +122,8 @@ class _Op(_M):
 
 
 class OpSwing(_M):
-    """A door's swing as the user sets it: the hinge at a span end, the leaf opening to the left or right of the
-    span direction start -> end (y up). The same words on axis and diagonal hosts."""
+    """A door's swing as the user sets it: the hinge at an end of the op's span, the leaf opening to the left or
+    right of the op's direction start -> end (y up). The same words on axis and diagonal hosts."""
 
     hinge: Literal["start", "end"]
     side: Literal["left", "right"]
@@ -676,15 +676,19 @@ def apply_geometry_edits(
 
 
 def user_swing(op, span: tuple[Pt, Pt], settings: Settings = DEFAULTS) -> Swing:
-    """The swing an edit sets on the opening it made (`span` = the built opening's span, start -> end)."""
+    """The swing an edit sets on the opening it made (`span` = the built opening's span, start -> end). The op's hinge
+    and side are read against the op's own start -> end (a drag can run either way), so a reversed op is mapped."""
     (sx, sy), (ex, ey) = span
-    sign = 1 if op.swing.side == "left" else -1
+    flip = (op.end[0] - op.start[0]) * (ex - sx) + (op.end[1] - op.start[1]) * (ey - sy) < 0
+    hinge = {"start": "end", "end": "start"}[op.swing.hinge] if flip else op.swing.hinge
+    side = {"left": "right", "right": "left"}[op.swing.side] if flip else op.swing.side
+    sign = 1 if side == "left" else -1
     lx, ly = -(ey - sy) * sign, (ex - sx) * sign  # the side's direction, perpendicular to the span
     toward = None
     if _axis(span[0], span[1], settings.edit_match_tolerance_mm):  # axis host: the enum names the side
         toward = f"{'+' if lx + ly > 0 else '-'}{'x' if abs(lx) > abs(ly) else 'y'}"
     return Swing(
-        hinge=op.swing.hinge, opens_toward=toward, side=None if toward else op.swing.side,
+        hinge=hinge, opens_toward=toward, side=None if toward else side,
         provenance="user_provided", source=_ref(op.id),
     )
 

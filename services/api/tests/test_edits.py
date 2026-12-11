@@ -493,9 +493,10 @@ def test_scale_change_that_would_drop_a_wall_is_blocked_only_for_a_floor_with_ed
     from api import projects
     pid, fid = _project(client, tmp_path)
     if edited:
-        assert _edit(client, pid, fid, _move(client, pid, fid))["status"] == "succeeded"  # the partition moves to x = 3100
+        assert _edit(client, pid, fid, _move(client, pid, fid))["status"] == "succeeded"  # the partition moves
     stored = client.get(f"{P}/{pid}").json()["floors"][0]["generation_id"]
-    x = 3100 * 1.5 if edited else 4100 * 1.5
+    xs = sorted({w["start"][0] for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == w["end"][0]})
+    x = xs[1] * 1.5  # the partition: the vertical wall between the two outer ones, at the new scale
     old = projects._stored_model
 
     def losing(gid):  # the replayed floor comes back without its partition
@@ -513,3 +514,25 @@ def test_scale_change_that_would_drop_a_wall_is_blocked_only_for_a_floor_with_ed
         return
     assert j["status"] == "failed" and "edit_wall_lost" in {i["code"] for i in j["result"]["issues"]}
     assert _versions(pid) == versions and _plan(client, pid, fid)["model"]["rooms"] == rooms
+
+
+def test_scale_change_keeps_a_typed_wall_thickness_and_is_not_blocked(client, tmp_path):
+    pid, fid = _project(client, tmp_path)
+    w = next(w for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == 4100)
+    ref = {"start": w["start"], "end": w["end"], "thickness": w["thickness"], "handles": w["handles"]}
+    thicker = {"op": "set_wall", "id": "e1", "target": ref, "start": w["start"], "end": w["end"], "thickness": 300}
+    assert _edit(client, pid, fid, [thicker])["status"] == "succeeded"
+    j = _job(client, client.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"scale_ratio": 1.5}))
+    assert j["status"] == "succeeded", j
+    assert _plan(client, pid, fid)["edits"][0]["thickness"] == 300  # typed, not scaled
+
+
+def test_swing_of_a_reversed_opening_drag_is_read_against_its_own_direction(two):
+    _, f = _read(two)
+    top = next(w for w in f.walls if w.centreline.start[1] == 100)
+    def door(start, end, hinge, side):
+        return {"op": "add_opening", "id": "e1", "wall": _wall_ref(top), "kind": "door", "start": start, "end": end,
+                "swing": {"hinge": hinge, "side": side}}
+    fwd = _read(two, [door([1000, 100], [1900, 100], "start", "left")])[1].openings[0].swing
+    rev = _read(two, [door([1900, 100], [1000, 100], "end", "right")])[1].openings[0].swing  # the same door, dragged backwards
+    assert (rev.hinge, rev.opens_toward) == (fwd.hinge, fwd.opens_toward) == ("start", "+y")

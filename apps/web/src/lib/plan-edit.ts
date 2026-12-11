@@ -22,7 +22,7 @@ export const EDIT = {
 export type Kind = "door" | "window";
 export type WallRef = { start: Pt; end: Pt; thickness: number; handles: string[] };
 export type OpeningRef = { kind: Kind; start: Pt; end: Pt; handles: string[] };
-export type OpSwing = { hinge: "start" | "end"; side: "left" | "right" }; // side: of the span start -> end, y up
+export type OpSwing = { hinge: "start" | "end"; side: "left" | "right" }; // hinge/side against the op's own start -> end, y up
 type Dims = { height?: number; sill_height?: number; swing?: OpSwing }; // swing: doors only; omitted = keep the read one
 export type EditOp =
   | { op: "set_wall"; id: string; target: WallRef; start: Pt; end: Pt; thickness: number }

@@ -169,7 +169,8 @@ class _Builder:
                 if d is None:  # the nominal leaf/glass thickness stands in: say so
                     props["AssumedDefaults"] = ", ".join(filter(None, [props.get("AssumedDefaults"), "panel_thickness"]))
                 if o.swing:
-                    props["swing_hinge"], props["swing_opens_toward"] = o.swing.hinge, o.swing.opens_toward or o.swing.side
+                    props["swing_hinge"] = o.swing.hinge
+                    props["swing_opens_toward" if o.swing.opens_toward else "swing_side"] = o.swing.opens_toward or o.swing.side
                 e = self.new(storey, "IfcDoor" if o.kind == "door" else "IfcWindow", o.id,
                              [self.extrude(line.buffer(thick / 2, cap_style="flat"), zs, o.height.value)],
                              props, o.kind.upper())
