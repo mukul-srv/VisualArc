@@ -72,12 +72,15 @@ export function IssueList({ issues, onFix }: { issues: Issue[]; onFix?: (a: FixA
           <summary style={{ cursor: "pointer" }}>Warnings and notes ({restLine})</summary>
           {warns.map((g) => <Group key={`${g.level}:${g.code}`} g={g} onFix={onFix} />)}
           {infos.length > 0 && (
-            <details className="issue-info">
-              <summary style={{ cursor: "pointer" }}>
-                <Icon name="info" /> {s.info} info <Hint text={INFO_HELP} />
-              </summary>
-              {infos.map((g) => <Group key={`${g.level}:${g.code}`} g={g} onFix={onFix} />)}
-            </details>
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 4 }}>
+              <details className="issue-info" style={{ flex: 1 }}>
+                <summary style={{ cursor: "pointer" }}>
+                  <Icon name="info" /> {s.info} info
+                </summary>
+                {infos.map((g) => <Group key={`${g.level}:${g.code}`} g={g} onFix={onFix} />)}
+              </details>
+              <Hint text={INFO_HELP} />
+            </div>
           )}
         </details>
       )}
