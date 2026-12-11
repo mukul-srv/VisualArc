@@ -536,6 +536,11 @@ class Settings:
     # Perception of drawings the rules above cannot read (engine/perceive/reading.py). PROVISIONAL.
     # A drawing with more straight edges than this is not examined (sheet, text and scale reading grow with it).
     perception_max_segments: int = 20_000
+    # Windows read from lines inside walls are re-tried without the ones that made no opening; each try resolves
+    # every opening again, so after this many none is read.
+    auto_window_attempts: int = 6
+    # An inferred or rescaled reading can raise hundreds of like notes: more than this many of one code become one.
+    aggregate_issues_over: int = 3
     # Room names read from traced lettering (OCR): only a close match to one of these words names a room.
     room_words: tuple[str, ...] = (
         "BALCONY", "BATH", "BATHROOM", "BEDROOM", "CHAMBER", "CLOSET", "DINING", "DINING ROOM", "DRESSING ROOM",

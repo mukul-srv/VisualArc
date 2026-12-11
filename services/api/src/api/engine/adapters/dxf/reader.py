@@ -536,6 +536,29 @@ def _units_unsupported(value) -> Issue:
     )
 
 
+def _aggregate(issues: list[Issue], settings: Settings) -> list[Issue]:
+    """Many warnings of one code become one that keeps every message; sources are capped. Blocking issues and
+    warnings with a suggestion to act on stay as they are."""
+    def plain(i: Issue) -> bool:
+        return i.severity == "warning" and not i.suggestions
+
+    groups: dict[str, list[Issue]] = {}
+    for i in filter(plain, issues):
+        groups.setdefault(i.code, []).append(i)
+    out, done, cap = [], set(), settings.unmapped_ref_cap
+    for i in issues:
+        group = groups.get(i.code, []) if plain(i) else []
+        if len(group) <= settings.aggregate_issues_over:
+            out.append(i)
+        elif i.code not in done:
+            done.add(i.code)
+            refs = list(dict.fromkeys(r for x in group for r in x.sources))
+            more = f" (first {cap} of {len(refs)} sources listed)" if len(refs) > cap else ""
+            out.append(Issue(code=i.code, severity="warning", sources=refs[:cap],
+                             message=f"{len(group)} notes{more}: " + " | ".join(x.message for x in group)))
+    return out
+
+
 def read_dxf(
     path: Path,
     wall_height: float | None = None,
@@ -1715,6 +1738,8 @@ def read_dxf(
     )
     if walls and all(w.height is not None for w in walls):  # the facade's choices and skips are recorded, not silent
         issues += build_facade(floor, floor.elevation.value <= 0, settings).issues
+    if inferred_walls or reading.source:  # a drawing read as drawn keeps one issue per finding
+        issues = _aggregate(issues, settings)
     return Project(
         **project, buildings=[Building(id="bldg-0", floors=[floor])], issues=issues,
         parameters=parameters,

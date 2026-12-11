@@ -102,6 +102,8 @@ def test_defaults_match_document_08():
         "complete_snap_mm": 350.0,
         "complete_virtual_max_mm": 1500.0,
         "perception_max_segments": 20000,
+        "auto_window_attempts": 6,
+        "aggregate_issues_over": 3,
         "room_words": (
             "BALCONY",
             "BATH",

@@ -44,10 +44,10 @@ class _Hypothesis:
     built: tuple  # (walls, junctions + virtual edges, openings, rooms)
 
 
-def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothesis], int]:
+def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothesis], tuple[int, float] | None]:
     """The readings worth comparing (the lines as drawn, and straightened when traced), those that hold at least
-    one wall; and the smallest wall-like line count that was over the limit (0 = none was)."""
-    out, over = [], []
+    one wall; and (wall-like lines, straightening tolerance) of the most cleaned reading over the limit."""
+    out, over = [], None
     for jitter in (0.0, *(settings.trace_jitter_mm if traced(solid, settings) else ())):
         lines, changed, shift = straighten(solid, jitter, settings) if jitter else (solid, [], 0.0)
         wall_like, noise = separate(lines, settings)
@@ -56,16 +56,19 @@ def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothe
             if short:
                 noise["short traced strokes"] = short
         if len(wall_like) > settings.max_wall_segments:
-            over.append(len(wall_like))
+            over = (len(wall_like), jitter)
             continue
         lines, skip = wall_like, set()
-        while True:  # a window that makes no opening is no window: its lines go back
+        for _ in range(settings.auto_window_attempts):  # a window that makes no opening is no window: its lines go back
             wall_like, markers = windows(lines, settings, skip)
             res = resolve_openings(wall_like, markers, settings)
             placed = {o.marker.rect for o in res.openings}
             if not (failed := {m.rect for m in markers} - placed):
                 break
             skip |= failed
+        else:  # still failing: no window is read from inner lines
+            wall_like, markers = lines, []
+            res = resolve_openings(wall_like, markers, settings)
         if not res.walls:
             continue
         fills, virtual, _ = complete(res.walls, res.junctions, settings)
@@ -73,7 +76,7 @@ def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothe
         rooms, _ = find_rooms(res.walls, pieces, [], settings)
         out.append(_Hypothesis(jitter, wall_like, markers, noise, changed, shift,
                                (res.walls, pieces, res.openings, rooms)))
-    return out, min(over, default=0)
+    return out, over
 
 
 def _skipped(reason: str) -> Found:
@@ -107,6 +110,8 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         solid = [s for _, segs, _, dashed in used if not dashed for s in segs]
         if not solid:
             continue
+        if len(solid) > settings.perception_max_segments:  # before anything that grows faster than the lines
+            return _skipped(f"{len(solid)} straight edges, over the limit of {settings.perception_max_segments}")
         # before anything is judged by size: at sheet scale every threshold below would be wrong
         longest = max(max(c) - min(c) for c in zip(*(p for s in solid for p in (s.start, s.end))))
         if longest < settings.plausible_footprint_mm[0]:
@@ -116,7 +121,9 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         if found:
             break
         if over:
-            return _skipped(f"{over} wall-like lines, over the limit of {settings.max_wall_segments}; "
+            count, jitter = over
+            how = f"straightened with a {jitter:g} mm tolerance" if jitter else "as drawn"
+            return _skipped(f"{count} wall-like lines {how}, over the limit of {settings.max_wall_segments}; "
                             "map the wall layer under Layer conventions")
     else:
         return Found()

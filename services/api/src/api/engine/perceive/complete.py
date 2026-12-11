@@ -3,9 +3,10 @@ from jambs, join wall ends that almost meet and close rooms across doorways. Eve
 reported; nothing here runs for a drawing whose layers are mapped."""
 
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
 
+from shapely import STRtree
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
@@ -96,11 +97,14 @@ def straighten(segments: list[Segment], jitter: float, settings: Settings) -> tu
 def short_strokes(segments: list[Segment], settings: Settings) -> tuple[list[Segment], list[Segment]]:
     """(kept, left out) of straightened traced lines: short ones are lettering and symbol fragments, except jambs."""
     tol, least = settings.diagonal_tol_mm, settings.trace_min_line_mm
-    long = [a for s in segments if math.dist(s.start, s.end) >= least and (a := _axial(s, tol))]
+    axial = [a for s in segments if math.dist(s.start, s.end) >= least and (a := _axial(s, tol))]
+    long = {axis: sorted((a for a in axial if a.axis == axis), key=lambda a: a.c) for axis in "hv"}
+    cs = {axis: [a.c for a in found] for axis, found in long.items()}
 
     def on_long(p, axis: str) -> bool:  # p lies on a long line crossing a stroke of this axis
-        i = 1 if axis == "h" else 0
-        return any(a.axis != axis and abs(a.c - p[1 - i]) <= tol and a.lo - tol <= p[i] <= a.hi + tol for a in long)
+        i, other = (1, "v") if axis == "h" else (0, "h")
+        first, last = bisect_left(cs[other], p[1 - i] - tol), bisect_right(cs[other], p[1 - i] + tol)
+        return any(a.lo - tol <= p[i] <= a.hi + tol for a in long[other][first:last])
 
     kept, out = [], []
     for s in segments:
@@ -124,10 +128,13 @@ def windows(segments: list[Segment], settings: Settings, skip=()) -> tuple[list[
     t_min, t_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
     axial = [a for s in segments if (a := _axial(s, tol))]
     drop, found = set(), []  # inner lines; (axis, lo, hi, c0, c1, line)
+    by_axis = {axis: sorted((a for a in axial if a.axis == axis), key=lambda a: a.c) for axis in "hv"}
+    cs = {axis: [a.c for a in v] for axis, v in by_axis.items()}
     for m in sorted((a for a in axial if lo_w <= a.hi - a.lo <= hi_w), key=lambda a: (a.axis, a.c, a.lo)):
         runs: dict[float, list] = {}
-        for a in axial:
-            if a.axis == m.axis and tol < abs(a.c - m.c) < t_max:
+        first, last = bisect_right(cs[m.axis], m.c - t_max), bisect_left(cs[m.axis], m.c + t_max)
+        for a in by_axis[m.axis][first:last]:
+            if abs(a.c - m.c) > tol:
                 runs.setdefault(a.c, []).append((a.lo, a.hi))
 
         def past(c, m=m, runs=runs):  # the line at c is unbroken from before the window to after it
@@ -202,7 +209,8 @@ def complete(
     shortcut: axis-aligned walls only, add rotated frames when traced diagonal plans need it."""
     tol, snap = settings.tolerance_mm, settings.complete_snap_mm
     straight = [w for w in walls if w.start[0] == w.end[0] or w.start[1] == w.end[1]]
-    solid = unary_union([w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces])
+    shapes = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
+    tree, added = STRtree(shapes), []
     fills, virtual, joined, closed = [], [], [], []
     for w, p in free_ends(walls, pieces, settings):
         if w not in straight:
@@ -233,12 +241,14 @@ def complete(
             if j != i and short > tol:  # an L: the other wall stops short of this one too
                 tip = tlo if c < tlo else thi
                 shape = unary_union([shape, _strip(j, tip, c + (w.thickness / 2 if c < tip else -w.thickness / 2), tc, t.thickness)])
-            left = shape.difference(solid)
+            near = [shapes[i] for i in tree.query(shape)] + [a for a in added if a.intersects(shape)]
+            left = shape.difference(unary_union(near))
             for part in getattr(left, "geoms", [left]):
                 if isinstance(part, Polygon) and part.area > tol and not part.interiors:
-                    fills.append(JunctionPiece(f"junction-{len(pieces) + len(fills) + 1:03d}", _ring(part), ids))
+                    # "gap": its own id says the fill bridges what was not drawn, unlike a measured corner
+                    fills.append(JunctionPiece(f"junction-gap-{len(fills) + 1:03d}", _ring(part), ids))
                     joined.append((w, t))
-                    solid = unary_union([solid, part])
+                    added.append(part)
         elif gap <= settings.complete_virtual_max_mm and short <= tol:
             virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}",
                                          _ring(_strip(i, end, end + out * gap, c, w.thickness)), ids))
@@ -247,7 +257,8 @@ def complete(
     cap = settings.unmapped_ref_cap
     for code, found, what in (
         ("wall_ends_joined", joined,
-         (f"wall end(s) within {snap:g} mm of another wall were joined to it with a solid fill (inferred, not drawn)")),
+         (f"wall end(s) within {snap:g} mm of another wall were joined to it with a solid fill (inferred, not "
+          f"drawn): {', '.join(f.id for f in fills)}")),
         ("room_closed_virtually", closed,
          (f"opening(s) of up to {settings.complete_virtual_max_mm:g} mm between a wall end and a wall were closed "
           "for the room outline only; nothing solid was built there")),
