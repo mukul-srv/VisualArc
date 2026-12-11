@@ -278,6 +278,7 @@ class Settings:
     # PROVISIONAL: not yet reviewed by an architect (MC-3).
     wall_thickness_min_mm: float = 50.0
     wall_thickness_max_mm: float = 600.0
+    cavity_gap_min_mm: float = 6.0  # lines of a cavity wall closer than the thinnest lining are not one. PROVISIONAL.
 
     # A wall line with partners at different distances over the same stretch is resolved only when
     # one distance clearly dominates: every other partner shares at most this fraction of the chosen

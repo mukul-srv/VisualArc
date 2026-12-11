@@ -423,10 +423,10 @@ def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple
                 if not 3 <= len(ch) <= 4 or not lo_t <= ch[-1].c - ch[0].c <= hi_t:
                     continue
                 gaps = [b.c - a.c for a, b in pairwise(ch)]
-                # distinct lines (one line on two layers is a conflict), and one gap too thin for a wall:
+                # no gap thinner than a lining (a drawing in the wrong units, one line drawn twice), and one gap too thin for a wall:
                 # evenly spaced lines are two walls sharing a line, which stays ambiguous
                 thin = settings.wall_thickness_min_mm
-                if min(gaps) <= tol or not any(
+                if min(gaps) < settings.cavity_gap_min_mm or not any(
                     g < thin - tol or (g <= thin + tol and all(h > g + tol for m, h in enumerate(gaps) if m != k))
                     for k, g in enumerate(gaps)
                 ):

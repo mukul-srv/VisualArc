@@ -213,6 +213,7 @@ def test_defaults_match_document_08():
         "min_standard_wall_height_mm": 2400.0,
         "wall_thickness_min_mm": 50.0,
         "wall_thickness_max_mm": 600.0,
+        "cavity_gap_min_mm": 6.0,
         "plausible_footprint_mm": (1000.0, 500_000.0),
         "partner_dominance_ratio": 0.1,
         "infer_floor_boundary": True,
