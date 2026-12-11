@@ -126,3 +126,31 @@ test("closing is blocked exactly where the leaf would sweep, not by a fixed dist
 test("an unknown opens_toward gives no hinge", () => {
   expect(hingeOf(door({ swing: { hinge: "start", opens_toward: "constructor" as never, source: { layer: "A-DOOR", entity_handle: "1" } } }))).toBeNull();
 });
+
+const diag = (hinge: "start" | "end", side: "left" | "right"): OpeningData =>
+  door({ span: { start: [1000, 1000], end: [1000 + 636.4, 1000 + 636.4] }, swing: { hinge, side, source: { layer: "A-DOOR", entity_handle: "1" } } as OpeningData["swing"] });
+
+test.each([
+  ["start", "left", [-1, 1]], ["start", "right", [1, -1]], ["end", "left", [-1, 1]], ["end", "right", [1, -1]],
+])("a door on a diagonal wall hinged at its %s, opening to the %s of start -> end, swings its leaf that way", (hinge, side, want) => {
+  const h = hingeOf(diag(hinge as "start", side as "left"))!;
+  const v = h.along.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), h.angle); // the free edge once open (three x, z)
+  const [x, y] = [v.x, -v.z];
+  expect(x * want[0] + y * want[1]).toBeCloseTo(Math.SQRT2, 2); // the free edge points the way of `toward` (unit vector, dot with (±1, ±1) = sqrt 2)
+  expect([Math.sign(Math.round(x * 100)), Math.sign(Math.round(y * 100))]).toEqual([want[0], want[1]] );
+  expect(h.toward.x).toBeCloseTo(want[0] / Math.SQRT2);
+  expect(-h.toward.z).toBeCloseTo(want[1] / Math.SQRT2);
+});
+
+test("the diagonal hinge sits on the span inside the frame at the hinge end, and the leaf is the span less both frames", () => {
+  const a = hingeOf(diag("start", "left"))!;
+  expect(a.pivot.x).toBeCloseTo(1 + 0.05 * Math.SQRT1_2);
+  expect(a.pivot.z).toBeCloseTo(-(1 + 0.05 * Math.SQRT1_2));
+  const b = hingeOf(diag("end", "left"))!;
+  expect(b.pivot.x).toBeCloseTo(1 + 0.6364 - 0.05 * Math.SQRT1_2);
+  expect(a.length).toBeCloseTo(0.9 - 0.1, 2);
+});
+
+test("a swing with neither opens_toward nor side gives no hinge", () => {
+  expect(hingeOf(door({ swing: { hinge: "start", source: { layer: "A-DOOR", entity_handle: "1" } } as OpeningData["swing"] }))).toBeNull();
+});

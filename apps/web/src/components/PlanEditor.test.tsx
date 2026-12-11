@@ -72,3 +72,15 @@ test("the angle mode choice shows with the wall tool and select; the inspector g
   expect(html).toContain('aria-label="Length (mm)"');
   expect(html).toContain('aria-label="Angle (degrees, from +x)"');
 });
+
+test("inspector: a door with a read swing offers Flip hinge and Flip side; one without says so; a window offers neither", () => {
+  const swung: EditModel = { ...model, openings: [{ ...model.openings[0], swing: { hinge: "start", side: "left" } }] };
+  const html = inspector({ kind: "opening", id: "opening-001" }, swung);
+  expect(html).toMatch(/aria-label="Flip hinge"(?![^>]*disabled)/);
+  expect(html).toMatch(/aria-label="Flip side"(?![^>]*disabled)/);
+  const none = inspector({ kind: "opening", id: "opening-001" });
+  expect(none).toMatch(/aria-label="Flip hinge"[^>]*disabled/);
+  expect(none).toContain("No swing was read");
+  const win: EditModel = { ...model, openings: [{ ...model.openings[0], kind: "window" }] };
+  expect(inspector({ kind: "opening", id: "opening-001" }, win)).not.toContain("Flip hinge");
+});

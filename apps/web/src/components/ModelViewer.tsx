@@ -12,9 +12,13 @@ import { buildTrim } from "@/lib/trim";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
-import { arriving, type RoomIn, type RoomType } from "@/lib/furnish";
+import { arriving, type Piece, type Pt, type RoomIn, type RoomType } from "@/lib/furnish";
 import { createChoices, putFurnishAs, withChoices, type FurnishMap } from "@/lib/furnish-as";
 import { FurnishAs, type EmptyRoom } from "@/components/FurnishAs";
+import { createFurnitureEdits, inRoom, innerPoint, newPieceId, pushOp, putFurniture, resetRoom, swapOptions, undoOp, type FurnitureOp } from "@/lib/furniture-edits";
+import { loadedIndex, loadIndex, type Entry } from "@/lib/furniture-models";
+import { createPieceEditor, type Selected } from "@/lib/piece-editor";
+import { FurnitureBar } from "@/components/viewer/FurnitureBar";
 import { canonicalUrl, exportUrl, getProject, glbUrl, isGenerationId } from "@/lib/api";
 import { getBuilding, sameBuilding, type Building } from "@/lib/building";
 import { floorAtHeight, floorState, GAP, manifestBuilding, placements, type View } from "@/lib/building-view";
@@ -174,6 +178,36 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const showFloor = useRef<(id: string) => void>(() => {});
   const pose = useRef<() => Omit<Viewpoint, "id" | "name"> | null>(() => null);
   const [choices] = useState(() => createChoices(setChosen, (message) => setHint(`Could not save the room type: ${message}`)));
+  // furniture edits: each floor's ordered op list, shown at once and saved in order (lib/furniture-edits.ts)
+  const [furniture, setFurniture] = useState<Record<string, FurnitureOp[]>>({});
+  const furnitureRef = useRef<Record<string, FurnitureOp[]>>({});
+  const [editsFor] = useState(() => {
+    const by = new Map<string, ReturnType<typeof createFurnitureEdits>>();
+    return (fid: string) => {
+      let e = by.get(fid);
+      if (!e) by.set(fid, (e = createFurnitureEdits((ops) => setFurniture((o) => ({ ...o, [fid]: ops })), (message) => setHint(`Could not save the furniture edit: ${message}`))));
+      return e;
+    };
+  });
+  const [droppedEdits, setDroppedEdits] = useState(0); // saved edits that no longer fit the plan (left out, never applied elsewhere)
+  const [selPiece, setSelPiece] = useState<Selected | null>(null);
+  const [roomCtx, setRoomCtx] = useState<{ floor: string; room: RoomIn } | null>(null); // the room under the last tap on a floor
+  const pieceEditor = useRef<ReturnType<typeof createPieceEditor> | null>(null);
+  const planRooms = useRef(new Map<string | null, RoomIn[]>());
+  const allowEdit = useRef(false);
+  const moveSelected = useRef<(sel: Selected, x: number, y: number) => void>(() => {});
+  const selectAfter = useRef<{ floor: string; id: string } | null>(null); // a piece just added: selected once its floor is rebuilt
+  const [catalogue, setCatalogue] = useState<Entry[] | null>(null);
+  useEffect(() => {
+    void loadIndex().then((c) => {
+      setCatalogue(c);
+      restage.current(); // swaps to models can now be checked against the list
+    });
+  }, []);
+  useEffect(() => {
+    furnitureRef.current = furniture;
+    restage.current();
+  }, [furniture]);
   useEffect(() => {
     choicesRef.current = chosen;
     restage.current(); // floors whose rooms did not change are left alone
@@ -268,6 +302,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setManifest(m);
         setMaterials(m.materials ?? {});
         choices.reset(m.furnish_as ?? {});
+        m.floors.forEach((f) => editsFor(f.id).reset(m.furniture?.[f.id] ?? []));
         views.reset(m.id, m.viewpoints ?? []);
         setSite(m.lighting ?? NO_LIGHTING);
         setSavedSite(m.lighting ?? NO_LIGHTING);
@@ -286,7 +321,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (name === null) return queueMicrotask(() => setStatus("error: invalid model name (allowed: letters, digits, _ and -)"));
       queueMicrotask(() => setTarget({ stem: name, loads: [{ id: null, url: `/models/${name}.glb` }] }));
     }
-  }, [setSite, setSavedSite, choices, views, retry]);
+  }, [setSite, setSavedSite, choices, editsFor, views, retry]);
 
   // Rooms live in the canonical JSON, not the GLB: list them for the loaded model (API models only).
   const roomsUrl = (target?.loads.find((l) => l.id === floorId) ?? target?.loads[0])?.url;
@@ -420,6 +455,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const cache = textureCache();
     let stagedShown = true; // the Furniture toggle: it also switches the staged finishes
     const staging = new Set<THREE.Object3D>(); // staged furniture groups, freed with the model
+    const planned = planRooms.current; // each floor's rooms, for the furniture editor
     const finishes = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged room-floor decals
     const trims = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged skirting and casings
     const dressers = new Map<THREE.Object3D, () => number>(); // per floor: (re)build its style-dependent staging
@@ -533,6 +569,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (on) {
         clearSelection();
         setPanel(null);
+        pieceEditor.current?.select("", null);
+        setRoomCtx(null);
       } else clearMeasure();
       setMeasuring(on);
     };
@@ -579,6 +617,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (!model || walker.pos) return;
       const pick = pickElement(pickable(), ray, { facade: true });
       clearSelection();
+      // a tap on a floor names its room for the furniture bar (Add, Reset room)
+      const tapped = pick && rootOf(pick.mesh);
+      const tappedId = tapped && (tapped.userData.floorId as string | null | undefined);
+      if (allowEdit.current && pick && tapped && tappedId && (pick.mesh.userData.type === "floor_boundary" || pick.mesh.userData.type === "slab")) {
+        const local = tapped.worldToLocal(pick.point.clone());
+        const room = planned.get(tappedId)?.find((r) => inRoom(r, [local.x * 1000, -local.z * 1000]));
+        setRoomCtx(room ? { floor: tappedId, room } : null);
+      } else setRoomCtx(null);
       if (!pick) return setPanel(null);
       const ud = pick.mesh.userData as ElementData;
       setPanelFloor((rootOf(pick.mesh)?.userData.floorId as string | null) ?? null);
@@ -592,7 +638,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setPanel(describeElement(ud, ud.type === "facade_part" ? facadeSize(pick.mesh) : undefined, buildingRef.current?.floors.find((f) => f.id === rootOf(pick.mesh)?.userData.floorId)?.name));
     };
     const onUp = (e: PointerEvent) => {
-      // walking has its own taps (onLookUp)
+      // walking has its own taps (onLookUp); the piece editor owns the gesture that edited a piece
+      if (pieceEditor.current?.consumed()) return;
       if (!down || !model || walker.pos || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       const ray = rayAt(e.clientX, e.clientY);
       if (measureOn) {
@@ -611,6 +658,25 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointerup", onUp);
+    pieceEditor.current = createPieceEditor({
+      canvas,
+      camera: () => camera,
+      controls,
+      groups: () => staging,
+      enabled: () => allowEdit.current && !walker.pos && !measureOn,
+      walking: () => !!walker.pos,
+      room: (floor, id) => planned.get(floor)?.find((r) => r.id === id),
+      accent: () => accent,
+      onSelect: (sel) => {
+        setSelPiece(sel);
+        if (sel) {
+          setRoomCtx(null);
+          clearSelection();
+          setPanel(null);
+        }
+      },
+      onMove: (sel, x, y) => moveSelected.current(sel, x, y),
+    });
 
     // --- walk mode (T23): WASD/arrows move, drag looks around, Esc or the button exits
     const walker = createWalker({
@@ -1063,13 +1129,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           dressers.forEach((dress) => dress());
           refresh();
         };
-        const counts = new Map<string | null, { pieces: number; skipped: number; limited: number; untrimmed: number; empty: EmptyRoom[] }>();
+        const counts = new Map<string | null, { pieces: number; skipped: number; limited: number; untrimmed: number; dropped: number; empty: EmptyRoom[] }>();
         const report = () => {
           const all = [...counts.values()];
           setStaged(all.reduce((n, c) => n + c.pieces, 0));
           setStagedSkipped(all.reduce((n, c) => n + c.skipped, 0));
           setStagedLimited(all.reduce((n, c) => n + c.limited, 0));
           setTrimSkipped(all.reduce((n, c) => n + c.untrimmed, 0));
+          setDroppedEdits(all.reduce((n, c) => n + c.dropped, 0));
           setEmptyRooms(Object.fromEntries([...counts].map(([id, c]) => [id ?? "", c.empty])));
         };
         const stagers: (() => void)[] = [];
@@ -1105,13 +1172,15 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               if (!fl?.rooms || (below && !low)) return settled(l.id); // stairwell unknown: nothing staged rather than furniture over it
               const stairs = below ? [...(fl.stairs ?? []), ...arriving(low.stairs ?? [], below.offset, here.offset)] : fl.stairs;
               floorData.set(l.id, { ...fl, stairs });
+              planned.set(l.id, fl.rooms);
               const y0 = tops.get(l.id) ?? 0;
               let drawn: string | null = null; // the choices this floor was last built with
               let round = 0;
               let group: THREE.Group | null = null;
               const stage = () => {
                 const floor = withChoices({ ...fl, stairs }, l.id ?? "", choicesRef.current);
-                const sig = floor.rooms.map((r: RoomIn) => r.as ?? "").join();
+                const ops = furnitureRef.current[l.id ?? ""] ?? [];
+                const sig = floor.rooms.map((r: RoomIn) => r.as ?? "").join() + "|" + JSON.stringify(ops) + (loadedIndex() === undefined ? "" : "|c");
                 if (sig === drawn) return;
                 drawn = sig;
                 const mine = ++round; // an older build's models landing late must not settle this one
@@ -1122,7 +1191,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   disposeFurniture(group);
                   group = null;
                 }
-                const f = buildFurniture(floor, y0, () => !disposed && mine === round && refresh());
+                const f = buildFurniture(floor, y0, () => !disposed && mine === round && refresh(), ops);
                 const dress = () => {
                   const old = finishes.get(root);
                   if (old) disposeFurniture(old); // the textures stay in the shared cache
@@ -1139,6 +1208,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                 let untrimmed = 0;
                 if (f.count) {
                   group = f.group;
+                  group.userData.floorId = l.id;
                   root.add(group);
                   staging.add(group);
                   dressers.set(root, dress);
@@ -1157,9 +1227,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   dressers.delete(root);
                 }
                 const empty = [...f.skipped.map((x) => ({ room: x.room, name: x.name, type: null, fitted: false })), ...f.chosen];
-                counts.set(l.id, { pieces: f.count, skipped: f.skipped.length, limited: f.limited, untrimmed, empty: empty.sort((x, y) => x.room.localeCompare(y.room)) });
+                counts.set(l.id, { pieces: f.count, skipped: f.skipped.length, limited: f.limited, untrimmed, dropped: f.dropped.length, empty: empty.sort((x, y) => x.room.localeCompare(y.room)) });
                 report();
                 refresh(); // finishes, then ghosting reaches the new meshes
+                pieceEditor.current?.reattach(); // the selected piece is a new object now
+                if (selectAfter.current?.floor === l.id) {
+                  pieceEditor.current?.select(selectAfter.current.floor, selectAfter.current.id);
+                  selectAfter.current = null;
+                }
                 f.ready.then(() => mine === round && settled(l.id));
               };
               stagers.push(stage);
@@ -1242,6 +1317,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setBake(NO_BAKE);
       setStagedVisible.current = () => {};
       restage.current = () => {};
+      pieceEditor.current?.dispose();
+      pieceEditor.current = null;
+      planned.clear();
+      setSelPiece(null);
+      setRoomCtx(null);
+      setDroppedEdits(0);
       setEmptyRooms({});
       staging.forEach(disposeFurniture);
       staging.clear();
@@ -1325,6 +1406,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         }
         setMaterials((old) => (JSON.stringify(old) === JSON.stringify(m.materials ?? {}) ? old : (m.materials ?? {})));
         choices.reset(m.furnish_as ?? {});
+        m.floors.forEach((f) => editsFor(f.id).reset(m.furniture?.[f.id] ?? []));
         views.reset(m.id, m.viewpoints ?? []);
         if (key(m) === key(manifest)) return;
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
@@ -1354,7 +1436,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       window.removeEventListener("focus", onWinFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [manifest, viewing, active, setSite, setSavedSite, choices, views]);
+  }, [manifest, viewing, active, setSite, setSavedSite, choices, editsFor, views]);
 
   const floors = manifest ? sortFloors(manifest.floors) : [];
   const current = floors.find((f) => f.id === floorId);
@@ -1415,6 +1497,68 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     setHint(null);
     void choices.set(`${fid}/${roomId}`, type, () => putFurnishAs(pid, fid, roomId, type, gen));
   };
+
+  // ---- furniture edits (the shown floor's ops; one change = one op, saved in order)
+  const barFloor = selPiece ? selPiece.floor : roomCtx?.floor ?? null;
+  const barRoom = selPiece ? selPiece.room : roomCtx?.room;
+  const saveOps = (fid: string, next: (ops: FurnitureOp[]) => FurnitureOp[]) => {
+    const fl = manifest?.floors.find((f) => f.id === fid);
+    if (!manifest || !fl || !canEdit) return;
+    setHint(null);
+    const e = editsFor(fid);
+    void e.set(next(e.ops), (ops) => putFurniture(manifest.id, fid, ops, fl.generation_id), fid);
+  };
+  /** The selected piece as the ops leave it (a quick second edit starts from the first one's result). */
+  const nowOf = (fid: string, p: Piece): { x: number; y: number; rot: number } => {
+    const last = editsFor(fid).ops.at(-1);
+    return last?.op === "move" && last.piece === p.id ? last : p;
+  };
+  const editSelected = (mk: (p: Piece, at: Pt, now: { x: number; y: number; rot: number }) => FurnitureOp | null) => {
+    if (!selPiece || !barRoom) return;
+    const op = mk(selPiece.piece, innerPoint(barRoom), nowOf(selPiece.floor, selPiece.piece));
+    if (op) saveOps(selPiece.floor, (ops) => pushOp(ops, op));
+  };
+  const turnTo = (rot: number) => editSelected((p, at, now) => ({ op: "move", piece: p.id, at, x: now.x, y: now.y, rot: ((rot % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) }));
+  useEffect(() => {
+    allowEdit.current = canEdit && !walking;
+    if (!allowEdit.current) {
+      pieceEditor.current?.select("", null);
+      setRoomCtx(null);
+    }
+  }, [canEdit, walking]);
+  useEffect(() => {
+    moveSelected.current = (sel, x, y) => {
+      if (!sel.room) return;
+      const at = innerPoint(sel.room);
+      saveOps(sel.floor, (ops) => pushOp(ops, { op: "move", piece: sel.piece.id, at, x, y, rot: nowOf(sel.floor, sel.piece).rot }));
+    };
+  });
+  const editBar =
+    canEdit && !walking && !measuring && (selPiece || barRoom) ? (
+      <FurnitureBar
+        piece={selPiece ? { kind: selPiece.piece.kind, model: selPiece.piece.model, source: selPiece.piece.source, rotDeg: Math.round((((nowOf(selPiece.floor, selPiece.piece).rot * 180) / Math.PI) % 360 + 360) % 360) } : null}
+        inRoom={!!barRoom}
+        canUndo={!!barFloor && (furniture[barFloor]?.length ?? 0) > 0}
+        swap={selPiece ? swapOptions(selPiece.piece.kind, catalogue) : []}
+        onTurn={(deg) => selPiece && turnTo(nowOf(selPiece.floor, selPiece.piece).rot + (deg * Math.PI) / 180)}
+        onAngle={(deg) => turnTo((deg * Math.PI) / 180)}
+        onSwap={(o) => editSelected((p, at) => (o.kind === p.kind && o.model === p.model ? null : { op: "swap", piece: p.id, at, kind: o.kind, ...(o.model ? { model: o.model } : {}) }))}
+        onDelete={() => {
+          if (!selPiece || !barRoom) return;
+          setRoomCtx({ floor: selPiece.floor, room: barRoom }); // the bar stays for Undo
+          editSelected((p, at) => ({ op: "delete", piece: p.id, at }));
+        }}
+        onAdd={(kind) => {
+          if (!barFloor || !barRoom) return;
+          const at = innerPoint(barRoom);
+          const id = newPieceId(editsFor(barFloor).ops, []);
+          selectAfter.current = { floor: barFloor, id };
+          saveOps(barFloor, (ops) => pushOp(ops, { op: "add", id, room_at: at, kind, x: at[0], y: at[1], rot: 0 }));
+        }}
+        onReset={() => barFloor && barRoom && saveOps(barFloor, (ops) => resetRoom(ops, barRoom))}
+        onUndo={() => barFloor && saveOps(barFloor, undoOp)}
+      />
+    ) : null;
 
   // the pin shows only for a room picked on the shown floor whose label point is known
   const pinned = panel && pickedRoom && pickedRoom.panel === panel && pickedRoom.floor === floorId ? rooms.find((r) => r.id === panel.id) : undefined;
@@ -1600,7 +1744,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           standalone={!inShell}
           name={name}
           walking={walking}
-          info={dims !== null ? <ModelInfo dims={dims} floors={floors} notes={viewerNotes({ surroundings: true, staged, skipped: stagedSkipped, limited: stagedLimited, untrimmed: trimSkipped })} onSheet={openSheet} /> : null}
+          info={dims !== null ? <ModelInfo dims={dims} floors={floors} notes={viewerNotes({ surroundings: true, staged, skipped: stagedSkipped, limited: stagedLimited, untrimmed: trimSkipped, droppedEdits })} onSheet={openSheet} /> : null}
           sub={<ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} onSave={saveModel && generationId ? () => saveModel(generationId) : undefined} />}
           shareProject={manifest?.role === "owner" && shared === false && viewing === null ? manifest.id : null}
         />
@@ -1682,6 +1826,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             styleRef.current = v;
             restyle.current();
           }}
+          editBar={editBar}
           furnishAs={current && (emptyRooms[current.id]?.length ?? 0) > 0 ? <FurnishAs key={current.id} floorName={current.name} rooms={emptyRooms[current.id] ?? []} onChoose={canEdit ? chooseRoom : undefined} /> : null}
           surroundingsOn={surroundOn}
           onSurroundings={() => {

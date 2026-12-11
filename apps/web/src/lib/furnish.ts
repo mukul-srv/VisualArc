@@ -24,7 +24,8 @@ export type Kind =
 export type RoomType = "living" | "bedroom" | "kitchen" | "dining" | "bath" | "study" | "hall" | "store";
 export type Piece = {
   id: string; room: string; kind: Kind; x: number; y: number; rot: number; w: number; d: number; h: number;
-  source: "inferred" | "defaulted"; // inferred: position by rule from this room's walls; defaulted: catalogue size
+  source: "inferred" | "defaulted" | "user_provided"; // inferred: position by rule from this room's walls; defaulted: catalogue size; user_provided: edited or added by a person (lib/furniture-edits.ts)
+  model?: string; // the catalogue file the user picked for this piece (public/furniture); absent = the viewer's own choice
 };
 export type Result = {
   pieces: Piece[];
@@ -81,7 +82,7 @@ function simplify(poly: Pt[]): Pt[] {
   return out;
 }
 type Box = { x: number; y: number; rot: number; w: number; d: number };
-const corners = (b: Box, grow = 0): Pt[] => {
+export const corners = (b: Box, grow = 0): Pt[] => {
   const c = Math.cos(b.rot), s = Math.sin(b.rot), hw = b.w / 2 + grow, hd = b.d / 2 + grow;
   return ([[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]] as Pt[]).map(([u, v]) => [b.x - s * u + c * v, b.y + c * u + s * v]);
 };
@@ -98,7 +99,7 @@ function overlap(a: Pt[], b: Pt[]): boolean {
   return true;
 }
 
-const SIZES: Record<Kind, [number, number, number]> = {
+export const SIZES: Record<Kind, [number, number, number]> = {
   sofa: [2100, 900, 800], armchair: [800, 800, 850], "coffee-table": [1100, 600, 400], "tv-unit": [1600, 400, 500],
   rug: [2400, 1700, 10], plant: [400, 400, 1200], "floor-lamp": [300, 300, 1600],
   bed: [1600, 2100, 550], bedside: [450, 400, 500], wardrobe: [1800, 600, 2100],
@@ -264,7 +265,7 @@ function wallCands(ctx: Ctx, w: number, d: number, kind: Kind, h: number, grow: 
   });
   return out;
 }
-const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+export const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 function nearOpening(ctx: Ctx, x: number, y: number): number {
   return Math.min(...ctx.zones.map((z) => dist([x, y], [(z.box[0][0] + z.box[2][0]) / 2, (z.box[0][1] + z.box[2][1]) / 2])), 1e6);
@@ -594,7 +595,7 @@ export function furnish(floor: FloorIn): Result {
   }
   return { pieces, skipped, chosen, limited };
 }
-function distToSeg(p: Pt, a: Pt, b: Pt): number {
+export function distToSeg(p: Pt, a: Pt, b: Pt): number {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
   const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
   return dist(p, [a[0] + t * dx, a[1] + t * dy]);

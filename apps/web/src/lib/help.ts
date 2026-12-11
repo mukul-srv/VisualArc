@@ -20,6 +20,7 @@ export const HELP = {
   cutaway: "Cut the walls at door height (and hide the roof) so the rooms read from above. A view only: the model and its measurements are unchanged. Walking shows full height.",
   furniture: "Staged furniture, trim and default finishes, set by rule from the room names or the types chosen under Furnish as. Not in your drawing; your own material choices win.",
   style: "Colour scheme of the staged finishes. For this visit only; your own material choices stay as they are.",
+  furnitureEdit: "Tap a piece, then drag it over the floor, turn it, swap it or delete it. Tap a room's floor to add a piece there. Edits are saved with the project and show as yours, not as staged by rule.",
   bake: "Compute soft light and shadow for the staged rooms on the server. It takes a few minutes; any change to the furniture or finishes needs a new bake.",
   light: "Baked light shows the open-top view and walking. Measuring, the roof and the Accuracy quality use the live light.",
   topdown: "Look straight down at the plan.",

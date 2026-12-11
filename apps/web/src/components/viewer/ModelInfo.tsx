@@ -1,8 +1,9 @@
 import { limitedNote, skippedNote } from "../../lib/furnish";
+import { droppedNote } from "../../lib/furniture-edits";
 import { PROVENANCE_LABEL } from "../../lib/selection";
 import type { Floor } from "../../lib/project";
 
-type Notes = { surroundings: boolean; staged: number; skipped: number; limited: number; untrimmed: number };
+type Notes = { surroundings: boolean; staged: number; skipped: number; limited: number; untrimmed: number; droppedEdits?: number };
 
 /** What the viewer assumed or added by rule, one sentence each. Nothing here is from the user's drawing. */
 export function viewerNotes(n: Notes): string[] {
@@ -14,6 +15,7 @@ export function viewerNotes(n: Notes): string[] {
           "Furniture, skirting, door and window casings and default finishes (floor by room name, wall and ceiling colour by style) are staged by rule, not from your drawing; your own material choices win.",
           ...(n.skipped ? [skippedNote(n.skipped)] : []),
           ...(n.limited ? [limitedNote(n.limited)] : []),
+          ...(n.droppedEdits ? [droppedNote(n.droppedEdits)] : []),
           ...(n.untrimmed ? [`Openings without trim (wall thickness unknown): ${n.untrimmed}.`] : []),
         ]
       : []),

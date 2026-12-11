@@ -278,6 +278,7 @@ class Settings:
     # PROVISIONAL: not yet reviewed by an architect (MC-3).
     wall_thickness_min_mm: float = 50.0
     wall_thickness_max_mm: float = 600.0
+    cavity_gap_min_mm: float = 6.0  # lines of a cavity wall closer than the thinnest lining are not one. PROVISIONAL.
 
     # A wall line with partners at different distances over the same stretch is resolved only when
     # one distance clearly dominates: every other partner shares at most this fraction of the chosen
@@ -343,6 +344,12 @@ class Settings:
     trace_axis_tol_deg: float = 2.0
     trace_jitter_mm: tuple[float, ...] = (15.0, 30.0)
     trace_join_gap_mm: float = 45.0
+    # Collinear pieces of one inferred wall up to this far apart are fragments of it (below the narrowest bridged
+    # opening, so a door or window is never closed).
+    trace_merge_gap_mm: float = 350.0
+    # Set by the reader to the handles of the inferred (unmapped-layer) wall lines: only these are joined. Empty = off:
+    # drawn walls and walls made by user edits keep every gap as an opening or an issue.
+    merge_wall_fragments_handles: frozenset[str] = frozenset()
     # After joining, a traced stroke still shorter than this is not read as a wall face (lettering, symbols),
     # unless it is a jamb: both of its ends lie on longer lines. PROVISIONAL: a round value.
     trace_min_line_mm: float = 400.0
@@ -356,6 +363,13 @@ class Settings:
     # edge only (a doorway beside a corner), nothing solid is built. PROVISIONAL: round values.
     complete_snap_mm: float = 350.0
     complete_virtual_max_mm: float = 1500.0
+    # Drawn (mapped) walls that close no room: try the completion above before giving up on rooms.
+    close_rooms_when_none: bool = True
+    # A traced room name that lies in no closed room: the walls grown by each radius (up to half a 900 mm door)
+    # close doorways and broken wall lines; the smallest that encloses the name makes the room, if its area (m2)
+    # is plausible. PROVISIONAL: round values.
+    room_seed_closing_mm: tuple[float, ...] = (100.0, 200.0, 350.0, 450.0)
+    room_seed_area_m2: tuple[float, float] = (2.0, 60.0)
     # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
     merge_across_layers: bool = False
 

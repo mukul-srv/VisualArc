@@ -22,7 +22,8 @@ export const EDIT = {
 export type Kind = "door" | "window";
 export type WallRef = { start: Pt; end: Pt; thickness: number; handles: string[] };
 export type OpeningRef = { kind: Kind; start: Pt; end: Pt; handles: string[] };
-type Dims = { height?: number; sill_height?: number };
+export type OpSwing = { hinge: "start" | "end"; side: "left" | "right" }; // hinge/side against the op's own start -> end, y up
+type Dims = { height?: number; sill_height?: number; swing?: OpSwing }; // swing: doors only; omitted = keep the read one
 export type EditOp =
   | { op: "set_wall"; id: string; target: WallRef; start: Pt; end: Pt; thickness: number }
   | { op: "add_wall"; id: string; start: Pt; end: Pt; thickness: number }
@@ -34,10 +35,41 @@ export type EditOp =
 
 // --- the model the editor works on (from the plan overlay) -------------------------------------------------------
 export type EditWall = { id: string; start: Pt; end: Pt; thickness: number; handles: string[]; provenance: string };
-export type EditOpening = { id: string; kind: Kind; start: Pt; end: Pt; wall_id: string; width: number; height: number | null; sill: number | null; provenance: string; handles: string[] };
+export type EditOpening = { id: string; kind: Kind; start: Pt; end: Pt; wall_id: string; width: number; height: number | null; sill: number | null; provenance: string; handles: string[]; swing?: OpSwing | null };
 export type EditRoom = { id: string; polygon: Pt[]; name: string; name_source: string; area: number; label_point: Pt };
 export type EditModel = { walls: EditWall[]; openings: EditOpening[]; rooms: EditRoom[] };
 export type Selection = { kind: "wall" | "opening" | "room"; id: string };
+
+const unit = (a: Pt, b: Pt): Pt => {
+  const l = lengthOf(a, b);
+  return l ? [(b[0] - a[0]) / l, (b[1] - a[1]) / l] : [0, 0];
+};
+const TOWARD: Record<string, Pt> = { "+x": [1, 0], "-x": [-1, 0], "+y": [0, 1], "-y": [0, -1] };
+/** A read swing as hinge and side against the span's start -> end (y up); null when it is unknown or unreadable. */
+export function swingOf(start: Pt, end: Pt, s?: { hinge: "start" | "end"; opens_toward?: string | null; side?: "left" | "right" | null } | null): OpSwing | null {
+  if (!s) return null;
+  if (s.side) return { hinge: s.hinge, side: s.side };
+  const t = s.opens_toward && Object.hasOwn(TOWARD, s.opens_toward) ? TOWARD[s.opens_toward] : null;
+  const d = unit(start, end);
+  return t ? { hinge: s.hinge, side: d[0] * t[1] - d[1] * t[0] > 0 ? "left" : "right" } : null;
+}
+/** The same door with its hinge on the other jamb (still opening to the same side of the wall) or opening to the other side. */
+export const flippedSwing = (s: OpSwing, which: "hinge" | "side"): OpSwing =>
+  which === "hinge" ? { ...s, hinge: s.hinge === "start" ? "end" : "start" } : { ...s, side: s.side === "left" ? "right" : "left" };
+
+/** A door's plan symbol: the hinge, the closed leaf's free end, the open leaf's free end and the arc between (plan mm). */
+export function doorSymbol(o: Pick<EditOpening, "start" | "end" | "swing">, steps = 12): { hinge: Pt; closed: Pt; open: Pt; arc: Pt[] } | null {
+  if (!o.swing) return null;
+  const len = lengthOf(o.start, o.end);
+  if (!len) return null;
+  const d = unit(o.start, o.end);
+  const atStart = o.swing.hinge === "start";
+  const hinge = atStart ? o.start : o.end;
+  const u: Pt = atStart ? d : [-d[0], -d[1]]; // hinge -> free end
+  const n: Pt = o.swing.side === "left" ? [-d[1], d[0]] : [d[1], -d[0]]; // the side it opens to
+  const at = (a: number): Pt => [hinge[0] + len * (u[0] * Math.cos(a) + n[0] * Math.sin(a)), hinge[1] + len * (u[1] * Math.cos(a) + n[1] * Math.sin(a))];
+  return { hinge, closed: at(0), open: at(Math.PI / 2), arc: Array.from({ length: steps + 1 }, (_, i) => at((Math.PI / 2) * (i / steps))) };
+}
 
 /** The overlay's model for editing; null when the data predates editing support (no handles). */
 export function toEditModel(d: OverlayData): EditModel | null {
@@ -47,7 +79,7 @@ export function toEditModel(d: OverlayData): EditModel | null {
     walls: m.walls.map((w) => ({ id: w.id, start: w.start, end: w.end, thickness: w.thickness, handles: w.handles!, provenance: w.provenance ?? "" })),
     openings: m.openings.map((o) => ({
       id: o.id, kind: o.kind as Kind, start: o.start, end: o.end, wall_id: o.wall_id!, width: o.width ?? Math.abs(o.end[0] - o.start[0]) + Math.abs(o.end[1] - o.start[1]),
-      height: o.height ?? null, sill: o.sill ?? null, provenance: o.provenance ?? "", handles: o.handles!,
+      height: o.height ?? null, sill: o.sill ?? null, provenance: o.provenance ?? "", handles: o.handles!, swing: swingOf(o.start, o.end, o.swing),
     })),
     rooms: m.rooms.map((r) => ({ ...r })),
   };
@@ -147,7 +179,7 @@ export function snapMove(w: EditWall, d: Pt, m: EditModel, scale: number): Pt {
 export function isNoop(op: EditOp): boolean {
   const same = (a: Pt, b: Pt) => near(a, b);
   if (op.op === "set_wall") return same(op.start, op.target.start) && same(op.end, op.target.end) && Math.abs(op.thickness - op.target.thickness) <= EDIT.tolMm;
-  if (op.op === "set_opening") return op.kind === op.target.kind && same(op.start, op.target.start) && same(op.end, op.target.end) && op.height === undefined && op.sill_height === undefined;
+  if (op.op === "set_opening") return op.kind === op.target.kind && same(op.start, op.target.start) && same(op.end, op.target.end) && op.height === undefined && op.sill_height === undefined && op.swing === undefined;
   return false;
 }
 
@@ -278,6 +310,7 @@ export const removeWallOp = (id: string, w: EditWall): EditOp => ({ op: "remove_
 export const setOpeningOp = (id: string, o: EditOpening, patch: Partial<Geom> & { kind?: Kind } & Dims = {}): EditOp => ({
   op: "set_opening", id, target: openingRef(o), kind: patch.kind ?? o.kind, start: patch.start ?? o.start, end: patch.end ?? o.end,
   ...(patch.height === undefined ? {} : { height: patch.height }), ...(patch.sill_height === undefined ? {} : { sill_height: patch.sill_height }),
+  ...(patch.swing === undefined ? {} : { swing: patch.swing }),
 });
 export const removeOpeningOp = (id: string, o: EditOpening): EditOp => ({ op: "remove_opening", id, target: openingRef(o) });
 export const renameRoomOp = (id: string, r: EditRoom, name: string): EditOp | null =>
@@ -389,10 +422,10 @@ export function applyOps(base: EditModel, ops: EditOp[]): EditModel {
       if (w) m = { ...m, walls: m.walls.filter((x) => x !== w), openings: m.openings.filter((o) => o.wall_id !== w.id) };
     } else if (op.op === "set_opening") {
       const o = matchOpening(m, op.target);
-      if (o) m = { ...m, openings: m.openings.map((x) => (x === o ? { ...o, kind: op.kind, start: op.start, end: op.end, width: lengthOf(op.start, op.end), height: op.height ?? o.height, sill: op.sill_height ?? o.sill, handles: [op.id], provenance: "user_modified" } : x)) };
+      if (o) m = { ...m, openings: m.openings.map((x) => (x === o ? { ...o, kind: op.kind, start: op.start, end: op.end, width: lengthOf(op.start, op.end), height: op.height ?? o.height, sill: op.sill_height ?? o.sill, handles: [op.id], provenance: "user_modified", swing: op.swing ?? o.swing } : x)) };
     } else if (op.op === "add_opening") {
       const host = matchWall(m, op.wall);
-      m = { ...m, openings: [...m.openings, { id: `new-${op.id}`, kind: op.kind, start: op.start, end: op.end, wall_id: host?.id ?? "", width: lengthOf(op.start, op.end), height: op.height ?? null, sill: op.sill_height ?? null, provenance: "user_modified", handles: [op.id] }] };
+      m = { ...m, openings: [...m.openings, { id: `new-${op.id}`, kind: op.kind, start: op.start, end: op.end, wall_id: host?.id ?? "", width: lengthOf(op.start, op.end), height: op.height ?? null, sill: op.sill_height ?? null, provenance: "user_modified", handles: [op.id], swing: op.swing ?? null }] };
     } else if (op.op === "remove_opening") {
       const o = matchOpening(m, op.target);
       if (o) m = { ...m, openings: m.openings.filter((x) => x !== o) };

@@ -6,6 +6,7 @@ reported (the usual sign of an open outline), as is a wall graph that encloses n
 Openings do not split walls, so doors and windows never open a room.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from shapely import STRtree
@@ -86,11 +87,45 @@ def _open_ends(
     )]
 
 
+def _seeded(union, regions: list[Polygon], labels: list[Label], settings: Settings,
+            lines: Sequence[tuple[Point2, Point2]] = ()) -> list[tuple[Polygon, float]]:
+    """(room, closing radius) for traced room names that lie in no closed region: the walls grown by a radius under
+    half a door close the gaps, and the region that then encloses the name (and no other name's region, a region
+    the walls already close, or an implausible size) is the room, grown back to the walls. The smallest radius
+    that encloses it wins; a name nothing encloses places no room."""
+    lo, hi = settings.room_seed_area_m2
+    if labels and lines:  # lines that paired into no wall still stop a room (a face whose partner was not found)
+        union = unary_union([union, *(LineString(s).buffer(settings.tolerance_mm) for s in lines)])
+    out: list[tuple[Polygon, float]] = []
+    for lab in labels:
+        p = Point(lab.point)
+        if any(g.covers(p) for g in [*regions, *(g for g, _ in out)]):
+            continue
+        for r in settings.room_seed_closing_mm:
+            grown = union.buffer(r, join_style="mitre")
+            ring = next((i for g in getattr(grown, "geoms", [grown]) if isinstance(g, Polygon)
+                         for i in g.interiors if Polygon(i).covers(p)), None)
+            if ring is None:
+                continue
+            room = Polygon(ring).buffer(r, join_style="mitre").difference(union)
+            room = next((g for g in getattr(room, "geoms", [room]) if isinstance(g, Polygon) and g.covers(p)), None)
+            if room is None or not lo <= room.area / 1e6 <= hi:
+                continue
+            taken = unary_union([*regions, *(g for g, _ in out)])
+            room = room.difference(taken)
+            room = next((g for g in getattr(room, "geoms", [room]) if isinstance(g, Polygon) and g.covers(p)), None)
+            if room is not None and room.area / 1e6 >= lo:
+                out.append((room, r))
+                break
+    return out
+
+
 def find_rooms(
     walls: list[PairedWall],
     pieces: list[JunctionPiece],
     labels: list[Label],
     settings: Settings = DEFAULTS,
+    lines: Sequence[tuple[Point2, Point2]] = (),  # wall-like lines that made no wall: they still bar a seeded room
 ) -> tuple[list[RoomPiece], list[Issue]]:
     tol = settings.tolerance_mm
     parts = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
@@ -124,7 +159,16 @@ def find_rooms(
                     f"{len(islands)} free-standing wall piece(s); their area is excluded from the room",
                 ))
             regions.append(region)
+    seeded = _seeded(union, regions, [x for x in labels if x.inferred], settings, lines)
+    regions += [g for g, _ in seeded]
     regions.sort(key=lambda g: (g.bounds[1], g.bounds[0]))
+    if seeded:
+        issues.append(Issue(
+            code="room_closed_over_gaps", severity="warning",
+            message=f"{len(seeded)} room(s) around a traced room name were closed over wall gaps of up to "
+            f"{2 * max(r for _, r in seeded):g} mm (inferred, not drawn; a doorway or a broken wall line): "
+            + "; ".join(f"{g.bounds[0]:.0f},{g.bounds[1]:.0f}..{g.bounds[2]:.0f},{g.bounds[3]:.0f}" for g, _ in seeded),
+        ))
     issues += _open_ends(walls, pieces, settings)
     if not regions:
         issues.append(Issue(

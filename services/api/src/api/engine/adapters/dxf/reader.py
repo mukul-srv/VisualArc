@@ -61,6 +61,7 @@ from api.engine.edits import (
     edit_ref,
     modified_thickness,
     opening_dimensions,
+    user_swing,
 )
 from api.engine.geometry2d.balconies import find_balconies
 from api.engine.geometry2d.floor import closed_outer_perimeter, floor_issue
@@ -699,7 +700,8 @@ def read_dxf(
         auto = find_walls(entities, mm, settings)
     inferred_walls = bool(auto and auto.segments)
     if inferred_walls:
-        settings = replace(settings, merge_across_layers=True)
+        settings = replace(settings, merge_across_layers=True,
+                           merge_wall_fragments_handles=frozenset(s.handle for s in auto.segments))
     segments: list[Segment] = list(auto.segments) if auto else []
     curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
@@ -1236,6 +1238,12 @@ def read_dxf(
         if o.sources[0].entity_handle in swing_of else o
         for o in openings
     ]
+    set_swing = {e.id: e for e in edits if e.op in ("add_opening", "set_opening") and e.swing}
+    openings = [  # a swing the user set stands over the one read from the arc
+        o.model_copy(update={"swing": user_swing(set_swing[o.sources[0].entity_handle], (o.span.start, o.span.end), settings)})
+        if o.sources[0].entity_handle in set_swing else o
+        for o in openings
+    ]
 
     walls = [
         Wall(
@@ -1244,7 +1252,7 @@ def read_dxf(
             thickness=Measured(
                 value=w.thickness,
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
-                else "inferred" if inferred_walls or scaled else "user_provided" if from_user else "source_extracted",
+                else "inferred" if inferred_walls or scaled or w.cavity else "user_provided" if from_user else "source_extracted",
             ),
             height=height,
             sources=[edit_ref(s.ref, edit_ids) for s in w.sources],
@@ -1276,7 +1284,22 @@ def read_dxf(
     if scope:
         issues += scope.notes
     outline = [*pieces, *virtual]
-    found, room_issues = find_rooms(paired, outline, labels, settings) if paired else ([], [])
+    traced_lines = [(s.start, s.end) for s in segments] if inferred_walls else ()
+    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines) if paired else ([], [])
+    if paired and not found and not inferred_walls and settings.close_rooms_when_none:
+        # drawn walls that close no room at all: as for traced walls, join the open ends that nearly meet and close
+        # the room outline over doorways (inferred, reported); kept only when it makes a room
+        fills, virtual, completion_issues = complete(paired, pieces, settings)
+        closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines)
+        if closed:
+            found, room_issues, outline = closed, closed_issues, [*pieces, *fills, *virtual]
+            pieces = [*pieces, *fills]
+            issues += completion_issues
+            issues.append(Issue(
+                code="room_closed_over_gaps", severity="warning",
+                message=f"the drawn walls close no room, so {len(closed)} room(s) were closed by joining wall ends "
+                f"within {settings.complete_snap_mm:g} mm and outlining openings of up to "
+                f"{settings.complete_virtual_max_mm:g} mm (inferred, not drawn)"))
     if paired and not boundaries and not floor_layer_seen and settings.infer_floor_boundary:
         inferred, note = _infer_boundaries(paired, outline, found, settings)
         boundaries += inferred

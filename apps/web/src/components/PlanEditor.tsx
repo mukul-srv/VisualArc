@@ -7,7 +7,7 @@ import { saveEditsJob, STAGE_LABEL, type JobProgress } from "../lib/jobs";
 import { fit, getPlanOverlay, overlayBounds, panBy, toPlan, toScreen, wallCorners, zoomAt, type Fit, type OverlayData } from "../lib/overlay";
 import type { Floor } from "../lib/project";
 import {
-  EDIT, EMPTY_HISTORY, addWallOp, dragOpeningOp, openingDims, applyOps, canAdd, constrain, dragEndpoint, dragged, isNoop, snapMove, endpointAt, hitTest, moveWall, nextId, push, pxToMm, redo,
+  EDIT, EMPTY_HISTORY, addWallOp, doorSymbol, dragOpeningOp, openingDims, applyOps, canAdd, constrain, dragEndpoint, dragged, isNoop, snapMove, endpointAt, hitTest, moveWall, nextId, push, pxToMm, redo,
   removeOpeningOp, removeWallOp, setOpeningOp, setWallOp, slideOpening, snap, toEditModel, undo, type AngleMode, type EditModel, type EditOp, type EditOpening, type EditWall, type Pt, type Selection,
 } from "../lib/plan-edit";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -221,6 +221,16 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.beginPath();
       path([o.start, o.end], false);
       ctx.stroke();
+      const sym = o.kind === "door" ? doorSymbol(o) : null; // leaf and arc from the swing, the same one the 3D door opens by
+      if (sym) {
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        path([sym.hinge, sym.open], false);
+        ctx.stroke();
+        ctx.beginPath();
+        path(sym.arc, false);
+        ctx.stroke();
+      }
     }
     if (showCheck && toCheck.length) { // over the walls: lines left out, or read as something not drawn
       ctx.strokeStyle = themeColor("warn");

@@ -6,12 +6,15 @@ import ezdxf
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from shapely.geometry import LineString
+from shapely.ops import unary_union
 from sqlalchemy import func, select
 
 from api import jobs
 from api.db import GenerationRow, ProjectVersionRow, session
 from api.engine.adapters.dxf.reader import read_dxf
-from api.engine.edits import EditsRequest, unbuilt_walls
+from api.engine.edits import EditsRequest, apply_geometry_edits, unbuilt_walls
+from api.engine.geometry2d.walls import Segment
 from api.main import app
 
 INPUT = Path(__file__).resolve().parents[3] / "fixtures" / "input"
@@ -460,3 +463,211 @@ def test_op_ids_must_be_the_webs_e_number(bad):
     with pytest.raises(ValueError):
         AddWall(op="add_wall", id=bad, start=(0, 0), end=(10, 0), thickness=200)
     assert AddWall(op="add_wall", id="e12", start=(0, 0), end=(10, 0), thickness=200)
+
+
+def test_swing_set_in_an_edit_is_user_provided_and_axis_hosts_keep_opens_toward(two):
+    _, f = _read(two)
+    south = min((w for w in f.walls if w.centreline.start[1] == w.centreline.end[1]), key=lambda w: w.centreline.start[1])
+    y = south.centreline.start[1]
+    def door(side, hinge, **kw):
+        return {"op": "add_opening", "id": "e1", "wall": _wall_ref(south), "kind": "door", "start": [1000, y], "end": [1900, y],
+                "swing": {"hinge": hinge, "side": side}, **kw}
+    _, f = _read(two, [door("left", "end")])
+    s = f.openings[0].swing
+    assert (s.hinge, s.opens_toward, s.side, s.provenance, s.source.format) == ("end", "+y", None, "user_provided", "edit")
+    assert _read(two, [door("right", "start")])[1].openings[0].swing.opens_toward == "-y"
+    with pytest.raises(ValidationError, match="only a door"):
+        EditsRequest.model_validate({"edits": [door("left", "end", kind="window")]})
+
+
+def test_door_edit_without_a_swing_keeps_the_read_swing_and_a_set_one_replaces_it():
+    _, f0 = _read(OPENINGS)
+    d = next(o for o in f0.openings if o.kind == "door" and o.swing and o.span.start[1] == o.span.end[1])
+    base = {"op": "set_opening", "id": "e1", "target": _ref(d), "kind": "door", "start": d.span.start, "end": d.span.end, "height": 2000}
+    _, f = _read(OPENINGS, [base])
+    assert next(o for o in f.openings if o.sources[0].entity_handle == "e1").swing == d.swing
+    other = "right" if d.swing.opens_toward == "+y" else "left"  # left of +x is +y
+    _, f = _read(OPENINGS, [{**base, "swing": {"hinge": d.swing.hinge, "side": other}}])
+    s = next(o for o in f.openings if o.sources[0].entity_handle == "e1").swing
+    assert s.provenance == "user_provided" and s.opens_toward != d.swing.opens_toward
+
+
+@pytest.mark.parametrize("edited", [True, False])
+def test_scale_change_that_would_drop_a_wall_is_blocked_only_for_a_floor_with_edits(client, tmp_path, monkeypatch, edited):
+    from api import projects
+    pid, fid = _project(client, tmp_path)
+    if edited:
+        assert _edit(client, pid, fid, _move(client, pid, fid))["status"] == "succeeded"  # the partition moves
+    stored = client.get(f"{P}/{pid}").json()["floors"][0]["generation_id"]
+    xs = sorted({w["start"][0] for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == w["end"][0]})
+    x = xs[1] * 1.5  # the partition: the vertical wall between the two outer ones, at the new scale
+    old = projects._stored_model
+
+    def losing(gid):  # the replayed floor comes back without its partition
+        m = old(gid)
+        if gid != stored:
+            f = m["buildings"][0]["floors"][0]
+            f["walls"] = [w for w in f["walls"] if not w["centreline"]["start"][0] == w["centreline"]["end"][0] == x]
+        return m
+
+    monkeypatch.setattr(projects, "_stored_model", losing)
+    versions, rooms = _versions(pid), _plan(client, pid, fid)["model"]["rooms"]
+    j = _job(client, client.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"scale_ratio": 1.5}))
+    if not edited:  # the drawing's own walls are not the guard's business
+        assert j["status"] == "succeeded", j
+        return
+    assert j["status"] == "failed" and "edit_wall_lost" in {i["code"] for i in j["result"]["issues"]}
+    assert _versions(pid) == versions and _plan(client, pid, fid)["model"]["rooms"] == rooms
+
+
+def test_scale_change_keeps_a_typed_wall_thickness_and_is_not_blocked(client, tmp_path):
+    pid, fid = _project(client, tmp_path)
+    xs = sorted({w["start"][0] for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == w["end"][0]})
+    w = next(w for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == xs[1])  # the partition
+    ref = {"start": w["start"], "end": w["end"], "thickness": w["thickness"], "handles": w["handles"]}
+    thicker = {"op": "set_wall", "id": "e1", "target": ref, "start": w["start"], "end": w["end"], "thickness": 300}
+    assert _edit(client, pid, fid, [thicker])["status"] == "succeeded"
+    j = _job(client, client.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"scale_ratio": 1.5}))
+    assert j["status"] == "succeeded", j
+    assert _plan(client, pid, fid)["edits"][0]["thickness"] == 300  # typed, not scaled
+
+
+def test_swing_of_a_reversed_opening_drag_is_read_against_its_own_direction(two):
+    _, f = _read(two)
+    south = min((w for w in f.walls if w.centreline.start[1] == w.centreline.end[1]), key=lambda w: w.centreline.start[1])
+    y = south.centreline.start[1]
+    def door(start, end, hinge, side):
+        return {"op": "add_opening", "id": "e1", "wall": _wall_ref(south), "kind": "door", "start": start, "end": end,
+                "swing": {"hinge": hinge, "side": side}}
+    fwd = _read(two, [door([1000, y], [1900, y], "start", "left")])[1].openings[0].swing
+    rev = _read(two, [door([1900, y], [1000, y], "end", "right")])[1].openings[0].swing  # the same door, dragged backwards
+    assert (rev.hinge, rev.opens_toward) == (fwd.hinge, fwd.opens_toward) == ("start", "+y")
+
+
+@pytest.mark.parametrize("move, thicker", [(0, 20), (0, -20), (50, 0), (-50, 0)])
+def test_joined_lines_follow_an_edited_wall_and_no_room_opens(move, thicker):
+    drawn = _read(OPENINGS)[1]
+    for w in drawn.walls:
+        across = 1 if w.centreline.start[1] == w.centreline.end[1] else 0
+        start, end = (tuple(v + move * (i == across) for i, v in enumerate(p))
+                      for p in (w.centreline.start, w.centreline.end))
+        t = w.thickness.value + thicker
+        p, f = _read(OPENINGS, [{"op": "set_wall", "id": "e1", "target": _wall_ref(w), "start": start, "end": end,
+                                 "thickness": t}])
+        assert len(f.rooms) == len(drawn.rooms), w.id
+        assert "room_closed_over_gaps" not in _codes(p), w.id  # closed by the joints, not by the reader's fallback
+        assert any(x.centreline.start == start and x.centreline.end == end and x.thickness.value == t
+                   for x in f.walls), w.id  # the edited value is exact
+
+
+def _room_codes(before, after, ops):
+    return [i.code for i in unbuilt_walls(before, after, [], ops, set()) if i.code == "edit_room_lost"]
+
+
+def test_a_save_that_loses_a_room_is_blocked_and_a_removal_is_not(two):
+    floor = _read(two)[1].model_dump(mode="json")
+    one = {**floor, "rooms": floor["rooms"][:1]}
+    assert _room_codes(floor, one, []) == ["edit_room_lost"]
+    assert [i.code for i in unbuilt_walls(floor, floor, [], [], set(), closed_over=True)] == ["edit_room_lost"]
+    w = _partition(_read(two)[1])
+    remove = [{"op": "remove_wall", "id": "e1", "target": _wall_ref(w)}]
+    merged = _read(two, remove)[1].model_dump(mode="json")
+    assert len(merged["rooms"]) == 1 and _room_codes(floor, merged, remove) == []
+
+
+def test_a_removal_does_not_excuse_a_room_lost_elsewhere_in_the_same_save():
+    drawn = _read(OPENINGS)[1]
+    floor = drawn.model_dump(mode="json")
+    left, mid = sorted((w for w in drawn.walls if w.role == "interior"), key=lambda w: w.centreline.start[0])
+    remove = [{"op": "remove_wall", "id": "e1", "target": _wall_ref(left)}]
+    after = _read(OPENINGS, remove)[1].model_dump(mode="json")
+    assert len(after["rooms"]) == 2 and _room_codes(floor, after, remove) == []
+    move = {"op": "set_wall", "id": "e2", "target": _wall_ref(mid), "start": mid.centreline.start,
+            "end": mid.centreline.end, "thickness": mid.thickness.value}
+    by_x = sorted(after["rooms"], key=lambda r: min(p[0] for p in r["polygon"]))
+    gone = {**after, "rooms": by_x[:1]}  # the third room opened up while the removal merged the other two
+    assert _room_codes(floor, gone, [*remove, move]) == ["edit_room_lost"]
+    xs, ys = zip(*(p for r in floor["rooms"] for p in r["polygon"]), strict=True)
+    box = [[min(xs), min(ys)], [max(xs), min(ys)], [max(xs), max(ys)], [min(xs), max(ys)]]
+    all_in_one = {**after, "rooms": [{**by_x[0], "polygon": box, "holes": []}]}  # or leaked into the merged one
+    assert _room_codes(floor, all_in_one, [*remove, move]) == ["edit_room_lost"]
+
+
+def test_an_opening_only_save_is_never_blocked():
+    drawn = _read(OPENINGS)[1]
+    floor = drawn.model_dump(mode="json")
+    assert drawn.openings
+    for o in drawn.openings:
+        ops = [{"op": "remove_opening", "id": "e1", "target": _ref(o)}]
+        after = _read(OPENINGS, ops)[1].model_dump(mode="json")
+        assert unbuilt_walls(floor, after, [], ops, set()) == [], o.id
+        assert unbuilt_walls(floor, {**after, "rooms": []}, [], ops, set(), closed_over=True) == [], o.id
+
+
+def _plain(rooms, walls=()):
+    ring = lambda x0, y0, x1, y1: {"polygon": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], "holes": []}
+    return {"rooms": [ring(*r) for r in rooms], "walls": list(walls), "junctions": []}
+
+
+def test_the_removed_walls_own_role_says_whether_rooms_may_open_outside(two):
+    floor = _read(two)[1].model_dump(mode="json")
+    w = _partition(_read(two)[1])
+    into = {**_wall_ref(w), "start": [4100, 0], "end": [4100, 5200]}  # runs into both outer walls
+    remove = [{"op": "remove_wall", "id": "e1", "target": into}]
+    assert _room_codes(floor, {**floor, "rooms": []}, remove) == ["edit_room_lost"]
+
+
+def test_a_closed_over_save_allows_a_removal_alone(two):
+    floor = _read(two)[1].model_dump(mode="json")
+    w = _partition(_read(two)[1])
+    remove = [{"op": "remove_wall", "id": "e1", "target": _wall_ref(w)}]
+    merged = _read(two, remove)[1].model_dump(mode="json")
+
+    def codes(ops):
+        return [i.code for i in unbuilt_walls(floor, merged, [], ops, set(), closed_over=True)]
+
+    assert "edit_room_lost" not in codes(remove)
+    assert "edit_room_lost" in codes([*remove, _add("e2", 6000)])
+
+
+def test_undoing_a_wall_edit_may_merge_the_rooms_it_parted():
+    floor = _plain([(0, 0, 1000, 1000), (1200, 0, 2200, 1000)])
+    old = [{"op": "set_wall", "id": "e1", "start": [1100, 0], "end": [1100, 1000], "thickness": 200,
+            "target": {"start": [5000, 0], "end": [5000, 1000], "thickness": 200, "handles": ["x"]}}]
+    assert unbuilt_walls(floor, _plain([(0, 0, 2200, 1000)]), old, [], set()) == []
+
+
+def test_removing_a_stub_shorter_than_it_is_thick_is_not_blocked():
+    stub = {"start": [1100, 450], "end": [1100, 550], "thickness": 200, "handles": ["x"]}
+    ops = [{"op": "remove_wall", "id": "e1", "target": stub}]
+    two_rooms, one = [(0, 0, 1000, 1000), (1200, 0, 2200, 1000)], [(0, 0, 2200, 1000)]
+    assert unbuilt_walls(_plain(two_rooms), _plain(one), [], ops, set()) == []
+    along = {**stub, "start": [1000, 500], "end": [1200, 500], "thickness": 400}  # the rooms lie past its ends
+    ops = [{"op": "remove_wall", "id": "e1", "target": along}]
+    assert unbuilt_walls(_plain(two_rooms), _plain(one), [], ops, set()) == []
+
+
+@pytest.mark.parametrize("twice", [False, True])
+def test_a_removed_wall_leaves_the_face_it_split_joined_and_both_handles(twice):
+    line = lambda h, a, b: Segment(h, "A-WALL", a, b)
+    segs = [line("p", (0, 0), (0, 1000)), line("p", (100, 0), (100, 1000)),
+            line("a", (-500, 0), (0, 0)), line("b", (100, 0), (600, 0))]
+    if twice:  # a second line stopping on the same side
+        segs.append(line("c", (100, 0), (300, 0)))
+    ref = {"start": [50, 0], "end": [50, 1000], "thickness": 100, "handles": ["p"]}
+    ops = EditsRequest.model_validate({"edits": [{"op": "remove_wall", "id": "e1", "target": ref}]}).edits
+    out = apply_geometry_edits(segs, [], ops)[0]
+    assert {s.handle for s in out} == ({"a", "b", "c"} if twice else {"a", "b"})
+    face = unary_union([LineString([s.start, s.end]) for s in out])
+    assert face.buffer(0.5).contains(LineString([(-500, 0), (600, 0)]))
+
+
+def test_removing_either_partition_merges_its_two_rooms():
+    drawn = _read(OPENINGS)[1]
+    floor = drawn.model_dump(mode="json")
+    for w in (w for w in drawn.walls if w.role == "interior"):
+        ops = [{"op": "remove_wall", "id": "e1", "target": _wall_ref(w)}]
+        p, f = _read(OPENINGS, ops)
+        assert len(f.rooms) == len(drawn.rooms) - 1, w.id
+        assert "room_closed_over_gaps" not in _codes(p), w.id
+        assert unbuilt_walls(floor, f.model_dump(mode="json"), [], ops, set()) == [], w.id
