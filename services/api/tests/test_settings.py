@@ -94,6 +94,8 @@ def test_defaults_match_document_08():
         "trace_axis_tol_deg": 2.0,
         "trace_jitter_mm": (15.0, 30.0),
         "trace_join_gap_mm": 45.0,
+        "trace_merge_gap_mm": 350.0,
+        "merge_wall_fragments_handles": frozenset(),  # set by the reader for inferred walls
         "trace_min_line_mm": 400.0,
         "dash_min_pieces": 4,
         "dash_max_mm": 600.0,
@@ -101,6 +103,9 @@ def test_defaults_match_document_08():
         "dash_rel_tolerance": 0.2,
         "complete_snap_mm": 350.0,
         "complete_virtual_max_mm": 1500.0,
+        "close_rooms_when_none": True,
+        "room_seed_closing_mm": (100.0, 200.0, 350.0, 450.0),
+        "room_seed_area_m2": (2.0, 60.0),
         "perception_max_segments": 20000,
         "auto_window_attempts": 6,
         "aggregate_issues_over": 3,

@@ -266,7 +266,7 @@ class Resolution:
 def _analyse(segments, markers, consumed, settings):
     tol = settings.tolerance_mm
     pair_in = [s for i, s in enumerate(segments) if i not in consumed]
-    walls, issues = pair_walls(pair_in, settings)
+    walls, issues = pair_walls(pair_in, settings, [m.rect for m in markers])
     gaps = _gaps(walls, tol)
     assoc = [_associate(m, gaps, walls, tol) for m in markers]
     confirmed = {

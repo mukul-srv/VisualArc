@@ -8,6 +8,7 @@ union of the same points, nothing measured changes) and reported as a warning.
 """
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import combinations, pairwise
 
@@ -359,12 +360,16 @@ def _thickness_modes(cands: dict[_Axial, list[_Axial]], settings: Settings, tol:
             if len({at for *_, at in g}) > 1 and sum(length for _, length, _ in g) >= need]
 
 
-def _merge_fragments(raw: list, settings: Settings, tol: float) -> tuple[list, list]:
+def _merge_fragments(raw: list, settings: Settings, tol: float, keep_open=()) -> tuple[list, list]:
     """(walls with collinear fragments joined, the face lines of each join). Two walls on one line with the same
-    thickness and a gap of at most `merge_wall_fragments_mm` (below the narrowest opening) are one wall."""
-    limit = settings.merge_wall_fragments_mm
-    if limit <= 0:
+    thickness and a gap of at most `trace_merge_gap_mm` (below the narrowest opening) are one wall. Only walls whose
+    face lines were all inferred (`merge_wall_fragments_handles`), and never across a marker."""
+    limit, inferred = settings.trace_merge_gap_mm, settings.merge_wall_fragments_handles
+    if not inferred:
         return raw, []
+
+    def marked(a: float, b: float, c: float, i: int) -> bool:  # a marker lies in the gap a..b of the wall at c
+        return any(m[i] < b - tol and m[i + 2] > a + tol and m[1 - i] - tol <= c <= m[3 - i] + tol for m in keep_open)
     axis = lambda r: "h" if r[0][1] == r[1][1] else "v" if r[0][0] == r[1][0] else None
     out, joined, done = [], [], set()
     for k in ("h", "v"):
@@ -373,7 +378,9 @@ def _merge_fragments(raw: list, settings: Settings, tol: float) -> tuple[list, l
         cur = None
         for r in mine:
             if cur and abs(cur[0][1 - i] - r[0][1 - i]) <= tol and abs(cur[2] - r[2]) <= tol \
-                    and tol < min(r[0][i], r[1][i]) - max(cur[0][i], cur[1][i]) <= limit:
+                    and tol < min(r[0][i], r[1][i]) - max(cur[0][i], cur[1][i]) <= limit \
+                    and all(s.handle in inferred for s in (*cur[3], *r[3])) \
+                    and not marked(max(cur[0][i], cur[1][i]), min(r[0][i], r[1][i]), cur[0][1 - i], i):
                 lo, hi = min(cur[0][i], cur[1][i]), max(r[0][i], r[1][i])
                 c = cur[0][1 - i]
                 a, b = ((lo, c), (hi, c)) if k == "h" else ((c, lo), (c, hi))
@@ -436,7 +443,8 @@ def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple
 
 
 def pair_walls(
-    segments: list[Segment], settings: Settings = DEFAULTS
+    segments: list[Segment], settings: Settings = DEFAULTS,
+    keep_open: Sequence[tuple[float, float, float, float]] = (),  # marker rects: no fragment join across them
 ) -> tuple[list[PairedWall], list[Issue]]:
     tol = settings.tolerance_mm
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
@@ -549,12 +557,12 @@ def pair_walls(
 
     raw, box_issues = _one_wall_per_box(raw, tol)
     issues += box_issues
-    raw, fragments = _merge_fragments(raw, settings, tol)
+    raw, fragments = _merge_fragments(raw, settings, tol, keep_open)
     if fragments:
         cap = settings.unmapped_ref_cap
         issues.append(Issue(
             code="wall_fragments_merged", severity="warning",
-            message=f"{len(fragments)} gap(s) of up to {settings.merge_wall_fragments_mm:g} mm between collinear "
+            message=f"{len(fragments)} gap(s) of up to {settings.trace_merge_gap_mm:g} mm between collinear "
             "pieces of one wall were closed (inferred: narrower than any opening, so a fragment, not a door)",
             sources=[s.ref for r in fragments[:cap] for s in r]))
     cavity = [(*r, True) for r in stacks]

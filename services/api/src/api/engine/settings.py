@@ -346,9 +346,9 @@ class Settings:
     # Collinear pieces of one inferred wall up to this far apart are fragments of it (below the narrowest bridged
     # opening, so a door or window is never closed).
     trace_merge_gap_mm: float = 350.0
-    # Set by the reader for inferred (unmapped-layer) walls to trace_merge_gap_mm. 0 = off: drawings that map their own
-    # layers keep every gap as an opening or an issue.
-    merge_wall_fragments_mm: float = 0.0
+    # Set by the reader to the handles of the inferred (unmapped-layer) wall lines: only these are joined. Empty = off:
+    # drawn walls and walls made by user edits keep every gap as an opening or an issue.
+    merge_wall_fragments_handles: frozenset[str] = frozenset()
     # After joining, a traced stroke still shorter than this is not read as a wall face (lettering, symbols),
     # unless it is a jamb: both of its ends lie on longer lines. PROVISIONAL: a round value.
     trace_min_line_mm: float = 400.0

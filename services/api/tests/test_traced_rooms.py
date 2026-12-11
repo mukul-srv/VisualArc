@@ -2,14 +2,18 @@
 make no room at all, and a traced room name closes its own room over narrow gaps."""
 
 from dataclasses import replace
+from pathlib import Path
 
+import ezdxf
+import pytest
+
+from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.canonical.model import SourceRef
 from api.engine.geometry2d.rooms import Label, find_rooms
 from api.engine.geometry2d.walls import PairedWall, Segment, pair_walls
 from api.engine.settings import DEFAULTS
 
-MERGE = replace(DEFAULTS, merge_wall_fragments_mm=DEFAULTS.trace_merge_gap_mm)
-
+ROOT = Path(__file__).resolve().parents[3]
 
 def _pieces(gap):
     """Two collinear pieces of a 200 wall, `gap` mm apart."""
@@ -17,16 +21,47 @@ def _pieces(gap):
             for n, y in (("a", 0), ("b", 200))]
 
 
-def test_a_small_gap_between_collinear_pieces_is_one_wall_only_when_asked():
-    walls, issues = pair_walls(_pieces(300), MERGE)
-    assert [(w.start[0], w.end[0]) for w in walls] == [(0, 4000)]
-    assert [i.code for i in issues if i.code == "wall_fragments_merged"] == ["wall_fragments_merged"]
-    assert len(pair_walls(_pieces(300))[0]) == 2  # a drawing that maps its layers keeps the gap
+INFERRED = replace(DEFAULTS, merge_wall_fragments_handles=frozenset({"a0", "a1", "b0", "b1"}))
 
 
-def test_a_door_sized_gap_is_never_merged():
-    walls, issues = pair_walls(_pieces(800), MERGE)
-    assert len(walls) == 2 and not [i for i in issues if i.code == "wall_fragments_merged"]
+@pytest.mark.parametrize("gap, walls", [(300, 1), (350, 1), (351, 2), (800, 2)])
+def test_inferred_pieces_are_joined_up_to_the_merge_gap_only(gap, walls):
+    found, issues = pair_walls(_pieces(gap), INFERRED)
+    assert len(found) == walls
+    assert bool([i for i in issues if i.code == "wall_fragments_merged"]) == (walls == 1)
+
+
+@pytest.mark.parametrize("gap", [100, 300, 350])
+def test_explicit_walls_keep_their_small_gaps(gap):
+    for settings in (DEFAULTS, replace(DEFAULTS, merge_wall_fragments_handles=frozenset({"a0", "b0"}))):  # one side drawn
+        found, issues = pair_walls(_pieces(gap), settings)
+        assert len(found) == 2 and not [i for i in issues if i.code == "wall_fragments_merged"]
+
+
+def test_a_marker_in_the_gap_is_never_closed_over():
+    assert len(pair_walls(_pieces(320), INFERRED, [(2000, 0, 2320, 200)])[0]) == 2
+
+
+def test_a_clean_plan_gets_no_closing_fallback():
+    p = read_dxf(ROOT / "fixtures/input/fixture_a.dxf", 3000, ceiling_height=3000)
+    assert p.buildings[0].floors[0].rooms and not [i for i in p.issues if i.code == "room_closed_over_gaps"]
+
+
+def test_drawn_walls_that_close_no_room_report_the_fallback_closure(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for x0, x1 in ((0, 1700), (2500, 4200)):  # the south wall, an 800 mm doorway with no marker or jambs
+        for y in (0, 200):
+            msp.add_line((x0, y), (x1, y), dxfattribs={"layer": "A-WALL"})
+    for x0, y0, x1, y1 in ((0, 200, 0, 3000), (200, 200, 200, 2800), (4000, 200, 4000, 2800), (4200, 200, 4200, 3000),
+                           (200, 2800, 4000, 2800), (0, 3000, 4200, 3000)):
+        msp.add_line((x0, y0), (x1, y1), dxfattribs={"layer": "A-WALL"})
+    doc.saveas(tmp_path / "open.dxf")
+    off = read_dxf(tmp_path / "open.dxf", 3000, ceiling_height=3000, settings=replace(DEFAULTS, close_rooms_when_none=False, bridge_unmarked_gaps=False))
+    on = read_dxf(tmp_path / "open.dxf", 3000, ceiling_height=3000, settings=replace(DEFAULTS, bridge_unmarked_gaps=False))
+    assert not off.buildings[0].floors[0].rooms
+    assert on.buildings[0].floors[0].rooms and "room_closed_over_gaps" in [i.code for i in on.issues]
 
 
 def _box(doorway):

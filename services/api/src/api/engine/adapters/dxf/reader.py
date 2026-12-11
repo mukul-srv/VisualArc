@@ -700,7 +700,8 @@ def read_dxf(
         auto = find_walls(entities, mm, settings)
     inferred_walls = bool(auto and auto.segments)
     if inferred_walls:
-        settings = replace(settings, merge_across_layers=True, merge_wall_fragments_mm=settings.trace_merge_gap_mm)
+        settings = replace(settings, merge_across_layers=True,
+                           merge_wall_fragments_handles=frozenset(s.handle for s in auto.segments))
     segments: list[Segment] = list(auto.segments) if auto else []
     curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
@@ -1294,6 +1295,11 @@ def read_dxf(
             found, room_issues, outline = closed, closed_issues, [*pieces, *fills, *virtual]
             pieces = [*pieces, *fills]
             issues += completion_issues
+            issues.append(Issue(
+                code="room_closed_over_gaps", severity="warning",
+                message=f"the drawn walls close no room, so {len(closed)} room(s) were closed by joining wall ends "
+                f"within {settings.complete_snap_mm:g} mm and outlining openings of up to "
+                f"{settings.complete_virtual_max_mm:g} mm (inferred, not drawn)"))
     if paired and not boundaries and not floor_layer_seen and settings.infer_floor_boundary:
         inferred, note = _infer_boundaries(paired, outline, found, settings)
         boundaries += inferred
