@@ -362,7 +362,7 @@ def _thickness_modes(cands: dict[_Axial, list[_Axial]], settings: Settings, tol:
 def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple[list[_Axial], list[tuple]]:
     """Walls drawn as 3-4 parallel lines (a brick cavity, a lined wall): lines with the same run (both ends within
     tol), each within the wall thickness range of the next, 3 or 4 in all, outer faces within that range, one gap
-    thinner than a wall could be (a cavity, a lining), and no other line between the outer ones. Returns (the other lines, raw walls (start, end, thickness, sources)).
+    thinner than a wall could be, or at the thinnest wall and clearly thinner than the others (a cavity, a lining), and no other line between the outer ones. Returns (the other lines, raw walls (start, end, thickness, sources)).
     Anything else is left for the pairing, which blocks it as ambiguous."""
     lo_t, hi_t = settings.wall_thickness_min_mm - tol, settings.wall_thickness_max_mm + tol
     used: set[_Axial] = set()
@@ -388,7 +388,11 @@ def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple
                 gaps = [b.c - a.c for a, b in pairwise(ch)]
                 # distinct lines (one line on two layers is a conflict), and one gap too thin for a wall:
                 # evenly spaced lines are two walls sharing a line, which stays ambiguous
-                if min(gaps) <= tol or min(gaps) > settings.wall_thickness_min_mm + tol:
+                thin = settings.wall_thickness_min_mm
+                if min(gaps) <= tol or not any(
+                    g < thin - tol or (g <= thin + tol and all(h > g + tol for m, h in enumerate(gaps) if m != k))
+                    for k, g in enumerate(gaps)
+                ):
                     continue
                 if any(b not in ch and ch[0].c + tol < b.c < ch[-1].c - tol and min(b.hi, ch[0].hi) - max(b.lo, ch[0].lo) > tol
                        for b in axial if b.axis == axis):
@@ -660,9 +664,10 @@ def _mitres(walls: list[PairedWall], settings: Settings) -> list[Polygon]:
             if j <= i or not (skew(a) or skew(b)):
                 continue
             shared: list[Point2] = []
-            for s in a.sources:
+            faces = lambda w: w.sources[:2] if w.cavity else w.sources  # a cavity wall's inner lines are no corner
+            for s in faces(a):
                 for p in (s.start, s.end):
-                    if any(math.dist(p, q) <= tol for t in b.sources for q in (t.start, t.end)) and all(
+                    if any(math.dist(p, q) <= tol for t in faces(b) for q in (t.start, t.end)) and all(
                             math.dist(p, r) > tol for r in shared):
                         shared.append(p)
             if len(shared) != 2 or not thk_min - tol <= math.dist(*shared) <= thk_max + tol:

@@ -79,3 +79,50 @@ def test_cavity_wall_in_a_room_has_inferred_thickness_and_keeps_its_layers(tmp_p
     (south,) = [w for w in f.walls if w.thickness.value > 250]
     assert south.thickness.value == pytest.approx(254) and south.thickness.source == "inferred" and len(south.sources) == 4
     assert "cavity_wall_read" in _codes(p.issues) and "ambiguous_pairing" not in _codes(p.issues)
+
+
+def _room(tmp_path, south, marker=None, partition=None, layer_marker="A-DOOR"):
+    """A 6000 x 4000 room whose south wall is drawn with the lines at `south` (y); a marker rectangle and a
+    partition (x of its two faces, from the south wall to the north wall) are optional."""
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    doc.layers.add(layer_marker)
+    msp = doc.modelspace()
+    top = south[-1]
+    for y in south:
+        msp.add_line((0, y), (6000, y), dxfattribs={"layer": "A-WALL"})
+    for x in (0, 200, 5800, 6000):  # the side walls: from the south wall's top face to the north wall
+        msp.add_line((x, top), (x, 3800 if x in (200, 5800) else 4000), dxfattribs={"layer": "A-WALL"})
+    for y in (3800, 4000):
+        msp.add_line((0, y), (6000, y), dxfattribs={"layer": "A-WALL"})
+    if partition:
+        for x in partition:
+            msp.add_line((x, top), (x, 3800), dxfattribs={"layer": "A-WALL"})
+    if marker:
+        x0, x1 = marker
+        msp.add_lwpolyline([(x0, 0), (x1, 0), (x1, top), (x0, top)], close=True, dxfattribs={"layer": layer_marker})
+    doc.saveas(tmp_path / "r.dxf")
+    return read_dxf(tmp_path / "r.dxf", 2700, ceiling_height=2700)
+
+
+@pytest.mark.parametrize("south", [(0, 102, 152, 254), (0, 12.5, 102.5, 115)])
+@pytest.mark.parametrize("layer, kind", [("A-DOOR", "door"), ("A-GLAZ", "window")])
+def test_a_marker_across_a_cavity_wall_cuts_every_line_and_makes_one_opening(tmp_path, south, layer, kind):
+    p = _room(tmp_path, south, marker=(2000, 3000), layer_marker=layer)
+    f = p.buildings[0].floors[0]
+    codes = _codes(p.issues)
+    assert [o.kind for o in f.openings] == [kind] and f.openings[0].width.value == pytest.approx(1000)
+    assert "ambiguous_pairing" not in codes and not [i for i in p.issues if i.severity == "blocking"]
+    assert len([w for w in f.walls if w.thickness.value == pytest.approx(south[-1])]) == 2  # the two pieces either side
+
+
+def test_thin_gap_must_be_thinner_than_a_wall_not_equal_to_the_thinnest():
+    walls, issues = pair_walls([_h(f"h{n}", y) for n, y in enumerate((0, 50, 100))])
+    assert not any(w.cavity for w in walls) and "cavity_wall_read" not in _codes(issues)
+
+
+def test_a_partition_meeting_a_cavity_wall_still_closes_two_rooms(tmp_path):
+    p = _room(tmp_path, (0, 102, 152, 254), partition=(2900, 3100))
+    f = p.buildings[0].floors[0]
+    assert len(f.rooms) == 2 and not [i for i in p.issues if i.severity == "blocking"]
+    assert "ambiguous_pairing" not in _codes(p.issues)

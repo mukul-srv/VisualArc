@@ -308,7 +308,12 @@ def cut_walls_at_markers(
                 for c in (c0, c1)
             ]
             if all(len(f) == 1 for f in faces):
-                hits.append((axis, lo, hi, [f[0] for f in faces]))
+                inner = [  # a cavity or lined wall: the lines between the faces are cut as well
+                    i for i, s in enumerate(segs)
+                    if (a := _axial(s, tol)) and a.axis == axis and c0 + tol < a.c < c1 - tol
+                    and a.lo < lo - tol and a.hi > hi + tol
+                ]
+                hits.append((axis, lo, hi, [f[0] for f in faces] + inner))
         if len(hits) != 1:  # none, or a square marker that could cut either way: not guessed
             continue
         axis, lo, hi, idx = hits[0]
@@ -321,7 +326,7 @@ def cut_walls_at_markers(
                         (q, a.c) if axis == "h" else (a.c, q))
                 for p, q in pieces
             ]))
-        faces_cut = [segs[i] for i in idx]
+        faces_cut = [segs[i] for i in idx[:2]]
         for i, pieces in sorted(cut, reverse=True):
             segs[i : i + 1] = pieces
         issues.append(
@@ -619,7 +624,7 @@ def _resolve(
         end = (end[0], chain[0].start[1]) if _geom(chain[0])[0] == "h" else (chain[0].start[0], end[1])
         m = PairedWall(
             "", chain[0].start, end, w.thickness,
-            tuple(s for c in chain for s in c.sources), w.cavity,
+            tuple(s for c in chain for s in c.sources), any(c.cavity for c in chain),
         )  # fmt: skip
         merged.append(m)
         host_of.update({id(c): m for c in chain})
