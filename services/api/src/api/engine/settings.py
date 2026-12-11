@@ -205,8 +205,14 @@ class Settings:
     # A wall line with partners at different distances over the same stretch is resolved only when
     # one distance clearly dominates: every other partner shares at most this fraction of the chosen
     # distance's shared length with the line (a corner or a stub touching it, not a second wall).
-    # Otherwise the pairing stays blocking. PROVISIONAL: a round fraction, not from a standard.
+    # Otherwise the drawing's own wall thicknesses decide, or the line is left out. PROVISIONAL: a round
+    # fraction, not from a standard.
     partner_dominance_ratio: float = 0.1
+    # Competing partners are then settled by the dominant thicknesses of the clear pairs: distances within
+    # thickness_mode_tol_mm are one thickness, which counts when it has at least two pairs and this share of
+    # the clear pairs' length. PROVISIONAL: round values.
+    thickness_mode_tol_mm: float = 10.0
+    thickness_mode_min_share: float = 0.15
 
     # A floor drawn without any floor-outline entity gets one inferred from the closed wall perimeter
     # (the interior faces of the walls around each enclosed space), reported as a warning.
@@ -226,8 +232,29 @@ class Settings:
     layer_name_hints: tuple[tuple[str, str], ...] = (
         ("PUERYVENTA", "door or window"), ("PUERTA", "door"), ("VENTANA", "window"), ("MURO", "wall"),
         ("DOOR", "door"), ("WINDOW", "window"), ("FENSTER", "window"), ("DØR", "door"),
-        ("VINDUE", "window"), ("TÜR", "door"),
+        ("VINDUE", "window"), ("TÜR", "door"), ("ESQUADRIA", "door or window"), ("JANELA", "window"),
+        ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"),
     )
+
+    # Layer-agnostic walls (engine/perceive/): used only when nothing lies on a mapped wall or floor layer.
+    # Layers whose names say annotation or furniture are not read as walls (fnmatch, upper case), nor are
+    # dashed linetypes (overhead or hidden). Both are cues only and always reported.
+    auto_walls: bool = True
+    auto_skip_layer_patterns: tuple[str, ...] = (
+        "*DIM*", "*TEXT*", "*ANNO*", "*HATC*", "*FURN*", "*MUEB*", "*MOBIL*", "*AXIS*", "*GRID*", "DEFPOINTS",
+    )
+    auto_skip_linetypes: tuple[str, ...] = ("*DASH*", "*HIDDEN*", "*CENTER*", "*DOT*")
+    # Text traced as lines: at least text_cluster_min strokes shorter than text_stroke_max_mm, each within
+    # text_cluster_gap_mm of the next. PROVISIONAL: round values (drawing lettering is 100-300 mm high).
+    text_stroke_max_mm: float = 150.0
+    text_cluster_gap_mm: float = 100.0
+    text_cluster_min: int = 6
+    # Stair treads: block_min_treads or more equal parallel lines, equally spaced this far apart.
+    tread_spacing_mm: tuple[float, float] = (200.0, 400.0)
+    # A sheet frame is a rectangle around everything else; each side spans at least this share of it.
+    frame_side_cover: float = 0.9
+    # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
+    merge_across_layers: bool = False
 
     # An unmarked gap in a wall run (no opening marker) becomes an opening when its width is within this
     # range (doors and windows; narrower is a slot, wider is a missing wall or an open front). Reported per
