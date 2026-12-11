@@ -251,8 +251,12 @@ class Settings:
     text_cluster_min: int = 6
     # Stair treads: block_min_treads or more equal parallel lines, equally spaced this far apart.
     tread_spacing_mm: tuple[float, float] = (200.0, 400.0)
-    # A sheet frame is a rectangle around everything else; each side spans at least this share of it.
+    # A sheet frame is a rectangle around everything else; each side spans at least this share of it, and a
+    # drawing of fewer than frame_min_segments lines is only the rectangle itself.
     frame_side_cover: float = 0.9
+    frame_min_segments: int = 5
+    # Walls are not inferred when one read holds more floor prefixes than this: floors may lie on top of each other.
+    auto_walls_max_floor_prefixes: int = 1
     # Traced scans (inferred walls only): lines vectorised from a picture wobble and come in short pieces. When
     # at least trace_jitter_share of the near-straight lines are slightly off the axes, lines within
     # trace_axis_tol_deg are straightened, offsets within one of trace_jitter_mm become one line (each value is a

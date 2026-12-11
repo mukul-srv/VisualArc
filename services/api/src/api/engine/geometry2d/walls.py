@@ -341,17 +341,21 @@ def _overlap_pairs(axial: list[_Axial], tol: float) -> list[tuple[int, int]]:
 
 def _thickness_modes(cands: dict[_Axial, list[_Axial]], settings: Settings, tol: float) -> list[tuple[float, float]]:
     """The drawing's dominant wall thicknesses as (min, max) ranges, from the pairs neither of whose lines has
-    competing partners: each holds at least two pairs and `thickness_mode_min_share` of their shared length."""
+    competing partners: each holds at least two walls (pairs on different line positions, so one wall split into
+    pieces is one) and `thickness_mode_min_share` of their shared length."""
     clear = {a for a, partners in cands.items() if partners and not _clash(a, partners, tol)}
-    pairs = sorted((abs(a.c - b.c), _shared(a, b)) for a in clear for b in cands[a] if b in clear and a.c < b.c)
+    step = settings.thickness_mode_tol_mm
+    pairs = sorted((abs(a.c - b.c), _shared(a, b), (a.axis, round(a.c / step), round(b.c / step)))
+                   for a in clear for b in cands[a] if b in clear and a.c < b.c)
     groups: list[list[tuple]] = []
     for p in pairs:
         if groups and p[0] - groups[-1][0][0] <= settings.thickness_mode_tol_mm:
             groups[-1].append(p)
         else:
             groups.append([p])
-    need = settings.thickness_mode_min_share * sum(length for _, length in pairs)
-    return [(g[0][0] - tol, g[-1][0] + tol) for g in groups if len(g) > 1 and sum(length for _, length in g) >= need]
+    need = settings.thickness_mode_min_share * sum(length for _, length, _ in pairs)
+    return [(g[0][0] - tol, g[-1][0] + tol) for g in groups
+            if len({at for *_, at in g}) > 1 and sum(length for _, length, _ in g) >= need]
 
 
 def pair_walls(

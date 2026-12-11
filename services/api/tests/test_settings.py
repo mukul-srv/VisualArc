@@ -87,6 +87,8 @@ def test_defaults_match_document_08():
         "text_cluster_min": 6,
         "tread_spacing_mm": (200.0, 400.0),
         "frame_side_cover": 0.9,
+        "frame_min_segments": 5,
+        "auto_walls_max_floor_prefixes": 1,
         "merge_across_layers": False,
         "trace_jitter_share": 0.2,
         "trace_axis_tol_deg": 2.0,

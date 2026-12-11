@@ -640,7 +640,7 @@ def read_dxf(
     entities = [e for e in doc.modelspace() if not scope or e.dxf.handle in scope.handles]
     auto = None
     if settings.auto_walls and not blank and not _on_plan_layer(entities, settings) and (
-            scope or len(floor_prefixes(entities, settings)) < 2):
+            scope or len(floor_prefixes(entities, settings)) <= settings.auto_walls_max_floor_prefixes):
         auto = find_walls(entities, mm, settings)
     inferred_walls = bool(auto and auto.segments)
     if inferred_walls:

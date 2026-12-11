@@ -46,7 +46,7 @@ export function focusSelector(a: FixAction): string {
 // engine assumed or a note about the input, not a defect (still counted and listed).
 const CATALOG: Record<string, Entry> = {
   ambiguous_pairing: { title: "Unclear wall lines left out", help: "A line pairs with more than one parallel line, so no wall was made from it. Add the wall in the plan editor, or draw it once as a clean pair." },
-  layers_auto_mapped: { title: "Walls found without layer names", help: "Nothing was on a wall layer, so walls were worked out from parallel lines. Map your layers under Layer conventions to override.", info: true },
+  layers_auto_mapped: { title: "Walls found without layer names", help: "Nothing was on a wall layer, so walls were worked out from parallel lines. Map your layers under Layer conventions to override." },
   layers_auto_map_skipped: { title: "Walls could not be worked out", help: "Nothing was on a wall layer and the walls could not be inferred (the note says why). Check the drawing units or map your wall layer." },
   noise_segments_skipped: { title: "Lines not read as walls", help: "Lettering, stair treads, frames and other lines that cannot be wall faces were left out of the walls.", info: true },
   traced_lines_straightened: { title: "Traced lines straightened", help: "The drawing looks traced from a picture, so wobbly pieces were joined into straight wall lines. Check the walls against the drawing.", info: true },

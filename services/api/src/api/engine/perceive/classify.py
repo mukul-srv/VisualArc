@@ -47,7 +47,7 @@ def _frame(segments: list[Segment], settings: Settings) -> list[Segment]:
     """Lines on all four sides of everything drawn with no parallel line within a wall thickness inside them:
     a sheet frame, not an outer wall (which has its inner face there).
     shortcut: a double-line frame is not found; S3 (sheet understanding) handles sheets."""
-    if len(segments) < 5:  # nothing but the rectangle itself: nothing to frame
+    if len(segments) < settings.frame_min_segments:  # nothing but the rectangle itself: nothing to frame
         return []
     tol = settings.tolerance_mm
     boxes = [_box(s) for s in segments]
