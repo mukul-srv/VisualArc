@@ -15,7 +15,7 @@ const form = (o: Partial<FormValues> = {}): FormValues => ({
   units: "",
   doorHeight: "",
   windowHeight: "",
-  windowSill: "",
+  windowSill: "", scaleRatio: "",
   ...o,
 });
 
@@ -81,7 +81,7 @@ test("a doubtful size offers the units override and unlocks the form", () => {
   // doubt about the units unlocks only what wrong units can cause: other blocking issues still lock
   expect(unresolvable([...pre.issues, issue("wall_height_missing", "blocking")], true).map((i) => i.code)).toEqual(["wall_height_missing"]);
   expect(unresolvable(pre.issues, false).map((i) => i.code)).toEqual(["no_walls"]);
-  const f = { buildingType: "residential", wallHeight: "", ceilingHeight: "", units: "m", doorHeight: "", windowHeight: "", windowSill: "" } as FormValues;
+  const f = { buildingType: "residential", wallHeight: "", ceilingHeight: "", units: "m", doorHeight: "", windowHeight: "", windowSill: "", scaleRatio: "" } as FormValues;
   const r = buildRequest(pre, f);
   expect(r.ok && r.params.units_override).toBe(true);
   const plain = buildRequest({ ...pre, issues: [] }, f);

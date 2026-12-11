@@ -58,7 +58,7 @@ def _canonical_floor(path: str) -> dict:
 
 
 def segments_of(doc, handles: set[str] | None, k: float, off: tuple[float, float]) -> list[tuple]:
-    """(layer, x0, y0, x1, y1) in plan mm for LINEs and the edges of LWPOLYLINEs on the floor's entities."""
+    """(layer, x0, y0, x1, y1, handle) in plan mm for LINEs and the edges of LWPOLYLINEs on the floor's entities."""
     out = []
     ox, oy = off
     for e in doc.modelspace():
@@ -66,11 +66,11 @@ def segments_of(doc, handles: set[str] | None, k: float, off: tuple[float, float
             continue
         t, layer = e.dxftype(), e.dxf.layer
         if t == "LINE":
-            out.append((layer, e.dxf.start.x * k - ox, e.dxf.start.y * k - oy, e.dxf.end.x * k - ox, e.dxf.end.y * k - oy))
+            out.append((layer, e.dxf.start.x * k - ox, e.dxf.start.y * k - oy, e.dxf.end.x * k - ox, e.dxf.end.y * k - oy, e.dxf.handle))
         elif t == "LWPOLYLINE":
             pts = [(p.x * k - ox, p.y * k - oy) for p in e.vertices_in_wcs()]
             ring = pts + pts[:1] if e.closed else pts
-            out += [(layer, a[0], a[1], b[0], b[1]) for a, b in itertools.pairwise(ring)]
+            out += [(layer, a[0], a[1], b[0], b[1], e.dxf.handle) for a, b in itertools.pairwise(ring)]
     return out
 
 
@@ -82,7 +82,7 @@ def overlay_of(fl: dict, segs: list[tuple], settings) -> dict:
     cap = settings.plan_overlay_max_segments
     return {
         "source": {
-            "segments": [{"layer": s[0], "wall": s[0].upper() in walls, "p": [s[1], s[2], s[3], s[4]]} for s in segs[:cap]],
+            "segments": [{"layer": s[0], "wall": s[0].upper() in walls, "p": [s[1], s[2], s[3], s[4]], "handle": s[5]} for s in segs[:cap]],
             "total": len(segs),
             "truncated": len(segs) > cap,
         },

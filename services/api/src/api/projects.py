@@ -781,7 +781,8 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
             top = max(f["elevation"]["value"] for f in manifest["floors"]) if manifest["floors"] else None
             current = list(manifest["floors"])  # lowest first, so each floor sees the fresh stairs below it
             for f in sorted(manifest["floors"], key=lambda g: g["elevation"]["value"]):
-                own = overrides if not scaled or f["id"] in scaled else {
+                # a traced floor's walls are already real millimetres (its picture is calibrated): never rescaled
+                own = overrides if (not scaled or f["id"] in scaled) and not f.get("underlay") else {
                     k: v for k, v in overrides.items() if k != "scale_ratio"}
                 moved, found = _replay(db, pid, f, own, f["elevation"]["value"] == top,
                                        user_id, progress, floors=current)

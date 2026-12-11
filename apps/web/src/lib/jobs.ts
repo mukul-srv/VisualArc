@@ -1,4 +1,4 @@
-import { API_BASE, send, type FloorParams, type GenerationParams, type Issue, type Failure, type Result } from "./api";
+import { API_BASE, send, type FloorParams, type GenerationParams, type Issue, type Failure, type Result, type DrawingScale } from "./api";
 import { finishJob, progressJob, startJob } from "./job-store";
 import type { OverlayData } from "./overlay";
 import type { Floor } from "./project";
@@ -101,6 +101,7 @@ export type DraftFloor = {
   issues: Issue[];
   stats: { walls: number; openings: number; rooms: number; area: number } | null; // area in mm2
   overlay: Omit<OverlayData, "floor_id"> | null;
+  scale?: DrawingScale | null;
 };
 export type DraftResult = { floors: DraftFloor[]; blocking: boolean };
 export type DraftBody = Omit<GenerationParams, "upload_id"> & { floors?: unknown[]; conventions?: unknown };

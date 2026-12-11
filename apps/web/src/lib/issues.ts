@@ -11,6 +11,7 @@ export type FixAction =
   | { kind: "layer"; label: string }
   | { kind: "param"; label: string; field: "wallHeight" | "ceilingHeight" }
   | { kind: "units"; label: string }
+  | { kind: "scale"; label: string }
   | { kind: "split"; label: string };
 
 type Entry = { title: string; help: string; info?: true };
@@ -24,7 +25,7 @@ const ACTIONS: Record<string, FixAction> = {
   units_missing: SET_UNITS,
   units_conflict: SET_UNITS,
   units_implausible: SET_UNITS,
-  scale_unconfirmed: SET_UNITS,
+  scale_unconfirmed: { kind: "scale", label: "Set scale" },
   dimension_scale_mismatch: SET_UNITS,
   block_symbol_ambiguous: MAP_LAYER,
   wall_height_missing: { kind: "param", label: "Set wall height", field: "wallHeight" },
@@ -39,6 +40,7 @@ export function focusSelector(a: FixAction): string {
     case "layer": return 'section[aria-label="Layer conventions"] select';
     case "param": return `#f-${a.field}`;
     case "units": return "#f-units";
+    case "scale": return '[aria-label="Change scale"]';
     case "split": return 'input[aria-label^="Name "]';
   }
 }
