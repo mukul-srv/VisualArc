@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 
 import type { DrawingScale } from "../lib/api";
 import { leaveDialog } from "../lib/leave-dialog";
 import { fit, toPlan, toScreen, type OverlayData } from "../lib/overlay";
-import { measuredRatio, parseRatio, roundRatio } from "../lib/scale";
+import { MAX_RATIO, measuredRatio, parseRatio, roundRatio } from "../lib/scale";
 import { themeColor } from "../lib/theme-color";
 import { Hint } from "./Hint";
 import { RatioRow } from "./ScaleFields";
@@ -93,17 +93,24 @@ export function ScaleDialog(p: Props) {
     setInvalid(null);
     if (plan !== null && typeof plan !== "string") return;
     setPlan(null);
-    p.loadPlan().then((r) => alive.current && setPlan(typeof r !== "string" && !r.segments.length ? "There are no lines to measure on." : r));
+    p.loadPlan()
+      .then((r) => alive.current && setPlan(typeof r !== "string" && !r.segments.length ? "There are no lines to measure on." : r))
+      .catch(() => alive.current && setPlan("The plan could not be loaded. Close this and try again."));
   }
 
   function apply() {
     let n: number | null;
     if (mode === "ratio") {
       n = parseRatio(ratio);
-      if (n === null) return setInvalid("Enter the N of 1:N, a number above 0 and at most 100000.");
+      if (n === null) return setInvalid(`Enter the N of 1:N, a number above 0 and at most ${MAX_RATIO}.`);
     } else {
-      n = plan && typeof plan !== "string" && points.length === 2 ? measuredRatio(plan.ratio, points[0], points[1], Number(length)) : null;
-      if (n === null) return setInvalid("Click two different points and enter their real distance in mm.");
+      const real = Number(length);
+      n = plan && typeof plan !== "string" && points.length === 2 ? measuredRatio(plan.ratio, points[0], points[1], real) : null;
+      if (n === null) {
+        // measuredRatio is null for two reasons: same point twice / no length, or a ratio above the maximum
+        const distinct = points.length === 2 && (points[0][0] !== points[1][0] || points[0][1] !== points[1][1]);
+        return setInvalid(distinct && real > 0 ? `That length gives a scale above 1:${MAX_RATIO}. Enter a smaller real distance, or click points further apart.` : "Click two different points and enter their real distance in mm.");
+      }
     }
     setInvalid(null);
     p.onApply(n);
@@ -118,6 +125,7 @@ export function ScaleDialog(p: Props) {
           <RatioRow checked={mode === "ratio"} value={ratio} onPick={() => setMode("ratio")} onChange={(v) => { setMode("ratio"); setRatio(v); }} />
           <br />
           <label><input type="radio" checked={mode === "measure"} onChange={measure} /> Measure a known length</label>
+          <Hint text="Measuring needs a pointer. From the keyboard, type the ratio above instead." />
           {mode === "measure" && (
             <div>
               {plan === null && <p role="status">Loading the plan…</p>}

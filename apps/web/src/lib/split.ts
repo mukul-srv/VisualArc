@@ -30,8 +30,8 @@ export const initialRows = (cs: FloorCandidate[]): SplitRow[] =>
     offsetY: String(c.proposed_offset.y),
   }));
 
-/** After a new read: other floors start over; the same floors keep what the user typed. A new scale or unit moves the
- *  proposed offsets (they are in mm), so those are taken again. */
+/** After a new read: a changed floor count starts every row over; otherwise the rows keep what the user typed. A new
+ *  scale or unit moves the proposed offsets (they are in mm), so those are taken again even for kept rows. */
 export function refreshRows(rows: SplitRow[], cs: FloorCandidate[], rescaled: boolean): SplitRow[] {
   if (rows.length !== cs.length) return initialRows(cs);
   return rescaled ? rows.map((r, i) => ({ ...r, offsetX: String(cs[i].proposed_offset.x), offsetY: String(cs[i].proposed_offset.y) })) : rows;
