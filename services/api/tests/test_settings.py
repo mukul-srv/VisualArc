@@ -75,6 +75,19 @@ def test_defaults_match_document_08():
         "roof_simplify_mm": 50.0,
         "roof_skeleton_max_events": 100_000,
         "roof_skeleton_max_queue": 20_000,
+        "thickness_mode_tol_mm": 10.0,
+        "thickness_mode_min_share": 0.15,
+        "auto_walls": True,
+        "auto_skip_layer_patterns": (
+            "*DIM*", "*TEXT*", "*ANNO*", "*HATC*", "*FURN*", "*MUEB*", "*MOBIL*", "*AXIS*", "*GRID*", "DEFPOINTS",
+        ),
+        "auto_skip_linetypes": ("*DASH*", "*HIDDEN*", "*CENTER*", "*DOT*"),
+        "text_stroke_max_mm": 150.0,
+        "text_cluster_gap_mm": 100.0,
+        "text_cluster_min": 6,
+        "tread_spacing_mm": (200.0, 400.0),
+        "frame_side_cover": 0.9,
+        "merge_across_layers": False,
         "flat_roof_label_words": ("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA"),
         "roof_shed_pitch_deg": 10.0,
         "roof_shed_max_rise_mm": 1500.0,
@@ -148,7 +161,8 @@ def test_defaults_match_document_08():
         "layer_name_hints": (
             ("PUERYVENTA", "door or window"), ("PUERTA", "door"), ("VENTANA", "window"), ("MURO", "wall"),
             ("DOOR", "door"), ("WINDOW", "window"), ("FENSTER", "window"), ("DØR", "door"),
-            ("VINDUE", "window"), ("TÜR", "door"),
+            ("VINDUE", "window"), ("TÜR", "door"), ("ESQUADRIA", "door or window"), ("JANELA", "window"),
+            ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"),
         ),
         "plan_overlay_max_segments": 6000,
         "edit_match_tolerance_mm": 1.0,
@@ -299,7 +313,8 @@ def _dxf(tmp_path: Path, wall_layer: str, notes: int = 0) -> Path:
 
 def test_reader_uses_settings_layers_and_ref_cap(tmp_path: Path):
     path = _dxf(tmp_path, "s-wall", notes=3)
-    assert "no_walls" in [i.code for i in read_dxf(path, 3000, ceiling_height=3000).issues]
+    auto = read_dxf(path, 3000, ceiling_height=3000)  # not a mapped layer: inferred, and said so
+    assert "layers_auto_mapped" in [i.code for i in auto.issues]
     p = read_dxf(path, 3000, ceiling_height=3000, settings=Settings(wall_layer="S-WALL", unmapped_ref_cap=2))
     assert len(p.buildings[0].floors[0].walls) == 1  # layer match is case-insensitive
     (notes,) = [i for i in p.issues if i.code == "unmapped_layer"]
