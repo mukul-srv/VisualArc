@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.17.0",
+  "schema_version": "0.18.0",
   "id": "fixture_openings",
   "units": "mm",
   "source_file": "fixture_openings.dxf",
@@ -972,6 +972,8 @@
               "swing": {
                 "hinge": "start",
                 "opens_toward": "+y",
+                "side": null,
+                "provenance": "source_extracted",
                 "source": {
                   "format": "dxf",
                   "layer": "A-DOOR",
@@ -1048,6 +1050,8 @@
               "swing": {
                 "hinge": "start",
                 "opens_toward": "+x",
+                "side": null,
+                "provenance": "source_extracted",
                 "source": {
                   "format": "dxf",
                   "layer": "A-DOOR",
@@ -1240,6 +1244,8 @@
               "swing": {
                 "hinge": "start",
                 "opens_toward": "-x",
+                "side": null,
+                "provenance": "source_extracted",
                 "source": {
                   "format": "dxf",
                   "layer": "A-DOOR",

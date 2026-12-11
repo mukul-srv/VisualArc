@@ -46,7 +46,10 @@ from api.engine.settings import DEFAULTS
 # Older files read unchanged.
 # 0.16.0: stairwell openings. Ceiling.holes: the ceiling is open over each stair of its floor (footprint plus
 # `Settings.stairwell_clearance_mm`), as are the slab and floor boundary of a floor over its own stair.
-SCHEMA_VERSION = "0.17.0"
+# 0.18.0: door swings on diagonal hosts. Swing.opens_toward is optional and Swing gains `side` ("left"/"right" of
+# the span direction start -> end, y up): exactly one of the two is set (axis doors keep opens_toward). Swing also
+# gains `provenance` (source_extracted = the arc; user_provided = set in an edit). Older files read unchanged.
+SCHEMA_VERSION = "0.18.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -337,8 +340,16 @@ class Swing(_Model):
     """Door swing read from the arc symbol on the door layer; the leaf is modelled closed."""
 
     hinge: Literal["start", "end"]  # the span end the arc is centred on (start = lower coordinate)
-    opens_toward: Literal["+x", "-x", "+y", "-y"]  # plan direction the leaf swings to
-    source: SourceRef  # the arc
+    opens_toward: Literal["+x", "-x", "+y", "-y"] | None = None  # plan direction the leaf swings to (axis hosts)
+    side: Literal["left", "right"] | None = None  # diagonal hosts: left/right of the span start -> end, y up
+    provenance: Literal["source_extracted", "user_provided"] = "source_extracted"
+    source: SourceRef  # the arc, or the edit that set it
+
+    @model_validator(mode="after")
+    def _one_side(self) -> "Swing":
+        if (self.opens_toward is None) == (self.side is None):
+            raise ValueError("a swing has exactly one of opens_toward (axis host) and side (diagonal host)")
+        return self
 
 
 class OpeningDetail(_Model):
