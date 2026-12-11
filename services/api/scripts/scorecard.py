@@ -107,7 +107,7 @@ def main(args: list[str]) -> None:
         if (root / "answers.json").is_file():
             answers = json.loads((root / "answers.json").read_text("utf-8"))
         # one row per drawing: copies and a DXF converted from a DWG share its stem; the DWG is what a user uploads
-        found = sorted((p for p in root.rglob("*") if p.suffix.lower() in KINDS), key=lambda p: p.suffix.lower() == ".dwg")
+        found = sorted((p for p in root.rglob("*") if p.suffix.lower() in KINDS), key=lambda p: (p.suffix.lower() == ".dwg", str(p)))
         files = [(p, answers.get(p.name)) for p in sorted({p.stem.lower(): p for p in found}.values())]
         read = score_corpus_file
     else:
