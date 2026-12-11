@@ -187,3 +187,10 @@ def test_axis_swing_needs_exactly_one_of_opens_toward_and_side():
     for kw in ({}, {"opens_toward": "+x", "side": "left"}):
         with pytest.raises(ValidationError):
             Swing(hinge="start", source=ref, **kw)
+
+
+def test_ifc_writes_a_diagonal_door_swing_as_swing_side(tmp_path):
+    p = _door_dxf(tmp_path, [(800.0, -H, 0, 90)])
+    data, _ = build_ifc([(p, (0.0, 0.0))])
+    text = data.decode() if isinstance(data, bytes) else data
+    assert "swing_side" in text and "swing_opens_toward" not in text

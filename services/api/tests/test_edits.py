@@ -464,9 +464,10 @@ def test_op_ids_must_be_the_webs_e_number(bad):
 
 def test_swing_set_in_an_edit_is_user_provided_and_axis_hosts_keep_opens_toward(two):
     _, f = _read(two)
-    top = next(w for w in f.walls if w.centreline.start[1] == 100)
+    south = min((w for w in f.walls if w.centreline.start[1] == w.centreline.end[1]), key=lambda w: w.centreline.start[1])
+    y = south.centreline.start[1]
     def door(side, hinge, **kw):
-        return {"op": "add_opening", "id": "e1", "wall": _wall_ref(top), "kind": "door", "start": [1000, 100], "end": [1900, 100],
+        return {"op": "add_opening", "id": "e1", "wall": _wall_ref(south), "kind": "door", "start": [1000, y], "end": [1900, y],
                 "swing": {"hinge": hinge, "side": side}, **kw}
     _, f = _read(two, [door("left", "end")])
     s = f.openings[0].swing
@@ -518,7 +519,8 @@ def test_scale_change_that_would_drop_a_wall_is_blocked_only_for_a_floor_with_ed
 
 def test_scale_change_keeps_a_typed_wall_thickness_and_is_not_blocked(client, tmp_path):
     pid, fid = _project(client, tmp_path)
-    w = next(w for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == 4100)
+    xs = sorted({w["start"][0] for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == w["end"][0]})
+    w = next(w for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][0] == xs[1])  # the partition
     ref = {"start": w["start"], "end": w["end"], "thickness": w["thickness"], "handles": w["handles"]}
     thicker = {"op": "set_wall", "id": "e1", "target": ref, "start": w["start"], "end": w["end"], "thickness": 300}
     assert _edit(client, pid, fid, [thicker])["status"] == "succeeded"
@@ -529,10 +531,11 @@ def test_scale_change_keeps_a_typed_wall_thickness_and_is_not_blocked(client, tm
 
 def test_swing_of_a_reversed_opening_drag_is_read_against_its_own_direction(two):
     _, f = _read(two)
-    top = next(w for w in f.walls if w.centreline.start[1] == 100)
+    south = min((w for w in f.walls if w.centreline.start[1] == w.centreline.end[1]), key=lambda w: w.centreline.start[1])
+    y = south.centreline.start[1]
     def door(start, end, hinge, side):
-        return {"op": "add_opening", "id": "e1", "wall": _wall_ref(top), "kind": "door", "start": start, "end": end,
+        return {"op": "add_opening", "id": "e1", "wall": _wall_ref(south), "kind": "door", "start": start, "end": end,
                 "swing": {"hinge": hinge, "side": side}}
-    fwd = _read(two, [door([1000, 100], [1900, 100], "start", "left")])[1].openings[0].swing
-    rev = _read(two, [door([1900, 100], [1000, 100], "end", "right")])[1].openings[0].swing  # the same door, dragged backwards
+    fwd = _read(two, [door([1000, y], [1900, y], "start", "left")])[1].openings[0].swing
+    rev = _read(two, [door([1900, y], [1000, y], "end", "right")])[1].openings[0].swing  # the same door, dragged backwards
     assert (rev.hinge, rev.opens_toward) == (fwd.hinge, fwd.opens_toward) == ("start", "+y")
