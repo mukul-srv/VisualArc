@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import type { Kind } from "../../lib/furnish";
+import type { Kind, Piece } from "../../lib/furnish";
 import type { SwapOption } from "../../lib/furniture-edits";
 import { HELP } from "../../lib/help";
+import { PROVENANCE_LABEL } from "../../lib/selection";
 import Icon from "../Icon";
 
 const ADDABLE: Kind[] = ["sofa", "armchair", "coffee-table", "tv-unit", "rug", "plant", "floor-lamp", "bed", "bedside", "wardrobe", "counter", "fridge", "dining-table", "chair", "sideboard", "toilet", "vanity", "shower", "desk", "bookcase", "console", "stool", "island", "bench", "side-table", "shelving", "boxes"];
@@ -11,7 +12,7 @@ const name = (k: string) => k.replace("-", " ");
 const key = (o: { kind: string; model?: string | null }) => `${o.kind}|${o.model ?? ""}`;
 
 type Props = {
-  piece: { kind: Kind; model?: string; rotDeg: number } | null; // the selected piece
+  piece: { kind: Kind; model?: string; source: Piece["source"]; rotDeg: number } | null; // the selected piece
   inRoom: boolean; // a room is known (selected piece or a tapped floor): Add and Reset room apply
   canUndo: boolean;
   swap: SwapOption[];
@@ -36,7 +37,7 @@ export function FurnitureBar(p: Props) {
     <div role="toolbar" aria-label="Edit furniture" className="glass furn-bar">
       {p.piece && (
         <>
-          <span className="furn-name" title={HELP.furnitureEdit}>{name(p.piece.kind)}</span>
+          <span className="furn-name" title={`Placement: ${PROVENANCE_LABEL[p.piece.source]}. ${HELP.furnitureEdit}`}>{name(p.piece.kind)}</span>
           <button type="button" data-variant="ghost" aria-label="Turn left 90 degrees" title="Turn left 90°" onClick={() => p.onTurn(90)}>↶</button>
           <button type="button" data-variant="ghost" aria-label="Turn right 90 degrees" title="Turn right 90°" onClick={() => p.onTurn(-90)}>↷</button>
           <input type="range" min={0} max={359} step={1} aria-label="Turn" title="Turn freely" value={angle} onChange={(e) => setDraft(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />

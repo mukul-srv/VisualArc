@@ -97,3 +97,17 @@ export async function still(page: Page) {
     .toBe(true);
   return last;
 }
+
+export const furnitureBar = (page: Page) => page.getByRole("toolbar", { name: "Edit furniture" });
+
+/** Click across the 3D view until a piece is selected that `wanted` accepts (no fixture coordinates); returns the page point. */
+export async function selectAPiece(page: Page, wanted: () => Promise<boolean> = async () => true) {
+  const box = (await page.locator("canvas").first().boundingBox())!;
+  for (let y = 0.2; y < 0.75; y += 0.05)
+    for (let x = 0.2; x < 0.8; x += 0.05) {
+      const at = { x: box.x + box.width * x, y: box.y + box.height * y };
+      await page.mouse.click(at.x, at.y);
+      if ((await furnitureBar(page).getByRole("button", { name: "Delete piece" }).isVisible()) && (await wanted())) return at;
+    }
+  throw new Error("no such piece found in the view");
+}

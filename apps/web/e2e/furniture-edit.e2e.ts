@@ -1,21 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
-import { createProject, openDock, viewerReady } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { createProject, furnitureBar as bar, openDock, selectAPiece, viewerReady } from "./helpers";
 
 // Furniture editing in the 3D view: select a piece, change it, reload (the edit survives), and a bake made before the
 // edit is no longer offered. Pieces are found by scanning the view, never by fixture coordinates.
-const bar = (page: Page) => page.getByRole("toolbar", { name: "Edit furniture" });
-
-async function selectAPiece(page: Page) {
-  const view = page.locator("canvas").first();
-  const box = (await view.boundingBox())!;
-  for (let y = 0.2; y < 0.75; y += 0.05)
-    for (let x = 0.2; x < 0.8; x += 0.05) {
-      await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
-      if (await bar(page).getByRole("button", { name: "Delete piece" }).isVisible()) return;
-    }
-  throw new Error("no piece found in the view");
-}
-
 test("furniture: edit a piece, reload, the edit survives and an earlier bake is stale", async ({ page }) => {
   test.setTimeout(600_000);
   const pid = await createProject(page, `furn-${Date.now()}`, "fixture_openings.dxf");

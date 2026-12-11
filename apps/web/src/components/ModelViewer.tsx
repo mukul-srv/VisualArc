@@ -1536,7 +1536,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const editBar =
     canEdit && !walking && !measuring && (selPiece || barRoom) ? (
       <FurnitureBar
-        piece={selPiece ? { kind: selPiece.piece.kind, model: selPiece.piece.model, rotDeg: Math.round((((nowOf(selPiece.floor, selPiece.piece).rot * 180) / Math.PI) % 360 + 360) % 360) } : null}
+        piece={selPiece ? { kind: selPiece.piece.kind, model: selPiece.piece.model, source: selPiece.piece.source, rotDeg: Math.round((((nowOf(selPiece.floor, selPiece.piece).rot * 180) / Math.PI) % 360 + 360) % 360) } : null}
         inRoom={!!barRoom}
         canUndo={!!barFloor && (furniture[barFloor]?.length ?? 0) > 0}
         swap={selPiece ? swapOptions(selPiece.piece.kind, catalogue) : []}
