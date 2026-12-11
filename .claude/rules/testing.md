@@ -5,6 +5,6 @@ paths:
 ---
 # Testing rules
 - Every task needs acceptance criteria and relevant tests.
-- Run relevant tests, then the full applicable suite, before accepting work.
+- Run the relevant tests locally before accepting work; CI runs the full suite (the merge gate).
 - API: `cd services/api && uv run pytest`. Web: `cd apps/web && npm test`.
 - Never weaken tests to hide bugs. Never hardcode fixture coordinates to pass.
