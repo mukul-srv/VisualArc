@@ -33,7 +33,7 @@ def main(extra: list[str]) -> None:
     for path in [*sorted(ROOT.glob("**/*.dxf")), *map(Path, extra)]:
         try:
             row = score(path)
-        except Exception as e:  # one unreadable file is a result, not a stop
+        except Exception as e:  # noqa: BLE001 - one unreadable file is a result, not a stop
             row = {"file": path.name[:44], "floors": f"{type(e).__name__}: {e}"[:80]}
         print("| " + " | ".join(str(row.get(c, "")) for c in COLUMNS) + " |", flush=True)
 
