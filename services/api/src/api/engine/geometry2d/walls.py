@@ -664,10 +664,9 @@ def _mitres(walls: list[PairedWall], settings: Settings) -> list[Polygon]:
             if j <= i or not (skew(a) or skew(b)):
                 continue
             shared: list[Point2] = []
-            faces = lambda w: w.sources[:2] if w.cavity else w.sources  # a cavity wall's inner lines are no corner
-            for s in faces(a):
+            for s in a.sources:
                 for p in (s.start, s.end):
-                    if any(math.dist(p, q) <= tol for t in faces(b) for q in (t.start, t.end)) and all(
+                    if any(math.dist(p, q) <= tol for t in b.sources for q in (t.start, t.end)) and all(
                             math.dist(p, r) > tol for r in shared):
                         shared.append(p)
             if len(shared) != 2 or not thk_min - tol <= math.dist(*shared) <= thk_max + tol:

@@ -1,5 +1,7 @@
 """Walls drawn as 3-4 parallel lines (R4 S3): read as one wall only when every line has the same run and nothing sits between."""
 
+from itertools import pairwise
+
 import ezdxf
 import pytest
 
@@ -126,3 +128,31 @@ def test_a_partition_meeting_a_cavity_wall_still_closes_two_rooms(tmp_path):
     f = p.buildings[0].floors[0]
     assert len(f.rooms) == 2 and not [i for i in p.issues if i.severity == "blocking"]
     assert "ambiguous_pairing" not in _codes(p.issues)
+
+
+def _bend(inner_line):
+    """A 200 thick wall along x bending 45 degrees into a second 200 wall (mitred offsets of the centreline);
+    `inner_line` adds a line 40 mm inside the second wall's lower face."""
+    from shapely.geometry import LineString
+
+    from api.engine.geometry2d.walls import find_junctions
+    centre = LineString([(0, 0), (2000, 0), (2000 + 1000 * 2 ** 0.5 / 1, 1000 * 2 ** 0.5)])
+    segs = []
+    for n, side in enumerate((100, -100)):
+        pts = list(centre.offset_curve(side, join_style=2).coords)
+        segs += [Segment(f"f{n}{k}", "A-WALL", a, b) for k, (a, b) in enumerate(pairwise(pts))]
+    if inner_line:
+        low = next(s for s in segs if s.handle == "f11")  # the second wall's lower face
+        dx, dy = low.end[0] - low.start[0], low.end[1] - low.start[1]
+        d = (dx * dx + dy * dy) ** 0.5
+        off = (-dy / d * -40, dx / d * -40)  # towards the wall's inside
+        segs.append(Segment("inner", "A-WALL", (low.start[0] + off[0], low.start[1] + off[1]), (low.end[0] + off[0], low.end[1] + off[1])))
+    walls, _ = pair_walls(segs)
+    return walls, find_junctions(segs, walls)[0]  # must not raise
+
+
+def test_a_mitred_bend_with_a_cavity_leg_is_not_read_as_a_cavity_wall():
+    # a mitred face is longer on the outside of the bend, so the lines of the leg no longer share one run: the
+    # leg stays unpaired / ambiguous (reported), never a wall with a wrong thickness
+    walls, _ = _bend(True)
+    assert not any(w.cavity for w in walls) and all(w.thickness == 200 for w in walls)
