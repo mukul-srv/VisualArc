@@ -99,7 +99,8 @@ export function PlanInspector(p: {
             setError(null);
             p.onOp(setOpeningOp(id, opening, { ...r.value, kind }));
           }} onDelete={() => p.onOp(removeOpeningOp(id, opening))}
-            onFlip={opening.kind === "door" && opening.swing ? (which) => p.onOp(setOpeningOp(id, opening, { swing: flippedSwing(opening.swing!, which) })) : undefined} />}
+            onFlip={opening.kind === "door" && opening.swing ? (which) => p.onOp(setOpeningOp(id, opening, { swing: flippedSwing(opening.swing!, which) })) : undefined}
+            onAddSwing={() => p.onOp(setOpeningOp(id, opening, { swing: { hinge: "start", side: "left" } }))} />}
           {room && <RoomField name={room.name} onApply={(n) => {
             const op = renameRoomOp(id, room, n);
             if (!op) return setError("A room name cannot be empty.");
@@ -137,7 +138,7 @@ function WallFields(p: { wall: EditModel["walls"][number]; onApply: (f: WallPoin
   );
 }
 
-function OpeningFields(p: { o: EditModel["openings"][number]; host?: EditModel["walls"][number]; onApply: (f: { offset: string; width: string; height: string; sill: string }, kind: Kind) => void; onDelete: () => void; onFlip?: (which: "hinge" | "side") => void }) {
+function OpeningFields(p: { o: EditModel["openings"][number]; host?: EditModel["walls"][number]; onApply: (f: { offset: string; width: string; height: string; sill: string }, kind: Kind) => void; onDelete: () => void; onFlip?: (which: "hinge" | "side") => void; onAddSwing: () => void }) {
   const { o, host } = p;
   const horiz = Math.abs(o.end[1] - o.start[1]) <= EDIT.tolMm;
   const vert = Math.abs(o.end[0] - o.start[0]) <= EDIT.tolMm;
@@ -155,11 +156,15 @@ function OpeningFields(p: { o: EditModel["openings"][number]; host?: EditModel["
       {fieldRow("Offset on wall (mm)", f.offset, set("offset"))}{fieldRow("Width (mm)", f.width, set("width"))}
       {fieldRow("Height (mm)", f.height, set("height"))}{fieldRow("Sill (mm)", f.sill, set("sill"))}
       <small>Leave height or sill empty to keep the current value.</small><br />
-      {p.o.kind === "door" && (
+      {p.o.kind === "door" && !p.onFlip && (
         <span style={{ display: "block", margin: "4px 0" }}>
-          <button type="button" aria-label="Flip hinge" title="Flip hinge: hang the door on the other jamb. It still opens to the same side." disabled={!p.onFlip} onClick={() => p.onFlip?.("hinge")}>⇄</button>{" "}
-          <button type="button" aria-label="Flip side" title="Flip side: open the door to the other side of the wall." disabled={!p.onFlip} onClick={() => p.onFlip?.("side")}>⇅</button>
-          {!p.onFlip && <small> No swing was read for this door.</small>}
+          <button type="button" title="No swing was read for this door. Add one, then pick the hinge end and the side." onClick={p.onAddSwing}>Add swing</button>
+        </span>
+      )}
+      {p.onFlip && p.o.kind === "door" && (
+        <span style={{ display: "block", margin: "4px 0" }}>
+          <button type="button" aria-label="Flip hinge" title="Flip hinge: hang the door on the other jamb. It still opens to the same side." onClick={() => p.onFlip?.("hinge")}>⇄</button>{" "}
+          <button type="button" aria-label="Flip side" title="Flip side: open the door to the other side of the wall." onClick={() => p.onFlip?.("side")}>⇅</button>
         </span>
       )}
       <button type="button" onClick={() => p.onApply(f, kind)}>Apply</button>{" "}

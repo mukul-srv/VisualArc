@@ -1238,7 +1238,12 @@ def read_dxf(
         if o.sources[0].entity_handle in swing_of else o
         for o in openings
     ]
-    set_swing = {e.id: e for e in edits if e.op in ("add_opening", "set_opening") and e.swing}
+    set_swing = {}
+    for e in (e for e in edits if e.op in ("add_opening", "set_opening") and e.kind == "door"):
+        # a later move or resize that says nothing about the swing keeps the one set on the edit it targets
+        earlier = e if e.swing or e.op == "add_opening" else set_swing.get(e.target.handles[0])
+        if earlier and earlier.swing:
+            set_swing[e.id] = earlier
     openings = [  # a swing the user set stands over the one read from the arc
         o.model_copy(update={"swing": user_swing(set_swing[o.sources[0].entity_handle], (o.span.start, o.span.end), settings)})
         if o.sources[0].entity_handle in set_swing else o

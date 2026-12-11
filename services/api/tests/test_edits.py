@@ -492,6 +492,22 @@ def test_door_edit_without_a_swing_keeps_the_read_swing_and_a_set_one_replaces_i
     assert s.provenance == "user_provided" and s.opens_toward != d.swing.opens_toward
 
 
+def test_a_swing_added_to_a_door_survives_a_later_resize_of_it(two):
+    _, f = _read(two)
+    south = min((w for w in f.walls if w.centreline.start[1] == w.centreline.end[1]), key=lambda w: w.centreline.start[1])
+    y = south.centreline.start[1]
+    door = {"op": "add_opening", "id": "e1", "wall": _wall_ref(south), "kind": "door", "start": [1000, y], "end": [1900, y]}
+    made = _read(two, [door])[1].openings[0]
+    assert made.swing is None
+    add = {"op": "set_opening", "id": "e2", "target": _ref(made), "kind": "door", "start": made.span.start,
+           "end": made.span.end, "swing": {"hinge": "end", "side": "left"}}
+    set_ = _read(two, [door, add])[1].openings[0]
+    assert set_.swing.provenance == "user_provided"
+    wider = {"op": "set_opening", "id": "e3", "target": _ref(set_), "kind": "door", "start": [1000, y], "end": [2000, y]}
+    kept = _read(two, [door, add, wider])[1].openings[0].swing
+    assert (kept.hinge, kept.opens_toward, kept.provenance) == ("end", "+y", "user_provided")
+
+
 @pytest.mark.parametrize("edited", [True, False])
 def test_scale_change_that_would_drop_a_wall_is_blocked_only_for_a_floor_with_edits(client, tmp_path, monkeypatch, edited):
     from api import projects
