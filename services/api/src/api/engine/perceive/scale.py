@@ -34,9 +34,17 @@ MIN_DIMENSIONS = 3
 DIM_AGREE_TOL = 0.05
 DIM_NEAR_SHARE = 0.15  # a dimension text is at most this share of the line's length away from it
 MAX_DIM_TEXTS, MAX_LINES = 500, 4000  # bounds the matching and pairing work
+JOIN_SHARE = 0.003  # of the drawing's size: collinear pieces this close are one line (traced strokes)
+GAP_PER_THICKNESS = (2.0, 12.0)  # door width / wall thickness: 750-950 mm in a 75-350 mm wall
+MIN_ROOMS = 2
+ROOM_RAY_OFFSETS = (-0.02, -0.01, 0.0, 0.01, 0.02)  # of the drawing's size; the median ray ignores a doorway
+ROOM_AXES_TOL = 0.10  # a room's width and depth must imply the same scale this closely
+BARE_FEET = (4, 60)  # "15 x 20" without a unit: whole numbers in this range are feet
 
-_STRENGTH = ("dimensions", "note", "door", "stair", "wall")  # which cue is trusted first
-_FEET = re.compile(r"""^\s*(\d+)\s*'\s*(?:-\s*)?(?:(\d+(?:\.\d+)?)\s*")?\s*$""")
+_STRENGTH = ("dimensions", "note", "room", "door", "stair", "wall")  # which cue is trusted first
+_FEET = re.compile(r"""^\s*(\d+)\s*'\s*(?:-\s*)?(?:(\d+(?:\.\d+)?)\s*"?)?\s*$""")
+_ROOM = re.compile(r"""^\W*(\d[\d.,'" \-]*?(?:mm|cm|m|ft)?)\s*[x×]\s*(\d[\d.,'" \-]*?(?:mm|cm|m|ft)?)[\s.)\-]*$""", re.IGNORECASE)
+_PRIMES = str.maketrans({"’": "'", "′": "'", "”": '"', "″": '"'})
 _FRACTIONS = {"¼": "1/4", "½": "1/2", "¾": "3/4", "⅛": "1/8"}
 
 
@@ -199,6 +207,117 @@ def _wall_cue(segments: list[Segment], unit_mm: float, treads: set[tuple]) -> li
     return [_sized("wall", median(mode) * unit_mm, WALL_MM, count, f"{count} wall face pairs")]
 
 
+def _joined(segments: list[Segment]) -> dict[str, list[tuple[float, float, float]]]:
+    """`_lines` with collinear pieces that touch (or nearly) made into one line."""
+    tol = JOIN_SHARE * _span(segments)
+    out: dict[str, list] = {}
+    for axis, lines in _lines(segments).items():
+        rows: list[list] = []  # pieces sharing a constant coordinate
+        for line in sorted(lines):
+            if rows and line[0] - rows[-1][-1][0] <= tol:
+                rows[-1].append(line)
+            else:
+                rows.append([line])
+        out[axis] = []
+        for row in rows:
+            c = median(x[0] for x in row)
+            lo, hi = math.inf, -math.inf
+            for _, a, b in sorted(row, key=lambda x: x[1]):
+                if a > hi + tol:
+                    if hi > lo:
+                        out[axis].append((c, lo, hi))
+                    lo, hi = a, b
+                else:
+                    hi = max(hi, b)
+            out[axis].append((c, lo, hi))
+    return out
+
+
+def _gap_cue(segments: list[Segment], unit_mm: float) -> list[Candidate]:
+    """A doorway without a swing: both faces of a wall stop and start again at the same two places, a jamb
+    closes the wall at each, and nothing is drawn across the opening inside the wall (that would be a window)."""
+    size = _span(segments)
+    reach, tol = WALL_THICKNESS_MAX_SHARE * size, 2 * JOIN_SHARE * size
+    widths: list[float] = []
+    joined = _joined(segments)
+    for axis, lines in joined.items():
+        lines.sort()
+        ends = joined["v" if axis == "h" else "h"]
+
+        def jamb(at: float, c: float, other: float, ends=ends) -> bool:
+            return any(abs(x - at) <= tol and lo <= c + tol and hi >= other - tol for x, lo, hi in ends)
+
+        gaps = [(c, hi, after) for (c, _, hi), (d, after, _) in pairwise(lines) if c == d]
+        for i, (c, a, b) in enumerate(gaps):
+            for other, a2, b2 in gaps[i + 1:]:
+                d = other - c
+                if d > reach:
+                    break
+                if (d > 0 and abs(a - a2) <= tol and abs(b - b2) <= tol
+                        and GAP_PER_THICKNESS[0] <= (b - a) / d <= GAP_PER_THICKNESS[1]
+                        and jamb(a, c, other) and jamb(b, c, other)
+                        and not any(c - tol <= at <= other + tol and min(hi, b) - max(lo, a) > (b - a) / 2
+                                    for at, lo, hi in lines)):
+                    widths.append((b - a + b2 - a2) / 2)
+                    break
+    run = _largest_run(widths, DOOR_MM[2] / DOOR_MM[1] - 1)
+    if len(run) < MIN_DOORS:
+        return []
+    return [_sized("door", median(run) * unit_mm, DOOR_MM, len(run), f"{len(run)} doorway gaps")]
+
+
+def _room_size(text: str) -> tuple[float, float] | None:
+    """The two sides (mm) a room label states, e.g. 15 x 20, 14'2" x 18'-6", 3.6 x 4.2 m."""
+    if not (m := _ROOM.match(text.translate(_PRIMES))):
+        return None
+    a, b = m[1].strip(), m[2].strip()
+    unit = re.search(r"(mm|cm|m|ft)$", b, re.IGNORECASE)  # "3.6 x 4.2 m": one suffix for both
+    if unit and not re.search(r"[a-z'\"]$", a, re.IGNORECASE):
+        a += unit[1]
+    sides = []
+    for side in (a, b):
+        bare = re.fullmatch(r"\d+", side)
+        if bare and BARE_FEET[0] <= int(side) <= BARE_FEET[1]:
+            sides.append(int(side) * UNIT_MM["ft"])
+        elif re.fullmatch(r"\d{1,2}[.,]\d+", side):
+            sides.append(float(side.replace(",", ".")) * UNIT_MM["m"])
+        else:
+            sides.append(_stated_mm(side))
+    return (sides[0], sides[1]) if all(sides) else None
+
+
+def _room_cue(segments: list[Segment], texts, unit_mm: float) -> list[Candidate]:
+    labelled = [(v, t) for t in texts if (v := _room_size(t.text))][:MAX_DIM_TEXTS]
+    if not labelled:
+        return []
+    size = _span(segments)
+    walls = {k: [x for x in v if x[2] - x[1] >= WALL_LINE_MIN_SHARE * size] for k, v in _joined(segments).items()}
+
+    def clear(lines, across: float, along: float) -> float | None:
+        """Distance between the lines on either side of a point, as the median over a few rays."""
+        found = []
+        for offset in ROOM_RAY_OFFSETS:
+            hit = [c for c, lo, hi in lines if lo <= along + offset * size <= hi]
+            below, above = [c for c in hit if c < across], [c for c in hit if c > across]
+            if below and above:
+                found.append(min(above) - max(below))
+        return median(found) if found else None
+
+    implied = []
+    for (a, b), t in labelled:
+        w, h = clear(walls["v"], t.x, t.y), clear(walls["h"], t.y, t.x)
+        if not w or not h:
+            continue
+        pairs = [(a / (w * unit_mm), b / (h * unit_mm)), (b / (w * unit_mm), a / (h * unit_mm))]  # either way round
+        x, y = min(pairs, key=lambda p: max(p) / min(p))
+        if max(x, y) / min(x, y) <= 1 + ROOM_AXES_TOL:
+            implied.append(geometric_mean((x, y)))
+    run = _largest_run(implied, AGREE_TOL)
+    if len(run) < MIN_ROOMS:
+        return []
+    return [Candidate(median(run), "room", run[0], run[-1], len(run), f"{len(run)} room sizes agree")]
+
+
 def _consensus(candidates: list[Candidate]) -> list[Candidate] | None:
     """The one largest group (2+) of different cues within AGREE_TOL; None when there is none or two tie."""
     groups = []
@@ -225,16 +344,20 @@ def estimate_scale(
     paper = 0 < _span(segments) * unit_mm <= PAPER_MAX_MM
     stair, treads = _stair_cue(segments, unit_mm)
     found = [
-        *_dimension_cue(segments, texts, unit_mm), *_note_cues(texts, paper), *_door_cue(arcs, unit_mm),
+        *_dimension_cue(segments, texts, unit_mm), *_note_cues(texts, paper), *_room_cue(segments, texts, unit_mm),
+        *(_door_cue(arcs, unit_mm) or _gap_cue(segments, unit_mm)),  # one door cue: swings, else gaps
         *stair, *_wall_cue(segments, unit_mm, treads),
     ]
-    found = tuple(sorted(found, key=lambda c: (_STRENGTH.index(c.source), -c.count)))
+    def rank(c: Candidate) -> float:  # a gap may be an archway or a wide opening: it is trusted after the stair
+        return _STRENGTH.index("stair") + 0.5 if c.detail.endswith("doorway gaps") else _STRENGTH.index(c.source)
+
+    found = tuple(sorted(found, key=lambda c: (rank(c), -c.count)))
     if user_ratio is not None:
         return ScaleResult(user_ratio, True, "user_provided", found)
     if not paper:  # full size: known measurements are never rescaled by a guess
         return ScaleResult(1.0, True, "source_extracted", found) if segments else ScaleResult(None, False, None, found)
     if agreed := _consensus(list(found)):
-        measured = next((c.ratio for c in agreed if c.source in ("dimensions", "note")), None)
+        measured = next((c.ratio for c in agreed if c.source in ("dimensions", "note", "room")), None)
         return ScaleResult(measured or geometric_mean(c.ratio for c in agreed), True, "inferred", found)
     if found:
         return ScaleResult(found[0].ratio, False, "inferred", found)

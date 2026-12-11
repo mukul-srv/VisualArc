@@ -111,6 +111,70 @@ def test_drawing_units_are_respected():
     assert r.applied and r.ratio == pytest.approx(N, rel=0.05)
 
 
+def wall_with_doorways(widths, glazed=False, y=0.0, jambs=True):
+    """A 200 mm wall (paper units) with an opening of each real width, optionally with a glass line in it."""
+    out, x = [], 0.0
+    for w in widths:
+        end = x + paper(2000)
+        out += [line(x, y, end, y), line(x, y + paper(200), end, y + paper(200))]
+        if glazed:
+            out.append(line(end, y + paper(100), end + paper(w), y + paper(100)))
+        x = end + paper(w)
+        if jambs:
+            out += [line(end, y, end, y + paper(200)), line(x, y, x, y + paper(200))]
+    return out + [line(x, y, x + paper(2000), y), line(x, y + paper(200), x + paper(2000), y + paper(200))]
+
+
+def test_doorway_gaps_give_the_door_cue():
+    r = estimate_scale(wall_with_doorways([850, 860, 840]))
+    door = next(c for c in r.candidates if c.source == "door")
+    assert door.count == 3 and door.ratio == pytest.approx(N, rel=0.03)
+
+
+def test_glazed_gaps_are_not_doorways():
+    r = estimate_scale(wall_with_doorways([850, 860, 840], glazed=True))
+    assert "door" not in {c.source for c in r.candidates}
+
+
+def test_gaps_without_jambs_are_not_doorways():
+    r = estimate_scale(wall_with_doorways([850, 860, 840], jambs=False))
+    assert "door" not in {c.source for c in r.candidates}
+
+
+def test_a_stair_outranks_gaps_for_the_best_guess():
+    r = estimate_scale(wall_with_doorways([2300, 2300, 2300], y=paper(9000)) + building())
+    assert [c.source for c in r.candidates][:2] == ["stair", "door"]
+
+
+def test_unswung_plan_reaches_consensus():
+    r = estimate_scale(wall_with_doorways([850, 860, 840], y=paper(9000)) + building())
+    assert r.applied and r.ratio == pytest.approx(N, rel=0.05)
+    assert {"door", "stair"} <= {c.source for c in r.candidates}
+
+
+@pytest.mark.parametrize("a, b, label", [
+    (15 * 304.8, 20 * 304.8, "15 x 20"),
+    (14 * 304.8 + 2 * 25.4, 18 * 304.8 + 6 * 25.4, "14'2\" x 18'-6\""),
+    (14 * 304.8 + 2 * 25.4, 18 * 304.8, "14\u20192 X 18\u2019"),
+    (3600, 4200, "3.6 x 4.2 m"),
+    (3600, 4200, "4200 x 3600"),
+])
+def test_room_labels_against_the_enclosed_space(a, b, label):
+    rooms, texts = [], []
+    for x in (0.0, paper(a) + 10):
+        rooms += rect(x, 0, x + paper(a), paper(b))
+        texts.append(Text(label, x + paper(a) / 2, paper(b) / 2))
+    r = estimate_scale(rooms, texts=texts)
+    room = next(c for c in r.candidates if c.source == "room")
+    assert room.count == 2 and room.ratio == pytest.approx(N, rel=0.01)
+
+
+def test_room_label_that_does_not_fit_its_space_is_ignored():
+    rooms = rect(0, 0, 40, 40) + rect(50, 0, 90, 40)
+    r = estimate_scale(rooms, texts=[Text("10 x 30", 20, 20), Text("10 x 30", 70, 20)])
+    assert "room" not in {c.source for c in r.candidates}
+
+
 def test_sheet_frame_plans_furniture_and_order():
     frame = rect(0, 0, 210, 297) + rect(2, 2, 208, 295)  # a double border
     low, high = building(40, 40), building(40, 170, stairs=False)
