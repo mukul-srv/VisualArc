@@ -861,14 +861,26 @@ def door_swings(
     out: dict[str, Swing] = {}
     missing, clashes = [], []
     for o in (f for f in found if f.kind == "door"):
-        if o.ends:  # a door on a diagonal wall: its hinge side is not read (no swing is guessed)
-            missing.append(o)
-            continue
         x0, y0, x1, y1 = o.marker.rect
-        corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        corners = list(o.marker.quad) if o.ends and o.marker.quad else [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
         mine = [a for a in arcs if any(math.dist(a.centre, c) <= tol for c in corners)]
         if len(mine) != 1:
             (clashes if mine else missing).append(o)
+            continue
+        if o.ends:  # a diagonal host: hinge = the span end nearest the arc centre, side = left/right of start -> end
+            (sx, sy), (ex, ey) = o.ends
+            ux, uy = ex - sx, ey - sy
+            a, length = mine[0], math.hypot(ux, uy)
+            along = ((a.centre[0] - sx) * ux + (a.centre[1] - sy) * uy) / length
+            across = (ux * (a.mid[1] - sy) - uy * (a.mid[0] - sx)) / length
+            if min(abs(along), abs(along - length)) > tol or abs(across) <= tol:
+                missing.append(o)  # not centred on a span end, or no side to read
+                continue
+            out[o.marker.ref.entity_handle] = Swing(
+                hinge="start" if abs(along) <= tol else "end",
+                side="left" if across > 0 else "right",
+                source=a.ref,
+            )
             continue
         a, i = mine[0], 0 if o.axis == "h" else 1
         hinge_at = a.centre[i]

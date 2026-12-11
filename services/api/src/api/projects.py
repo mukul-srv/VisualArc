@@ -715,21 +715,26 @@ def _stairs_below(db: Session, floors: list[dict], f: dict) -> list[tuple[str, l
 
 def _rescaled(f: dict, req: FloorRequest) -> dict:
     """`f` with its split offset and edits (both mm) following the scale `req` will be read at."""
-    path = upload_path(req.upload_id)
-    if not path.is_file() or is_ifc(path):
-        return f
-    try:
-        _, reading = read_scale(load_doc(path), request_settings(req), req.units, req.units_override,
-                                req.scale_ratio, scale_from_user=pdf_scale_note(path) is not None)
-    except InputError as e:
-        raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
-    factor = reading.factor / (f.get("scale") or {}).get("ratio", 1.0)
+    factor = _scale_factor(f, req)
     if factor == 1.0:
         return f
     out = {**f, "edits": rescale(f.get("edits", []), factor)}
     if sc := f.get("scope"):
         out["scope"] = {**sc, "offset": [v * factor for v in sc["offset"]]}
     return out
+
+
+def _scale_factor(f: dict, req: FloorRequest) -> float:
+    """How much the scale `req` will be read at changes the floor's stored millimetres (1.0: not at all)."""
+    path = upload_path(req.upload_id)
+    if not path.is_file() or is_ifc(path):
+        return 1.0
+    try:
+        _, reading = read_scale(load_doc(path), request_settings(req), req.units, req.units_override,
+                                req.scale_ratio, scale_from_user=pdf_scale_note(path) is not None)
+    except InputError as e:
+        raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
+    return reading.factor / (f.get("scale") or {}).get("ratio", 1.0)
 
 
 def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id: str, progress=None, floors=()):
@@ -766,6 +771,26 @@ def _discard(gids) -> None:
         shutil.rmtree(blob_path(f"generations/{g}"), ignore_errors=True)
 
 
+def _replay_losses(f: dict, moved: dict, found: list[dict], req: FloorRequest) -> list[Issue]:
+    """The `unbuilt_walls` guard for a scale-change replay: the stored floor `f` against its replay `moved`, both
+    in the new scale's millimetres. The old walls follow the scale as `rescale` moves the stored edits: a wall
+    made by an edit that carries a thickness the user typed keeps it."""
+    factor = _scale_factor(f, req)  # the factor _replay used
+    edits = rescale(f.get("edits", []), factor)
+    typed = {o["id"] for o, n in zip(f["edits"], edits, strict=True) if "thickness" in o and n["thickness"] == o["thickness"]}
+    before, after = (_stored_model(g["generation_id"])["buildings"][0]["floors"][0] for g in (f, moved))
+
+    def scaled(w: dict) -> dict:
+        t = w["thickness"]["value"] * (1.0 if any(s["entity_handle"] in typed for s in w["sources"]) else factor)
+        return {**w, "centreline": {**w["centreline"], "start": [c * factor for c in w["centreline"]["start"]],
+                                    "end": [c * factor for c in w["centreline"]["end"]]},
+                "thickness": {**w["thickness"], "value": t}}
+
+    before = {**before, "walls": [scaled(w) for w in before["walls"]]}
+    missing = {r["entity_handle"] for i in found if i["code"] == "edit_target_missing" for r in i["sources"]}
+    return unbuilt_walls(before, after, edits, edits, missing)
+
+
 def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     """Apply parameter overrides (None resets one) to the project and regenerate every floor from
     its stored request, as one new version. All-or-nothing: a blocking floor changes nothing and
@@ -794,6 +819,9 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
                 issues += found
                 if moved is not None:
                     made.append(moved["generation_id"])
+                    if "scale_ratio" in own and f.get("edits") and (lost := _replay_losses(f, moved, found, FloorRequest(**{**f["request"], **own}))):  # as a plan-edit save
+                        issues = [*(i.model_dump(mode="json") for i in lost), *issues]
+                        raise _Blocked
                     floors.append(moved)
                     current = [moved if g["id"] == f["id"] else g for g in current]
             floors.sort(key=lambda g: [h["id"] for h in manifest["floors"]].index(g["id"]))  # manifest order

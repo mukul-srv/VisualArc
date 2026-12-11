@@ -25,7 +25,7 @@ from pydantic import (
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
-from api.engine.canonical.model import Issue, Room, SourceRef
+from api.engine.canonical.model import Issue, Room, SourceRef, Swing
 from api.engine.geom import axis_of, inside
 from api.engine.geometry2d.openings import Marker, Rect
 from api.engine.geometry2d.walls import PairedWall, Segment
@@ -121,9 +121,18 @@ class _Op(_M):
         return v
 
 
+class OpSwing(_M):
+    """A door's swing as the user sets it: the hinge at an end of the op's span, the leaf opening to the left or
+    right of the op's direction start -> end (y up). The same words on axis and diagonal hosts."""
+
+    hinge: Literal["start", "end"]
+    side: Literal["left", "right"]
+
+
 class _Dims(_M):
     height: float | None = Field(None, gt=0, allow_inf_nan=False)
     sill_height: float | None = Field(None, ge=0, allow_inf_nan=False)
+    swing: OpSwing | None = None  # doors only; None = keep the swing read from the drawing
 
 
 class SetWall(_Op):
@@ -166,6 +175,8 @@ class SetOpening(_Op, _Dims):
     @model_validator(mode="after")
     def _same_axis(self) -> "SetOpening":
         _need_line(self.start, self.end, "an opening")
+        if self.swing and self.kind != "door":
+            raise ValueError("only a door has a swing")
         if not _parallel(self.start, self.end, self.target.start, self.target.end):
             raise ValueError("an opening stays on its wall: its span must keep its direction")
         return self
@@ -181,6 +192,8 @@ class AddOpening(_Op, _Dims):
     @model_validator(mode="after")
     def _on_wall(self) -> "AddOpening":
         _need_line(self.start, self.end, "an opening")
+        if self.swing and self.kind != "door":
+            raise ValueError("only a door has a swing")
         if not _parallel(self.start, self.end, self.wall.start, self.wall.end):
             raise ValueError("an opening must run along its wall")
         return self
@@ -660,6 +673,24 @@ def apply_geometry_edits(
                 rect = (a, faces[0], b, faces[1]) if axis == "h" else (faces[0], a, faces[1], b)
                 mks.append(Marker(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), rect))
     return segs, mks, issues
+
+
+def user_swing(op, span: tuple[Pt, Pt], settings: Settings = DEFAULTS) -> Swing:
+    """The swing an edit sets on the opening it made (`span` = the built opening's span, start -> end). The op's hinge
+    and side are read against the op's own start -> end (a drag can run either way), so a reversed op is mapped."""
+    (sx, sy), (ex, ey) = span
+    flip = (op.end[0] - op.start[0]) * (ex - sx) + (op.end[1] - op.start[1]) * (ey - sy) < 0
+    hinge = {"start": "end", "end": "start"}[op.swing.hinge] if flip else op.swing.hinge
+    side = {"left": "right", "right": "left"}[op.swing.side] if flip else op.swing.side
+    sign = 1 if side == "left" else -1
+    lx, ly = -(ey - sy) * sign, (ex - sx) * sign  # the side's direction, perpendicular to the span
+    toward = None
+    if _axis(span[0], span[1], settings.edit_match_tolerance_mm):  # axis host: the enum names the side
+        toward = f"{'+' if lx + ly > 0 else '-'}{'x' if abs(lx) > abs(ly) else 'y'}"
+    return Swing(
+        hinge=hinge, opens_toward=toward, side=None if toward else side,
+        provenance="user_provided", source=_ref(op.id),
+    )
 
 
 def opening_dimensions(ops: Sequence, settings: Settings = DEFAULTS) -> dict[str, tuple[float | None, float | None, bool, bool]]:
