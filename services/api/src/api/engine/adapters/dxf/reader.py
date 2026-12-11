@@ -61,6 +61,7 @@ from api.engine.edits import (
     edit_ref,
     modified_thickness,
     opening_dimensions,
+    user_swing,
 )
 from api.engine.geometry2d.balconies import find_balconies
 from api.engine.geometry2d.floor import closed_outer_perimeter, floor_issue
@@ -1234,6 +1235,12 @@ def read_dxf(
     openings = [
         o.model_copy(update={"swing": swing_of[o.sources[0].entity_handle]})
         if o.sources[0].entity_handle in swing_of else o
+        for o in openings
+    ]
+    set_swing = {e.id: e for e in edits if e.op in ("add_opening", "set_opening") and e.swing}
+    openings = [  # a swing the user set stands over the one read from the arc
+        o.model_copy(update={"swing": user_swing(set_swing[o.sources[0].entity_handle], (o.span.start, o.span.end), settings)})
+        if o.sources[0].entity_handle in set_swing else o
         for o in openings
     ]
 

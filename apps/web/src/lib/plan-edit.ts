@@ -22,7 +22,8 @@ export const EDIT = {
 export type Kind = "door" | "window";
 export type WallRef = { start: Pt; end: Pt; thickness: number; handles: string[] };
 export type OpeningRef = { kind: Kind; start: Pt; end: Pt; handles: string[] };
-type Dims = { height?: number; sill_height?: number };
+export type OpSwing = { hinge: "start" | "end"; side: "left" | "right" }; // side: of the span start -> end, y up
+type Dims = { height?: number; sill_height?: number; swing?: OpSwing }; // swing: doors only; omitted = keep the read one
 export type EditOp =
   | { op: "set_wall"; id: string; target: WallRef; start: Pt; end: Pt; thickness: number }
   | { op: "add_wall"; id: string; start: Pt; end: Pt; thickness: number }
@@ -147,7 +148,7 @@ export function snapMove(w: EditWall, d: Pt, m: EditModel, scale: number): Pt {
 export function isNoop(op: EditOp): boolean {
   const same = (a: Pt, b: Pt) => near(a, b);
   if (op.op === "set_wall") return same(op.start, op.target.start) && same(op.end, op.target.end) && Math.abs(op.thickness - op.target.thickness) <= EDIT.tolMm;
-  if (op.op === "set_opening") return op.kind === op.target.kind && same(op.start, op.target.start) && same(op.end, op.target.end) && op.height === undefined && op.sill_height === undefined;
+  if (op.op === "set_opening") return op.kind === op.target.kind && same(op.start, op.target.start) && same(op.end, op.target.end) && op.height === undefined && op.sill_height === undefined && op.swing === undefined;
   return false;
 }
 

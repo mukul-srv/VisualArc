@@ -460,3 +460,30 @@ def test_op_ids_must_be_the_webs_e_number(bad):
     with pytest.raises(ValueError):
         AddWall(op="add_wall", id=bad, start=(0, 0), end=(10, 0), thickness=200)
     assert AddWall(op="add_wall", id="e12", start=(0, 0), end=(10, 0), thickness=200)
+
+
+def test_swing_set_in_an_edit_is_user_provided_and_axis_hosts_keep_opens_toward(two):
+    _, f = _read(two)
+    top = next(w for w in f.walls if w.centreline.start[1] == 100)
+    def door(side, hinge, **kw):
+        return {"op": "add_opening", "id": "e1", "wall": _wall_ref(top), "kind": "door", "start": [1000, 100], "end": [1900, 100],
+                "swing": {"hinge": hinge, "side": side}, **kw}
+    _, f = _read(two, [door("left", "end")])
+    s = f.openings[0].swing
+    assert (s.hinge, s.opens_toward, s.side, s.provenance, s.source.format) == ("end", "+y", None, "user_provided", "edit")
+    assert _read(two, [door("right", "start")])[1].openings[0].swing.opens_toward == "-y"
+    with pytest.raises(ValidationError, match="only a door"):
+        EditsRequest.model_validate({"edits": [door("left", "end", kind="window")]})
+
+
+def test_door_edit_without_a_swing_keeps_the_read_swing_and_a_set_one_replaces_it():
+    _, f0 = _read(OPENINGS)
+    d = next(o for o in f0.openings if o.kind == "door" and o.swing and o.span.start[1] == o.span.end[1])
+    base = {"op": "set_opening", "id": "e1", "target": _ref(d), "kind": "door", "start": d.span.start, "end": d.span.end, "height": 2000}
+    _, f = _read(OPENINGS, [base])
+    assert next(o for o in f.openings if o.sources[0].entity_handle == "e1").swing == d.swing
+    other = "right" if d.swing.opens_toward == "+y" else "left"  # left of +x is +y
+    _, f = _read(OPENINGS, [{**base, "swing": {"hinge": d.swing.hinge, "side": other}}])
+    s = next(o for o in f.openings if o.sources[0].entity_handle == "e1").swing
+    assert s.provenance == "user_provided" and s.opens_toward != d.swing.opens_toward
+
