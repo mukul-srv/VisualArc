@@ -331,9 +331,7 @@ def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], m
     removed = [o["target"] for o in ops if o["op"] == "remove_wall" and o not in old and o["id"] not in missing]
     removed += [o for o in old if o["op"] in made and o["id"] not in kept]
     lost = _rooms_lost(before, after, removed, tol)
-    # a save that only takes walls away may need the reader's closing for its own merge; the rooms are checked above
-    only_removes = bool(removed) and not any(o["op"] in made for o in ops if o not in old)
-    if lost or (closed_over and not only_removes):
+    if lost or closed_over:
         out.append(Issue(
             code="edit_room_lost", severity="blocking",
             message="this save would open up the walls so that "
@@ -635,7 +633,9 @@ def _follow(segs: list[Segment], op, layer: str, settings: Settings) -> list[Seg
 
 def _rejoin(segs: list[Segment], ref: WallRef, tol: float) -> list[Segment]:
     """Where a removed wall met a face line that stopped at both its sides, extend one piece to meet the other.
-    Both lines are kept, so each keeps its source handle."""
+    At a corner only one side stops: carry that line across to where the removed wall's far face still ends,
+    or the wall outline stays open and no junction is filled anywhere along it.
+    Every line is kept, so each keeps its source handle."""
     fr, half = _Frame(ref.start, ref.end), ref.thickness / 2
     out = list(segs)
     for end in (0.0, fr.length):
@@ -649,6 +649,12 @@ def _rejoin(segs: list[Segment], ref: WallRef, tol: float) -> list[Segment]:
         if len(stops) == 2:
             (_, meet, _), (j, _, far) = stops[False], stops[True]
             out[j] = Segment(out[j].handle, out[j].layer, meet, far)
+        elif stops:
+            (side, (j, _, far)), = stops.items()
+            across = fr.at(end, -half if side else half)
+            meet = next((p for sg in out for p in (sg.start, sg.end) if math.dist(p, across) <= tol), None)
+            if meet:
+                out[j] = Segment(out[j].handle, out[j].layer, meet, far)
     return out
 
 
