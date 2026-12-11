@@ -139,3 +139,51 @@ def test_window_marker_off_every_wall_direction_is_reported_not_dropped(tmp_path
     doc.saveas(path)
     p = read_dxf(path, 2700, ceiling_height=2700)
     assert [i.code for i in p.issues if i.code.startswith("opening_marker")] == ["opening_marker_outside_wall"]
+
+
+def _door_dxf(tmp_path, arcs):
+    """The diagonal fixture with its marker on the door layer and `arcs`: (centre s, t, start deg, end deg) in the wall frame."""
+    import ezdxf
+    path = _mk.build(tmp_path / "door.dxf")
+    doc = ezdxf.readfile(path)
+    for e in doc.modelspace():
+        if e.dxf.layer == "A-GLAZ":
+            e.dxf.layer = "A-DOOR"
+    p0, (ux, uy), (nx, ny), _ = _mk.diagonal_frame()
+    base = math.degrees(math.atan2(uy, ux))
+    for s, t, a0, a1 in arcs:
+        doc.modelspace().add_arc((p0[0] + s * ux + t * nx, p0[1] + s * uy + t * ny), 900, base + a0, base + a1, dxfattribs={"layer": "A-DOOR"})
+    doc.saveas(path)
+    return read_dxf(path, 2700, ceiling_height=2700)
+
+
+@pytest.mark.parametrize("arc, hinge, side", [
+    ((800.0, -H, 0, 90), "start", "left"),
+    ((800.0, -H, -90, 0), "start", "right"),
+    ((1800.0, H, 90, 180), "end", "left"),
+    ((1800.0, H, 180, 270), "end", "right"),
+])
+def test_door_on_the_diagonal_reads_its_swing(tmp_path, arc, hinge, side):
+    p = _door_dxf(tmp_path, [arc])
+    (o,) = _floor(p).openings
+    assert o.kind == "door" and o.swing.hinge == hinge and o.swing.side == side
+    assert o.swing.opens_toward is None and o.swing.provenance == "source_extracted"
+    assert not [i for i in p.issues if i.code.startswith("door_swing")]
+
+
+def test_diagonal_door_with_no_or_several_arcs_has_no_swing_and_an_issue(tmp_path):
+    none = _door_dxf(tmp_path, [])
+    assert _floor(none).openings[0].swing is None and any(i.code == "door_swing_not_found" for i in none.issues)
+    two = _door_dxf(tmp_path, [(800.0, -H, 0, 90), (1800.0, H, 90, 180)])
+    assert _floor(two).openings[0].swing is None and any(i.code == "door_swing_ambiguous" for i in two.issues)
+
+
+def test_axis_swing_needs_exactly_one_of_opens_toward_and_side():
+    from pydantic import ValidationError
+
+    from api.engine.canonical.model import SourceRef, Swing
+    ref = SourceRef(format="dxf", layer="A-DOOR", entity_handle="1")
+    assert Swing(hinge="start", opens_toward="+x", source=ref).side is None
+    for kw in ({}, {"opens_toward": "+x", "side": "left"}):
+        with pytest.raises(ValidationError):
+            Swing(hinge="start", source=ref, **kw)
