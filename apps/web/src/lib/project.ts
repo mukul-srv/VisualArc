@@ -1,4 +1,5 @@
 import { parseFurnishAs, type FurnishMap } from "./furnish-as";
+import { parseFurniture, type FurnitureMap } from "./furniture-edits";
 import { parseMaterials } from "./material-library";
 import { parseLightingReport, type SiteLighting } from "./site-lighting";
 import type { Measured } from "./selection";
@@ -22,7 +23,7 @@ export const can = (role: Role) => ({
   edit: role !== "viewer",
   manage: role === "owner",
 });
-export type Manifest = { id: string; name: string; floors: Floor[]; role?: Role; materials?: Record<string, string>; lighting?: SiteLighting; lightingDropped?: number; furnish_as?: FurnishMap; viewpoints?: Viewpoint[] }; // materials: "<floor>/<element>" -> library id
+export type Manifest = { id: string; name: string; floors: Floor[]; role?: Role; materials?: Record<string, string>; lighting?: SiteLighting; lightingDropped?: number; furnish_as?: FurnishMap; furniture?: FurnitureMap; viewpoints?: Viewpoint[] }; // materials: "<floor>/<element>" -> library id
 
 const HEX32 = /^[0-9a-f]{32}$/;
 const PROVENANCES = ["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"];
@@ -43,7 +44,7 @@ export function parseManifest(x: unknown): Manifest | null {
       return null;
   }
   const role = ["owner", "editor", "viewer"].includes(m.role as string) ? { role: m.role } : {};
-  return { id: m.id, name: m.name, floors: m.floors, ...role, ...(m.materials ? { materials: parseMaterials(m.materials) } : {}), ...lightingPart(m.lighting), ...(m.furnish_as ? { furnish_as: parseFurnishAs(m.furnish_as) } : {}), ...(m.viewpoints ? { viewpoints: parseViewpoints(m.viewpoints) } : {}) };
+  return { id: m.id, name: m.name, floors: m.floors, ...role, ...(m.materials ? { materials: parseMaterials(m.materials) } : {}), ...lightingPart(m.lighting), ...(m.furnish_as ? { furnish_as: parseFurnishAs(m.furnish_as) } : {}), ...(m.furniture ? { furniture: parseFurniture(m.furniture) } : {}), ...(m.viewpoints ? { viewpoints: parseViewpoints(m.viewpoints) } : {}) };
 }
 
 const lightingPart = (x: unknown) => {

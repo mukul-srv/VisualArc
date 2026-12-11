@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { furnish, type FloorIn, type Piece } from "./furnish";
-import { chooseModel, cloneModel, loadIndex, Models, propsFor, type Entry } from "./furniture-models";
+import { applyFurnitureOps, type Dropped, type FurnitureOp } from "./furniture-edits";
+import { chooseModel, cloneModel, fitModel, loadedIndex, loadIndex, Models, propsFor, type Entry } from "./furniture-models";
 import { CEILING_LAYER } from "./walk";
 
 // Parametric furniture from simple solids: each piece is built to its own width, so it fits the wall exactly.
@@ -435,7 +436,8 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
     pairs.map(async ([p, g]) => {
       const size = { w: p.w / 1000, d: p.d / 1000, h: p.h / 1000 };
       let top = size.h;
-      const pick = chooseModel(index, p.kind, p.id, size);
+      const own = p.model ? index.find((e) => e.file === p.model && e.kind === p.kind) : undefined; // the user's pick: shown even where the proportions are off
+      const pick = own ? { entry: own, fit: fitModel(p.kind, own, size) ?? ((s) => ({ sx: s, sy: s, sz: s }))(Math.min(size.w / own.w, size.d / own.d, size.h / own.h)) } : chooseModel(index, p.kind, p.id, size);
       const tpl = pick ? await models.get(pick.entry.file) : null;
       if (models.dead) return;
       ({ mats, geos } = keep); // synchronous use below: what is built now belongs to this group, not the last one built
@@ -459,8 +461,10 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
 }
 
 /** All furniture for a floor as one group; add it to the floor's root so offsets and ghosting follow. Scanned models arrive later and replace the boxes. */
-export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"]; chosen: ReturnType<typeof furnish>["chosen"]; limited: number; ready: Promise<void> } {
-  const { pieces, skipped, chosen, limited } = furnish(floor);
+export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void, ops: readonly FurnitureOp[] = []): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"]; chosen: ReturnType<typeof furnish>["chosen"]; limited: number; dropped: Dropped[]; ready: Promise<void> } {
+  const staged = furnish(floor);
+  const { skipped, chosen, limited } = staged;
+  const { pieces, dropped } = ops.length ? applyFurnitureOps(staged, ops, floor.rooms, loadedIndex()) : { pieces: staged.pieces, dropped: [] };
   mats = new Map();
   geos = new Map();
   const group = new THREE.Group();
@@ -478,7 +482,7 @@ export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => vo
       .then(() => (models.dead ? undefined : onUpgraded?.())) // new meshes need the ghost state and finishes pass
       .catch(() => {}); // silent: the boxes stay
   }
-  return { group, count: pieces.length, skipped, chosen, limited, ready };
+  return { group, count: pieces.length, skipped, chosen, limited, dropped, ready };
 }
 
 /** Free what a furniture group owns (geometries, materials, loaded models); call when its model goes away. */

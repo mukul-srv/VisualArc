@@ -1,5 +1,7 @@
 """Furniture edits: per-floor op list in the manifest, validation, 409, roles, versions, floor removal."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from test_building import P, _floor
@@ -61,7 +63,7 @@ def test_validation_409_and_cap():
         {**move, "x": float("nan")}, {**move, "x": 1e12}, {**move, "extra": 1}, {**move, "op": "teleport"},
         {**_ops()[1], "kind": "piano"}, {**_ops()[3], "kind": "piano"}, {**move, "at": [1]}, {**move, "piece": ""},
     ):
-        r = c.put(url, content=__import__("json").dumps({"ops": [bad], "generation_id": gen}, allow_nan=True),
+        r = c.put(url, content=json.dumps({"ops": [bad], "generation_id": gen}, allow_nan=True),
                   headers={"content-type": "application/json"})
         assert r.status_code == 422, bad
     assert c.put(url, json={"ops": [move] * 500, "generation_id": gen}).status_code == 200
