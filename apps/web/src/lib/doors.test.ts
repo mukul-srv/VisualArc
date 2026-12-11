@@ -136,7 +136,7 @@ test.each([
   const h = hingeOf(diag(hinge as "start", side as "left"))!;
   const v = h.along.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), h.angle); // the free edge once open (three x, z)
   const [x, y] = [v.x, -v.z];
-  expect(x * want[0] + y * want[1]).toBeCloseTo(Math.SQRT2 * 0.5 * 2 * 0.5 * Math.SQRT2 * Math.SQRT2 / Math.SQRT2 * 1, 0); // the free edge points the way of `toward` (unit vector, dot with (±1, ±1) = sqrt 2)
+  expect(x * want[0] + y * want[1]).toBeCloseTo(Math.SQRT2, 2); // the free edge points the way of `toward` (unit vector, dot with (±1, ±1) = sqrt 2)
   expect([Math.sign(Math.round(x * 100)), Math.sign(Math.round(y * 100))]).toEqual([want[0], want[1]] );
   expect(h.toward.x).toBeCloseTo(want[0] / Math.SQRT2);
   expect(-h.toward.z).toBeCloseTo(want[1] / Math.SQRT2);

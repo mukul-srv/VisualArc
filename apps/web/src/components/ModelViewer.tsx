@@ -664,6 +664,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls,
       groups: () => staging,
       enabled: () => allowEdit.current && !walker.pos && !measureOn,
+      walking: () => !!walker.pos,
       room: (floor, id) => planned.get(floor)?.find((r) => r.id === id),
       accent: () => accent,
       onSelect: (sel) => {

@@ -13,6 +13,7 @@ type Opts = {
   controls: { enabled: boolean };
   groups: () => Iterable<THREE.Object3D>; // staged furniture groups, each with userData.floorId
   enabled: () => boolean; // false while walking or measuring, or for someone who may not edit
+  walking: () => boolean; // the walker owns the orbit controls then
   room: (floor: string, id: string) => RoomIn | undefined;
   accent: () => string;
   onSelect: (s: Selected | null) => void;
@@ -87,6 +88,11 @@ export function createPieceEditor(o: Opts) {
     return [l.x * 1000, -l.z * 1000];
   };
 
+  // not `enabled()`: measuring switched on mid-drag must still give the orbit controls back
+  const release = () => {
+    if (!o.walking()) o.controls.enabled = true;
+  };
+
   const down = (e: PointerEvent) => {
     if (!e.isPrimary || e.button !== 0 || !o.enabled()) return;
     const r = ndc(e);
@@ -124,7 +130,7 @@ export function createPieceEditor(o: Opts) {
     if (drag && e.pointerId === drag.id) {
       const d = drag;
       drag = null;
-      if (o.enabled()) o.controls.enabled = true; // walking took the controls meanwhile: leave them off
+      release();
       o.canvas.releasePointerCapture?.(e.pointerId);
       if (d.moved && sel && e.type === "pointerup") o.onMove(sel, Math.round(d.at[0]), Math.round(d.at[1]));
       else if (d.moved && sel) { // cancelled: back where it was
@@ -158,7 +164,7 @@ export function createPieceEditor(o: Opts) {
       if (drag && !drag.group.parent?.parent) { // its floor was rebuilt under the finger (a failed save): that drag is over
         o.canvas.releasePointerCapture?.(drag.id);
         drag = null;
-        if (o.enabled()) o.controls.enabled = true;
+        release();
       }
       if (!sel) return;
       const g = find(sel.floor, sel.piece.id);
@@ -172,7 +178,7 @@ export function createPieceEditor(o: Opts) {
       o.canvas.removeEventListener("pointercancel", end);
       window.removeEventListener("keydown", key);
       clearRing();
-      if (drag) o.controls.enabled = true;
+      if (drag) release();
     },
   };
 }

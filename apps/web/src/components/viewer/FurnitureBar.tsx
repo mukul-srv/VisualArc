@@ -53,7 +53,7 @@ export function FurnitureBar(p: Props) {
             <option value="">Add…</option>
             {ADDABLE.map((k) => <option key={k} value={k}>{name(k)}</option>)}
           </select>
-          <button type="button" data-variant="ghost" aria-label="Reset room" title="Reset room: undo every edit in it" onClick={p.onReset}><Icon name="close" /></button>
+          <button type="button" data-variant="ghost" aria-label="Reset room" title="Reset room: undo every edit in it" onClick={p.onReset}><Icon name="reset" /></button>
         </>
       )}
       <button type="button" data-variant="ghost" aria-label="Undo furniture edit" title="Undo" disabled={!p.canUndo} onClick={p.onUndo}><Icon name="undo" /></button>
