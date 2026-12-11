@@ -343,6 +343,12 @@ class Settings:
     trace_axis_tol_deg: float = 2.0
     trace_jitter_mm: tuple[float, ...] = (15.0, 30.0)
     trace_join_gap_mm: float = 45.0
+    # Collinear pieces of one inferred wall up to this far apart are fragments of it (below the narrowest bridged
+    # opening, so a door or window is never closed).
+    trace_merge_gap_mm: float = 350.0
+    # Set by the reader for inferred (unmapped-layer) walls to trace_merge_gap_mm. 0 = off: drawings that map their own
+    # layers keep every gap as an opening or an issue.
+    merge_wall_fragments_mm: float = 0.0
     # After joining, a traced stroke still shorter than this is not read as a wall face (lettering, symbols),
     # unless it is a jamb: both of its ends lie on longer lines. PROVISIONAL: a round value.
     trace_min_line_mm: float = 400.0

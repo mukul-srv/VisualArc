@@ -700,7 +700,7 @@ def read_dxf(
         auto = find_walls(entities, mm, settings)
     inferred_walls = bool(auto and auto.segments)
     if inferred_walls:
-        settings = replace(settings, merge_across_layers=True)
+        settings = replace(settings, merge_across_layers=True, merge_wall_fragments_mm=settings.trace_merge_gap_mm)
     segments: list[Segment] = list(auto.segments) if auto else []
     curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
