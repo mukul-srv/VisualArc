@@ -100,3 +100,12 @@ test("an issue's suggested fix is shown as not applied, with the units fix actio
   expect(html).toContain("Suggested (not applied): choose units mm (scale factor x0.001)");
   expect(html).toContain("Choose units");
 });
+
+test("info sits in a nested collapsed group behind a help mark, with no inline sentence", () => {
+  const html = renderToStaticMarkup(<IssueList issues={[mk("wall_height_defaulted", "warning"), mk("unmapped_layer", "warning")]} />);
+  expect(html).toContain('<details class="issue-info">');
+  expect(html).toContain("1 info");
+  expect(html).toContain('aria-label="Help"');
+  expect(html).not.toContain("Info items are engine warnings");
+  expect(html.indexOf("Layers not mapped")).toBeLessThan(html.indexOf('class="issue-info"')); // warnings first
+});

@@ -23,6 +23,12 @@ test("roof fallbacks and assumptions are info; real roof problems stay warnings"
   expect(levelOf(iss("roof_shape_unsupported", "blocking"))).toBe("error");
 });
 
+test("assumed or inferred codes are info; blocking stays error", () => {
+  for (const c of ["roof_type_unknown", "wall_role_inferred", "wall_gap_healed", "corner_square_inferred", "floor_boundary_inferred", "ambiguous_pairing_resolved", "elevation_defaulted", "room_name_defaulted"])
+    expect(levelOf(iss(c)), c).toBe("info");
+  expect(levelOf(iss("roof_type_unknown", "blocking"))).toBe("error");
+});
+
 test("info is quiet: the tab badge and the summary count it apart", () => {
   const all = [iss("roof_shape_unsupported"), iss("corner_square_inferred"), iss("roof_without_walls")];
   expect(problemCount(all)).toBe(1);

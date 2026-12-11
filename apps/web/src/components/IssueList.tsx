@@ -1,9 +1,11 @@
 import type { Issue } from "../lib/api";
 import { groupIssues, type FixAction, LEVEL_LABEL, locations, summarize, summaryLine, type IssueGroup } from "../lib/issues";
+import { Hint } from "./Hint";
 import Icon from "./Icon";
 
 const COLOR = { error: "var(--danger)", warning: "var(--warn)", info: "var(--info)" } as const;
 const ICON = { error: "alert", warning: "warning", info: "info" } as const;
+const INFO_HELP = "Info items are notes about values the engine assumed or inferred (for example assumed defaults). They are listed here, none are hidden.";
 
 function Items({ issues }: { issues: Issue[] }) {
   return (
@@ -53,7 +55,8 @@ export function IssueList({ issues, onFix }: { issues: Issue[]; onFix?: (a: FixA
   const groups = groupIssues(issues);
   const s = summarize(issues);
   const errors = groups.filter((g) => g.level === "error");
-  const rest = groups.filter((g) => g.level !== "error");
+  const warns = groups.filter((g) => g.level === "warning");
+  const infos = groups.filter((g) => g.level === "info");
   const restLine = summaryLine({ ...s, error: 0 });
   return (
     <div role="region" aria-label="Issues">
@@ -64,11 +67,18 @@ export function IssueList({ issues, onFix }: { issues: Issue[]; onFix?: (a: FixA
           {errors.map((g) => <Group key={`${g.level}:${g.code}`} g={g} open onFix={onFix} />)}
         </section>
       )}
-      {rest.length > 0 && (
+      {warns.length + infos.length > 0 && (
         <details>
           <summary style={{ cursor: "pointer" }}>Warnings and notes ({restLine})</summary>
-          {s.info > 0 && <p style={{ margin: "4px 0" }}><small>Info items are engine warnings about values the engine assumed or noted (for example assumed defaults). They are listed here, none are hidden.</small></p>}
-          {rest.map((g) => <Group key={`${g.level}:${g.code}`} g={g} onFix={onFix} />)}
+          {warns.map((g) => <Group key={`${g.level}:${g.code}`} g={g} onFix={onFix} />)}
+          {infos.length > 0 && (
+            <details className="issue-info">
+              <summary style={{ cursor: "pointer" }}>
+                <Icon name="info" /> {s.info} info <Hint text={INFO_HELP} />
+              </summary>
+              {infos.map((g) => <Group key={`${g.level}:${g.code}`} g={g} onFix={onFix} />)}
+            </details>
+          )}
         </details>
       )}
     </div>
