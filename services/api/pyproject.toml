@@ -45,11 +45,12 @@ dev = [
 ]
 
 [tool.uv]
+# wait before resolving freshly published releases (supply-chain cooldown); keep above any list,
+# the CI scanner stops reading this table at the first bracket
+exclude-newer = "7 days"
 # rapidocr-onnxruntime asks for the GUI build of OpenCV (needs libGL on a server); the headless build
 # provides the same cv2 and is listed in the dependencies.
 override-dependencies = ["opencv-python ; sys_platform == 'never'"]
-# wait before resolving freshly published releases (supply-chain cooldown)
-exclude-newer = "7 days"
 
 [tool.pytest.ini_options]
 markers = ["anon: client stays unauthenticated (auth tests)"]
