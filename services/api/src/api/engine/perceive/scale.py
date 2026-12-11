@@ -5,6 +5,7 @@ Nothing is changed here: the result is stored as an editable parameter, and a us
 
 import math
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from itertools import pairwise
 from statistics import geometric_mean, median
@@ -34,6 +35,7 @@ MIN_DIMENSIONS = 3
 DIM_AGREE_TOL = 0.05
 DIM_NEAR_SHARE = 0.15  # a dimension text is at most this share of the line's length away from it
 MAX_DIM_TEXTS, MAX_LINES = 500, 4000  # bounds the matching and pairing work
+MAX_SCAN = 200  # neighbours (by position) a line is compared with: bounds the pairing loops on dense drawings
 JOIN_SHARE = 0.003  # of the drawing's size: collinear pieces this close are one line (traced strokes)
 GAP_PER_THICKNESS = (2.0, 12.0)  # door width / wall thickness: 750-950 mm in a 75-350 mm wall
 MIN_ROOMS = 2
@@ -64,6 +66,9 @@ class ScaleResult:
     applied: bool  # False = `ratio` is only the best guess to prefill
     provenance: Provenance | None
     candidates: tuple[Candidate, ...]
+    # set = the header's units are wrong, not a drawing scale: say "units: m", `ratio` = that unit / `unit_mm`
+    units: str | None = None
+    limits: tuple[str, ...] = ()  # what was left out of the cues because of a size cap, for an issue
 
 
 def _lines(segments: list[Segment]) -> dict[str, list[tuple[float, float, float]]]:
@@ -88,7 +93,13 @@ def _span(segments: list[Segment]) -> float:
 def _largest_run(values: list[float], tol: float) -> list[float]:
     """The biggest group of values within `tol` (relative) of its smallest."""
     values = sorted(values)
-    return max(([x for x in values[i:] if x <= v * (1 + tol)] for i, v in enumerate(values)), key=len, default=[])
+    best, end = (0, 0), 0
+    for i, v in enumerate(values):
+        while end < len(values) and values[end] <= v * (1 + tol):
+            end += 1
+        if end - i > best[1] - best[0]:
+            best = (i, end)
+    return values[best[0]:best[1]]
 
 
 def _sized(source: str, drawn_mm: float, prior: tuple[float, float, float], count: int, detail: str) -> Candidate:
@@ -111,7 +122,15 @@ def _note_cues(texts, paper: bool) -> list[Candidate]:
     return [Candidate(r, "note", r, r, len(s), s[0]) for r, s in found.items()]
 
 
+def _thousands(text: str) -> str:
+    """"1,200" is twelve hundred, not 1.2; with a metre or feet unit the comma stays a decimal mark."""
+    if re.search(r"\d\s*(m|ft)$|'", text.strip(), re.IGNORECASE):
+        return text
+    return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+
+
 def _stated_mm(text: str) -> float | None:
+    text = _thousands(text)
     if m := _FEET.match(text):
         return int(m[1]) * UNIT_MM["ft"] + float(m[2] or 0) * UNIT_MM["in"]
     if (parsed := _parse(text)) is None:
@@ -161,6 +180,8 @@ def _stair_cue(segments: list[Segment], unit_mm: float) -> tuple[list[Candidate]
                 continue
             run, gap = [i], None
             for j in range(i + 1, len(lines)):
+                if j - run[-1] > MAX_SCAN:
+                    break
                 c, a, b = lines[j]
                 last, la, lb = lines[run[-1]]
                 step = c - last
@@ -190,7 +211,7 @@ def _wall_cue(segments: list[Segment], unit_mm: float, treads: set[tuple]) -> li
     for lines in _lines(segments).values():
         lines = sorted(x for x in set(lines) - treads if x[2] - x[1] >= shortest)
         for i, (c, lo, hi) in enumerate(lines):
-            for other, a, b in lines[i + 1:]:  # the nearest line facing this one
+            for other, a, b in lines[i + 1:i + 1 + MAX_SCAN]:  # the nearest line facing this one
                 d, shared = other - c, min(hi, b) - max(lo, a)
                 if d > reach:
                     break
@@ -199,9 +220,17 @@ def _wall_cue(segments: list[Segment], unit_mm: float, treads: set[tuple]) -> li
                     break
     if not pairs:
         return []
-    mode = max((run for run in (_largest_run([d for d, _ in pairs if d >= t], AGREE_TOL) for t, _ in pairs)),
-               key=lambda run: sum(s for d, s in pairs if run[0] <= d <= run[-1]))
-    count = sum(1 for d, _ in pairs if mode[0] <= d <= mode[-1])
+    pairs.sort()
+    best, end, total = (0.0, 0, 0), 0, 0.0
+    for i, (d, shared) in enumerate(pairs):  # the thickness window holding the most wall length
+        while end < len(pairs) and pairs[end][0] <= d * (1 + AGREE_TOL):
+            total += pairs[end][1]
+            end += 1
+        if total > best[0]:
+            best = (total, i, end)
+        total -= shared
+    mode = [d for d, _ in pairs[best[1]:best[2]]]
+    count = len(mode)
     if count < MIN_WALL_PAIRS:
         return []
     return [_sized("wall", median(mode) * unit_mm, WALL_MM, count, f"{count} wall face pairs")]
@@ -242,22 +271,26 @@ def _gap_cue(segments: list[Segment], unit_mm: float) -> list[Candidate]:
     joined = _joined(segments)
     for axis, lines in joined.items():
         lines.sort()
-        ends = joined["v" if axis == "h" else "h"]
+        ends = sorted(joined["v" if axis == "h" else "h"])
 
-        def jamb(at: float, c: float, other: float, ends=ends) -> bool:
-            return any(abs(x - at) <= tol and lo <= c + tol and hi >= other - tol for x, lo, hi in ends)
+        def between(of, low: float, high: float):  # the lines whose position is in [low, high], capped
+            first = bisect_left(of, (low,))
+            return of[first:min(bisect_right(of, (high, math.inf)), first + MAX_SCAN)]
+
+        def jamb(at: float, c: float, other: float, ends=ends, between=between) -> bool:
+            return any(lo <= c + tol and hi >= other - tol for _, lo, hi in between(ends, at - tol, at + tol))
 
         gaps = [(c, hi, after) for (c, _, hi), (d, after, _) in pairwise(lines) if c == d]
         for i, (c, a, b) in enumerate(gaps):
-            for other, a2, b2 in gaps[i + 1:]:
+            for other, a2, b2 in gaps[i + 1:i + 1 + MAX_SCAN]:
                 d = other - c
                 if d > reach:
                     break
                 if (d > 0 and abs(a - a2) <= tol and abs(b - b2) <= tol
                         and GAP_PER_THICKNESS[0] <= (b - a) / d <= GAP_PER_THICKNESS[1]
                         and jamb(a, c, other) and jamb(b, c, other)
-                        and not any(c - tol <= at <= other + tol and min(hi, b) - max(lo, a) > (b - a) / 2
-                                    for at, lo, hi in lines)):
+                        and not any(min(hi, b) - max(lo, a) > (b - a) / 2
+                                    for _, lo, hi in between(lines, c - tol, other + tol))):
                     widths.append((b - a + b2 - a2) / 2)
                     break
     run = _largest_run(widths, DOOR_MM[2] / DOOR_MM[1] - 1)
@@ -275,7 +308,7 @@ def _room_size(text: str) -> tuple[float, float] | None:
     if unit and not re.search(r"[a-z'\"]$", a, re.IGNORECASE):
         a += unit[1]
     sides = []
-    for side in (a, b):
+    for side in (_thousands(a), _thousands(b)):
         bare = re.fullmatch(r"\d+", side)
         if bare and BARE_FEET[0] <= int(side) <= BARE_FEET[1]:
             sides.append(int(side) * UNIT_MM["ft"])
@@ -318,6 +351,10 @@ def _room_cue(segments: list[Segment], texts, unit_mm: float) -> list[Candidate]
     return [Candidate(median(run), "room", run[0], run[-1], len(run), f"{len(run)} room sizes agree")]
 
 
+def _near(a: float, b: float) -> bool:
+    return max(a, b) <= min(a, b) * (1 + AGREE_TOL)
+
+
 def _consensus(candidates: list[Candidate]) -> list[Candidate] | None:
     """The one largest group (2+) of different cues within AGREE_TOL; None when there is none or two tie."""
     groups = []
@@ -352,13 +389,33 @@ def estimate_scale(
         return _STRENGTH.index("stair") + 0.5 if c.detail.endswith("doorway gaps") else _STRENGTH.index(c.source)
 
     found = tuple(sorted(found, key=lambda c: (rank(c), -c.count)))
+    limits = []
+    if len(segments) > MAX_LINES:
+        limits.append(f"only the {MAX_LINES} longest of {len(segments)} lines were measured for the scale")
+    for name, read in (("dimension", _stated_mm), ("room size", _room_size)):
+        if (n := sum(1 for t in texts if read(t.text))) > MAX_DIM_TEXTS:
+            limits.append(f"only {MAX_DIM_TEXTS} of {n} {name} texts were read for the scale")
+
+    def result(ratio, applied, provenance, units=None) -> ScaleResult:
+        return ScaleResult(ratio, applied, provenance, found, units, tuple(limits))
+
     if user_ratio is not None:
-        return ScaleResult(user_ratio, True, "user_provided", found)
-    if not paper:  # full size: known measurements are never rescaled by a guess
-        return ScaleResult(1.0, True, "source_extracted", found) if segments else ScaleResult(None, False, None, found)
-    if agreed := _consensus(list(found)):
+        return result(user_ratio, True, "user_provided")
+    agreed = _consensus(list(found))
+    value = None
+    if agreed:
         measured = next((c.ratio for c in agreed if c.source in ("dimensions", "note", "room")), None)
-        return ScaleResult(measured or geometric_mean(c.ratio for c in agreed), True, "inferred", found)
+        value = measured or geometric_mean(c.ratio for c in agreed)
+        # a stated scale note means a real sheet (1:25 is not "inches"); on a full-size drawing, any cue that
+        # fits the header's units keeps them
+        if "note" not in {c.source for c in agreed} and (paper or not any(_near(c.ratio, 1.0) for c in found)):
+            for name, mm in UNIT_MM.items():
+                if mm != unit_mm and _near(value * unit_mm, mm):
+                    return result(mm / unit_mm, True, "inferred", name)
+    if not paper:  # full size: known measurements are never rescaled by a guess
+        return result(1.0, True, "source_extracted") if segments else result(None, False, None)
+    if value:
+        return result(value, True, "inferred")
     if found:
-        return ScaleResult(found[0].ratio, False, "inferred", found)
-    return ScaleResult(None, False, None, found)
+        return result(found[0].ratio, False, "inferred")
+    return result(None, False, None)

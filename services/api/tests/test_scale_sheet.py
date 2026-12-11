@@ -1,10 +1,11 @@
 import math
+import time
 from dataclasses import dataclass
 
 import pytest
 
 from api.engine.geometry2d.walls import Segment
-from api.engine.perceive.scale import estimate_scale
+from api.engine.perceive.scale import _room_size, estimate_scale
 from api.engine.perceive.sheet import read_sheet
 
 
@@ -173,6 +174,53 @@ def test_room_label_that_does_not_fit_its_space_is_ignored():
     rooms = rect(0, 0, 40, 40) + rect(50, 0, 90, 40)
     r = estimate_scale(rooms, texts=[Text("10 x 30", 20, 20), Text("10 x 30", 70, 20)])
     assert "room" not in {c.source for c in r.candidates}
+
+
+def scaled(segments, k):
+    return [Segment(s.handle, s.layer, (s.start[0] * k, s.start[1] * k), (s.end[0] * k, s.end[1] * k)) for s in segments]
+
+
+@pytest.mark.parametrize("units, mm, header", [
+    ("m", 1000.0, 1.0), ("in", 25.4, 1.0), ("ft", 304.8, 1.0), ("cm", 10.0, 1.0),
+    ("m", 1000.0, 25.4), ("in", 25.4, 10.0), ("mm", 1.0, 1000.0),
+])
+def test_wrong_units_are_a_units_correction_not_a_scale(units, mm, header):
+    drawn = N / mm  # building() is paper mm at 1:N; this redraws it full size in `units`
+    r = estimate_scale(scaled(building(), drawn), [Arc(a.radius * drawn) for a in DOORS], unit_mm=header)
+    assert (r.units, r.applied, r.provenance) == (units, True, "inferred")
+    assert r.ratio == pytest.approx(mm / header)  # snapped exactly
+
+
+def test_plot_scale_note_does_not_hide_wrong_units():
+    r = estimate_scale(scaled(building(), N / 1000), [Arc(a.radius * N / 1000) for a in DOORS], [Text("SCALE 1:100")])
+    assert r.units == "m" and r.ratio == 1000
+
+
+def test_a_noted_sheet_near_a_unit_factor_stays_a_scale():
+    drawn = N / 25
+    r = estimate_scale(scaled(building(), drawn), [Arc(a.radius * drawn) for a in DOORS], [Text("SCALE 1:25")])
+    assert (r.units, r.ratio) == (None, 25)
+
+
+def test_ordinary_sheet_scale_has_no_units_correction():
+    assert estimate_scale(building(), DOORS).units is None
+
+
+@pytest.mark.parametrize("label", ["1,200 x 3,600", "1,200 x 3,600 mm"])
+def test_thousands_separator_is_not_a_decimal(label):
+    assert _room_size(label) == (1200, 3600)
+    assert _room_size("3,6 x 4,2 m") == (3600, 4200)
+
+
+def test_dense_input_is_bounded_and_truncation_reported():
+    hatch = [line(0, i * 0.01, 5, i * 0.01) for i in range(3000)]
+    dashes = [line(10 + k * 8, i * 0.01, 15 + k * 8, i * 0.01) for i in range(1500) for k in range(3)]
+    start = time.perf_counter()
+    r = estimate_scale(hatch + dashes, texts=[Text("15 x 20", 20, 5), Text("3600", 2, 2)] * 600)
+    read_sheet(hatch + dashes, [Text("FIRST FLOOR", 1, 1)] * 5000)
+    assert time.perf_counter() - start < 30  # about 2 s here; unbounded loops take minutes
+    assert any("longest of 7500 lines" in m for m in r.limits)
+    assert any("dimension texts" in m for m in r.limits)
 
 
 def test_sheet_frame_plans_furniture_and_order():
