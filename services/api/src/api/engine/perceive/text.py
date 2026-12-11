@@ -14,6 +14,8 @@ from functools import lru_cache
 from PIL import Image, ImageDraw
 
 from api.engine.canonical.model import Issue
+from api.engine.settings import TEXT as DEFAULTS
+from api.engine.settings import TextSettings
 
 Point = tuple[float, float]
 
@@ -24,27 +26,6 @@ class TextItem:
     x: float  # OCR: centre of the text; entities: whatever point the caller gave
     y: float
     height: float
-
-
-@dataclass(frozen=True)
-class TextSettings:
-    """PROVISIONAL: round values, tried on one traced sheet and synthetic lettering only."""
-
-    glyph_max_ratio: float = 0.02  # a connected set of strokes no larger than this may be a letter
-    cluster_gap_ratio: float = 0.007  # letters this close belong to one label
-    min_segments: int = 6
-    min_side_ratio: float = 0.003  # flatter clusters are dash rows, not lettering
-    min_score: float = 0.5  # OCR confidence below this is not text
-    # bounds
-    max_glyphs: int = 50_000
-    max_clusters: int = 200
-    max_cluster_px: int = 1_000_000
-    max_total_px: int = 40_000_000  # all pictures of one drawing
-    max_seconds: float = 60.0  # all OCR of one drawing
-    glyph_px: int = 32  # letter height in the picture given to OCR
-
-
-DEFAULTS = TextSettings()
 
 
 def _box(points: list[Point]) -> tuple[float, float, float, float]:

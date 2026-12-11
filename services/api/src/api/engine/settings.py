@@ -32,6 +32,82 @@ class BuildingPreset:
 
 
 @dataclass(frozen=True)
+class SheetThresholds:
+    """PROVISIONAL: page frame and plans of a sheet (perceive/sheet.py); shares of the drawing's size."""
+
+    axis_slope: float = 0.02
+    frame_band: float = 0.03  # a frame line (single or double) lies within this share of the extent's edge
+    frame_cover: float = 0.7  # ... and its pieces cover this share of that side
+    frame_line: float = 0.005  # pieces this close across (traced lines wobble) are one line
+    frame_clear: float = 0.01  # nothing inside comes this close to it; walls meeting an outer wall do
+    plan_gap: float = 0.03  # strokes closer than this share of the content size belong together
+    plan_min_side: float = 0.15  # a plan is at least this share of the content size both ways
+    plan_min_line: float = 0.10  # ... and has a line this long for its size (a block of lettering does not)
+    title_reach: float = 0.10  # a floor title is at most this share of the content size from its plan
+    max_titles: int = 100  # floor titles read from one sheet
+
+
+SHEET = SheetThresholds()
+
+
+@dataclass(frozen=True)
+class ScaleThresholds:
+    """PROVISIONAL: drawing-scale cues (perceive/scale.py)."""
+
+    agree_tol: float = 0.10  # owner decision: 2+ independent cues within 10 % are applied
+    paper_max_mm: float = 2000.0  # a drawing no longer than this is a sheet (A0 is 1189); above it, it is drawn full size
+    axis_slope: float = 0.02  # off-axis run/rise still read as horizontal or vertical (traced lines wobble)
+    door_mm: tuple[float, ...] = (750.0, 850.0, 950.0)  # (low, typical, high) leaf width
+    tread_mm: tuple[float, ...] = (250.0, 275.0, 300.0)
+    wall_mm: tuple[float, ...] = (100.0, 200.0, 350.0)  # interior partition to exterior wall: the weakest cue
+    swing_deg: tuple[float, ...] = (75.0, 105.0)
+    min_doors: int = 2
+    min_treads: int = 5
+    tread_rel_tol: float = 0.12  # spacing and line ends within this share of the spacing
+    tread_width_per_run: tuple[float, ...] = (2.5, 8.0)  # stair width / tread run; outside it the lines are hatching or something else
+    min_wall_pairs: int = 4
+    wall_overlap_per_thickness: float = 3.0  # a face pair is at least this many times longer than it is thick
+    wall_thickness_max_share: float = 0.05  # of the drawing's longest side
+    wall_line_min_share: float = 0.03  # a shorter line is lettering or a symbol, not a wall face
+    min_dimensions: int = 3
+    dim_agree_tol: float = 0.05
+    dim_near_share: float = 0.15  # a dimension text is at most this share of the line's length away from it
+    max_dim_texts: int = 500  # bounds the matching and pairing work
+    max_lines: int = 4000
+    max_scan: int = 200  # neighbours (by position) a line is compared with: bounds the pairing loops on dense drawings
+    join_share: float = 0.003  # of the drawing's size: collinear pieces this close are one line (traced strokes)
+    gap_per_thickness: tuple[float, ...] = (2.0, 12.0)  # door width / wall thickness: 750-950 mm in a 75-350 mm wall
+    min_rooms: int = 2
+    room_ray_offsets: tuple[float, ...] = (-0.02, -0.01, 0.0, 0.01, 0.02)  # of the drawing's size; the median ray ignores a doorway
+    room_axes_tol: float = 0.10  # a room's width and depth must imply the same scale this closely
+    bare_feet: tuple[int, ...] = (4, 60)  # "15 x 20" without a unit: whole numbers in this range are feet
+
+
+SCALE = ScaleThresholds()
+
+
+@dataclass(frozen=True)
+class TextSettings:
+    """PROVISIONAL: round values, tried on one traced sheet and synthetic lettering only."""
+
+    glyph_max_ratio: float = 0.02  # a connected set of strokes no larger than this may be a letter
+    cluster_gap_ratio: float = 0.007  # letters this close belong to one label
+    min_segments: int = 6
+    min_side_ratio: float = 0.003  # flatter clusters are dash rows, not lettering
+    min_score: float = 0.5  # OCR confidence below this is not text
+    # bounds
+    max_glyphs: int = 50_000
+    max_clusters: int = 200
+    max_cluster_px: int = 1_000_000
+    max_total_px: int = 40_000_000  # all pictures of one drawing
+    max_seconds: float = 60.0  # all OCR of one drawing
+    glyph_px: int = 32  # letter height in the picture given to OCR
+
+
+TEXT = TextSettings()
+
+
+@dataclass(frozen=True)
 class Settings:
     # Layer names of the MVP-0 convention. Matched case-insensitively (the reader
     # upper-cases the entity's layer), so these must be written in upper case.

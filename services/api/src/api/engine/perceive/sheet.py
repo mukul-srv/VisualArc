@@ -10,18 +10,7 @@ from dataclasses import dataclass
 from api.engine.adapters.dxf.split import _clusters, _union
 from api.engine.geom import inside
 from api.engine.geometry2d.walls import Segment
-
-# --- thresholds (to move into settings.py at wiring) ------------------------------------------
-AXIS_SLOPE = 0.02
-FRAME_BAND = 0.03  # a frame line (single or double) lies within this share of the extent's edge
-FRAME_COVER = 0.7  # ... and its pieces cover this share of that side
-FRAME_LINE = 0.005  # pieces this close across (traced lines wobble) are one line
-FRAME_CLEAR = 0.01  # nothing inside comes this close to it; walls meeting an outer wall do
-PLAN_GAP = 0.03  # strokes closer than this share of the content size belong together
-PLAN_MIN_SIDE = 0.15  # a plan is at least this share of the content size both ways
-PLAN_MIN_LINE = 0.10  # ... and has a line this long for its size (a block of lettering does not)
-TITLE_REACH = 0.10  # a floor title is at most this share of the content size from its plan
-MAX_TITLES = 100  # floor titles read from one sheet
+from api.engine.settings import SHEET as T
 
 _FLOOR = re.compile(r"\b(basement|cellar|ground|first|second|third|fourth|attic)\s+(?:floor|story|storey)\b", re.IGNORECASE)
 _RANK = {"basement": 0, "cellar": 0, "ground": 1, "first": 2, "second": 3, "third": 4, "fourth": 5, "attic": 6}
@@ -57,7 +46,7 @@ def _covered(spans) -> float:
 
 def _frame(segments: list[Segment]) -> set[int]:
     """ids of the segments forming a border on all four sides of the drawing, or an empty set.
-    shortcut: a border further than FRAME_BAND inside the extent (a large header outside it) is not found."""
+    shortcut: a border further than T.frame_band inside the extent (a large header outside it) is not found."""
     boxes = [_box(s) for s in segments]
     outer = _union(boxes)
     found: set[int] = set()
@@ -66,20 +55,20 @@ def _frame(segments: list[Segment]) -> set[int]:
         along = 1 - axis
         size, length = outer[axis + 2] - outer[axis], outer[along + 2] - outer[along]
         side = [(s, b) for s, b in zip(segments, boxes)
-                if b[axis + 2] - b[axis] <= AXIS_SLOPE * (b[along + 2] - b[along])
-                and abs(b[axis] - outer[edge]) <= FRAME_BAND * size]
+                if b[axis + 2] - b[axis] <= T.axis_slope * (b[along + 2] - b[along])
+                and abs(b[axis] - outer[edge]) <= T.frame_band * size]
         lines: list[list] = []  # pieces grouped by their constant coordinate: lettering near the border is not a line
         for item in sorted(side, key=lambda x: x[1][axis]):
-            if lines and item[1][axis] - lines[-1][-1][1][axis] <= FRAME_LINE * size:
+            if lines and item[1][axis] - lines[-1][-1][1][axis] <= T.frame_line * size:
                 lines[-1].append(item)
             else:
                 lines.append([item])
-        side = [x for g in lines if _covered((b[along], b[along + 2]) for _, b in g) >= FRAME_COVER * length for x in g]
+        side = [x for g in lines if _covered((b[along], b[along + 2]) for _, b in g) >= T.frame_cover * length for x in g]
         if length <= 0 or not side:
             return set()
         found.update(id(s) for s, _ in side)
         inner = max(b[axis + 2] for _, b in side) if edge < 2 else min(b[axis] for _, b in side)
-        sides.append((axis, edge, inner, FRAME_CLEAR * size))
+        sides.append((axis, edge, inner, T.frame_clear * size))
     # only what is inside the border counts: a running head or page number outside it says nothing
     inner = {edge: at for _, edge, at, _ in sides}
     rest = [b for s, b in zip(segments, boxes) if id(s) not in found
@@ -106,7 +95,7 @@ def _reading_order(plans: list[Plan]) -> list[Plan]:
 def _titles(boxes, texts, reach: float) -> dict[int, str]:
     """plan index -> the nearest floor title within reach."""
     best: dict[int, tuple[float, str]] = {}
-    for t in [t for t in texts if _FLOOR.search(t.text)][:MAX_TITLES] if boxes else ():
+    for t in [t for t in texts if _FLOOR.search(t.text)][:T.max_titles] if boxes else ():
         d, i = min((math.hypot(max(x0 - t.x, 0, t.x - x1), max(y0 - t.y, 0, t.y - y1)), i)
                    for i, (x0, y0, x1, y1) in enumerate(boxes))
         if d <= reach and (i not in best or d < best[i][0]):
@@ -124,13 +113,13 @@ def read_sheet(segments: list[Segment], texts=()) -> Sheet:
     x0, y0, x1, y1 = _union(boxes)
     size = max(x1 - x0, y1 - y0)
     clusters = []  # (bbox, segment indices)
-    for g in _clusters(boxes, PLAN_GAP * size):
+    for g in _clusters(boxes, T.plan_gap * size):
         clusters.append((_union([boxes[i] for i in g]), g))
     plans_at, others = [], []
     for bx, g in clusters:
         w, h = bx[2] - bx[0], bx[3] - bx[1]
         longest = max(math.dist(content[i].start, content[i].end) for i in g)
-        big = min(w, h) >= PLAN_MIN_SIDE * size and longest >= PLAN_MIN_LINE * max(w, h)
+        big = min(w, h) >= T.plan_min_side * size and longest >= T.plan_min_line * max(w, h)
         (plans_at if big else others).append((bx, list(g)))
     furniture = []
     for bx, g in others:  # a free-standing stair or fixture inside a plan belongs to it
@@ -141,10 +130,10 @@ def read_sheet(segments: list[Segment], texts=()) -> Sheet:
         else:
             home += g
     groups = [(b, tuple(content[i] for i in sorted(g))) for b, g in plans_at]
-    titles = _titles([b for b, _ in groups], texts, TITLE_REACH * size)
+    titles = _titles([b for b, _ in groups], texts, T.title_reach * size)
     plans = _reading_order([Plan(b, segs, titles.get(i)) for i, (b, segs) in enumerate(groups)])
     if plans and all(p.title for p in plans):  # titles say it better than the position
         plans.sort(key=lambda p: _RANK[_FLOOR.search(p.title)[1].lower()])
     n = sum(1 for t in texts if _FLOOR.search(t.text))
-    limits = (f"only {MAX_TITLES} of {n} floor titles were read",) if n > MAX_TITLES else ()
+    limits = (f"only {T.max_titles} of {n} floor titles were read",) if n > T.max_titles else ()
     return Sheet(tuple(plans), tuple(s for s in segments if id(s) in framed), tuple(furniture), limits)

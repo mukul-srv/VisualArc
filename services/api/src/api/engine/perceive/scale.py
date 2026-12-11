@@ -14,34 +14,7 @@ from api.engine.adapters.dxf.interpret import UNIT_MM, _parse
 from api.engine.adapters.pdf.scale import _notes
 from api.engine.canonical.model import Provenance
 from api.engine.geometry2d.walls import Segment
-
-# --- thresholds (to move into settings.py at wiring) ------------------------------------------
-AGREE_TOL = 0.10  # owner decision: 2+ independent cues within 10 % are applied
-PAPER_MAX_MM = 2000.0  # a drawing no longer than this is a sheet (A0 is 1189); above it, it is drawn full size
-AXIS_SLOPE = 0.02  # off-axis run/rise still read as horizontal or vertical (traced lines wobble)
-DOOR_MM = (750.0, 850.0, 950.0)  # (low, typical, high) leaf width
-TREAD_MM = (250.0, 275.0, 300.0)
-WALL_MM = (100.0, 200.0, 350.0)  # interior partition to exterior wall: the weakest cue
-SWING_DEG = (75.0, 105.0)
-MIN_DOORS = 2
-MIN_TREADS = 5
-TREAD_REL_TOL = 0.12  # spacing and line ends within this share of the spacing
-TREAD_WIDTH_PER_RUN = (2.5, 8.0)  # stair width / tread run; outside it the lines are hatching or something else
-MIN_WALL_PAIRS = 4
-WALL_OVERLAP_PER_THICKNESS = 3.0  # a face pair is at least this many times longer than it is thick
-WALL_THICKNESS_MAX_SHARE = 0.05  # of the drawing's longest side
-WALL_LINE_MIN_SHARE = 0.03  # a shorter line is lettering or a symbol, not a wall face
-MIN_DIMENSIONS = 3
-DIM_AGREE_TOL = 0.05
-DIM_NEAR_SHARE = 0.15  # a dimension text is at most this share of the line's length away from it
-MAX_DIM_TEXTS, MAX_LINES = 500, 4000  # bounds the matching and pairing work
-MAX_SCAN = 200  # neighbours (by position) a line is compared with: bounds the pairing loops on dense drawings
-JOIN_SHARE = 0.003  # of the drawing's size: collinear pieces this close are one line (traced strokes)
-GAP_PER_THICKNESS = (2.0, 12.0)  # door width / wall thickness: 750-950 mm in a 75-350 mm wall
-MIN_ROOMS = 2
-ROOM_RAY_OFFSETS = (-0.02, -0.01, 0.0, 0.01, 0.02)  # of the drawing's size; the median ray ignores a doorway
-ROOM_AXES_TOL = 0.10  # a room's width and depth must imply the same scale this closely
-BARE_FEET = (4, 60)  # "15 x 20" without a unit: whole numbers in this range are feet
+from api.engine.settings import SCALE as T
 
 _STRENGTH = ("dimensions", "note", "room", "door", "stair", "wall")  # which cue is trusted first
 _FEET = re.compile(r"""^\s*(\d+)\s*'\s*(?:-\s*)?(?:(\d+(?:\.\d+)?)\s*"?)?\s*$""")
@@ -74,12 +47,12 @@ class ScaleResult:
 def _lines(segments: list[Segment]) -> dict[str, list[tuple[float, float, float]]]:
     """Per axis, (constant coordinate, lo, hi) of the near-horizontal / near-vertical segments, longest first."""
     out: dict[str, list] = {"h": [], "v": []}
-    for s in sorted(segments, key=lambda s: -math.dist(s.start, s.end))[:MAX_LINES]:
+    for s in sorted(segments, key=lambda s: -math.dist(s.start, s.end))[:T.max_lines]:
         (x0, y0), (x1, y1) = s.start, s.end
         dx, dy = abs(x1 - x0), abs(y1 - y0)
-        if dx and dy <= AXIS_SLOPE * dx:
+        if dx and dy <= T.axis_slope * dx:
             out["h"].append(((y0 + y1) / 2, min(x0, x1), max(x0, x1)))
-        elif dy and dx <= AXIS_SLOPE * dy:
+        elif dy and dx <= T.axis_slope * dy:
             out["v"].append(((x0 + x1) / 2, min(y0, y1), max(y0, y1)))
     return out
 
@@ -142,8 +115,8 @@ def _stated_mm(text: str) -> float | None:
 
 
 def _dimension_cue(segments: list[Segment], texts, unit_mm: float) -> list[Candidate]:
-    stated = [(v, t) for t in texts if (v := _stated_mm(t.text))][:MAX_DIM_TEXTS]
-    if len(stated) < MIN_DIMENSIONS:
+    stated = [(v, t) for t in texts if (v := _stated_mm(t.text))][:T.max_dim_texts]
+    if len(stated) < T.min_dimensions:
         return []
     lines = _lines(segments)
     implied = []
@@ -151,21 +124,21 @@ def _dimension_cue(segments: list[Segment], texts, unit_mm: float) -> list[Candi
         near = []  # (distance, length) of lines the text sits beside, within their middle half
         for axis, across, along in (("h", t.y, t.x), ("v", t.x, t.y)):
             near += [(abs(across - c), hi - lo) for c, lo, hi in lines[axis]
-                     if abs(across - c) <= DIM_NEAR_SHARE * (hi - lo) and abs(along - (lo + hi) / 2) <= (hi - lo) / 4]
+                     if abs(across - c) <= T.dim_near_share * (hi - lo) and abs(along - (lo + hi) / 2) <= (hi - lo) / 4]
         if near:
             implied.append(value / (min(near)[1] * unit_mm))
-    run = _largest_run(implied, DIM_AGREE_TOL)
-    if len(run) < MIN_DIMENSIONS:
+    run = _largest_run(implied, T.dim_agree_tol)
+    if len(run) < T.min_dimensions:
         return []
     return [Candidate(median(run), "dimensions", run[0], run[-1], len(run), f"{len(run)} dimensions agree")]
 
 
 def _door_cue(arcs, unit_mm: float) -> list[Candidate]:
-    lo, hi = (math.radians(d) for d in SWING_DEG)
-    run = _largest_run([a.radius for a in arcs if a.radius > 0 and lo <= a.sweep <= hi], DOOR_MM[2] / DOOR_MM[1] - 1)
-    if len(run) < MIN_DOORS:
+    lo, hi = (math.radians(d) for d in T.swing_deg)
+    run = _largest_run([a.radius for a in arcs if a.radius > 0 and lo <= a.sweep <= hi], T.door_mm[2] / T.door_mm[1] - 1)
+    if len(run) < T.min_doors:
         return []
-    return [_sized("door", median(run) * unit_mm, DOOR_MM, len(run), f"{len(run)} door swings")]
+    return [_sized("door", median(run) * unit_mm, T.door_mm, len(run), f"{len(run)} door swings")]
 
 
 def _stair_cue(segments: list[Segment], unit_mm: float) -> tuple[list[Candidate], set[tuple]]:
@@ -180,42 +153,42 @@ def _stair_cue(segments: list[Segment], unit_mm: float) -> tuple[list[Candidate]
                 continue
             run, gap = [i], None
             for j in range(i + 1, len(lines)):
-                if j - run[-1] > MAX_SCAN:
+                if j - run[-1] > T.max_scan:
                     break
                 c, a, b = lines[j]
                 last, la, lb = lines[run[-1]]
                 step = c - last
-                if gap is not None and step > gap * (1 + TREAD_REL_TOL):
+                if gap is not None and step > gap * (1 + T.tread_rel_tol):
                     break
                 width = lb - la
-                if (step <= 0 or not TREAD_WIDTH_PER_RUN[0] <= width / step <= TREAD_WIDTH_PER_RUN[1]
-                        or max(abs(a - la), abs(b - lb)) > TREAD_REL_TOL * step
-                        or (gap is not None and abs(step - gap) > TREAD_REL_TOL * gap)):
+                if (step <= 0 or not T.tread_width_per_run[0] <= width / step <= T.tread_width_per_run[1]
+                        or max(abs(a - la), abs(b - lb)) > T.tread_rel_tol * step
+                        or (gap is not None and abs(step - gap) > T.tread_rel_tol * gap)):
                     continue
                 run.append(j)
                 gap = gap or step
-            if len(run) >= MIN_TREADS:
+            if len(run) >= T.min_treads:
                 used.update(run)
                 treads_seen.update(lines[n] for n in run)
                 flights.append((len(run), median(lines[b][0] - lines[a][0] for a, b in pairwise(run))))
     if not flights:
         return [], treads_seen
     treads, spacing = max(flights)
-    return [_sized("stair", spacing * unit_mm, TREAD_MM, treads, f"{treads} stair treads")], treads_seen
+    return [_sized("stair", spacing * unit_mm, T.tread_mm, treads, f"{treads} stair treads")], treads_seen
 
 
 def _wall_cue(segments: list[Segment], unit_mm: float, treads: set[tuple]) -> list[Candidate]:
     size = _span(segments)
-    reach, shortest = WALL_THICKNESS_MAX_SHARE * size, WALL_LINE_MIN_SHARE * size
+    reach, shortest = T.wall_thickness_max_share * size, T.wall_line_min_share * size
     pairs: list[tuple[float, float]] = []  # (thickness, shared length)
     for lines in _lines(segments).values():
         lines = sorted(x for x in set(lines) - treads if x[2] - x[1] >= shortest)
         for i, (c, lo, hi) in enumerate(lines):
-            for other, a, b in lines[i + 1:i + 1 + MAX_SCAN]:  # the nearest line facing this one
+            for other, a, b in lines[i + 1:i + 1 + T.max_scan]:  # the nearest line facing this one
                 d, shared = other - c, min(hi, b) - max(lo, a)
                 if d > reach:
                     break
-                if d > 0 and shared >= WALL_OVERLAP_PER_THICKNESS * d:
+                if d > 0 and shared >= T.wall_overlap_per_thickness * d:
                     pairs.append((d, shared))
                     break
     if not pairs:
@@ -223,7 +196,7 @@ def _wall_cue(segments: list[Segment], unit_mm: float, treads: set[tuple]) -> li
     pairs.sort()
     best, end, total = (0.0, 0, 0), 0, 0.0
     for i, (d, shared) in enumerate(pairs):  # the thickness window holding the most wall length
-        while end < len(pairs) and pairs[end][0] <= d * (1 + AGREE_TOL):
+        while end < len(pairs) and pairs[end][0] <= d * (1 + T.agree_tol):
             total += pairs[end][1]
             end += 1
         if total > best[0]:
@@ -231,14 +204,14 @@ def _wall_cue(segments: list[Segment], unit_mm: float, treads: set[tuple]) -> li
         total -= shared
     mode = [d for d, _ in pairs[best[1]:best[2]]]
     count = len(mode)
-    if count < MIN_WALL_PAIRS:
+    if count < T.min_wall_pairs:
         return []
-    return [_sized("wall", median(mode) * unit_mm, WALL_MM, count, f"{count} wall face pairs")]
+    return [_sized("wall", median(mode) * unit_mm, T.wall_mm, count, f"{count} wall face pairs")]
 
 
 def _joined(segments: list[Segment]) -> dict[str, list[tuple[float, float, float]]]:
     """`_lines` with collinear pieces that touch (or nearly) made into one line."""
-    tol = JOIN_SHARE * _span(segments)
+    tol = T.join_share * _span(segments)
     out: dict[str, list] = {}
     for axis, lines in _lines(segments).items():
         rows: list[list] = []  # pieces sharing a constant coordinate
@@ -266,7 +239,7 @@ def _gap_cue(segments: list[Segment], unit_mm: float) -> list[Candidate]:
     """A doorway without a swing: both faces of a wall stop and start again at the same two places, a jamb
     closes the wall at each, and nothing is drawn across the opening inside the wall (that would be a window)."""
     size = _span(segments)
-    reach, tol = WALL_THICKNESS_MAX_SHARE * size, 2 * JOIN_SHARE * size
+    reach, tol = T.wall_thickness_max_share * size, 2 * T.join_share * size
     widths: list[float] = []
     joined = _joined(segments)
     for axis, lines in joined.items():
@@ -275,28 +248,28 @@ def _gap_cue(segments: list[Segment], unit_mm: float) -> list[Candidate]:
 
         def between(of, low: float, high: float):  # the lines whose position is in [low, high], capped
             first = bisect_left(of, (low,))
-            return of[first:min(bisect_right(of, (high, math.inf)), first + MAX_SCAN)]
+            return of[first:min(bisect_right(of, (high, math.inf)), first + T.max_scan)]
 
         def jamb(at: float, c: float, other: float, ends=ends, between=between) -> bool:
             return any(lo <= c + tol and hi >= other - tol for _, lo, hi in between(ends, at - tol, at + tol))
 
         gaps = [(c, hi, after) for (c, _, hi), (d, after, _) in pairwise(lines) if c == d]
         for i, (c, a, b) in enumerate(gaps):
-            for other, a2, b2 in gaps[i + 1:i + 1 + MAX_SCAN]:
+            for other, a2, b2 in gaps[i + 1:i + 1 + T.max_scan]:
                 d = other - c
                 if d > reach:
                     break
                 if (d > 0 and abs(a - a2) <= tol and abs(b - b2) <= tol
-                        and GAP_PER_THICKNESS[0] <= (b - a) / d <= GAP_PER_THICKNESS[1]
+                        and T.gap_per_thickness[0] <= (b - a) / d <= T.gap_per_thickness[1]
                         and jamb(a, c, other) and jamb(b, c, other)
                         and not any(min(hi, b) - max(lo, a) > (b - a) / 2
                                     for _, lo, hi in between(lines, c - tol, other + tol))):
                     widths.append((b - a + b2 - a2) / 2)
                     break
-    run = _largest_run(widths, DOOR_MM[2] / DOOR_MM[1] - 1)
-    if len(run) < MIN_DOORS:
+    run = _largest_run(widths, T.door_mm[2] / T.door_mm[1] - 1)
+    if len(run) < T.min_doors:
         return []
-    return [_sized("door", median(run) * unit_mm, DOOR_MM, len(run), f"{len(run)} doorway gaps")]
+    return [_sized("door", median(run) * unit_mm, T.door_mm, len(run), f"{len(run)} doorway gaps")]
 
 
 def _room_size(text: str) -> tuple[float, float] | None:
@@ -310,7 +283,7 @@ def _room_size(text: str) -> tuple[float, float] | None:
     sides = []
     for side in (_thousands(a), _thousands(b)):
         bare = re.fullmatch(r"\d+", side)
-        if bare and BARE_FEET[0] <= int(side) <= BARE_FEET[1]:
+        if bare and T.bare_feet[0] <= int(side) <= T.bare_feet[1]:
             sides.append(int(side) * UNIT_MM["ft"])
         elif re.fullmatch(r"\d{1,2}[.,]\d+", side):
             sides.append(float(side.replace(",", ".")) * UNIT_MM["m"])
@@ -320,16 +293,16 @@ def _room_size(text: str) -> tuple[float, float] | None:
 
 
 def _room_cue(segments: list[Segment], texts, unit_mm: float) -> list[Candidate]:
-    labelled = [(v, t) for t in texts if (v := _room_size(t.text))][:MAX_DIM_TEXTS]
+    labelled = [(v, t) for t in texts if (v := _room_size(t.text))][:T.max_dim_texts]
     if not labelled:
         return []
     size = _span(segments)
-    walls = {k: [x for x in v if x[2] - x[1] >= WALL_LINE_MIN_SHARE * size] for k, v in _joined(segments).items()}
+    walls = {k: [x for x in v if x[2] - x[1] >= T.wall_line_min_share * size] for k, v in _joined(segments).items()}
 
     def clear(lines, across: float, along: float) -> float | None:
         """Distance between the lines on either side of a point, as the median over a few rays."""
         found = []
-        for offset in ROOM_RAY_OFFSETS:
+        for offset in T.room_ray_offsets:
             hit = [c for c, lo, hi in lines if lo <= along + offset * size <= hi]
             below, above = [c for c in hit if c < across], [c for c in hit if c > across]
             if below and above:
@@ -343,25 +316,25 @@ def _room_cue(segments: list[Segment], texts, unit_mm: float) -> list[Candidate]
             continue
         pairs = [(a / (w * unit_mm), b / (h * unit_mm)), (b / (w * unit_mm), a / (h * unit_mm))]  # either way round
         x, y = min(pairs, key=lambda p: max(p) / min(p))
-        if max(x, y) / min(x, y) <= 1 + ROOM_AXES_TOL:
+        if max(x, y) / min(x, y) <= 1 + T.room_axes_tol:
             implied.append(geometric_mean((x, y)))
-    run = _largest_run(implied, AGREE_TOL)
-    if len(run) < MIN_ROOMS:
+    run = _largest_run(implied, T.agree_tol)
+    if len(run) < T.min_rooms:
         return []
     return [Candidate(median(run), "room", run[0], run[-1], len(run), f"{len(run)} room sizes agree")]
 
 
 def _near(a: float, b: float) -> bool:
-    return max(a, b) <= min(a, b) * (1 + AGREE_TOL)
+    return max(a, b) <= min(a, b) * (1 + T.agree_tol)
 
 
 def _consensus(candidates: list[Candidate]) -> list[Candidate] | None:
-    """The one largest group (2+) of different cues within AGREE_TOL; None when there is none or two tie."""
+    """The one largest group (2+) of different cues within T.agree_tol; None when there is none or two tie."""
     groups = []
     for base in candidates:
         group: dict[str, Candidate] = {}
         for c in candidates:  # strongest first, so each source gives its best member
-            if base.ratio <= c.ratio <= base.ratio * (1 + AGREE_TOL):
+            if base.ratio <= c.ratio <= base.ratio * (1 + T.agree_tol):
                 group.setdefault(c.source, c)
         if len(group) >= 2:
             groups.append(list(group.values()))
@@ -378,7 +351,7 @@ def estimate_scale(
     """`segments`, `arcs` (`.radius`, `.sweep` in radians) and `texts` (`.text`, `.x`, `.y`) in drawing units."""
     if user_ratio is not None and not (math.isfinite(user_ratio) and user_ratio > 0):
         raise ValueError("the scale ratio must be a positive number")
-    paper = 0 < _span(segments) * unit_mm <= PAPER_MAX_MM
+    paper = 0 < _span(segments) * unit_mm <= T.paper_max_mm
     stair, treads = _stair_cue(segments, unit_mm)
     found = [
         *_dimension_cue(segments, texts, unit_mm), *_note_cues(texts, paper), *_room_cue(segments, texts, unit_mm),
@@ -390,11 +363,11 @@ def estimate_scale(
 
     found = tuple(sorted(found, key=lambda c: (rank(c), -c.count)))
     limits = []
-    if len(segments) > MAX_LINES:
-        limits.append(f"only the {MAX_LINES} longest of {len(segments)} lines were measured for the scale")
+    if len(segments) > T.max_lines:
+        limits.append(f"only the {T.max_lines} longest of {len(segments)} lines were measured for the scale")
     for name, read in (("dimension", _stated_mm), ("room size", _room_size)):
-        if (n := sum(1 for t in texts if read(t.text))) > MAX_DIM_TEXTS:
-            limits.append(f"only {MAX_DIM_TEXTS} of {n} {name} texts were read for the scale")
+        if (n := sum(1 for t in texts if read(t.text))) > T.max_dim_texts:
+            limits.append(f"only {T.max_dim_texts} of {n} {name} texts were read for the scale")
 
     def result(ratio, applied, provenance, units=None) -> ScaleResult:
         return ScaleResult(ratio, applied, provenance, found, units, tuple(limits))
