@@ -766,7 +766,7 @@ def _discard(gids) -> None:
 
 
 def _replay_losses(f: dict, moved: dict, found: list[dict]) -> list[Issue]:
-    """The `unbuilt_walls` guard for a scale-change replay: the stored floor `f` against its replay `moved`, both
+    """The `unbuilt_walls` guard for a scale-change replay (floors with stored edits only: it protects them, not the drawing's own walls): the stored floor `f` against its replay `moved`, both
     in the new scale's millimetres (the old walls and the stored edits are scaled by the change)."""
     factor = (moved.get("scale") or {}).get("ratio", 1.0) / (f.get("scale") or {}).get("ratio", 1.0)
     before, after = (_stored_model(g["generation_id"])["buildings"][0]["floors"][0] for g in (f, moved))
@@ -807,7 +807,7 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
                 issues += found
                 if moved is not None:
                     made.append(moved["generation_id"])
-                    if "scale_ratio" in own and (lost := _replay_losses(f, moved, found)):  # as a plan-edit save
+                    if "scale_ratio" in own and f.get("edits") and (lost := _replay_losses(f, moved, found)):  # as a plan-edit save
                         issues = [*(i.model_dump(mode="json") for i in lost), *issues]
                         raise _Blocked
                     floors.append(moved)
