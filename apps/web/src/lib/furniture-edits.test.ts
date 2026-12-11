@@ -16,7 +16,7 @@ test("move and swap make the piece user_provided; others stay untouched", () => 
     { op: "move", piece: sofa.id, at, x: 1500, y: 2000, rot: 0 },
     { op: "swap", piece: sofa.id, at, kind: "armchair", model: "armchair-2.glb" },
   ];
-  const { pieces, dropped } = applyFurnitureOps(base, ops, [A, B]);
+  const { pieces, dropped } = applyFurnitureOps(base, ops, [A, B], [{ kind: "armchair", file: "armchair-2.glb" }] as never);
   expect(dropped).toEqual([]);
   expect(pieces[0]).toMatchObject({ x: 1500, y: 2000, kind: "armchair", model: "armchair-2.glb", source: "user_provided", w: 800, d: 800 });
   expect(pieces[1]).toEqual(lamp);
@@ -58,7 +58,7 @@ test("add: lands in the room holding room_at, kept inside it, user_provided; dup
   const p = pieces.find((x) => x.id === "user-1")!;
   expect(p).toMatchObject({ room: "room-001", kind: "desk", source: "user_provided", w: 1400, d: 700 });
   expect(fits(A, p)).toBe(true);
-  expect(dropped.map((d) => d.why)).toEqual(["kind_changed", "no_room"]);
+  expect(dropped.map((d) => d.why)).toEqual(["id_taken", "no_room"]);
 });
 
 test("keepInRoom pulls a footprint back in; innerPoint is inside", () => {
@@ -89,7 +89,8 @@ test("swap options: same-slot kinds, then catalogue models of each", () => {
 
 test("parseFurniture keeps only well-formed ops", () => {
   const good = { op: "delete", piece: "a", at: [1, 2] };
-  expect(parseFurniture({ f: [good, { op: "move" }, { op: "swap", piece: "a", at: [1, 2], kind: "piano" }, null], g: [{ op: "x" }] })).toEqual({ f: [good] });
+  const bad = [{ op: "move" }, { op: "swap", piece: "a", at: [1, 2], kind: "piano" }, { op: "swap", piece: "a", at: [1, 2], kind: "sofa", model: 7 }, null];
+  expect(parseFurniture({ f: [good, ...bad], g: [{ op: "x" }] })).toEqual({ f: [good] });
 });
 
 test("edits: a quick second change is shown at once and saved after the first; a failure falls back to the server's list", async () => {
@@ -123,4 +124,28 @@ test("a swap to a model that is not in the catalogue is dropped, not used", () =
   const r = applyFurnitureOps(base, [ok, bad], [A, B], catalogue);
   expect(r.dropped).toEqual([{ op: bad, why: "model_unknown" }]);
   expect(r.pieces[0].model).toBe("sofa-1.glb");
+});
+
+test("a swap with a model waits for the catalogue: not applied, not dropped", () => {
+  const op: FurnitureOp = { op: "swap", piece: sofa.id, at, kind: "sofa", model: "sofa-1.glb" };
+  expect(applyFurnitureOps(base, [op], [A, B], null)).toEqual({ pieces: base.pieces, dropped: [] });
+});
+
+test("later ops reach a piece added earlier in the same list, and each piece keeps its own order", () => {
+  const add: FurnitureOp = { op: "add", id: "user-1", room_at: at, kind: "desk", x: 1500, y: 1500, rot: 0 };
+  const ops: FurnitureOp[] = [
+    add,
+    { op: "move", piece: "user-1", at, x: 2500, y: 2500, rot: 1 },
+    { op: "swap", piece: "user-1", at, kind: "island" },
+    { op: "move", piece: lamp.id, at: innerPoint(B), x: 7100, y: 3100, rot: 0 },
+    { op: "delete", piece: sofa.id, at },
+    { op: "move", piece: "user-1", at, x: 2000, y: 2000, rot: 2 },
+  ];
+  const { pieces, dropped } = applyFurnitureOps(base, ops, [A, B]);
+  expect(dropped).toEqual([]);
+  expect(pieces.map((p) => p.id)).toEqual([lamp.id, "user-1"]);
+  expect(pieces[0]).toMatchObject({ x: 7100, y: 3100, source: "user_provided" });
+  expect(pieces[1]).toMatchObject({ kind: "island", x: 2000, y: 2000, rot: 2 });
+  const gone = applyFurnitureOps(base, [add, { op: "delete", piece: "user-1", at }, { op: "move", piece: "user-1", at, x: 1, y: 1, rot: 0 }], [A, B]);
+  expect(gone.dropped.map((d) => d.why)).toEqual(["piece_gone"]);
 });

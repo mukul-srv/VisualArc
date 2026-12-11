@@ -13,10 +13,10 @@ export type FurnitureOp =
   | { op: "swap"; piece: string; at: Pt; kind: Kind; model?: string | null }
   | { op: "delete"; piece: string; at: Pt }
   | { op: "add"; id: string; room_at: Pt; kind: Kind; x: number; y: number; rot: number };
-export type Dropped = { op: FurnitureOp; why: "piece_gone" | "room_changed" | "kind_changed" | "no_room" | "model_unknown" };
+export type Dropped = { op: FurnitureOp; why: "piece_gone" | "room_changed" | "kind_changed" | "no_room" | "model_unknown" | "id_taken" };
 
 export const DROPPED_WHY: Record<Dropped["why"], string> = {
-  model_unknown: "its model is not in the catalogue", piece_gone: "its piece is gone", room_changed: "its room changed", kind_changed: "it no longer fits that piece", no_room: "there is no room there",
+  id_taken: "its piece id is already used", model_unknown: "its model is not in the catalogue", piece_gone: "its piece is gone", room_changed: "its room changed", kind_changed: "it no longer fits that piece", no_room: "there is no room there",
 };
 export const droppedNote = (n: number) => `${n} furniture ${n === 1 ? "edit" : "edits"} no longer fit the plan and ${n === 1 ? "was" : "were"} left out.`;
 
@@ -88,7 +88,8 @@ export function applyFurnitureOps(result: Pick<Result, "pieces">, ops: readonly 
     if (op.op === "add") {
       const room = roomOf(rooms, op.room_at);
       if (!room) dropped.push({ op, why: "no_room" });
-      else if (!KINDS.includes(op.kind) || pieces.some((p) => p.id === op.id)) dropped.push({ op, why: "kind_changed" });
+      else if (!KINDS.includes(op.kind)) dropped.push({ op, why: "kind_changed" });
+      else if (pieces.some((p) => p.id === op.id)) dropped.push({ op, why: "id_taken" });
       else {
         const s = sizeOf(op.kind);
         const at = keepInRoom(room, { x: op.x, y: op.y, rot: op.rot, w: s.w, d: s.d });
@@ -96,6 +97,7 @@ export function applyFurnitureOps(result: Pick<Result, "pieces">, ops: readonly 
       }
       continue;
     }
+    if (op.op === "swap" && op.model && !catalogue) continue; // not checkable yet: replayed once the catalogue has loaded (not a drop)
     const i = pieces.findIndex((p) => p.id === op.piece);
     const room = i < 0 ? null : rooms.find((r) => r.id === pieces[i].room);
     if (i < 0) dropped.push({ op, why: "piece_gone" });
@@ -103,7 +105,7 @@ export function applyFurnitureOps(result: Pick<Result, "pieces">, ops: readonly 
     else if (op.op === "delete") pieces.splice(i, 1);
     else if (op.op === "move") pieces[i] = { ...pieces[i], x: op.x, y: op.y, rot: op.rot, source: "user_provided" };
     else if (!slotKinds(pieces[i].kind).includes(op.kind)) dropped.push({ op, why: "kind_changed" });
-    else if (op.model && catalogue && !catalogue.some((e) => e.file === op.model && e.kind === op.kind)) dropped.push({ op, why: "model_unknown" }); // a model is only ever looked up in the catalogue, never used as a path
+    else if (op.model && !(catalogue ?? []).some((e) => e.file === op.model && e.kind === op.kind)) dropped.push({ op, why: "model_unknown" }); // a model is only ever looked up in the catalogue, never used as a path
     else {
       const p = pieces[i];
       const s = op.kind === p.kind ? { w: p.w, d: p.d, h: p.h } : { w: Math.min(p.w, SIZES[op.kind][0]), d: Math.min(p.d, SIZES[op.kind][1]), h: SIZES[op.kind][2] };
@@ -144,7 +146,7 @@ export function parseOps(x: unknown): FurnitureOp[] {
     if (!o || typeof o !== "object") return false;
     switch (o.op) {
       case "move": return typeof o.piece === "string" && pt(o.at) && num(o.x) && num(o.y) && num(o.rot);
-      case "swap": return typeof o.piece === "string" && pt(o.at) && kind(o.kind);
+      case "swap": return typeof o.piece === "string" && pt(o.at) && kind(o.kind) && (o.model == null || typeof o.model === "string");
       case "delete": return typeof o.piece === "string" && pt(o.at);
       case "add": return typeof o.id === "string" && pt(o.room_at) && kind(o.kind) && num(o.x) && num(o.y) && num(o.rot);
       default: return false;
