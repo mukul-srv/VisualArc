@@ -786,7 +786,12 @@ def _replay_losses(f: dict, moved: dict, found: list[dict], req: FloorRequest) -
                                     "end": [c * factor for c in w["centreline"]["end"]]},
                 "thickness": {**w["thickness"], "value": t}}
 
-    before = {**before, "walls": [scaled(w) for w in before["walls"]]}
+    def ring(points: list) -> list:
+        return [[c * factor for c in p] for p in points]
+
+    before = {**before, "walls": [scaled(w) for w in before["walls"]],
+              "rooms": [{**r, "polygon": ring(r["polygon"]), "holes": [ring(h) for h in r["holes"]]}
+                        for r in before["rooms"]]}
     missing = {r["entity_handle"] for i in found if i["code"] == "edit_target_missing" for r in i["sources"]}
     return unbuilt_walls(before, after, edits, edits, missing)
 
