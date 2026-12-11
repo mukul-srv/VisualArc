@@ -23,11 +23,12 @@ from pydantic import (
     model_validator,
 )
 from shapely.geometry import Point, Polygon
+from shapely.ops import unary_union
 
 from api.engine.canonical.model import Issue, Room, SourceRef
 from api.engine.geom import axis_of, inside
 from api.engine.geometry2d.openings import Marker, Rect
-from api.engine.geometry2d.walls import Segment
+from api.engine.geometry2d.walls import PairedWall, Segment
 from api.engine.settings import DEFAULTS, Settings
 
 COORD_MAX = 1e10  # mm: far beyond survey/UTM origins (~5e8); only an absurd value is refused
@@ -249,6 +250,52 @@ def rescale(edits: list[dict], factor: float) -> list[dict]:
         if op["op"] == "add_wall":
             typed.add(op["id"])
         out.append(new)
+    return out
+
+
+def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], missing: set[str],
+                  settings: Settings = DEFAULTS) -> list[Issue]:
+    """Blocking issues when a save would lose walls: a wall the user added or moved is not built, or wall material
+    that was there and that no edit removes is gone. Reading a drawing may build in part; saving an edit may not.
+    `before`/`after` = canonical floors, `old`/`ops` = the stored and the new edits, `missing` = ids not applied."""
+    tol = settings.edit_match_tolerance_mm
+
+    def rect(start, end, t):
+        return PairedWall("", tuple(start), tuple(end), t, ()).rect()
+
+    def union(shapes):
+        return unary_union(list(shapes)).buffer(tol, join_style="mitre")
+
+    def walls(floor):
+        return [(w, rect(w["centreline"]["start"], w["centreline"]["end"], w["thickness"]["value"]))
+                for w in floor["walls"]]
+
+    def taken(some):  # the footprints these ops take away
+        return [rect(o["target"]["start"], o["target"]["end"], o["target"]["thickness"])
+                for o in some if o["op"] in ("remove_wall", "set_wall") and o["id"] not in missing]
+
+    made = ("add_wall", "set_wall")
+    built = union([*(r for _, r in walls(after)), *(Polygon(j["polygon"]) for j in after["junctions"])])
+    out = []
+    for n, op in enumerate(ops):
+        if op["op"] not in made or op["id"] in missing:
+            continue
+        left = rect(op["start"], op["end"], op["thickness"]).difference(union(taken(ops[n + 1:]))).difference(built)
+        if left.area > tol * tol:
+            out.append(Issue(
+                code="edit_wall_not_built", severity="blocking",
+                message=f"edit {op['id']} ({op['op']}): the wall cannot be built as drawn (it clashes with the "
+                "lines around it); move it clear of other walls or onto them",
+                sources=[_ref(op["id"])]))
+    kept = {o["id"] for o in ops}
+    undone = [rect(o["start"], o["end"], o["thickness"]) for o in old if o["op"] in made and o["id"] not in kept]
+    allowed = union([*taken(ops), *undone])
+    lost = [w for w, r in walls(before) if r.difference(allowed).difference(built).area > tol * tol]
+    if lost:
+        out.append(Issue(
+            code="edit_wall_lost", severity="blocking",
+            message=f"{len(lost)} wall(s) that were there would be lost by this save",
+            sources=[SourceRef.model_validate(x) for w in lost for x in w["sources"]][:settings.unmapped_ref_cap]))
     return out
 
 

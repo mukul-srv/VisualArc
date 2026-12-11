@@ -320,6 +320,42 @@ def test_blocking_edit_saves_nothing(client, tmp_path):
     assert client.get(f"{P}/{pid}").json() == manifest and _generations() == gens  # the block rolled everything back
 
 
+def _add(i, x):
+    return {"op": "add_wall", "id": i, "start": [x, 200], "end": [x, 5000], "thickness": 200}
+
+
+def test_an_edit_that_would_lose_walls_saves_nothing(client, tmp_path):
+    pid, fid = _project(client, tmp_path)
+    manifest, versions, gens = client.get(f"{P}/{pid}").json(), _versions(pid), _generations()
+    j = _edit(client, pid, fid, [_add("e1", 4500)])  # as far from the partition as it is thick: pairing is unclear
+    assert j["status"] == "failed"
+    issues = j["result"]["issues"]
+    assert {"edit_wall_not_built", "edit_wall_lost"} <= {i["code"] for i in issues if i["severity"] == "blocking"}
+    assert next(i for i in issues if i["code"] == "edit_wall_not_built")["sources"][0]["entity_handle"] == "e1"
+    assert client.get(f"{P}/{pid}").json() == manifest and _versions(pid) == versions and _generations() == gens
+    # a clear wall saves, and so does taking it out again
+    assert _edit(client, pid, fid, [_add("e1", 6000)])["status"] == "succeeded"
+    assert len(_plan(client, pid, fid)["model"]["walls"]) == 6
+    assert _edit(client, pid, fid, [])["status"] == "succeeded"
+    assert _areas(client, pid, fid) == [3800 * 4800] * 2
+
+
+def test_reading_keeps_a_partial_build_and_it_can_still_be_edited(client, tmp_path):
+    path = _two_rooms(tmp_path / "unclear.dxf")
+    doc = ezdxf.readfile(path)
+    for x in (4400, 4600):  # the same unclear lines, this time in the drawing itself
+        doc.modelspace().add_line((x, 200), (x, 5000), dxfattribs={"layer": "A-WALL"})
+    doc.saveas(path)
+    pid = client.post(P, json={"name": "U"}).json()["project_id"]
+    up = client.post("/api/v1/uploads", content=path.read_bytes()).json()["upload_id"]
+    r = client.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    assert r.status_code == 201, r.text  # built in part, the unclear lines reported
+    assert "ambiguous_pairing" in {i["code"] for i in r.json()["issues"]}
+    op = {"op": "add_wall", "id": "e1", "start": [200, 2500], "end": [4000, 2500], "thickness": 200}
+    j = _edit(client, pid, r.json()["floor"]["id"], [op])
+    assert j["status"] == "succeeded", j  # what the drawing already lacked does not block the user's edit
+
+
 def test_edits_api_validation_and_access(client, tmp_path):
     pid, fid = _project(client, tmp_path)
     url = f"/api/v1/jobs/projects/{pid}/floors/{fid}/edits"

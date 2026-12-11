@@ -41,7 +41,7 @@ from api.engine.adapters.dxf.reader import InputError, load_doc, read_scale
 from api.engine.adapters.dxf.split import FloorScope
 from api.engine.adapters.ifc.reader import is_ifc
 from api.engine.canonical.model import Issue, Measured, load_canonical_dict
-from api.engine.edits import EditsRequest, rescale
+from api.engine.edits import EditsRequest, rescale, unbuilt_walls
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS
 from api.generations import (
@@ -158,9 +158,13 @@ def record_version(db: Session, pid: str, user_id: str, message: str) -> None:
              user_id, message)
 
 
+def _stored_model(gid: str) -> dict:
+    return load_canonical_dict(blob_path(f"generations/{gid}/model.canonical.json").read_text("utf-8"))
+
+
 def _scale_entry(gid: str) -> dict:
     """The floor manifest's `scale` {ratio, source, units}, from its model; {} when the file's units stand."""
-    canon = load_canonical_dict(blob_path(f"generations/{gid}/model.canonical.json").read_text("utf-8"))
+    canon = _stored_model(gid)
     scale = scale_of(canon.get("parameters", {}))
     return {"scale": scale} if scale else {}
 
@@ -810,7 +814,8 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
 
 def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progress=None):
     """Replace one floor's stored edits and regenerate only that floor, as one new version. A blocking
-    result (e.g. an edit that makes a bad opening) changes nothing and returns the 409 response."""
+    result (e.g. an edit that makes a bad opening, or walls that would be lost) changes nothing and returns
+    the 409 response."""
     class _Blocked(Exception):
         pass
 
@@ -825,10 +830,17 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
                                     user_id, progress, floors=manifest["floors"])
             if moved is None:
                 raise _Blocked  # leaving the transaction by exception rolls it back
+            before, after = (_stored_model(g["generation_id"])["buildings"][0]["floors"][0] for g in (f, moved))
+            missing = {r["entity_handle"] for i in issues if i["code"] == "edit_target_missing" for r in i["sources"]}
+            if found := unbuilt_walls(before, after, f.get("edits", []), edits, missing):
+                issues = [*(i.model_dump(mode="json") for i in found), *issues]
+                raise _Blocked
             row.data = {**manifest, "floors": [moved if g["id"] == floor_id else g for g in manifest["floors"]]}
             v = _version(db, row, user_id, f"Edited {f['name']}: {len(edits)} changes"[:200])
             number = v.number
     except _Blocked:
+        if moved is not None:  # built, then refused
+            _discard([moved["generation_id"]])
         return blocked_response(issues)
     except BaseException:
         if moved is not None:

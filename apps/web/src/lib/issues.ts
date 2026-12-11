@@ -76,6 +76,8 @@ const CATALOG: Record<string, Entry> = {
   dimension_text_unreadable: { title: "Dimension text not compared", help: "These dimensions carry text that is not a plain number with a unit, so they could not be checked against the drawing." },
   edit_target_missing: { title: "Edit no longer applies", help: "An edit points at something that was changed in the drawing since it was made, so it was skipped. Redo it in the plan editor if it is still wanted." },
   edit_opening_removed: { title: "Edit removed an opening", help: "A door or window was dropped because an edit made it impossible (the reason is listed). Check it in the plan editor." },
+  edit_wall_not_built: { title: "Wall cannot be built as drawn", help: "The added or moved wall clashes with the lines around it, so nothing was saved. Move it clear of other walls, or draw it exactly onto them." },
+  edit_wall_lost: { title: "Edit would remove walls", help: "Saving would also lose walls that no edit removes, so nothing was saved. Remove them too if that is intended, or change the edit." },
   walls_above_ceiling: { title: "Walls taller than the ceiling", help: "The wall height is above the ceiling height, so walls would poke through the ceiling. Lower the wall height or raise the ceiling height." },
   column_height_missing: { title: "Column height missing", help: "Columns have no height because there is no ceiling height to take it from (for example no walls). Set the ceiling height in Parameters." },
   stair_rise_param_missing: { title: "Stair rise not set", help: "No stair rise setting was found. Choose a building type or set the stair rise in Parameters." },
