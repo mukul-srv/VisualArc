@@ -88,6 +88,7 @@ from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
+from api.engine.perceive.complete import complete, doors_from_jambs
 from api.engine.perceive.primitives import _poly, _wcs_xy, floor_prefixes
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
@@ -654,11 +655,11 @@ def read_dxf(
         **dict.fromkeys(settings.door_layers, "door"),
     }
     user_ignored: dict[str, list] = {}  # layer -> entities the user mapped to "ignore"
-    markers: list[Marker] = []
+    markers: list[Marker] = list(auto.markers) if auto else []
     block_markers: dict[str, list[SourceRef]] = {}  # block name -> its INSERTs used as markers
     decorative: dict[str, list] = {}  # opening layer -> ignored symbol entities
     swings = []  # ARCs on the door layer (orphan check)
-    arc_centres: list[tuple[float, float]] = []  # centres of door-swing-like ARCs, loose or inside blocks (mm)
+    arc_centres: list[tuple[float, float]] = list(auto.swings) if auto else []  # centres of door-swing-like ARCs (mm)
     labels: list[Label] = []  # TEXT/MTEXT: room-name candidates, placed later
     column_layers, balcony_layers = settings.column_layers, settings.balcony_layers
     cols: list[tuple] = []  # (ref, "rect", Rect) | (ref, "circle", centre, radius mm)
@@ -1006,6 +1007,12 @@ def read_dxf(
     issues += heal_issues
     res = resolve_openings(segments, markers, settings, tuple(arc_centres))
     paired, pieces = res.walls, res.junctions
+    virtual = []  # edges that close a room outline and are not built
+    if inferred_walls:
+        doors_from_jambs(res, markers)
+        fills, virtual, completion_issues = complete(paired, pieces, settings)
+        pieces = [*pieces, *fills]
+        issues += completion_issues
     for e in swings:
         centre = mm(e.ocs().to_wcs(e.dxf.center))
         if not on_marker_boundary(centre, [*markers, *(o.marker for o in res.openings if o.marker.inferred)], settings.tolerance_mm):
@@ -1041,7 +1048,8 @@ def read_dxf(
                 "severity": "warning",
                 "message": f"{i.message} (the marker is a block's bounding box: no opening made from it)"})
         # walls inferred from unmapped layers are a partial build: an unclear gap is flagged, not blocking
-        if inferred_walls and i.code in ("gap_closed_by_jamb_pair", "partial_wall_gap"):
+        if inferred_walls and (i.code in ("gap_closed_by_jamb_pair", "partial_wall_gap")
+                               or any(m.inferred and m.ref in i.sources for m in auto.markers)):
             i = i.model_copy(update={"severity": "warning",
                                      "message": f"{i.message} (inferred walls: built as the lines read; check it)"})
         issues.append(i)
@@ -1207,9 +1215,10 @@ def read_dxf(
     issues += role_issues
     if scope:
         issues += scope.notes
-    found, room_issues = find_rooms(paired, pieces, labels, settings) if paired else ([], [])
+    outline = [*pieces, *virtual]
+    found, room_issues = find_rooms(paired, outline, labels, settings) if paired else ([], [])
     if paired and not boundaries and not floor_layer_seen and settings.infer_floor_boundary:
-        inferred, note = _infer_boundaries(paired, pieces, found, settings)
+        inferred, note = _infer_boundaries(paired, outline, found, settings)
         boundaries += inferred
         issues.append(note)
     # Floor convention (model.py): `elevation` is the underside of the slab, the finished floor is the

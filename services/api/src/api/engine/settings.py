@@ -253,6 +253,28 @@ class Settings:
     tread_spacing_mm: tuple[float, float] = (200.0, 400.0)
     # A sheet frame is a rectangle around everything else; each side spans at least this share of it.
     frame_side_cover: float = 0.9
+    # Traced scans (inferred walls only): lines vectorised from a picture wobble and come in short pieces. When
+    # at least trace_jitter_share of the near-straight lines are slightly off the axes, lines within
+    # trace_axis_tol_deg are straightened, offsets within one of trace_jitter_mm become one line (each value is a
+    # hypothesis, the plausibility score picks) and pieces at most trace_join_gap_mm apart are joined (below the
+    # thinnest wall, so no opening is closed). PROVISIONAL: round values.
+    trace_jitter_share: float = 0.2
+    trace_axis_tol_deg: float = 2.0
+    trace_jitter_mm: tuple[float, ...] = (15.0, 30.0)
+    trace_join_gap_mm: float = 45.0
+    # After joining, a traced stroke still shorter than this is not read as a wall face (lettering, symbols),
+    # unless it is a jamb: both of its ends lie on longer lines. PROVISIONAL: a round value.
+    trace_min_line_mm: float = 400.0
+    # A dashed line drawn as pieces: dash_min_pieces or more near-equal collinear pieces at near-equal gaps.
+    dash_min_pieces: int = 4
+    dash_max_mm: float = 600.0
+    dash_gap_max_mm: float = 300.0
+    dash_rel_tolerance: float = 0.2
+    # Completion of inferred walls: an open wall end this close to another wall is joined to it (a solid fill,
+    # below the narrowest bridged opening); up to complete_virtual_max_mm the room is closed there by a virtual
+    # edge only (a doorway beside a corner), nothing solid is built. PROVISIONAL: round values.
+    complete_snap_mm: float = 350.0
+    complete_virtual_max_mm: float = 1500.0
     # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
     merge_across_layers: bool = False
 

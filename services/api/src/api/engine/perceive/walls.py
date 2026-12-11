@@ -8,9 +8,19 @@ from fnmatch import fnmatchcase
 from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue, SourceRef
 from api.engine.conventions import known_roles, layer_hint_role
-from api.engine.geometry2d.walls import Segment, pair_walls
+from api.engine.geometry2d.openings import Marker, resolve_openings
+from api.engine.geometry2d.rooms import find_rooms
+from api.engine.geometry2d.walls import Segment
 from api.engine.perceive.classify import separate
+from api.engine.perceive.complete import (
+    complete,
+    short_strokes,
+    straighten,
+    traced,
+    windows,
+)
 from api.engine.perceive.primitives import edges
+from api.engine.perceive.score import score, wall_length
 from api.engine.settings import Settings
 
 
@@ -19,6 +29,51 @@ class Found:
     segments: tuple[Segment, ...] = ()  # wall-like lines; empty = nothing was auto-mapped
     handles: frozenset[str] = frozenset()  # entities accounted for here: the reader leaves them alone
     issues: tuple[Issue, ...] = ()
+    markers: tuple[Marker, ...] = ()  # windows read from lines inside a wall
+    swings: tuple = ()  # arc centres of curved polyline edges (mm): evidence of a door
+
+
+@dataclass(frozen=True)
+class _Hypothesis:
+    jitter: float  # 0 = the lines as drawn
+    segments: list[Segment]
+    markers: list[Marker]
+    noise: dict[str, list[Segment]]
+    changed: list[Segment]
+    shift: float
+    built: tuple  # (walls, junctions + virtual edges, openings, rooms)
+
+
+def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothesis], int]:
+    """The readings worth comparing (the lines as drawn, and straightened when traced), those that hold at least
+    one wall; and the smallest wall-like line count that was over the limit (0 = none was)."""
+    out, over = [], []
+    for jitter in (0.0, *(settings.trace_jitter_mm if traced(solid, settings) else ())):
+        lines, changed, shift = straighten(solid, jitter, settings) if jitter else (solid, [], 0.0)
+        wall_like, noise = separate(lines, settings)
+        if jitter:
+            wall_like, short = short_strokes(wall_like, settings)
+            if short:
+                noise["short traced strokes"] = short
+        if len(wall_like) > settings.max_wall_segments:
+            over.append(len(wall_like))
+            continue
+        lines, skip = wall_like, set()
+        while True:  # a window that makes no opening is no window: its lines go back
+            wall_like, markers = windows(lines, settings, skip)
+            res = resolve_openings(wall_like, markers, settings)
+            placed = {o.marker.rect for o in res.openings}
+            if not (failed := {m.rect for m in markers} - placed):
+                break
+            skip |= failed
+        if not res.walls:
+            continue
+        fills, virtual, _ = complete(res.walls, res.junctions, settings)
+        pieces = [*res.junctions, *fills, *virtual]
+        rooms, _ = find_rooms(res.walls, pieces, [], settings)
+        out.append(_Hypothesis(jitter, wall_like, markers, noise, changed, shift,
+                               (res.walls, pieces, res.openings, rooms)))
+    return out, min(over, default=0)
 
 
 def _skipped(reason: str) -> Found:
@@ -57,18 +112,22 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         if longest < settings.plausible_footprint_mm[0]:
             return _skipped(f"their lines span only {longest:g} mm, so the drawing is at sheet scale (or in other "
                             "units) and wall thicknesses cannot be recognised")
-        wall_like, noise = separate(solid, settings)
-        if len(wall_like) > settings.max_wall_segments:
-            return _skipped(f"{len(wall_like)} wall-like lines, over the limit of {settings.max_wall_segments}; "
-                            "map the wall layer under Layer conventions")
-        if pair_walls(wall_like, replace(settings, merge_across_layers=True))[0]:
+        found, over = _hypotheses(solid, replace(settings, merge_across_layers=True))
+        if found:
             break
+        if over:
+            return _skipped(f"{over} wall-like lines, over the limit of {settings.max_wall_segments}; "
+                            "map the wall layer under Layer conventions")
     else:
         return Found()
 
     cap = settings.unmapped_ref_cap
+    longest = max(wall_length(h.built[0]) for h in found)
+    scores = [score(*h.built, longest, settings) for h in found]
+    best = found[scores.index(max(scores))]
+    wall_like, noise = best.segments, dict(best.noise)
     if dashed := [s for _, segs, _, d in used if d for s in segs]:
-        noise["dashed (overhead or hidden)"] = dashed
+        noise["dashed (overhead or hidden)"] = noise.get("dashed (overhead or hidden)", []) + dashed
     refs = list(dict.fromkeys(s.ref for s in wall_like))
     per_layer = Counter(s.layer for s in wall_like)
     issues = [Issue(
@@ -86,4 +145,19 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         issues.append(Issue(code="noise_segments_skipped", severity="warning",
                             message=f"line segments not read as walls: {', '.join(parts)}",
                             sources=list(dict.fromkeys(lost))[:cap]))
-    return Found(tuple(wall_like), frozenset(r[0].dxf.handle for r in used), tuple(issues))
+    if best.jitter:
+        other = max((s for h, s in zip(found, scores, strict=True) if h is not best), default=None)
+        than = "the only reading with walls" if other is None else f"{max(scores) - other:+.2f} over the next reading"
+        issues.append(Issue(
+            code="traced_lines_straightened", severity="warning",
+            message=f"the lines look traced from a picture: {len(best.changed)} pieces were straightened and joined "
+            f"(moved up to {best.shift:.0f} mm, tolerance {best.jitter:g} mm; plausibility {max(scores):.2f}, {than})",
+            sources=list(dict.fromkeys(s.ref for s in best.changed))[:cap]))
+    if best.markers:
+        issues.append(Issue(
+            code="window_from_inner_lines", severity="warning",
+            message=f"{len(best.markers)} window(s) read from a line drawn inside a wall (inferred)",
+            sources=[m.ref for m in best.markers][:cap]))
+    swings = tuple(mm(a.ocs().to_wcs(a.dxf.center)) for e, _, n, _ in used if n
+                   for a in e.virtual_entities() if a.dxftype() == "ARC")
+    return Found(tuple(wall_like), frozenset(r[0].dxf.handle for r in used), tuple(issues), tuple(best.markers), swings)
