@@ -31,6 +31,7 @@ type Props = {
   style?: StyleId | null; // the staged look's palette; null: this quality preset shows none
   onStyle?: (s: StyleId) => void;
   furnishAs?: ReactNode;
+  editBar?: ReactNode; // the furniture edit bar (selected piece or room), above the dock
   surroundingsOn?: boolean;
   onSurroundings?: () => void; // absent: no switch
   facadeOn?: boolean;
@@ -163,6 +164,7 @@ export function Dock(p: Props) {
 
   return (
     <div className="viewer-dock" data-walking={p.walking || undefined}>
+      {!p.walking && p.editBar}
       <div role="toolbar" aria-label="Viewer tools" className="glass viewer-bar" onKeyDown={roving}>
         {p.walking ? (
           <button type="button" className="walk-exit" data-dock data-variant="ghost" onClick={p.onWalk}>Exit walk</button>

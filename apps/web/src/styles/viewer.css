@@ -182,3 +182,11 @@ dialog.share-dialog { width: min(360px, calc(100vw - 32px)); padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .vp-panel, .viewer-panel { animation: none; } }
 @media (max-height: 500px) { .viewer-panel { display: none; } }
+
+/* furniture edit bar: sits above the dock; wraps on a phone */
+.furn-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; padding: 6px 8px; border-radius: 14px; max-width: 100%; box-sizing: border-box; }
+.furn-bar .furn-name { text-transform: capitalize; font-size: 12px; color: var(--ink-2); padding: 0 4px; }
+.furn-bar button { min-width: 44px; min-height: 44px; }
+.furn-bar select { min-height: 44px; max-width: 150px; }
+.furn-bar input[type="range"] { width: 96px; min-height: 44px; }
+@media (max-width: 640px) { .furn-bar input[type="range"] { width: 72px; } .furn-bar select { max-width: 120px; } }

@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { afterEach, expect, test, vi } from "vitest";
+import type { Piece } from "./furnish";
+import { buildPiece } from "./furniture";
 import { bakeItems, createBaker, exportGlb, exportGroup, sceneKey, selfLight, swapBake, type BakeHost, type BakeState, type Loaded } from "./bake";
 
 const mesh = (x: number, type = "wall", opts: THREE.MeshStandardMaterialParameters = {}) => {
@@ -254,4 +256,18 @@ test("a bake no longer shown is freed once a newer one is, and the shown one is 
   expect(freed[0]).toHaveBeenCalledTimes(1);
   expect(freed[1]).not.toHaveBeenCalled();
   t.baker.dispose();
+});
+
+test("furniture is part of the scene key: a moved, turned, swapped or deleted piece makes the bake stale", async () => {
+  const piece: Piece = { id: "r-sofa-0", room: "r", kind: "sofa", x: 1000, y: 1000, rot: 0, w: 2100, d: 900, h: 800, source: "inferred" };
+  const withPieces = async (...ps: Piece[]) => {
+    const root = new THREE.Group();
+    ps.forEach((p) => root.add(buildPiece(p, 0)));
+    return sceneKey(bakeItems(root, new Set()));
+  };
+  const base = await withPieces(piece);
+  const edits: Piece[] = [{ ...piece, x: 1500 }, { ...piece, rot: 1 }, { ...piece, kind: "armchair", w: 800, d: 800 }];
+  for (const e of edits) expect(await withPieces(e)).not.toBe(base);
+  expect(await withPieces()).not.toBe(base); // deleted
+  expect(await withPieces(piece)).toBe(base); // the same edit list gives the same key
 });
