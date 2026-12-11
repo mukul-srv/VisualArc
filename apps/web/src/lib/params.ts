@@ -10,6 +10,7 @@ export type FormValues = {
   wallHeight: string;
   ceilingHeight: string;
   units: string;
+  scaleRatio: string; // "" = worked out by the engine
   doorHeight: string;
   windowHeight: string;
   windowSill: string;
@@ -66,7 +67,7 @@ export function buildRequest(
   const params: GenerationParams = { upload_id: pre.upload_id, building_type: f.buildingType };
   // a unit chosen against a doubtful size replaces the header (explicit: it is then reported as overridden)
   const units_override = f.units && unitsDoubtful(pre) ? true : undefined;
-  const set = { wall_height, ceiling_height, units: f.units || undefined, units_override, door_height, window_height, window_sill };
+  const set = { wall_height, ceiling_height, units: f.units || undefined, units_override, door_height, window_height, window_sill, scale_ratio: f.scaleRatio ? Number(f.scaleRatio) : undefined };
   for (const [k, v] of Object.entries(set)) if (v !== undefined) (params as Record<string, unknown>)[k] = v;
   return { ok: true, params };
 }

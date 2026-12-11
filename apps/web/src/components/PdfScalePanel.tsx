@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { buildPdfBody, EMPTY_PDF_FORM, type PdfBody, type PdfPage, type PdfScaleForm } from "@/lib/pdf-scale";
+import { RatioRow } from "./ScaleFields";
 
 type Props = { pages: PdfPage[]; busy: boolean; onConvert: (body: PdfBody) => void };
 
@@ -50,8 +51,7 @@ export function PdfScalePanel({ pages, busy, onConvert }: Props) {
       ))}
       <fieldset disabled={busy}>
         <legend>Scale</legend>
-        <label><input type="radio" checked={f.mode === "ratio"} onChange={() => set({ mode: "ratio" })} /> Ratio 1:</label>{" "}
-        <input aria-label="Scale ratio N of 1:N" inputMode="decimal" size={6} value={f.ratio} onChange={(e) => set({ mode: "ratio", ratio: e.target.value })} />
+        <RatioRow checked={f.mode === "ratio"} value={f.ratio} onPick={() => set({ mode: "ratio" })} onChange={(ratio) => set({ mode: "ratio", ratio })} />
         <br />
         <label><input type="radio" checked={f.mode === "two_points"} onChange={() => set({ mode: "two_points" })} /> Two points a known distance apart (PDF points, origin bottom-left)</label>
         {f.mode === "two_points" && (

@@ -9,6 +9,7 @@ export const EMPTY_FORM: FormValues = {
   wallHeight: "",
   ceilingHeight: "",
   units: "",
+  scaleRatio: "",
   doorHeight: "",
   windowHeight: "",
   windowSill: "",

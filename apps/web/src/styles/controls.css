@@ -233,3 +233,6 @@ ul[aria-label="Floors"] > li { padding: 12px; background: var(--raised); border:
   .review-actions > button { flex: 1 0 40%; }
   .review-actions > [data-variant="primary"] { flex-basis: 100%; }
 }
+
+/* what was understood from the drawing: one quiet line that wraps on a phone */
+.detected { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 8px 0; font: 12px/18px var(--mono); color: var(--ink-2); }

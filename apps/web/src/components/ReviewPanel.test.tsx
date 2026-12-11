@@ -9,7 +9,7 @@ const draft = (issues: Issue[], blocking: boolean): DraftResult => ({
   blocking,
   floors: [{ key: null, name: "Ground", issues, stats: { walls: 8, openings: 3, rooms: 2, area: 25_000_000 }, overlay: { unit: "mm", source: { segments: [], total: 0, truncated: false }, model: { walls: [], junctions: [], openings: [], boundaries: [] } } }],
 });
-const render = (d: DraftResult) => renderToStaticMarkup(<ReviewPanel onClose={() => {}} draft={d} busy={false} onFix={() => {}} onRerun={() => {}} onAccept={() => {}} />);
+const render = (d: DraftResult) => renderToStaticMarkup(<ReviewPanel onClose={() => {}} draft={d} busy={false} onFix={() => {}} onRerun={() => {}} onAccept={() => {}} onScale={() => {}} />);
 
 test("shows stats, the plan canvas and a fix button per actionable issue", () => {
   const html = render(draft([issue("unmapped_layer", "warning")], false));
@@ -27,7 +27,7 @@ test("accept is disabled while blocking issues remain", () => {
 });
 
 test("a stale review cannot be accepted", () => {
-  const html = renderToStaticMarkup(<ReviewPanel onClose={() => {}} draft={draft([], false)} stale busy={false} onFix={() => {}} onRerun={() => {}} onAccept={() => {}} />);
+  const html = renderToStaticMarkup(<ReviewPanel onClose={() => {}} draft={draft([], false)} stale busy={false} onFix={() => {}} onRerun={() => {}} onAccept={() => {}} onScale={() => {}} />);
   expect(html).toMatch(/<button disabled=""[^>]*>Create 3D model/);
   expect(html).toContain("Check again: settings changed");
 });

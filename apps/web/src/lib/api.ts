@@ -59,6 +59,7 @@ export type GenerationParams = {
   ceiling_height?: number;
   units?: string;
   units_override?: boolean; // the units replace a header the user says is wrong
+  scale_ratio?: number; // real size / drawing units; absent = worked out by the engine
   door_height?: number;
   window_height?: number;
   window_sill?: number;

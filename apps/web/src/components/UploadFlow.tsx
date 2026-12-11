@@ -11,7 +11,10 @@ import { buildRequest, unitsDoubtful, unresolvable, type FormValues } from "@/li
 import { changeTarget, EMPTY_FORM, NO_TARGET, resetForNewFile, restoredFromCache, reviewKey, reviewStale, targetAfterCreate, uploadStep } from "@/lib/upload-state";
 import { HELP } from "@/lib/help";
 import { focusSelector, type FixAction } from "@/lib/issues";
-import { buildSplitRequest, initialRows, type SplitRow } from "@/lib/split";
+import { buildSplitRequest, initialRows, refreshRows, type SplitRow } from "@/lib/split";
+import { suggestedScale } from "@/lib/scale";
+import { DetectedChip } from "./DetectedChip";
+import { ScaleDialog, type MeasurePlan } from "./ScaleDialog";
 import { emitProjectsChanged } from "@/lib/shell-events";
 import styles from "./dashboard.module.css";
 import { ConventionsPanel } from "./ConventionsPanel";
@@ -91,11 +94,25 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the target or file changes
   }, [proj.on, proj.target, uploadId]);
 
-  // The chosen unit changes how the drawing is read (its size, the floors found): read it again.
+  // The chosen unit or scale changes how the drawing is read (its size, the floors found): read it again.
+  const formRef = useRef(form); // a read started by an older render still uses the current unit and scale
+  const [reading, setReading] = useState(false); // a new read is in flight: its floors and offsets are not here yet
+  const [scaleOpen, setScaleOpen] = useState(false);
+  const scaleAsked = useRef<string | null>(null); // the upload whose scale was already asked for
+  const rerun = useRef(false); // the scale was changed from the review: check again once re-read
   useEffect(() => {
-    if (uploadId) applyConventions(conv, uploadId, form.units);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the unit changes
-  }, [form.units]);
+    formRef.current = form;
+  });
+  useEffect(() => {
+    if (uploadId) applyConventions(conv, uploadId, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the unit or scale changes
+  }, [form.units, form.scaleRatio]);
+  useEffect(() => {
+    if (reading || !rerun.current) return;
+    rerun.current = false;
+    onReview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the re-read has arrived
+  }, [reading]);
 
   // Changing the target clears what depended on the old one (elevation default, conventions).
   function changeProj(next: typeof proj) {
@@ -114,18 +131,26 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   const inspectSeq = useRef(0);
   const [fileName, setFileName] = useState<string>();
   const [fileSize, setFileSize] = useState<number>();
-  async function applyConventions(spec: ConventionsSpec, uploadId = pre?.upload_id, units = form.units) {
+  async function applyConventions(spec: ConventionsSpec, uploadId = pre?.upload_id, rescaled = false) {
     setConv(spec);
     if (!uploadId || pre?.kind === "ifc") return; // layers and units are DXF-only
     const mine = ++inspectSeq.current;
-    const r = await inspectLayers(uploadId, spec, fetch, units || undefined);
-    if (mine !== inspectSeq.current) return; // a newer mapping or unit change owns the result
+    const { units, scaleRatio } = formRef.current;
+    setReading(true);
+    const r = await inspectLayers(uploadId, spec, fetch, units || undefined, scaleRatio || undefined);
+    if (mine !== inspectSeq.current) return; // a newer mapping, unit or scale change owns the result
+    if (!r.ok) rerun.current = false;
+    setReading(false);
     if (!r.ok) return setFailure(r);
+    if (r.needs.includes("scale") && scaleAsked.current !== uploadId) {
+      scaleAsked.current = uploadId;
+      setScaleOpen(true);
+    }
     setFailure(null);
     setBlockedIssues(null); // a 409 from an earlier attempt no longer applies under new conventions
     setLayers(r.layers);
-    setPre((cur) => (cur && cur.upload_id === uploadId ? { ...cur, issues: r.issues, needs: r.needs, floor_candidates: r.floor_candidates } : cur));
-    setRows((cur) => (cur.length === r.floor_candidates.length ? cur : initialRows(r.floor_candidates)));
+    setPre((cur) => (cur && cur.upload_id === uploadId ? { ...cur, issues: r.issues, needs: r.needs, scale: r.scale, floor_candidates: r.floor_candidates } : cur));
+    setRows((cur) => refreshRows(cur, r.floor_candidates, rescaled));
   }
 
   // a drop skips the picker's accept list, so check the same list here
@@ -146,6 +171,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setBlockedIssues(null);
     setReview(null);
     setErrors([]);
+    setScaleOpen(false);
     // everything typed or chosen for the previous file goes; a ?project= target stays
     const fresh = resetForNewFile(proj, addingTo !== null);
     setForm(fresh.form);
@@ -188,6 +214,8 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setBusy(false);
     if (!r.ok) return setFailure(r);
     setPre(r); // from here it is a DXF upload: layer mapping, units, floors
+    formRef.current = { ...form, scaleRatio: "" }; // another page or scale: other geometry
+    setForm(formRef.current);
     setRows(initialRows(r.floor_candidates ?? []));
     setConv(DEFAULT_CONVENTIONS);
     applyConventions(DEFAULT_CONVENTIONS, r.upload_id);
@@ -291,8 +319,36 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     else setFailure(r);
   }
 
+  // the plan to click two points on: the fresh review's, else a draft read at the current (or suggested) scale
+  async function loadPlan(): Promise<MeasurePlan> {
+    if (!pre) return "No file.";
+    let draft = review && !reviewStale(review.key, inputs) ? review.draft : null;
+    if (!draft?.floors.some((f) => f.overlay)) {
+      const at = { ...form, scaleRatio: String(Number(form.scaleRatio) || pre.scale?.ratio || suggestedScale(pre.issues) || 1) };
+      const req = (pre.floor_candidates?.length ?? 0) >= 2 ? buildSplitRequest(pre, at, rows, projectName || "draft") : buildRequest(pre, at);
+      if (!req.ok) return req.errors.join(" ");
+      const body: Record<string, unknown> = { ...("body" in req ? req.body : req.params), conventions: conv };
+      delete body.upload_id; // the URL names the upload
+      delete body.project_name;
+      const r = await draftJob(pre.upload_id, body, undefined, undefined, undefined, abort.current?.signal);
+      if (!r.ok) return r.message;
+      draft = r;
+    }
+    const floor = draft.floors.find((f) => f.overlay);
+    return floor?.overlay ? { segments: floor.overlay.source.segments, ratio: floor.scale?.ratio ?? 1 } : "There is no plan to measure on yet: enter the ratio.";
+  }
+  function applyScale(ratio: number | null) {
+    setScaleOpen(false);
+    const scaleRatio = ratio === null ? "" : String(ratio);
+    if (scaleRatio === form.scaleRatio) return;
+    rerun.current = dialogOpen;
+    setReading(true); // before the re-read starts, so Check cannot run on the old floors
+    setForm({ ...form, scaleRatio });
+  }
+
   // Fix action: open what hides the control, then focus it (after React has rendered the open state).
   function onFix(a: FixAction) {
+    if (a.kind === "scale") return setScaleOpen(true);
     const el = document.querySelector<HTMLElement>(focusSelector(a));
     for (let d = el?.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
     el?.focus();
@@ -305,6 +361,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   const setRow = (i: number, patch: Partial<SplitRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const shown = blockedIssues ?? pre?.issues ?? [];
   const blocked = unresolvable(shown, unitsDoubtful({ issues: shown }));
+  const needsScale = pre?.needs.includes("scale") ?? false;
 
   if (missing)
     return (
@@ -357,7 +414,8 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
           {!dialogOpen && (
             <>
               <h2>What we found</h2>
-              <IssueList issues={shown} />
+              {!pre.needs.includes("units") && <DetectedChip floors={splitting ? pre.floor_candidates!.length : 1} scale={pre.scale ?? null} needsScale={needsScale} onChange={busy || reading ? undefined : () => setScaleOpen(true)} />}
+              <IssueList issues={shown} onFix={onFix} />
             </>
           )}
           <UploadForm
@@ -381,11 +439,12 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
             addingTo={addingTo !== null}
             reviewed={review !== null && !reviewStale(review.key, inputs)}
             onShowReview={() => setReviewOpen(true)}
-            disabled={busy || blocked.length > 0}
+            disabled={busy || reading || blocked.length > 0}
             onSubmit={onReview}
           />
-          {review && dialogOpen && <ReviewPanel draft={review.draft} stale={reviewStale(review.key, inputs)} busy={busy} onClose={() => setReviewOpen(false)} progress={busy && <p role="status">{job ? `${STAGE_LABEL[job.stage] ?? job.stage} (${job.progress}%)` : "Working…"}</p>} onFix={onFix} onRerun={onReview} onAccept={splitting ? onSplit : onGenerate} />}
-          {blocked.length > 0 && <p>Fix the blocking issues in the drawing and upload it again.</p>}
+          {review && dialogOpen && <ReviewPanel draft={review.draft} stale={reviewStale(review.key, inputs)} busy={busy} onClose={() => setReviewOpen(false)} progress={busy && <p role="status">{job ? `${STAGE_LABEL[job.stage] ?? job.stage} (${job.progress}%)` : "Working…"}</p>} onFix={onFix} onRerun={onReview} onAccept={splitting ? onSplit : onGenerate} onScale={() => setScaleOpen(true)} />}
+          {scaleOpen && <ScaleDialog current={pre.scale ?? null} suggestion={suggestedScale(shown)} loadPlan={loadPlan} onApply={applyScale} onClose={() => setScaleOpen(false)} />}
+          {blocked.length > 0 && !needsScale && <p>Fix the blocking issues in the drawing and upload it again.</p>}
         </>
       )}
     </main>
