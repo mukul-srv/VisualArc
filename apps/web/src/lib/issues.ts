@@ -52,6 +52,7 @@ const CATALOG: Record<string, Entry> = {
   noise_segments_skipped: { title: "Lines not read as walls", help: "Lettering, stair treads, frames and other lines that cannot be wall faces were left out of the walls.", info: true },
   traced_lines_straightened: { title: "Traced lines straightened", help: "The drawing looks traced from a picture, so wobbly pieces were joined into straight wall lines. Check the walls against the drawing.", info: true },
   window_from_inner_lines: { title: "Windows found inside walls", help: "A line drawn inside a wall was read as a window. Delete or change it in the plan editor if it is something else.", info: true },
+  window_lines_not_read: { title: "Some windows not read", help: "Lines inside a wall looked like windows but did not fit an opening. Add those windows in the plan editor if they are there." },
   wall_ends_joined: { title: "Wall ends joined", help: "Wall ends that almost met another wall were joined to it. Worked out by us, not drawn.", info: true },
   room_closed_virtually: { title: "Rooms closed across doorways", help: "Where a wall stops a doorway short of another wall, the room outline was closed there. Nothing solid was added.", info: true },
   balcony_detached: { title: "Balcony not attached to a wall", help: "A balcony outline touches no wall. It was built as drawn; check the outline and its layer." },

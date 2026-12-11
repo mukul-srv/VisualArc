@@ -1,23 +1,26 @@
 """Intent completion (engine/perceive/complete.py): synthetic plans on a layer whose name says nothing."""
 
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
 import ezdxf
 
 from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.perceive import walls as perceive_walls
+from api.engine.settings import DEFAULTS
 
 H = {"wall_height": 2700, "ceiling_height": 2700}
 
 
-def _read(tmp_path: Path, lines):
+def _read(tmp_path: Path, lines, settings=DEFAULTS):
     doc = ezdxf.new("R2018", setup=False)
     doc.header["$INSUNITS"] = 4
     for a, b in lines:
         doc.modelspace().add_line(a, b, dxfattribs={"layer": "SCAN"})
     path = tmp_path / "scan.dxf"
     doc.saveas(path)
-    p = read_dxf(path, **H)
+    p = read_dxf(path, settings=settings, **H)
     assert not [i for i in p.issues if i.severity == "blocking"]
     return p.buildings[0].floors[0], {i.code: i for i in p.issues}
 
@@ -59,6 +62,21 @@ def test_a_third_line_inside_a_wall_is_a_window(tmp_path):
     (o,) = floor.openings
     assert (o.kind, o.width.value, o.width.source) == ("window", 1200, "inferred")
     assert len(floor.walls) == 4 and len(floor.rooms) == 1 and "window_from_inner_lines" in issues
+
+
+def test_when_windows_never_settle_the_valid_ones_stay_and_the_rest_are_reported(tmp_path, monkeypatch):
+    resolve = perceive_walls.resolve_openings
+
+    def refuse_left(segments, markers, settings):  # the left window never makes an opening
+        res = resolve(segments, markers, settings)
+        return replace(res, openings=[o for o in res.openings if o.marker.rect[0] > 2000])
+
+    monkeypatch.setattr(perceive_walls, "resolve_openings", refuse_left)
+    bottom = [((0, 0), (6000, 0)), ((200, 200), (5800, 200)), ((800, 100), (1700, 100)), ((3000, 100), (4200, 100))]
+    floor, issues = _read(tmp_path, _open_bottom() + bottom, replace(DEFAULTS, auto_window_attempts=1))
+    assert [(o.kind, o.width.value) for o in floor.openings if o.width.value == 1200] == [("window", 1200)]
+    assert "1 window(s)" in issues["window_from_inner_lines"].message
+    assert "1 line(s)" in issues["window_lines_not_read"].message and issues["window_lines_not_read"].sources
 
 
 def test_a_gap_with_jambs_is_a_door(tmp_path):

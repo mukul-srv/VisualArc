@@ -119,10 +119,11 @@ def _rect(axis: str, lo: float, hi: float, c0: float, c1: float) -> tuple[float,
     return (lo, c0, hi, c1) if axis == "h" else (c0, lo, c1, hi)
 
 
-def windows(segments: list[Segment], settings: Settings, skip=()) -> tuple[list[Segment], list[Marker]]:
+def windows(segments: list[Segment], settings: Settings, skip=(), only=None) -> tuple[list[Segment], list[Marker]]:
     """A line inside a wall, between faces that run on past both of its ends (the third line of a window symbol),
     is a window: the line leaves the pairing, the faces are cut at its ends and an inferred marker fills the gap.
-    `skip` = marker rects that did not resolve into an opening: their lines stay as drawn."""
+    `skip` = marker rects that did not resolve into an opening: their lines stay as drawn. `only` (when given) =
+    the rects to read, every other candidate stays as drawn too."""
     tol = settings.tolerance_mm
     lo_w, hi_w = settings.bridged_opening_width_mm
     t_min, t_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
@@ -150,7 +151,8 @@ def windows(segments: list[Segment], settings: Settings, skip=()) -> tuple[list[
             continue
         if abs(m.c - (above + below) / 2) > (above - below) / 4:
             continue
-        if _rect(m.axis, m.lo, m.hi, below, above) in skip:
+        rect = _rect(m.axis, m.lo, m.hi, below, above)
+        if rect in skip or (only is not None and rect not in only):
             continue
         drop.add(m.seg)
         if not any(w[0] == m.axis and w[3:5] == (below, above) and w[1] < m.hi and m.lo < w[2] for w in found):

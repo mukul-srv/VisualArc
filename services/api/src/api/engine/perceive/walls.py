@@ -42,6 +42,7 @@ class _Hypothesis:
     changed: list[Segment]
     shift: float
     built: tuple  # (walls, junctions + virtual edges, openings, rooms)
+    unread: list[Marker]  # window candidates left out because the openings never settled
 
 
 def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothesis], tuple[int, float] | None]:
@@ -58,24 +59,30 @@ def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothe
         if len(wall_like) > settings.max_wall_segments:
             over = (len(wall_like), jitter)
             continue
-        lines, skip = wall_like, set()
+        lines, skip, seen, unread = wall_like, set(), {}, []
         for _ in range(settings.auto_window_attempts):  # a window that makes no opening is no window: its lines go back
             wall_like, markers = windows(lines, settings, skip)
             res = resolve_openings(wall_like, markers, settings)
             placed = {o.marker.rect for o in res.openings}
+            seen.update((m.rect, m) for m in markers)
             if not (failed := {m.rect for m in markers} - placed):
                 break
             skip |= failed
-        else:  # still failing: no window is read from inner lines
-            wall_like, markers = lines, []
+        else:  # still failing: keep the windows that did make an opening
+            wall_like, markers = windows(lines, settings, skip, placed)
             res = resolve_openings(wall_like, markers, settings)
+            if {m.rect for m in markers} - {o.marker.rect for o in res.openings}:  # not even alone: read none
+                wall_like, markers = lines, []
+                res = resolve_openings(wall_like, markers, settings)
+            kept = {m.rect for m in markers}
+            unread = [m for rect, m in seen.items() if rect not in kept]
         if not res.walls:
             continue
         fills, virtual, _ = complete(res.walls, res.junctions, settings)
         pieces = [*res.junctions, *fills, *virtual]
         rooms, _ = find_rooms(res.walls, pieces, [], settings)
         out.append(_Hypothesis(jitter, wall_like, markers, noise, changed, shift,
-                               (res.walls, pieces, res.openings, rooms)))
+                               (res.walls, pieces, res.openings, rooms), unread))
     return out, over
 
 
@@ -165,6 +172,12 @@ def find_walls(entities, mm, settings: Settings) -> Found:
             code="window_from_inner_lines", severity="warning",
             message=f"{len(best.markers)} window(s) read from a line drawn inside a wall (inferred)",
             sources=[m.ref for m in best.markers][:cap]))
+    if best.unread:
+        issues.append(Issue(
+            code="window_lines_not_read", severity="warning",
+            message=f"{len(best.unread)} line(s) inside walls could be windows but did not resolve into openings; "
+            "they were not read as windows",
+            sources=[m.ref for m in best.unread][:cap]))
     swings = tuple(mm(a.ocs().to_wcs(a.dxf.center)) for e, _, n, _ in used if n
                    for a in e.virtual_entities() if a.dxftype() == "ARC")
     return Found(tuple(wall_like), frozenset(r[0].dxf.handle for r in used), tuple(issues), tuple(best.markers), swings)
