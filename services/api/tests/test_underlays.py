@@ -249,6 +249,15 @@ def test_a_plan_of_single_thin_lines_gives_walls_with_assumed_thickness_and_clos
     assert all(w["kind"] == "double" for w in detect(_plan_picture(), 10.0, ocr=False)["walls"])  # measured thickness
 
 
+def test_the_longest_pieces_are_kept_when_a_picture_has_more_pieces_than_the_cap(monkeypatch):
+    from api.engine.perceive import raster
+
+    monkeypatch.setattr(raster, "MAX_PIECES", 40)
+    noise = [((x, y), (x + 14, y)) for x in range(10, 590, 20) for y in range(500, 790, 12)]  # far more short pieces than the cap
+    walls = raster.detect(_drawn([*noise, *ROOM], 2, size=(800, 600)), 10.0, ocr=False)["walls"]
+    assert len([w for w in walls if w["kind"] == "single"]) >= 5  # the room's walls survive the cap
+
+
 def test_a_single_line_on_a_double_line_wall_is_dropped():
     import numpy as np
 
@@ -370,3 +379,13 @@ def test_a_noisy_picture_is_not_quadratic_in_its_pieces():
     walls, used = raster._pair(lines, 10.0, DEFAULTS)
     raster._singles(lines, used, walls, 10.0, DEFAULTS)
     assert time.perf_counter() - start < 5  # the loop version took 15 s for the merge alone; about 1 s now
+
+
+def test_walls_built_by_an_automatic_picture_read_raise_one_flag_and_hand_confirmed_ones_do_not():
+    from api.engine.edits import PICTURE_AUTO_NOTE, AddWall, auto_read_issue
+
+    wall = lambda i, note: AddWall(op="add_wall", id=i, start=(0, 0), end=(1000, 0), thickness=100, note=note)
+    assert auto_read_issue([wall("e1", "confirmed from picture suggestion"), wall("e2", None)]) == []
+    [issue] = auto_read_issue([wall("e1", PICTURE_AUTO_NOTE), wall("e2", PICTURE_AUTO_NOTE), wall("e3", None)])
+    assert issue.code == "picture_auto_read" and issue.severity == "warning"
+    assert [r.entity_handle for r in issue.sources] == ["e1", "e2"] and "2 wall(s)" in issue.message

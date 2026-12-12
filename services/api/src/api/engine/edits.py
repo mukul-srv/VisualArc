@@ -871,6 +871,20 @@ def apply_room_edits(rooms: list[Room], ops: Sequence) -> tuple[list[Room], list
     return out, issues
 
 
+PICTURE_AUTO_NOTE = "built automatically from picture"  # the note on every wall of "read the picture and build"; the web app sends the same text
+
+
+def auto_read_issue(ops: Sequence, ref_cap: int = 20) -> list[Issue]:
+    """One warning when walls came from an automatic picture read: nobody checked them one by one yet."""
+    ids = [o.id for o in ops if o.op == "add_wall" and o.note == PICTURE_AUTO_NOTE]
+    if not ids:
+        return []
+    more = f"; first {ref_cap} listed" if len(ids) > ref_cap else ""
+    return [Issue(code="picture_auto_read", severity="warning", sources=[_ref(i) for i in ids[:ref_cap]],
+                  message=f"{len(ids)} wall(s) were read from the picture automatically, with low confidence: "
+                  f"check them in the plan editor{more}")]
+
+
 def confirmed_walls(ops: Sequence) -> set[str]:
     """Ids of the new walls the user confirmed from a picture suggestion (thickness stays `user_provided`)."""
     return {o.id for o in ops if o.op == "add_wall" and o.note}

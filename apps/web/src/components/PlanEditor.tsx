@@ -24,7 +24,7 @@ import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
 import { planElement } from "../lib/provenance-why";
 import { themeColor } from "@/lib/theme-color";
 import { GHOST_OPACITY } from "../lib/ghost";
-import { acceptPlan, chips, ghostAt, inReview, ghostsIn, visibleGhosts, getSuggestions, type Ghost, type SuggestedLabel } from "../lib/suggest";
+import { AUTO_NOTE, acceptPlan, chips, ghostAt, inReview, ghostsIn, visibleGhosts, getSuggestions, type Ghost, type SuggestedLabel } from "../lib/suggest";
 
 const W = 720;
 const H = 520;
@@ -395,6 +395,20 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     if (track) setReview(r.ops.map((o) => o.id));
   }
 
+  /** Read the picture and build every suggested wall at once, flagged as a low-confidence read; the user then reviews it here. */
+  async function buildFromPicture() {
+    setSuggesting(true);
+    setError(null);
+    const r = await getSuggestions(projectId, floor.id);
+    setSuggesting(false);
+    if (!r.ok) return setError(r.message);
+    const list = visibleGhosts(r.walls, singles);
+    if (!list.length) return setError("No walls were found in the picture. Trace them by hand.");
+    const p = acceptPlan(list, list, allOps, existing.length + hist.done.length, EDIT.maxEdits, AUTO_NOTE);
+    if (!p.ok) return setError(p.error);
+    await save([...allOps, ...p.ops]);
+  }
+
   async function suggest() {
     setSuggesting(true);
     setError(null);
@@ -423,12 +437,12 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     onSaved();
   }
 
-  async function save() {
+  async function save(ops: EditOp[] = allOps) {
     setBusy(true);
     setBlocked(null);
     setSaved(null);
     setError(null);
-    const r = await saveEditsJob(projectId, floor.id, allOps, setJob, undefined, undefined, abort.current?.signal);
+    const r = await saveEditsJob(projectId, floor.id, ops, setJob, undefined, undefined, abort.current?.signal);
     setBusy(false);
     setJob(null);
     if (r.ok) {
@@ -477,7 +491,10 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       {under && !needsScale && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "8px 0" }}>
           {ghosts.length === 0 ? (
-            <button type="button" onClick={suggest} disabled={busy || suggesting}>{suggesting ? "Looking…" : "Suggest walls"}</button>
+            <>
+              <button type="button" onClick={suggest} disabled={busy || suggesting}>{suggesting ? "Looking…" : "Suggest walls"}</button>
+              <button type="button" onClick={buildFromPicture} disabled={busy || suggesting}>Read and build</button>
+            </>
           ) : (
             <>
               <button type="button" onClick={() => acceptGhosts(ghosts, true)} disabled={busy}>Accept all ({ghosts.length})</button>
@@ -495,7 +512,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       <EditorToolbar tool={tool} setTool={(t) => { setTool(t); setAnchor(null); }}
         height={height} setHeight={setHeight} sill={sill} setSill={setSill} thickness={thickness} setThickness={setThickness} mode={mode} setMode={setMode}
         canUndo={hist.done.length > 0} canRedo={hist.undone.length > 0} onUndo={() => setHist(undo(hist))} onRedo={() => setHist(redo(hist))}
-        pending={hist.done.length} busy={busy} onSave={save} onDiscard={() => setAsking("discard")} />
+        pending={hist.done.length} busy={busy} onSave={() => save()} onDiscard={() => setAsking("discard")} />
       {asking && (
         <ConfirmDialog label={asking === "close" ? "Confirm close" : "Confirm discard"} confirmLabel={asking === "close" ? "Discard changes and close" : "Discard changes"} onCancel={() => setAsking(null)}
           onConfirm={() => {

@@ -14,20 +14,22 @@ export const CONFIRMED_NOTE = "confirmed from picture suggestion"; // the server
 export const getSuggestions = (pid: string, floorId: string, f: Fetch = fetch) =>
   send<Suggestions>(() => f(`${API_BASE}/api/v1/projects/${pid}/floors/${floorId}/underlay/suggestions`, { credentials: "include" }));
 
+export const AUTO_NOTE = "built automatically from picture"; // same text as the server's PICTURE_AUTO_NOTE: it adds the low-confidence issue
+
 /** The edit that accepts a ghost: a normal new wall, with the note that says it came from a suggestion. */
-export const acceptOp = (id: string, g: Ghost): EditOp => ({ op: "add_wall", id, start: g.start, end: g.end, thickness: g.thickness, note: CONFIRMED_NOTE });
+export const acceptOp = (id: string, g: Ghost, note = CONFIRMED_NOTE): EditOp => ({ op: "add_wall", id, start: g.start, end: g.end, thickness: g.thickness, note });
 
 /** The edits that accept `ghosts`, with ids that continue after `ops`. */
-export function acceptOps(ghosts: Ghost[], ops: EditOp[]): EditOp[] {
+export function acceptOps(ghosts: Ghost[], ops: EditOp[], note = CONFIRMED_NOTE): EditOp[] {
   const out: EditOp[] = [];
-  for (const g of ghosts) out.push(acceptOp(nextId([...ops, ...out]), g));
+  for (const g of ghosts) out.push(acceptOp(nextId([...ops, ...out]), g, note));
   return out;
 }
 
 /** Accepting `list` out of `found`: the edits and the ghosts left, or an error (at the edit limit nothing changes, the ghosts stay). */
-export function acceptPlan(list: Ghost[], found: Ghost[], allOps: EditOp[], used: number, max: number):
+export function acceptPlan(list: Ghost[], found: Ghost[], allOps: EditOp[], used: number, max: number, note = CONFIRMED_NOTE):
   { ok: true; ops: EditOp[]; rest: Ghost[] } | { ok: false; error: string } {
-  const ops = acceptOps(list, allOps);
+  const ops = acceptOps(list, allOps, note);
   if (used + ops.length > max) return { ok: false, error: `Too many edits at once (at most ${max}): save first, then accept the rest.` };
   return { ok: true, ops, rest: found.filter((g) => !list.includes(g)) };
 }

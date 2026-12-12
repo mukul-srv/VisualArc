@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { applyOps, EMPTY_HISTORY, push, removeWallOp, undo, type EditModel } from "./plan-edit";
-import { acceptOp, acceptOps, chips, inReview, visibleGhosts, CONFIRMED_NOTE, ghostAt, ghostsIn, type Ghost } from "./suggest";
+import { AUTO_NOTE, acceptPlan, acceptOp, acceptOps, chips, inReview, visibleGhosts, CONFIRMED_NOTE, ghostAt, ghostsIn, type Ghost } from "./suggest";
 
 const g = (x0: number, y0: number, x1: number, y1: number): Ghost => ({ start: [x0, y0], end: [x1, y1], thickness: 120 });
 const empty: EditModel = { walls: [], openings: [], rooms: [] };
@@ -68,4 +68,11 @@ test("the single-lines toggle shows or hides one-line suggestions without touchi
   const found: Ghost[] = [{ ...g(0, 0, 4000, 0), kind: "double" }, { ...g(0, 0, 0, 3000), kind: "single" }, g(4000, 0, 4000, 3000)];
   expect(visibleGhosts(found, false)).toEqual([found[0], found[2]]);
   expect(visibleGhosts(found, true)).toEqual(found);
+});
+
+test("an automatic read builds every suggestion with the automatic-read note, and stops at the edit limit", () => {
+  const list = [g(0, 0, 4000, 0), g(0, 0, 0, 3000)];
+  const p = acceptPlan(list, list, [], 0, 10, AUTO_NOTE);
+  expect(p.ok && p.ops.map((o) => o.op === "add_wall" && o.note)).toEqual([AUTO_NOTE, AUTO_NOTE]);
+  expect(acceptPlan(list, list, [], 9, 10, AUTO_NOTE).ok).toBe(false);
 });
