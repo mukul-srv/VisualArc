@@ -356,7 +356,8 @@ def _thickness_modes(cands: dict[_Axial, list[_Axial]], settings: Settings, tol:
         else:
             groups.append([p])
     need = settings.thickness_mode_min_share * sum(length for _, length, _ in pairs)
-    return [(g[0][0] - tol, g[-1][0] + tol) for g in groups
+    # a line pair measured on its own may differ from the clear pairs by drawing rounding: lines this close are one
+    return [(g[0][0] - settings.diagonal_tol_mm, g[-1][0] + settings.diagonal_tol_mm) for g in groups
             if len({at for *_, at in g}) > 1 and sum(length for _, length, _ in g) >= need]
 
 
