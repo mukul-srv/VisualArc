@@ -179,3 +179,176 @@ def test_a_scale_change_leaves_a_traced_floor_alone(client, monkeypatch):
     jobs.execute(job["job_id"])
     assert client.get(f"/api/v1/jobs/{job['job_id']}").json()["status"] == "succeeded"
     assert "scale" not in client.get(f"/api/v1/projects/{pid}").json()["floors"][0]
+
+
+def _plan_picture() -> bytes:
+    """A 800 x 600 px picture: a room (filled bars 12 px thick, one cross wall), a text block and a hatched patch."""
+    import cv2
+    import numpy as np
+
+    img = np.full((600, 800), 255, np.uint8)
+    for a, b in [((100, 100), (500, 100)), ((100, 400), (500, 400)), ((100, 100), (100, 400)), ((500, 100), (500, 400)), ((300, 100), (300, 400))]:
+        cv2.line(img, a, b, 0, 12)
+    for i in range(0, 120, 8):  # hatch: many close parallel lines
+        cv2.line(img, (600 + i, 100), (620 + i, 380), 0, 1)
+    cv2.putText(img, "The quick brown fox jumps over lazy dogs", (40, 500), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 0, 2)
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+def test_detector_finds_the_drawn_walls_and_nothing_in_text_or_hatch():
+    from api.engine.perceive.raster import detect
+
+    walls = detect(_plan_picture(), 10.0, ocr=False)["walls"]  # 10 mm per pixel; plan y = (600 - py) * 10
+    assert walls and all(100 <= w["thickness"] <= 160 for w in walls)  # 12 px bars = 120 mm (+ edge pixels)
+    def covered(a, b):  # share of the expected wall a -> b lying within 60 mm of a found wall's centreline
+        n = 40
+        hit = 0
+        for k in range(n + 1):
+            p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]
+            for w in walls:
+                (x0, y0), (x1, y1) = w["start"], w["end"]
+                d2 = (x1 - x0) ** 2 + (y1 - y0) ** 2
+                t = max(0, min(1, ((p[0] - x0) * (x1 - x0) + (p[1] - y0) * (y1 - y0)) / d2))
+                if math.dist(p, (x0 + t * (x1 - x0), y0 + t * (y1 - y0))) <= 60:
+                    hit += 1
+                    break
+        return hit / (n + 1)
+    for a, b in [((1000, 5000), (5000, 5000)), ((1000, 2000), (5000, 2000)), ((1000, 2000), (1000, 5000)),
+                 ((5000, 2000), (5000, 5000)), ((3000, 2000), (3000, 5000))]:
+        assert covered(a, b) >= 0.8, (a, b, walls)
+    for w in walls:  # nothing from the text (plan y 900..1200) or the hatch (plan x 6000..7300)
+        for x, y in (w["start"], w["end"]):
+            assert 1500 <= y <= 5200 and 800 <= x <= 5200, w
+
+
+def _drawn(lines, width, size=(600, 800), extra=None) -> bytes:
+    import cv2
+    import numpy as np
+
+    img = np.full(size, 255, np.uint8)
+    for a, b in lines:
+        cv2.line(img, a, b, 0, width)
+    if extra:
+        extra(img, cv2)
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+ROOM = [((100, 100), (500, 100)), ((100, 400), (500, 400)), ((100, 100), (100, 400)), ((500, 100), (500, 400)), ((300, 100), (300, 400))]
+
+
+def test_a_plan_of_single_thin_lines_gives_walls_with_assumed_thickness_and_closed_rooms():
+    from shapely.geometry import LineString
+    from shapely.ops import polygonize, unary_union
+
+    from api.engine.perceive.raster import detect
+
+    walls = detect(_drawn(ROOM, 2), 10.0, ocr=False)["walls"]
+    assert len(walls) == 5 and all(w["kind"] == "single" and w["thickness"] == DEFAULTS.raster_single_thickness_mm for w in walls)
+    rooms = list(polygonize(unary_union([LineString([w["start"], w["end"]]) for w in walls])))
+    assert len(rooms) == 2  # the cross wall splits the outline into two closed rooms: its ends meet the outline
+    assert all(w["kind"] == "double" for w in detect(_plan_picture(), 10.0, ocr=False)["walls"])  # measured thickness
+
+
+def test_a_single_line_on_a_double_line_wall_is_dropped():
+    import numpy as np
+
+    from api.engine.perceive.raster import _from_piece, _singles
+
+    double = {"p": (np.array([100.0, 100.0]), np.array([500.0, 100.0])), "t": 120.0, "kind": "double"}  # 12 px thick at 10 mm/px
+    frame = [_from_piece(100, 100, 100, 400), _from_piece(500, 100, 500, 400), _from_piece(100, 400, 500, 400), _from_piece(300, 100, 300, 400)]
+    at = lambda y, doubles: [w for w in _singles(frame + [_from_piece(100, y, 500, y)], set(), doubles, 10.0, DEFAULTS)
+                             if np.allclose([w["p"][0][1], w["p"][1][1]], y)]
+    assert at(100, []) and at(100, [])[0]["kind"] == "single"  # alone it is a one-line wall
+    assert not at(100, [double])  # on the centreline of a double wall: dropped
+    assert not at(105, [double])  # on its face (5 px off the centreline, 6 px half thickness)
+    assert at(250, [double])  # elsewhere it stays
+
+
+def test_a_dangling_single_line_and_single_line_hatch_are_not_suggested():
+    from api.engine.perceive.raster import detect
+
+    singles = lambda extra: [w for w in detect(_drawn(ROOM + extra, 2), 10.0, ocr=False)["walls"] if w["kind"] == "single"]
+    assert len(singles([])) == 5
+    assert len(singles([((100, 250), (260, 250))])) == 5  # one end stops 40 px (400 mm) short of the cross wall: not joined
+    hatch = [((110, y), (290, y)) for y in range(130, 380, 8)]  # dense parallel lines between two walls
+    assert not [w for w in singles(hatch) if w["start"][1] == w["end"][1] and 2100 < w["start"][1] < 4900]  # none of the hatch lines (the frame lines next to it may go too)
+
+
+def test_a_dimension_line_with_ticks_and_text_is_not_a_wall():
+    from api.engine.perceive.raster import detect
+
+    def dimension(img, cv2):
+        cv2.line(img, (100, 40), (500, 40), 0, 2)
+        for x in (100, 500):
+            cv2.line(img, (x, 30), (x, 50), 0, 2)
+        cv2.putText(img, "4000", (270, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.6, 0, 2)
+
+    walls = detect(_drawn(ROOM, 2, extra=dimension), 10.0, ocr=False)["walls"]
+    assert len(walls) == 5 and all(w["start"][1] <= 5200 and w["end"][1] <= 5200 for w in walls)  # plan y of the dimension is 5600
+
+
+def test_wall_ends_meet_at_the_corners():
+    from api.engine.perceive.raster import detect
+
+    walls = detect(_plan_picture(), 10.0, ocr=False)["walls"]
+    for corner in [(1000, 5000), (5000, 5000), (1000, 2000), (5000, 2000)]:  # the drawn corners, plan mm
+        ends = [e for w in walls for e in (w["start"], w["end"]) if math.dist(e, corner) < 300]
+        assert len(ends) >= 2, corner
+        assert max(math.dist(a, b) for a in ends for b in ends) <= 1.0, (corner, ends)
+
+
+def test_a_cross_wall_does_not_split_the_wall_it_meets():
+    from api.engine.perceive.raster import detect
+
+    walls = detect(_plan_picture(), 10.0, ocr=False)["walls"]
+    for y in (5000, 2000):  # the two long walls the cross wall (x 3000) meets
+        along = [w for w in walls if abs(w["start"][1] - y) < 100 and abs(w["end"][1] - y) < 100]
+        assert len(along) == 1 and abs(along[0]["end"][0] - along[0]["start"][0]) >= 3900, along
+
+
+def test_an_unreadable_picture_is_a_plain_422_and_a_noisy_one_is_capped(client, monkeypatch):
+    import dataclasses
+
+    from api.engine.perceive import raster
+
+    with pytest.raises(ValueError, match="could not be read"):
+        raster.detect(b"not a picture", 10.0)
+    body = client.post("/api/v1/trace/floors", params={"floor_name": "G", "project_name": "T"}, content=_plan_picture()).json()
+    pid, fid = body["project_id"], body["floor"]["id"]
+    client.put(f"{P}/{pid}/floors/{fid}/underlay/calibration", json={"p1": [0, 100], "p2": [100, 100], "distance_mm": 1000})
+    monkeypatch.setattr(underlays, "detect", lambda *a, **k: raster.detect(b"not a picture", 10.0))
+    underlays._suggest.cache_clear()
+    r = client.get(f"{P}/{pid}/floors/{fid}/underlay/suggestions")
+    assert r.status_code == 422 and "could not be read" in r.json()["detail"]
+    capped = dataclasses.replace(DEFAULTS, raster_max_lines=3)
+    out = raster.detect(_plan_picture(), 10.0, ocr=False, s=capped)
+    assert out["truncated"] is True and not raster.detect(_plan_picture(), 10.0, ocr=False)["truncated"]
+
+
+def test_suggestions_need_the_scale_and_are_cached(client, monkeypatch):
+    body = client.post("/api/v1/trace/floors", params={"floor_name": "G", "project_name": "T"}, content=_plan_picture()).json()
+    pid, fid = body["project_id"], body["floor"]["id"]
+    url = f"{P}/{pid}/floors/{fid}/underlay/suggestions"
+    r = client.get(url)
+    assert r.status_code == 409 and "scale" in r.json()["detail"]
+    client.put(f"{P}/{pid}/floors/{fid}/underlay/calibration", json={"p1": [0, 100], "p2": [100, 100], "distance_mm": 1000})
+    calls = []
+    real = underlays.detect
+    monkeypatch.setattr(underlays, "detect", lambda *a, **k: calls.append(1) or real(*a, ocr=False))
+    underlays._suggest.cache_clear()
+    first = client.get(url)
+    assert first.status_code == 200 and first.json()["walls"]
+    assert client.get(url).json() == first.json() and len(calls) == 1  # cached per picture and scale
+    assert client.get(f"{P}/nope/floors/{fid}/underlay/suggestions").status_code in (403, 404)
+
+
+def test_a_confirmed_suggestion_is_user_provided(client):
+    body = _trace(client).json()
+    pid, fid = body["project_id"], body["floor"]["id"]
+    client.put(f"{P}/{pid}/floors/{fid}/underlay/calibration", json={"p1": [0, 100], "p2": [300, 100], "distance_mm": 6000})
+    edit = {"op": "add_wall", "id": "e1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "note": "confirmed from picture suggestion"}
+    jid = client.put(f"/api/v1/jobs/projects/{pid}/floors/{fid}/edits", json={"edits": [edit]}).json()["job_id"]
+    jobs.execute(jid)
+    assert client.get(f"/api/v1/jobs/{jid}").json()["stage"] == "done"
+    walls = client.get(f"{P}/{pid}/floors/{fid}/plan").json()["model"]["walls"]
+    assert len(walls) == 1 and walls[0]["provenance"] == "user_provided"

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { addWallOp, setOpeningOp, applyOps, setWallOp, type EditModel } from "../lib/plan-edit";
+import { acceptPlan, type Ghost } from "../lib/suggest";
 import { EditorToolbar, PlanInspector } from "./PlanEditorParts";
 
 const model: EditModel = {
@@ -86,4 +87,12 @@ test("inspector: a door with a read swing offers Flip hinge and Flip side; one w
   expect(added.openings[0].swing).toEqual({ hinge: "start", side: "left" });
   const win: EditModel = { ...model, openings: [{ ...model.openings[0], kind: "window" }] };
   expect(inspector({ kind: "opening", id: "opening-001" }, win)).not.toMatch(/Flip hinge|Add swing/);
+});
+
+test("tap-accept at the edit limit gives the Accept-all error and keeps the ghost", () => {
+  const found: Ghost[] = [{ start: [0, 0], end: [3000, 0], thickness: 120 }, { start: [0, 0], end: [0, 3000], thickness: 120 }];
+  const full = acceptPlan([found[0]], found, [], 500, 500); // a tap accepts one ghost; 500 of 500 edits used
+  expect(full).toEqual({ ok: false, error: "Too many edits at once (at most 500): save first, then accept the rest." });
+  const room = acceptPlan([found[0]], found, [], 499, 500);
+  expect(room.ok && room.rest).toEqual([found[1]]);
 });

@@ -5,7 +5,7 @@ import { emitProjectsChanged } from "../lib/shell-events";
 import { createTraceFloor } from "../lib/underlay";
 import DropZone from "./DropZone";
 
-/** Add an empty floor with a picture (PNG, JPEG or a PDF scan) to trace over. Nothing is detected from the picture. */
+/** Add an empty floor with a picture (PNG, JPEG or a PDF scan) to trace over. Walls found in it are only suggested. */
 export function TraceFloorForm({ projectId, onCreated }: { projectId: string; onCreated: (floorId: string) => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
@@ -31,7 +31,7 @@ export function TraceFloorForm({ projectId, onCreated }: { projectId: string; on
   }
   return (
     <form onSubmit={(e) => { e.preventDefault(); submit(); }} aria-label="Trace a floor from an image">
-      <p><small>For a scan or photo of a plan: it becomes a picture under an empty floor. You set its scale with two points, then trace walls, doors and windows by hand. Nothing is detected from the picture.</small></p>
+      <p><small>For a scan or photo of a plan: it becomes a picture under an empty floor. You set its scale with two points, then accept the walls suggested from the picture or trace them by hand. Nothing is built until you confirm it.</small></p>
       <DropZone accept="image/png,image/jpeg,application/pdf" disabled={busy} file={file?.name} onFile={(f) => setFile(f ?? null)} />
       <label>Floor name <input value={name} maxLength={100} disabled={busy} onChange={(e) => setName(e.target.value)} /></label>{" "}
       <label>Elevation (mm) <input inputMode="decimal" size={8} placeholder="default" value={elevation} disabled={busy} onChange={(e) => setElevation(e.target.value)} /></label>{" "}

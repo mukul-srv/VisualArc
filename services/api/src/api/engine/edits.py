@@ -153,6 +153,7 @@ class AddWall(_Op):
     start: Pt
     end: Pt
     thickness: float = Field(gt=0, allow_inf_nan=False)
+    note: str | None = Field(None, max_length=200)  # set = the user confirmed a suggestion: measured from a picture, not typed
 
     @model_validator(mode="after")
     def _line(self) -> "AddWall":
@@ -853,7 +854,7 @@ def opening_dimensions(ops: Sequence, settings: Settings = DEFAULTS) -> dict[str
 def modified_thickness(ops: Sequence, settings: Settings = DEFAULTS) -> set[str]:
     """Ids of the edits that give a wall a thickness the user chose (a new wall, or a changed thickness)."""
     tol = settings.edit_match_tolerance_mm
-    return {o.id for o in ops if o.op == "add_wall" or (o.op == "set_wall" and abs(o.thickness - o.target.thickness) > tol)}
+    return {o.id for o in ops if (o.op == "add_wall" and not o.note) or (o.op == "set_wall" and abs(o.thickness - o.target.thickness) > tol)}
 
 
 def apply_room_edits(rooms: list[Room], ops: Sequence) -> tuple[list[Room], list[Issue]]:
@@ -866,3 +867,8 @@ def apply_room_edits(rooms: list[Room], ops: Sequence) -> tuple[list[Room], list
             continue
         out[i] = out[i].model_copy(update={"name": op.name, "name_source": "user_modified"})
     return out, issues
+
+
+def confirmed_walls(ops: Sequence) -> set[str]:
+    """Ids of the new walls the user confirmed from a picture suggestion (thickness stays `user_provided`)."""
+    return {o.id for o in ops if o.op == "add_wall" and o.note}

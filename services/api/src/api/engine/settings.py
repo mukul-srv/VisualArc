@@ -468,6 +468,24 @@ class Settings:
     underlay_max_pixels: int = 40_000_000
     underlay_max_side_px: int = 4096
     underlay_pdf_dpi: float = 150.0
+    # Picture trace suggestions (engine/perceive/raster.py, all PROVISIONAL, tuned on drawn test pictures only):
+    # wall thickness and length in mm at the calibrated scale; strokes, gaps and angles in pixels or degrees.
+    raster_wall_min_mm: float = 60.0  # PROVISIONAL
+    raster_wall_max_mm: float = 400.0  # PROVISIONAL
+    raster_min_len_mm: float = 600.0  # shorter lines are lettering, symbols or hatch pieces (PROVISIONAL)
+    raster_min_len_px: float = 25.0  # PROVISIONAL
+    raster_merge_perp_px: float = 3.0  # PROVISIONAL
+    raster_merge_gap_px: float = 8.0  # PROVISIONAL
+    raster_angle_tol_deg: float = 3.0  # PROVISIONAL
+    raster_min_cover: float = 0.8  # share of a merged line that really is drawn (a gapped dotted line is not a wall) (PROVISIONAL)
+    raster_min_overlap: float = 0.6  # share of the shorter line of a pair that faces the other (PROVISIONAL)
+    raster_hatch_lines: int = 4  # this many parallel lines within a wall's reach on one side = hatch, not a wall (PROVISIONAL)
+    raster_ocr_min_score: float = 0.6  # PROVISIONAL
+    raster_max_lines: int = 600  # longest lines kept for pairing: pairing is quadratic, a noisy photo must not hang a worker (PROVISIONAL)
+    raster_single_min_mm: float = 1000.0  # a one-line wall is at least this long (PROVISIONAL)
+    raster_single_join_mm: float = 200.0  # both ends of a one-line wall must lie this close to another long line (PROVISIONAL)
+    raster_single_thickness_mm: float = 150.0  # ASSUMED thickness of a one-line wall: the picture does not show it (PROVISIONAL)
+    raster_snap_factor: float = 1.0  # a wall end moves to a crossing wall's centreline within this many wall thicknesses (PROVISIONAL)
     # IFC elements (IfcElement + IfcSpace) per file, PROVISIONAL: the largest round-trip fixture has 74, so 2000 is
     # 25x that; a file past it means minutes of meshing in a thread that cannot be cancelled.
     max_ifc_elements: int = 2000
