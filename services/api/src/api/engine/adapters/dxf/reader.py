@@ -58,6 +58,7 @@ from api.engine.conventions import layer_hint, layer_hint_role
 from api.engine.edits import (
     apply_geometry_edits,
     apply_room_edits,
+    confirmed_walls,
     edit_ref,
     modified_thickness,
     opening_dimensions,
@@ -1055,6 +1056,7 @@ def read_dxf(
         )
     edit_ids = {e.id for e in edits}
     thickness_edits = modified_thickness(edits, settings)
+    confirmed = confirmed_walls(edits)
     if edits:  # before openings are resolved, so everything downstream re-derives from the edited lines
         segments, markers, edit_issues = apply_geometry_edits(segments, markers, edits, settings)
         issues += edit_issues
@@ -1257,6 +1259,7 @@ def read_dxf(
             thickness=Measured(
                 value=w.thickness,
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
+                else "user_provided" if any(s.handle in confirmed for s in w.sources)
                 else "inferred" if inferred_walls or scaled or w.cavity else "user_provided" if from_user else "source_extracted",
             ),
             height=height,

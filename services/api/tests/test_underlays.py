@@ -179,3 +179,72 @@ def test_a_scale_change_leaves_a_traced_floor_alone(client, monkeypatch):
     jobs.execute(job["job_id"])
     assert client.get(f"/api/v1/jobs/{job['job_id']}").json()["status"] == "succeeded"
     assert "scale" not in client.get(f"/api/v1/projects/{pid}").json()["floors"][0]
+
+
+def _plan_picture() -> bytes:
+    """A 800 x 600 px picture: a room (filled bars 12 px thick, one cross wall), a text block and a hatched patch."""
+    import cv2
+    import numpy as np
+
+    img = np.full((600, 800), 255, np.uint8)
+    for a, b in [((100, 100), (500, 100)), ((100, 400), (500, 400)), ((100, 100), (100, 400)), ((500, 100), (500, 400)), ((300, 100), (300, 400))]:
+        cv2.line(img, a, b, 0, 12)
+    for i in range(0, 120, 8):  # hatch: many close parallel lines
+        cv2.line(img, (600 + i, 100), (620 + i, 380), 0, 1)
+    cv2.putText(img, "The quick brown fox jumps over lazy dogs", (40, 500), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 0, 2)
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+def test_detector_finds_the_drawn_walls_and_nothing_in_text_or_hatch():
+    from api.engine.perceive.raster import detect
+
+    walls = detect(_plan_picture(), 10.0, ocr=False)["walls"]  # 10 mm per pixel; plan y = (600 - py) * 10
+    assert walls and all(100 <= w["thickness"] <= 160 for w in walls)  # 12 px bars = 120 mm (+ edge pixels)
+    def covered(a, b):  # share of the expected wall a -> b lying within 60 mm of a found wall's centreline
+        n = 40
+        hit = 0
+        for k in range(n + 1):
+            p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]
+            for w in walls:
+                (x0, y0), (x1, y1) = w["start"], w["end"]
+                d2 = (x1 - x0) ** 2 + (y1 - y0) ** 2
+                t = max(0, min(1, ((p[0] - x0) * (x1 - x0) + (p[1] - y0) * (y1 - y0)) / d2))
+                if math.dist(p, (x0 + t * (x1 - x0), y0 + t * (y1 - y0))) <= 60:
+                    hit += 1
+                    break
+        return hit / (n + 1)
+    for a, b in [((1000, 5000), (5000, 5000)), ((1000, 2000), (5000, 2000)), ((1000, 2000), (1000, 5000)),
+                 ((5000, 2000), (5000, 5000)), ((3000, 2000), (3000, 5000))]:
+        assert covered(a, b) >= 0.8, (a, b, walls)
+    for w in walls:  # nothing from the text (plan y 900..1200) or the hatch (plan x 6000..7300)
+        for x, y in (w["start"], w["end"]):
+            assert 1500 <= y <= 5200 and 800 <= x <= 5200, w
+
+
+def test_suggestions_need_the_scale_and_are_cached(client, monkeypatch):
+    body = client.post("/api/v1/trace/floors", params={"floor_name": "G", "project_name": "T"}, content=_plan_picture()).json()
+    pid, fid = body["project_id"], body["floor"]["id"]
+    url = f"{P}/{pid}/floors/{fid}/underlay/suggestions"
+    r = client.get(url)
+    assert r.status_code == 409 and "scale" in r.json()["detail"]
+    client.put(f"{P}/{pid}/floors/{fid}/underlay/calibration", json={"p1": [0, 100], "p2": [100, 100], "distance_mm": 1000})
+    calls = []
+    real = underlays.detect
+    monkeypatch.setattr(underlays, "detect", lambda *a, **k: calls.append(1) or real(*a, ocr=False))
+    underlays._suggest.cache_clear()
+    first = client.get(url)
+    assert first.status_code == 200 and first.json()["walls"]
+    assert client.get(url).json() == first.json() and len(calls) == 1  # cached per picture and scale
+    assert client.get(f"{P}/nope/floors/{fid}/underlay/suggestions").status_code in (403, 404)
+
+
+def test_a_confirmed_suggestion_is_user_provided(client):
+    body = _trace(client).json()
+    pid, fid = body["project_id"], body["floor"]["id"]
+    client.put(f"{P}/{pid}/floors/{fid}/underlay/calibration", json={"p1": [0, 100], "p2": [300, 100], "distance_mm": 6000})
+    edit = {"op": "add_wall", "id": "e1", "start": [0, 0], "end": [4000, 0], "thickness": 200, "note": "confirmed from picture suggestion"}
+    jid = client.put(f"/api/v1/jobs/projects/{pid}/floors/{fid}/edits", json={"edits": [edit]}).json()["job_id"]
+    jobs.execute(jid)
+    assert client.get(f"/api/v1/jobs/{jid}").json()["stage"] == "done"
+    walls = client.get(f"{P}/{pid}/floors/{fid}/plan").json()["model"]["walls"]
+    assert len(walls) == 1 and walls[0]["provenance"] == "user_provided"

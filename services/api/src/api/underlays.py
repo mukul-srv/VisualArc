@@ -10,6 +10,7 @@ Pixel (px, py) (origin top-left, y down) is plan (px * m, (height_px - py) * m),
 
 import io
 import math
+from functools import lru_cache
 from typing import Annotated
 
 import pypdfium2 as pdfium
@@ -23,6 +24,7 @@ from api.access import owned
 from api.auth import CurrentUser
 from api.db import ProjectRow, UploadRow, session
 from api.engine.adapters.dxf.reader import make_blank_dxf
+from api.engine.perceive.raster import detect
 from api.engine.settings import DEFAULTS
 from api.projects import (
     FloorRequest,
@@ -208,3 +210,23 @@ def put_calibration(pid: str, floor_id: str, req: Calibration, user: CurrentUser
         _version(db, row, user.id, f"Calibrated underlay of {_floor(row, floor_id)['name']}")
     return u
 
+
+
+@lru_cache(maxsize=16)
+def _suggest(blob: str, mm_per_px: float) -> dict:
+    """Cached per stored picture and scale: the picture of a blob never changes, so (blob, scale) is its identity."""
+    return detect(blob_path(f"underlays/{blob}.png").read_bytes(), mm_per_px)
+
+
+@public_router.get("/projects/{pid}/floors/{floor_id}/underlay/suggestions")
+async def get_suggestions(pid: str, floor_id: str, who: Principal):
+    """Walls and room names found in the picture, in plan mm, for the user to confirm one by one or all at once.
+    Suggestions only: nothing is saved. Needs the scale first."""
+    with session() as db:
+        row = owned(db, ProjectRow, pid, who, "unknown project", need="viewer")
+        u = _underlay(row, floor_id)
+    if not u.get("calibration"):
+        raise HTTPException(409, "Set the scale of the picture first (two points and their real distance), then suggestions can be made.")
+    if not blob_path(f"underlays/{u['blob']}.png").is_file():
+        raise HTTPException(404, "the underlay image is missing")
+    return await run_in_threadpool(_suggest, u["blob"], float(u["calibration"]["mm_per_px"]))
