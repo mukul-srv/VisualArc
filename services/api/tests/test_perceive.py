@@ -76,3 +76,20 @@ def test_a_floor_prefixed_wall_layer_is_plan_geometry(tmp_path):
     doc.saveas(path)
     codes = {i.code for i in read_dxf(path, **H).issues}
     assert "no_walls" in codes and not codes & {"no_plan_geometry", "layers_auto_mapped"}
+
+
+def test_tiny_edges_do_not_stop_wall_inference_over_the_edge_limit(tmp_path):
+    from dataclasses import replace
+
+    from api.engine.settings import DEFAULTS
+
+    path = _plan(tmp_path)
+    doc = ezdxf.readfile(path)
+    doc.modelspace().add_lwpolyline([(1000 + 10 * i, 3000 + 10 * (i % 2)) for i in range(300)],
+                                    dxfattribs={"layer": LAYER})  # 299 edges under the thinnest wall
+    doc.saveas(path)
+    s = replace(DEFAULTS, perception_max_segments=150)
+    p = read_dxf(path, **H, settings=s)
+    assert "layers_auto_map_skipped" not in {i.code for i in p.issues}
+    assert sorted(w.thickness.value for w in p.buildings[0].floors[0].walls) == [200] * 4
+    assert "299 shorter than the thinnest wall" in _issue(p, "noise_segments_skipped").message

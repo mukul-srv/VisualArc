@@ -1,6 +1,7 @@
 """Find walls without layer names: normalise every candidate layer, separate the noise, and keep the result
 only when the existing pairing finds at least one wall."""
 
+import math
 from collections import Counter
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
@@ -56,7 +57,7 @@ def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothe
             wall_like, short = short_strokes(wall_like, settings)
             if short:
                 noise["short traced strokes"] = short
-        if len(wall_like) > settings.max_wall_segments:
+        if len(wall_like) > settings.perception_max_wall_lines:
             over = (len(wall_like), jitter)
             continue
         lines, skip, seen, unread = wall_like, set(), {}, []
@@ -117,6 +118,10 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         solid = [s for _, segs, _, dashed in used if not dashed for s in segs]
         if not solid:
             continue
+        tiny: list[Segment] = []
+        if len(solid) > settings.perception_max_segments:  # glyph outlines and fill edges: noise by size, counted not read
+            tiny = [s for s in solid if math.dist(s.start, s.end) < settings.wall_thickness_min_mm]
+            solid = [s for s in solid if math.dist(s.start, s.end) >= settings.wall_thickness_min_mm]
         if len(solid) > settings.perception_max_segments:  # before anything that grows faster than the lines
             return _skipped(f"{len(solid)} straight edges, over the limit of {settings.perception_max_segments}")
         # before anything is judged by size: at sheet scale every threshold below would be wrong
@@ -130,7 +135,7 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         if over:
             count, jitter = over
             how = f"straightened with a {jitter:g} mm tolerance" if jitter else "as drawn"
-            return _skipped(f"{count} wall-like lines {how}, over the limit of {settings.max_wall_segments}; "
+            return _skipped(f"{count} wall-like lines {how}, over the limit of {settings.perception_max_wall_lines}; "
                             "map the wall layer under Layer conventions")
     else:
         return Found()
@@ -140,6 +145,9 @@ def find_walls(entities, mm, settings: Settings) -> Found:
     scores = [score(*h.built, longest, settings) for h in found]
     best = found[scores.index(max(scores))]
     wall_like, noise = best.segments, dict(best.noise)
+    if tiny:
+        key = "shorter than the thinnest wall"
+        noise[key] = [*noise.get(key, []), *tiny]
     if dashed := [s for _, segs, _, d in used if d for s in segs]:
         noise["dashed (overhead or hidden)"] = noise.get("dashed (overhead or hidden)", []) + dashed
     refs = list(dict.fromkeys(s.ref for s in wall_like))

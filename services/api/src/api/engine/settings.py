@@ -568,6 +568,9 @@ class Settings:
     # Perception of drawings the rules above cannot read (engine/perceive/reading.py). PROVISIONAL.
     # A drawing with more straight edges than this is not examined (sheet, text and scale reading grow with it).
     perception_max_segments: int = 20_000
+    # Wall-like lines (after noise is set aside) that wall inference will pair: a layer-less sheet holds far more than
+    # a mapped wall layer (~10 s at this size on the vector-PDF corpus).
+    perception_max_wall_lines: int = 2_000
     # Windows read from lines inside walls are re-tried without the ones that made no opening; each try resolves
     # every opening again, so after this many none is read.
     auto_window_attempts: int = 6

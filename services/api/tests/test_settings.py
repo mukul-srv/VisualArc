@@ -107,6 +107,7 @@ def test_defaults_match_document_08():
         "room_seed_closing_mm": (100.0, 200.0, 350.0, 450.0),
         "room_seed_area_m2": (2.0, 60.0),
         "perception_max_segments": 20000,
+        "perception_max_wall_lines": 2000,
         "auto_window_attempts": 6,
         "aggregate_issues_over": 3,
         "room_words": (
