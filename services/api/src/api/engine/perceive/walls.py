@@ -124,6 +124,8 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         lt = (linetypes.get(e.dxf.layer, "") if lt.upper() == "BYLAYER" else lt).upper()
         read.append((e, *got, any(fnmatchcase(lt, p) for p in settings.auto_skip_linetypes)))
 
+    lines_only: list[Segment] = []  # plausible-size lines with no parallel pair: a plan drawn in single lines
+
     def attempt(chosen):  # a Found when it ends the search (skipped), else (used lines, readings with walls) or None
         used = [r for r in read if r[0].dxf.layer in chosen]
         solid = [s for _, segs, _, dashed in used if not dashed for s in segs]
@@ -148,6 +150,7 @@ def find_walls(entities, mm, settings: Settings) -> Found:
             how = f"straightened with a {jitter:g} mm tolerance" if jitter else "as drawn"
             return _skipped(f"{count} wall-like lines {how}, over the limit of {settings.perception_max_wall_lines}; "
                             "map the wall layer under Layer conventions")
+        lines_only[:] = solid
         return None
 
     def plausibility(found):
@@ -181,7 +184,9 @@ def find_walls(entities, mm, settings: Settings) -> Found:
                 used, found, tiny = r
                 break
         else:
-            return Found()
+            # the reader's single-line fallback decides whether they are walls (only if they close rooms);
+            # no handles are claimed, so lines it leaves out stay reported as unmapped
+            return Found(tuple(lines_only))
 
     cap = settings.unmapped_ref_cap
     longest = max(wall_length(h.built[0]) for h in found)

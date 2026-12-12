@@ -99,3 +99,28 @@ def test_an_edit_that_closes_the_rooms_keeps_the_single_lines_read_before_it(tmp
     assert {"single_line_walls_used"} <= {i.code for i in free.issues}
     assert [w for w in _floor(free).walls if w.thickness.source == "defaulted"]
     assert len(_floor(free).rooms) == 2
+
+
+def _single_only(tmp_path, layer: str):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for a, b in (((0, 0), (8000, 0)), ((8000, 0), (8000, 6000)), ((8000, 6000), (0, 6000)), ((0, 6000), (0, 0)),
+                 ((4000, 0), (4000, 6000))):
+        msp.add_line(a, b, dxfattribs={"layer": layer})
+    msp.add_line((1000, -1500), (2500, -1500), dxfattribs={"layer": layer})  # a loose line: not the building
+    msp.add_text("BEDROOM", dxfattribs={"insert": (1500, 3000), "height": 200})
+    msp.add_text("KITCHEN", dxfattribs={"insert": (5500, 3000), "height": 200})
+    path = tmp_path / f"single-{layer}.dxf"
+    doc.saveas(path)
+    return path
+
+
+def test_a_plan_drawn_only_in_single_lines_is_read_from_them(tmp_path):
+    for layer in ("0", "A-WALL"):  # inferred from an unmapped layer, and on the wall layer itself
+        p = read_dxf(_single_only(tmp_path, layer), **H)
+        f = _floor(p)
+        used = next(i for i in p.issues if i.code == "single_line_walls_used")
+        assert "no double-line walls" in used.message
+        assert len(f.rooms) == 2 and all(w.thickness.source == "defaulted" for w in f.walls)
+        assert not [i for i in p.issues if i.severity == "blocking"]
