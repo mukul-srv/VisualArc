@@ -6,6 +6,5 @@
 .formats div { display: grid; grid-template-columns: 160px 1fr; gap: 16px; padding: 12px 16px; background: var(--raised); border: 1px solid var(--hair); }
 .formats dt { font-family: var(--mono); }
 .formats dd { margin: 0; color: var(--ink-2); }
-.measured { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--hair); color: var(--ink-2); font-size: 14px; }
 .page a { color: var(--accent); }
 @media (max-width: 480px) { .formats div { grid-template-columns: 1fr; gap: 4px; } }

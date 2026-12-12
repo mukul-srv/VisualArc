@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { FORMATS, LIMITS, MEASURED, READS_WELL } from "@/lib/supported";
+import { FORMATS, LIMITS, READS_WELL } from "@/lib/supported";
 import styles from "./supported.module.css";
 
 export const metadata: Metadata = { title: "Supported files" };
 
 // Public, like the landing page: no account, no API. The copy lives in src/lib/supported.ts.
 export default function SupportedPage() {
-  const m = MEASURED;
   return (
     <main className={styles.page}>
       <p><Link href="/">Edifeye</Link></p>
@@ -31,9 +30,6 @@ export default function SupportedPage() {
         <h2 id="limits">Known limits</h2>
         <ul>{LIMITS.map((l) => <li key={l}>{l}</li>)}</ul>
       </section>
-      <p className={styles.measured}>
-        Measured on {m.files} sample drawings ({m.mix}): {m.full} read in full, {m.partial} with rooms missing, {m.notRead} not read.
-      </p>
     </main>
   );
 }
