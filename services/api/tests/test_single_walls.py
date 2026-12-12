@@ -6,6 +6,7 @@ from pathlib import Path
 import ezdxf
 
 from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.edits import EditsRequest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -88,3 +89,13 @@ def test_unit_suggestion_is_asked_not_applied(tmp_path):
 def test_scorecard_reads_a_suggested_unit_like_a_suggested_scale(tmp_path):
     row = score(_plan(tmp_path, top_double=True, units=4, scale=0.001))
     assert row["scale"] == "units m suggested" and row["walls"] and row["rooms"]
+
+
+def test_an_edit_that_closes_the_rooms_keeps_the_single_lines_read_before_it(tmp_path):
+    path = _plan(tmp_path, top_double=False, interior=True)
+    # the drawn north wall closes the outline in double lines; the one-line interior wall must stay a wall
+    closing = {"op": "add_wall", "id": "e1", "start": [0, 5900], "end": [8000, 5900], "thickness": 200}
+    free = read_dxf(path, edits=EditsRequest.model_validate({"edits": [closing]}).edits, **H)
+    assert {"single_line_walls_used"} <= {i.code for i in free.issues}
+    assert [w for w in _floor(free).walls if w.thickness.source == "defaulted"]
+    assert len(_floor(free).rooms) == 2

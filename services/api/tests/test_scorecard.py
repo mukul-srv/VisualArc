@@ -8,7 +8,7 @@ import ezdxf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from scorecard import outcome, score
+from scorecard import _rank, outcome, score
 
 INPUT = ROOT.parents[1] / "fixtures" / "input"
 
@@ -41,3 +41,10 @@ def test_a_note_outside_the_walls_is_not_an_unclosed_room(tmp_path):
     doc.saveas(tmp_path / "plan.dxf")
     got = score(tmp_path / "plan.dxf")
     assert got["labelled"] == 1 and got["unclosed"] == 0
+
+
+def test_a_page_closing_named_rooms_beats_a_page_with_more_unnamed_rooms():
+    plan = {"outcome": "partial", "labelled": 6, "unclosed": 1, "openings": 4, "rooms": 6, "walls": 114}
+    other = {"outcome": "full", "labelled": 0, "unclosed": 0, "openings": 0, "rooms": 9, "walls": 200}
+    failed = {"outcome": "fail", "walls": 0, "rooms": 0}
+    assert max([other, failed, plan], key=_rank) is plan

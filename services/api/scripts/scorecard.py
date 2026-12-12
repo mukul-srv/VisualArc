@@ -89,6 +89,12 @@ def score(path: Path, ratio: float | None = None, from_pdf: bool = False) -> dic
     }
 
 
+def _rank(row: dict) -> tuple:
+    """The floor plan among a sheet set's pages: named rooms it closes, then doors and windows, then rooms and walls."""
+    return (row["outcome"] != "fail", row.get("labelled", 0) - row.get("unclosed", 0), row.get("openings", 0),
+            row.get("rooms", 0), row.get("walls", 0))
+
+
 def score_corpus_file(path: Path, ratio: float | None = None) -> dict:
     """Score one file of any accepted kind the way an upload would read it."""
     kind = path.suffix.lower()
@@ -117,7 +123,7 @@ def score_corpus_file(path: Path, ratio: float | None = None) -> dict:
                 row = {**score(dxf, from_pdf=True), "file": path.name[:44], "scale": f"1:{r:g} pdf p{page['number']}"}
             except Exception as e:  # noqa: BLE001 - a page over a limit is a result for that page
                 row = {**fail, "reason": f"{type(e).__name__}: {e}"[:80], "walls": 0, "rooms": 0}
-            if best is None or (row["outcome"] != "fail", row.get("rooms", 0), row.get("walls", 0)) > (best["outcome"] != "fail", best.get("rooms", 0), best.get("walls", 0)):
+            if best is None or _rank(row) > _rank(best):
                 best = row
         return best
 
