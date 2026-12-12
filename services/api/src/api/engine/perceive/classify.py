@@ -1,6 +1,7 @@
 """Separate: which segments cannot be wall faces (too short, traced lettering, stair treads, sheet frame)."""
 
 import math
+from itertools import pairwise
 
 from api.engine.adapters.dxf.split import _clusters
 from api.engine.geometry2d.walls import Segment
@@ -88,8 +89,65 @@ def _dashes(segments: list[Segment], settings: Settings) -> list[Segment]:
     return out
 
 
+def _hatched(segments: list[Segment], settings: Settings) -> tuple[list[Segment], list[Segment]]:
+    """(hatch lines, face lines) of cut-wall hatching: equally spaced parallel slanted lines that all end on the
+    same two parallel lines a wall thickness apart. A face the drawing leaves out (a wall drawn open on one side)
+    is inferred on that line over the hatched run; a face already drawn there is not repeated."""
+    tol, (thk_min, thk_max) = settings.diagonal_tol_mm, (settings.wall_thickness_min_mm, settings.wall_thickness_max_mm)
+    slanted = [s for s in segments if abs(s.end[0] - s.start[0]) > tol and abs(s.end[1] - s.start[1]) > tol]
+    by_angle: dict[tuple, list[Segment]] = {}
+    for s in slanted:
+        turn = math.atan2(s.end[1] - s.start[1], s.end[0] - s.start[0]) % math.pi
+        by_angle.setdefault(round(math.degrees(turn) * 2), []).append(s)
+    lines = list(_axis_lines(segments, tol))
+    hatch, faces = [], []
+    for group in by_angle.values():
+        for axis in (0, 1):  # a vertical strip has its line ends on two x values, a horizontal one on two y values
+            ends: dict[tuple, list[Segment]] = {}
+            for s in group:
+                lo, hi = sorted((s.start[axis], s.end[axis]))
+                if thk_min <= hi - lo <= thk_max:
+                    ends.setdefault((round(lo / tol), round(hi / tol)), []).append(s)
+            for (a, b), run in ends.items():
+                along = lambda s, axis=axis: min(s.start[1 - axis], s.end[1 - axis])
+                rows: dict[int, list[Segment]] = {}  # a line drawn twice is one row of the hatching
+                for s in sorted(run, key=along):
+                    rows.setdefault(round(along(s) / tol), []).append(s)
+                firsts = [r[0] for r in rows.values()]
+                gaps = [along(y) - along(x) for x, y in pairwise(firsts)]
+                if len(rows) < settings.hatch_min_lines:
+                    continue
+                step = sorted(gaps)[len(gaps) // 2]
+                chunks = [next(iter(rows.values()))]
+                for r, gap in zip(list(rows.values())[1:], gaps):
+                    if abs(gap - step) <= settings.block_rel_tolerance * step + tol:
+                        chunks[-1] += r
+                    else:
+                        chunks.append(list(r))
+                for chunk in chunks:
+                    if len({round(along(x) / tol) for x in chunk}) < settings.hatch_min_lines:
+                        continue
+                    lo = min(min(s.start[1 - axis], s.end[1 - axis]) for s in chunk)
+                    hi = max(max(s.start[1 - axis], s.end[1 - axis]) for s in chunk)
+                    hatch += chunk
+                    kind = "v" if axis == 0 else "h"
+                    for at, other in ((a * tol, b * tol), (b * tol, a * tol)):
+                        # the end of the hatched run is as far as its slanted lines reach; the wall's other face,
+                        # when drawn, says where the wall really ends (within one hatch step)
+                        near = [e for k, c, l, h, _ in lines if k == kind and abs(c - other) <= tol
+                                for e in (l, h) if lo - step - tol <= e < lo - tol or hi + tol < e <= hi + step + tol]
+                        lo, hi = min([lo, *(e for e in near if e < lo)]), max([hi, *(e for e in near if e > hi)])
+                        covered = sum(min(h, hi) - max(l, lo) for k, c, l, h, _ in lines
+                                      if k == kind and abs(c - at) <= tol and min(h, hi) > max(l, lo))
+                        if covered < 0.9 * (hi - lo):
+                            p, q = ((at, lo), (at, hi)) if axis == 0 else ((lo, at), (hi, at))
+                            faces.append(Segment(chunk[0].handle, chunk[0].layer, p, q))
+    return list(dict.fromkeys(hatch)), faces
+
+
 def separate(segments: list[Segment], settings: Settings) -> tuple[list[Segment], dict[str, list[Segment]]]:
-    """(wall-like segments, noise by reason). Every segment is in exactly one of them."""
+    """(wall-like segments, noise by reason). Every segment is in exactly one of them, bar the face lines
+    inferred from wall hatching (added to the wall-like ones)."""
     noise: dict[str, list[Segment]] = {}
     gone: set[int] = set()
 
@@ -106,4 +164,7 @@ def separate(segments: list[Segment], settings: Settings) -> tuple[list[Segment]
     drop("shorter than the thinnest wall",
          [s for s in segments if math.dist(s.start, s.end) < settings.wall_thickness_min_mm])
     drop("stair treads", _treads([s for s in segments if id(s) not in gone], settings))
-    return [s for s in segments if id(s) not in gone], noise
+    hatch, faces = _hatched([s for s in segments if id(s) not in gone], settings)
+    drop("wall hatching (a face line it ends on, left out of the drawing, was inferred)" if faces else "wall hatching",
+         hatch)
+    return [*(s for s in segments if id(s) not in gone), *faces], noise

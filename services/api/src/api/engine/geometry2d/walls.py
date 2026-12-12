@@ -356,7 +356,7 @@ def _thickness_modes(cands: dict[_Axial, list[_Axial]], settings: Settings, tol:
         else:
             groups.append([p])
     need = settings.thickness_mode_min_share * sum(length for _, length, _ in pairs)
-    return [(g[0][0] - tol, g[-1][0] + tol) for g in groups
+    return [(g[0][0], g[-1][0]) for g in groups
             if len({at for *_, at in g}) > 1 and sum(length for _, length, _ in g) >= need]
 
 
@@ -523,7 +523,11 @@ def pair_walls(
     modes = _thickness_modes(cands, settings, tol)
     for a in axial:
         clash = _clash(a, cands[a], tol)
-        fits = [b for b in cands[a] if b in clash and any(lo <= abs(b.c - a.c) <= hi for lo, hi in modes)]
+        def fit(slack: float, a=a, clash=clash) -> list[_Axial]:
+            return [b for b in cands[a] if b in clash and any(lo - slack <= abs(b.c - a.c) <= hi + slack for lo, hi in modes)]
+
+        # a thickness measured on its own may differ from the clear pairs' by drawing rounding: used only when none is exact
+        fits = fit(tol) or fit(settings.diagonal_tol_mm)
         # one line position only: the same usual thickness on both sides of `a` is still unclear
         if fits and max(b.c for b in fits) - min(b.c for b in fits) <= tol:
             reject(a, fits, [b for b in cands[a] if b in clash and b not in fits],
