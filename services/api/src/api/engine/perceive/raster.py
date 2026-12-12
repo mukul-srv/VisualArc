@@ -128,8 +128,7 @@ def _pair(lines: list[_Line], m: float, s: Settings) -> list[dict]:
                 and min(hi, max(_along(a, l))) - max(lo, min(_along(a, l))) > 0]
         if len(near) >= s.raster_hatch_lines:
             continue
-        clash = lambda k: any(min(hi, y) - max(lo, x) > 0.5 * (hi - lo) for x, y in used.get(k, []))
-        if clash(i) or clash(j):
+        if any(min(hi, y) - max(lo, x) > 0.5 * (hi - lo) for k in (i, j) for x, y in used.get(k, [])):
             continue
         for k in (i, j):
             used.setdefault(k, []).append((lo, hi))
