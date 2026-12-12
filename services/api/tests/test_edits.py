@@ -127,6 +127,17 @@ def test_add_door_to_a_wall_is_user_modified(two):
     assert o.sill_height.source == "defaulted" and o.sources[0].format == "edit"
 
 
+def test_an_added_door_can_be_removed_again(two):
+    _, f = _read(two)
+    top = next(w for w in f.walls if w.centreline.start[1] == 100)
+    add = {"op": "add_opening", "id": "e1", "wall": _wall_ref(top), "kind": "door",
+           "start": [1000, 100], "end": [1900, 100], "height": 2000}
+    _, f = _read(two, [add])
+    (o,) = f.openings
+    p, f = _read(two, [add, {"op": "remove_opening", "id": "e2", "target": _ref(o)}])
+    assert not f.openings and not [i for i in p.issues if i.severity == "blocking"]
+
+
 def test_a_renamed_room_leaves_the_defaulted_name_issue(two):
     def listed(p):
         return [i.message for i in p.issues if i.code == "room_name_defaulted"]

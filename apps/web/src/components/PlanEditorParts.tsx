@@ -158,7 +158,7 @@ function OpeningFields(p: { o: EditModel["openings"][number]; host?: EditModel["
       <small>Leave height or sill empty to keep the current value.</small><br />
       {p.o.kind === "door" && !p.onFlip && (
         <span style={{ display: "block", margin: "4px 0" }}>
-          <button type="button" title="No swing was read for this door. Add one, then pick the hinge end and the side." onClick={p.onAddSwing}>Add swing</button>
+          <button type="button" title="No swing was read for this door. Add one, then flip the hinge end or the side." onClick={p.onAddSwing}>Add swing</button>
         </span>
       )}
       {p.onFlip && p.o.kind === "door" && (
