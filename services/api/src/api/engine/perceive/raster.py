@@ -189,17 +189,25 @@ def _join_split(walls: list[dict], m: float, s: Settings) -> list[dict]:
     cos = math.cos(math.radians(s.raster_angle_tol_deg))
     walls = list(walls)
     again = True
-    while again:
+    while again:  # a merged wall may now meet an earlier one, so repeat whole passes (few) instead of restarting per merge
         again = False
-        for i, a in enumerate(walls):
-            for j in range(i + 1, len(walls)):
-                b = walls[j]
-                if abs(float(_dir(a) @ _dir(b))) < cos or a["kind"] != b["kind"]:
+        i = 0
+        while i < len(walls):
+            j = i + 1
+            while j < len(walls):
+                a, b = walls[i], walls[j]
+                j += 1
+                if a["kind"] != b["kind"]:
                     continue
-                u, n = _dir(a), np.array([-_dir(a)[1], _dir(a)[0]])
+                (ax, ay), (bx, by) = (a["p"][0][0], a["p"][0][1]), (b["p"][0][0], b["p"][0][1])
+                da, db = (a["p"][1][0] - ax, a["p"][1][1] - ay), (b["p"][1][0] - bx, b["p"][1][1] - by)
+                la, lb = math.hypot(*da), math.hypot(*db)
+                if abs(da[0] * db[0] + da[1] * db[1]) < cos * la * lb:  # plain floats: this pair test runs n^2 times
+                    continue
                 t = max(a["t"], b["t"]) / m
-                if any(abs(float((q - a["p"][0]) @ n)) > t / 2 for q in b["p"]) or abs(a["t"] - b["t"]) > 0.3 * max(a["t"], b["t"]):
+                if any(abs((q[0] - ax) * -da[1] / la + (q[1] - ay) * da[0] / la) > t / 2 for q in b["p"]) or abs(a["t"] - b["t"]) > 0.3 * max(a["t"], b["t"]):
                     continue
+                u = _dir(a)
                 ia = sorted(float((q - a["p"][0]) @ u) for q in a["p"])
                 ib = sorted(float((q - a["p"][0]) @ u) for q in b["p"])
                 gap = max(ia[0], ib[0]) - min(ia[1], ib[1])
@@ -207,16 +215,15 @@ def _join_split(walls: list[dict], m: float, s: Settings) -> list[dict]:
                     continue
                 lo, hi = min(ia[1], ib[1]), max(ia[0], ib[0])
                 mid = a["p"][0] + u * (lo + hi) / 2
-                if gap > 0 and not any(k not in (i, j) and any(np.linalg.norm(q - mid) <= max(gap, t) for q in c["p"])
+                if gap > 0 and not any(k not in (i, j - 1) and any(np.linalg.norm(q - mid) <= max(gap, t) for q in c["p"])
                                        for k, c in enumerate(walls)):
                     continue
                 s0, s1 = min(ia[0], ib[0]), max(ia[1], ib[1])
                 walls[i] = {**a, "p": (a["p"][0] + u * s0, a["p"][0] + u * s1), "t": max(a["t"], b["t"])}
-                del walls[j]
+                del walls[j - 1]
+                j -= 1
                 again = True
-                break
-            if again:
-                break
+            i += 1
     return walls
 
 
@@ -282,4 +289,5 @@ def detect(png: bytes, mm_per_px: float, ocr: bool = True, s: Settings = DEFAULT
     found_walls = _snap(_join_split(paired + _singles(lines, used, paired, mm_per_px, s), mm_per_px, s), mm_per_px, s)
     walls = [{"start": to_plan(w["p"][0]), "end": to_plan(w["p"][1]), "thickness": round(w["t"], 1),
               "kind": w["kind"]} for w in found_walls]
-    return {"walls": walls, "labels": _labels(img, mm_per_px, h, s) if ocr else [], "truncated": truncated}
+    return {"walls": walls, "labels": _labels(img, mm_per_px, h, s) if ocr else [], "truncated": truncated,
+            "single_thickness": s.raster_single_thickness_mm}

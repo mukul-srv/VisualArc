@@ -264,6 +264,16 @@ def test_a_single_line_on_a_double_line_wall_is_dropped():
     assert at(250, [double])  # elsewhere it stays
 
 
+def test_a_dangling_single_line_and_single_line_hatch_are_not_suggested():
+    from api.engine.perceive.raster import detect
+
+    singles = lambda extra: [w for w in detect(_drawn(ROOM + extra, 2), 10.0, ocr=False)["walls"] if w["kind"] == "single"]
+    assert len(singles([])) == 5
+    assert len(singles([((100, 250), (260, 250))])) == 5  # one end stops 40 px (400 mm) short of the cross wall: not joined
+    hatch = [((110, y), (290, y)) for y in range(130, 380, 8)]  # dense parallel lines between two walls
+    assert not [w for w in singles(hatch) if w["start"][1] == w["end"][1] and 2100 < w["start"][1] < 4900]  # none of the hatch lines (the frame lines next to it may go too)
+
+
 def test_a_dimension_line_with_ticks_and_text_is_not_a_wall():
     from api.engine.perceive.raster import detect
 
