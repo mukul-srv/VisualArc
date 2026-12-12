@@ -8,3 +8,4 @@
 .formats dd { margin: 0; color: var(--ink-2); }
 .page a { color: var(--accent); }
 @media (max-width: 480px) { .formats div { grid-template-columns: 1fr; gap: 4px; } }
+.measured { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--hair); color: var(--ink-2); font-size: 14px; }

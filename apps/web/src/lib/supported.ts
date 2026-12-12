@@ -19,3 +19,12 @@ export const LIMITS = [
   "Open outlines leave rooms out.",
   "Some drawings ask for the scale before they build.",
 ];
+
+// Corpus rerun on 2026-12-12 (18 local drawings, full = built with every labelled room closed). Update when the corpus is rerun.
+export const MEASURED = {
+  files: 18,
+  mix: "8 DXF, 4 DWG, 3 PDF, 3 pictures",
+  full: 9,
+  partial: 0,
+  notRead: 9,
+};
