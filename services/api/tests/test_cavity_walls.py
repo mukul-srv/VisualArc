@@ -7,6 +7,7 @@ import pytest
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.geometry2d.walls import Segment, pair_walls
+from api.engine.settings import DEFAULTS
 
 
 def _h(handle, y, x0=0.0, x1=6000.0):
@@ -37,6 +38,17 @@ def test_vertical_cavity_wall():
     walls, _ = pair_walls([Segment(f"v{n}", "A-WALL", (x, 0), (x, 4000)) for n, x in enumerate((0, 102, 152, 254))])
     (w,) = walls
     assert w.cavity and (w.start, w.end) == ((127.0, 0), (127.0, 4000))
+
+
+def test_leaf_gap_leaf_edge_is_the_thinnest_wall():
+    thin = DEFAULTS.wall_thickness_min_mm
+    def read(gap):
+        a, b = 100.0, 100.0 + gap
+        return pair_walls([_h(f"h{n}", y) for n, y in enumerate((0, a, b, b + 100))])[0]
+    (w,) = read(thin)  # 100/50/100: a cavity as thin as the thinnest wall is one cavity wall
+    assert w.cavity and w.thickness == pytest.approx(200 + thin)
+    two = read(thin - 1)  # 100/49/100: thinner than any wall, so two walls close together
+    assert len(two) == 2 and not any(w.cavity for w in two)
 
 
 def test_two_thin_walls_with_a_corridor_stay_two_walls():
