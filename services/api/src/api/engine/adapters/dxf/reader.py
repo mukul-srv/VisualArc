@@ -5,7 +5,9 @@ LWPOLYLINE on A-FLOR; openings = closed rectangular LWPOLYLINE markers on
 A-DOOR/A-GLAZ filling wall gaps (ADR-002). Everything is converted to mm via
 $INSUNITS.
 """
+import copy
 import math
+import re
 import tempfile
 from collections import Counter
 from collections.abc import Sequence
@@ -85,6 +87,7 @@ from api.engine.geometry2d.role import resolve_roles
 from api.engine.geometry2d.roof_style import flat_roof_label
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import Label, find_rooms
+from api.engine.geometry2d.singles import single_line_walls
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.stairwell import stairwell_holes
 from api.engine.geometry2d.terrace import infer_inside, plan_terrace
@@ -1132,18 +1135,70 @@ def read_dxf(
     thickness_edits = modified_thickness(edits, settings)
     confirmed = confirmed_walls(edits)
     issues += auto_read_issue(edits)
-    if edits:  # before openings are resolved, so everything downstream re-derives from the edited lines
+
+    def resolve(segs, mks):
+        segs, iss = cut_walls_at_markers(segs, [m for m in mks if m.quad is None], settings)
+        segs, turned = cut_walls_at_turned_markers(segs, mks, settings)
+        segs, healed = heal_gaps(segs, mks, settings)
+        return segs, resolve_openings(segs, mks, settings, tuple(arc_centres)), [*iss, *turned, *healed]
+
+    word = re.compile(r"\b(" + "|".join(map(re.escape, settings.room_words)) + r")\b", re.IGNORECASE)
+    wanted = [x for x in labels if word.search(x.text)]
+    joined = inferred_walls or settings.close_rooms_when_none
+
+    def read_rooms(ps, juncs, segs):
+        tl = [(x.start, x.end) for x in segs] if inferred_walls else ()
+        fills_, virt_, iss_ = complete(ps, juncs, settings) if joined_now[0] else ([], [], [])
+        got, _ = find_rooms(ps, [*juncs, *fills_, *virt_], labels, settings, tl)
+        hit = {r.ref.entity_handle for p in got for r in p.labels}
+        # room-word labels closed in are the evidence a room is real; without any label, the room count
+        return (sum(x.ref.entity_handle in hit for x in wanted), 0 if wanted else len(got)), fills_, virt_, iss_
+
+    joined_now = [False]
+
+    def fallback_gain(r, segs):
+        """The extra single-line walls, and whether they open rooms the double-line walls leave open."""
+        extra_ = single_line_walls(r.segments, r.walls, settings) if r.walls else []
+        if not extra_:
+            return extra_, None
+        joined_now[0] = inferred_walls
+        base_ = read_rooms(r.walls, r.junctions, segs)
+        if base_[0] == (0, 0) and joined:
+            joined_now[0] = True
+            base_ = read_rooms(r.walls, r.junctions, segs)
+        if base_[0] != (0, 0) and base_[0][0] >= len(wanted):
+            return extra_, None
+        joined_now[0] = joined
+        trial_ = read_rooms([*r.walls, *extra_], r.junctions, segs)
+        return extra_, trial_ if trial_[0] > base_[0] else None
+
+    # The fallback is decided on the drawing as read, before the user's edits: an edit that closes the rooms must not
+    # make the single-line walls vanish on replay (the unbuilt walls would then block the save).
+    keep_singles = False
+    if edits:
+        segs0, res0, _ = resolve(copy.deepcopy(segments), copy.deepcopy(markers))
+        keep_singles = fallback_gain(res0, segs0)[1] is not None
         segments, markers, edit_issues = apply_geometry_edits(segments, markers, edits, settings)
         issues += edit_issues
-    segments, cut_issues = cut_walls_at_markers(segments, [m for m in markers if m.quad is None], settings)
-    issues += cut_issues
-    segments, turned_cut = cut_walls_at_turned_markers(segments, markers, settings)
-    issues += turned_cut
-    segments, heal_issues = heal_gaps(segments, markers, settings)
-    issues += heal_issues
-    res = resolve_openings(segments, markers, settings, tuple(arc_centres))
+    segments, res, more_issues = resolve(segments, markers)
+    issues += more_issues
     paired, pieces = res.walls, res.junctions
     virtual = []  # edges that close a room outline and are not built
+    extra, trial = fallback_gain(res, segments)
+    if extra and (trial is not None or keep_singles):
+        if trial is None:  # replay: the unedited read needed them
+            joined_now[0] = joined
+            trial = read_rooms([*paired, *extra], res.junctions, segments)
+        paired = [*paired, *extra]
+        if not inferred_walls:  # the inferred path completes right below
+            pieces, virtual = [*pieces, *trial[1]], trial[2]
+            issues += trial[3]
+        issues.append(Issue(
+            code="single_line_walls_used", severity="warning",
+            message=f"{len(extra)} single-line wall(s) were read at an assumed thickness of "
+            f"{settings.raster_single_thickness_mm:g} mm (defaulted: a single line shows no thickness) because "
+            "the double-line walls leave rooms open; check them and set the real thickness",
+            sources=[x.sources[0].ref for x in extra][:settings.unmapped_ref_cap]))
     if inferred_walls:
         doors_from_jambs(res, markers)
         fills, virtual, completion_issues = complete(paired, pieces, settings)
@@ -1335,6 +1390,7 @@ def read_dxf(
                 value=w.thickness,
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
                 else "user_provided" if any(s.handle in confirmed for s in w.sources)
+                else "defaulted" if w.single
                 else "inferred" if inferred_walls or scaled or w.cavity else "user_provided" if from_user else "source_extracted",
             ),
             height=height,

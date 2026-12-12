@@ -48,6 +48,12 @@ def outcome(blocking: list[str], walls: int, rooms: int, unclosed: int) -> tuple
 def score(path: Path, ratio: float | None = None, from_pdf: bool = False, edits: tuple = ()) -> dict:
     doc = load_doc(path)
     k, reading = read_scale(doc, scale_ratio=ratio)
+    unit = None
+    if reading.blocked and ratio is None:  # a suggested unit is read as a suggested PDF scale is: the user would confirm it
+        unit = next((s for s in reading.blocked.suggestions if s.kind == "units"), None)
+        if unit:
+            ratio = float(next(s.value for s in reading.blocked.suggestions if s.kind == "scale"))
+            k, reading = read_scale(doc, scale_ratio=ratio)
     split = floor_split(doc, k, DEFAULTS, reading) if k and not reading.blocked else None
     cands = split.candidates if split else []
     scopes = [FloorScope(c.handles, c.bbox[:2], tuple(split.issues)) for c in cands] if len(cands) > 1 else [None]
@@ -86,9 +92,16 @@ def score(path: Path, ratio: float | None = None, from_pdf: bool = False, edits:
         "blocking": sum(i.severity == "blocking" for i in issues),
         "warnings": sum(i.severity == "warning" for i in issues),
         "mm_per_unit": k and round(k, 2),
-        "scale": ("asked" if reading.blocked else f"units {reading.units}" if reading.units
+        "scale": (f"units {unit.value} suggested" if unit else "asked" if reading.blocked else f"units {reading.units}" if reading.units
                   else f"1:{reading.factor:.4g} {reading.source}" if reading.source else ""),
     }
+
+
+def _rank(row: dict) -> tuple:
+    """The floor plan among a sheet set's pages: named rooms it closes, then doors and windows, then rooms and walls."""
+    return (row["outcome"] != "fail", row.get("labelled", 0) - row.get("unclosed", 0), row.get("openings", 0),
+            row.get("rooms", 0), row.get("walls", 0))
+
 
 
 def score_picture(path: Path, answer) -> dict:
@@ -136,7 +149,7 @@ def score_corpus_file(path: Path, ratio: float | dict | None = None) -> dict:
                 row = {**score(dxf, from_pdf=True), "file": path.name[:44], "scale": f"1:{r:g} pdf p{page['number']}"}
             except Exception as e:  # noqa: BLE001 - a page over a limit is a result for that page
                 row = {**fail, "reason": f"{type(e).__name__}: {e}"[:80], "walls": 0, "rooms": 0}
-            if best is None or (row["outcome"] != "fail", row.get("rooms", 0), row.get("walls", 0)) > (best["outcome"] != "fail", best.get("rooms", 0), best.get("walls", 0)):
+            if best is None or _rank(row) > _rank(best):
                 best = row
         return best
 

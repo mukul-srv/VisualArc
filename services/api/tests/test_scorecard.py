@@ -8,7 +8,7 @@ import ezdxf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from scorecard import outcome, score, score_corpus_file
+from scorecard import _rank, outcome, score, score_corpus_file
 
 INPUT = ROOT.parents[1] / "fixtures" / "input"
 
@@ -56,3 +56,10 @@ def test_a_picture_is_scored_only_with_the_users_scale(tmp_path):
     assert asked["outcome"] == "fail" and "scale needed" in asked["reason"]
     row = score_corpus_file(pic, {"mm_per_px": 10})
     assert row["walls"] == 4 and row["rooms"] == 1 and row["outcome"] == "full"
+
+
+def test_a_page_closing_named_rooms_beats_a_page_with_more_unnamed_rooms():
+    plan = {"outcome": "partial", "labelled": 6, "unclosed": 1, "openings": 4, "rooms": 6, "walls": 114}
+    other = {"outcome": "full", "labelled": 0, "unclosed": 0, "openings": 0, "rooms": 9, "walls": 200}
+    failed = {"outcome": "fail", "walls": 0, "rooms": 0}
+    assert max([other, failed, plan], key=_rank) is plan

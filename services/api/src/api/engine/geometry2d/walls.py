@@ -51,6 +51,7 @@ class PairedWall:
     thickness: float
     sources: tuple[Segment, ...]  # 2 face segments; more after an opening merge or for a cavity wall (outer faces first)
     cavity: bool = False  # drawn as 3-4 parallel lines: thickness = the outer faces, inferred
+    single: bool = False  # drawn as one line (singles.py): thickness is the assumed default, not measured
 
     def rect(self) -> Polygon:
         h = self.thickness / 2
