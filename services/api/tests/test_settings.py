@@ -264,7 +264,7 @@ def test_defaults_match_document_08():
         "max_ifc_elements": 2000,
         "max_parsers": 2,
         "parser_wait_s": 5.0,
-        "max_entities": 5000,
+        "max_entities": 20000,
         "max_wall_segments": 600,
         "max_opening_markers": 120,
         "max_block_expansion": 100_000,
