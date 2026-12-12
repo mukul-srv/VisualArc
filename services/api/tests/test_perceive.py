@@ -110,3 +110,20 @@ def test_wall_layers_of_two_states_are_read_one_at_a_time(tmp_path):
     assert len({w.thickness.value for w in floor.walls}) == 1 and len(floor.rooms) == 1
     note = _issue(p, "layer_states_separated")
     assert "OLD_WALLS" in note.message and "NEW_WALLS" in note.message  # the one left out is named too
+
+
+def test_cut_wall_hatching_infers_the_face_the_drawing_leaves_out():
+    from api.engine.geometry2d.walls import Segment
+    from api.engine.perceive.classify import separate
+    from api.engine.settings import DEFAULTS
+
+    # a 150 mm wall drawn open on one side: one face line at x=0, hatching drawn twice, ending on x=0 and x=150
+    face = Segment("F", "L", (0, 0), (0, 2000))
+    hatch = [Segment(f"H{n}{k}", "L", (0, 100 * n), (150, 100 * n + 150)) for n in range(12) for k in "ab"]
+    kept, noise = separate([face, *hatch], DEFAULTS)
+    assert any("wall hatching" in reason for reason in noise) and len([s for s in kept if s.handle[0] == "H"]) == 1
+    (inferred,) = [s for s in kept if s.handle[0] == "H"]
+    assert inferred.start[0] == inferred.end[0] == 150 and face in kept
+    # a drawn face is not repeated
+    kept, _ = separate([face, Segment("G", "L", (150, 0), (150, 2000)), *hatch], DEFAULTS)
+    assert [s.handle for s in kept if s.handle[0] == "H"] == []

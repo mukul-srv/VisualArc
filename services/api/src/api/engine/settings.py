@@ -365,6 +365,10 @@ class Settings:
     dash_max_mm: float = 600.0
     dash_gap_max_mm: float = 300.0
     dash_rel_tolerance: float = 0.2
+    # Hatching of a cut wall: hatch_min_lines or more parallel slanted lines, equally spaced, each ending on the
+    # same two parallel lines a wall thickness apart. The strip is a wall: a face line the drawing leaves out is
+    # inferred on that line. PROVISIONAL: a round count.
+    hatch_min_lines: int = 5
     # Completion of inferred walls: an open wall end this close to another wall is joined to it (a solid fill,
     # below the narrowest bridged opening); up to complete_virtual_max_mm the room is closed there by a virtual
     # edge only (a doorway beside a corner), nothing solid is built. PROVISIONAL: round values.
