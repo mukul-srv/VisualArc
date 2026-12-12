@@ -228,6 +228,8 @@ class EditsRequest(_M):
     """The full ordered list of a floor's edits (replaces the stored list)."""
 
     edits: list[EditOp] = Field(max_length=DEFAULTS.max_edits)
+    # ids of the stored edits this list was built on; when given, a floor edited since is refused (409)
+    base: list[str] | None = Field(default=None, max_length=DEFAULTS.max_edits)
 
     @model_validator(mode="after")
     def _unique(self) -> "EditsRequest":

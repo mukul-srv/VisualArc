@@ -331,6 +331,20 @@ def test_edits_survive_parameter_change_and_restore_drops_them(client, tmp_path)
     assert _areas(client, pid, fid) == [3800 * 4800] * 2
 
 
+def test_a_save_built_on_stale_edits_is_refused(client, tmp_path):
+    pid, fid = _project(client, tmp_path)
+    url = f"/api/v1/jobs/projects/{pid}/floors/{fid}/edits"
+    move = _move(client, pid, fid)
+    assert _job(client, client.put(url, json={"edits": [], "base": []}))["status"] == "succeeded"  # fresh base: saved
+    assert _edit(client, pid, fid, move)["status"] == "succeeded"  # another save lands
+    before = _versions(pid)
+    j = _job(client, client.put(url, json={"edits": [], "base": []}))  # built before it: refused
+    assert (j["status"], j["error"]) == ("failed", "This floor changed. Check the rooms again.")
+    assert _versions(pid) == before
+    assert _job(client, client.put(url, json={"edits": move, "base": ["e1"]}))["status"] == "succeeded"
+    assert _job(client, client.put(url, json={"edits": move}))["status"] == "succeeded"  # no base: unguarded
+
+
 def test_blocking_edit_saves_nothing(client, tmp_path):
     pid, fid = _project(client, tmp_path)
     before = _versions(pid)
