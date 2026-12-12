@@ -381,3 +381,17 @@ def test_lower_case_prefix_and_polyline_only_floors_are_detected():
     spatial = ezdxf.new("R2018", setup=False)
     spatial.modelspace().add_circle((0, 0), 1000, dxfattribs={"layer": "A-WALL"})  # a circle is geometry too
     assert len(detect_floors(spatial, 1.0).candidates) == 1
+
+
+def test_block_inserted_with_zero_scale_does_not_crash_the_reader(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.units = ezdxf.units.MM
+    doc.blocks.new("TITLE").add_line((0, 0), (100, 0))
+    msp = doc.modelspace()
+    for a, b in (((0, 0), (4000, 0)), ((4000, 0), (4000, 3000)), ((4000, 3000), (0, 3000)), ((0, 3000), (0, 0))):
+        msp.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    msp.add_blockref("TITLE", (0, 0), dxfattribs={"layer": "0", "zscale": 0.0})
+    path = tmp_path / "zero.dxf"
+    doc.saveas(path)
+    assert detect_floors(load_doc(path), 1.0, DEFAULTS) is not None
+    assert read_dxf(path, 3000, ceiling_height=3000).buildings

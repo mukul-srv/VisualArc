@@ -77,7 +77,7 @@ def _arcs(entities, shortest: float) -> list[_Arc]:
             found = [e] if kind == "ARC" else [
                 a for a in e.virtual_entities() if a.dxftype() == "ARC"
             ] if kind in ("INSERT", "LWPOLYLINE") else []
-        except (ValueError, TypeError, AttributeError, ezdxf.DXFError):
+        except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # ZeroDivisionError: a block inserted with a zero scale
             continue
         out += [_Arc(a.dxf.radius, math.radians((a.dxf.end_angle - a.dxf.start_angle) % 360))
                 for a in found if a.dxf.radius >= shortest]
@@ -133,8 +133,11 @@ def _sheet_plans(entities, segments, sheet, settings: Settings) -> tuple[tuple[S
         if got := where.get(e.dxf.handle):
             home = got.most_common(1)[0][0]
         else:
-            box = ezbbox.extents([e], fast=True)
-            centre = (box.center.x, box.center.y) if box.has_data else None
+            try:
+                box = ezbbox.extents([e], fast=True)
+            except (ZeroDivisionError, AttributeError, ValueError, TypeError):  # no extent: zero-scale block, DIMENSION missing its text point
+                box = None
+            centre = (box.center.x, box.center.y) if box and box.has_data else None
             home = next((n for n, p in enumerate(sheet.plans) if centre and inside(p.bbox, centre, 0.0)),
                         "outside every plan")
         if isinstance(home, int):
