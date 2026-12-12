@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { addWallOp, applyOps, setWallOp, type EditModel } from "../lib/plan-edit";
+import { addWallOp, setOpeningOp, applyOps, setWallOp, type EditModel } from "../lib/plan-edit";
 import { EditorToolbar, PlanInspector } from "./PlanEditorParts";
 
 const model: EditModel = {
@@ -73,14 +73,17 @@ test("the angle mode choice shows with the wall tool and select; the inspector g
   expect(html).toContain('aria-label="Angle (degrees, from +x)"');
 });
 
-test("inspector: a door with a read swing offers Flip hinge and Flip side; one without says so; a window offers neither", () => {
+test("inspector: a door with a read swing offers Flip hinge and Flip side; one without offers Add swing; a window offers neither", () => {
   const swung: EditModel = { ...model, openings: [{ ...model.openings[0], swing: { hinge: "start", side: "left" } }] };
   const html = inspector({ kind: "opening", id: "opening-001" }, swung);
   expect(html).toMatch(/aria-label="Flip hinge"(?![^>]*disabled)/);
   expect(html).toMatch(/aria-label="Flip side"(?![^>]*disabled)/);
   const none = inspector({ kind: "opening", id: "opening-001" });
-  expect(none).toMatch(/aria-label="Flip hinge"[^>]*disabled/);
-  expect(none).toContain("No swing was read");
+  expect(none).toContain("Add swing");
+  expect(none).not.toContain("Flip hinge");
+  expect(html).not.toContain("Add swing");
+  const added = applyOps(model, [setOpeningOp("e1", model.openings[0], { swing: { hinge: "start", side: "left" } })]);
+  expect(added.openings[0].swing).toEqual({ hinge: "start", side: "left" });
   const win: EditModel = { ...model, openings: [{ ...model.openings[0], kind: "window" }] };
-  expect(inspector({ kind: "opening", id: "opening-001" }, win)).not.toContain("Flip hinge");
+  expect(inspector({ kind: "opening", id: "opening-001" }, win)).not.toMatch(/Flip hinge|Add swing/);
 });

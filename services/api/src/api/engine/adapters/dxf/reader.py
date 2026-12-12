@@ -1238,7 +1238,12 @@ def read_dxf(
         if o.sources[0].entity_handle in swing_of else o
         for o in openings
     ]
-    set_swing = {e.id: e for e in edits if e.op in ("add_opening", "set_opening") and e.swing}
+    set_swing = {}
+    for e in (e for e in edits if e.op in ("add_opening", "set_opening") and e.kind == "door"):
+        # a later move or resize that says nothing about the swing keeps the one set on the edit it targets
+        earlier = e if e.swing or e.op == "add_opening" else set_swing.get(e.target.handles[0])
+        if earlier and earlier.swing:
+            set_swing[e.id] = earlier
     openings = [  # a swing the user set stands over the one read from the arc
         o.model_copy(update={"swing": user_swing(set_swing[o.sources[0].entity_handle], (o.span.start, o.span.end), settings)})
         if o.sources[0].entity_handle in set_swing else o
@@ -1401,6 +1406,11 @@ def read_dxf(
             sources=[p.labels[0].ref for p in named[:ref_cap]]))
     rooms, rename_issues = apply_room_edits(rooms, edits)
     issues += rename_issues
+    if any(e.op == "rename_room" for e in edits):  # a room the user named is no longer defaulted
+        left = ", ".join(r.name for r in rooms if r.name_source == "defaulted")
+        issues = [i if i.code != "room_name_defaulted"
+                  else i.model_copy(update={"message": f"no label inside {left}; numbered names assumed"})
+                  for i in issues if left or i.code != "room_name_defaulted"]
     columns = []
     for n, c in enumerate(sorted(cols, key=lambda c: (c[2][1], c[2][0])), 1):  # y, then x
         ref = c[0]

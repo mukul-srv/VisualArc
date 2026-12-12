@@ -488,7 +488,8 @@ def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, laye
             segs = [*keep, _make(segs[left].handle, segs[left].layer, axis, c, _seg(segs[left], tol)[2], hi)]
         elif right is not None:
             segs = [*keep, _make(segs[right].handle, segs[right].layer, axis, c, lo, _seg(segs[right], tol)[3])]
-        else:
+        elif not any((a := _seg(s, tol)) and a[0] == axis and abs(a[1] - c) <= tol and a[2] <= lo + tol and a[3] >= hi - tol
+                     for s in segs):  # unless a line already runs across it: an added opening never broke the face
             segs = [*segs, _make(handle, layer, axis, c, lo, hi)]
     return segs
 

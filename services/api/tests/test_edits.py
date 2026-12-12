@@ -127,6 +127,29 @@ def test_add_door_to_a_wall_is_user_modified(two):
     assert o.sill_height.source == "defaulted" and o.sources[0].format == "edit"
 
 
+def test_an_added_door_can_be_removed_again(two):
+    _, f = _read(two)
+    top = next(w for w in f.walls if w.centreline.start[1] == 100)
+    add = {"op": "add_opening", "id": "e1", "wall": _wall_ref(top), "kind": "door",
+           "start": [1000, 100], "end": [1900, 100], "height": 2000}
+    _, f = _read(two, [add])
+    (o,) = f.openings
+    p, f = _read(two, [add, {"op": "remove_opening", "id": "e2", "target": _ref(o)}])
+    assert not f.openings and not [i for i in p.issues if i.severity == "blocking"]
+
+
+def test_a_renamed_room_leaves_the_defaulted_name_issue(two):
+    def listed(p):
+        return [i.message for i in p.issues if i.code == "room_name_defaulted"]
+
+    rename = {"op": "rename_room", "id": "e1", "point": [1000, 1000], "name": "Kitchen"}
+    p, f = _read(two, [rename])
+    left = [r for r in f.rooms if r.name_source == "defaulted"]
+    assert listed(p) == [f"no label inside {left[0].name}; numbered names assumed"]
+    p, _ = _read(two, [rename, {**rename, "id": "e2", "point": [6000, 1000], "name": "Hall"}])
+    assert listed(p) == []
+
+
 def test_rename_room_is_user_modified(two):
     _, f = _read(two, [{"op": "rename_room", "id": "e1", "point": [1000, 1000], "name": " Kitchen "}])
     assert [(r.name, r.name_source) for r in f.rooms if r.name == "Kitchen"] == [("Kitchen", "user_modified")]
@@ -490,6 +513,22 @@ def test_door_edit_without_a_swing_keeps_the_read_swing_and_a_set_one_replaces_i
     _, f = _read(OPENINGS, [{**base, "swing": {"hinge": d.swing.hinge, "side": other}}])
     s = next(o for o in f.openings if o.sources[0].entity_handle == "e1").swing
     assert s.provenance == "user_provided" and s.opens_toward != d.swing.opens_toward
+
+
+def test_a_swing_added_to_a_door_survives_a_later_resize_of_it(two):
+    _, f = _read(two)
+    south = min((w for w in f.walls if w.centreline.start[1] == w.centreline.end[1]), key=lambda w: w.centreline.start[1])
+    y = south.centreline.start[1]
+    door = {"op": "add_opening", "id": "e1", "wall": _wall_ref(south), "kind": "door", "start": [1000, y], "end": [1900, y]}
+    made = _read(two, [door])[1].openings[0]
+    assert made.swing is None
+    add = {"op": "set_opening", "id": "e2", "target": _ref(made), "kind": "door", "start": made.span.start,
+           "end": made.span.end, "swing": {"hinge": "end", "side": "left"}}
+    set_ = _read(two, [door, add])[1].openings[0]
+    assert set_.swing.provenance == "user_provided"
+    wider = {"op": "set_opening", "id": "e3", "target": _ref(set_), "kind": "door", "start": [1000, y], "end": [2000, y]}
+    kept = _read(two, [door, add, wider])[1].openings[0].swing
+    assert (kept.hinge, kept.opens_toward, kept.provenance) == ("end", "+y", "user_provided")
 
 
 @pytest.mark.parametrize("edited", [True, False])
