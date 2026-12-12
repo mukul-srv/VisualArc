@@ -322,6 +322,13 @@ class Settings:
         "*DIM*", "*TEXT*", "*ANNO*", "*HATC*", "*FURN*", "*MUEB*", "*MOBIL*", "*AXIS*", "*GRID*", "DEFPOINTS",
     )
     auto_skip_linetypes: tuple[str, ...] = ("*DASH*", "*HIDDEN*", "*CENTER*", "*DOT*")
+    # Words in a layer name (split at anything but letters and digits) that mark one state of a drawing that holds
+    # several (before / after a renovation). Wall layers of different states are alternative plans drawn on top of
+    # each other, not parts of one: auto-mapping reads each state alone and keeps the most plausible, and says so.
+    layer_state_words: tuple[tuple[str, ...], ...] = (
+        ("ORIGINAL", "EXISTING", "EXIST", "OLD", "DEMO", "DEMOLISH", "DEMOLITION", "REMOVED"),
+        ("ACTUAL", "NEW", "PROPOSED", "PROPOSAL", "FUTURE", "CURRENT"),
+    )
     # Text traced as lines: at least text_cluster_min strokes shorter than text_stroke_max_mm, each within
     # text_cluster_gap_mm of the next. PROVISIONAL: round values (drawing lettering is 100-300 mm high).
     text_stroke_max_mm: float = 150.0

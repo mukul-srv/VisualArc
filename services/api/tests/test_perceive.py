@@ -76,3 +76,20 @@ def test_a_floor_prefixed_wall_layer_is_plan_geometry(tmp_path):
     doc.saveas(path)
     codes = {i.code for i in read_dxf(path, **H).issues}
     assert "no_walls" in codes and not codes & {"no_plan_geometry", "layers_auto_mapped"}
+
+
+def test_wall_layers_of_two_states_are_read_one_at_a_time(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for layer, t in (("OLD_WALLS", 200), ("NEW_WALLS", 300)):  # the same room drawn twice, walls of two thicknesses
+        for d in (0, t):
+            msp.add_lwpolyline([(d, d), (6000 - d, d), (6000 - d, 4000 - d), (d, 4000 - d)], close=True,
+                               dxfattribs={"layer": layer})
+    path = tmp_path / "states.dxf"
+    doc.saveas(path)
+    p = read_dxf(path, **H)
+    floor = p.buildings[0].floors[0]
+    assert len({w.thickness.value for w in floor.walls}) == 1 and len(floor.rooms) == 1
+    note = _issue(p, "layer_states_separated")
+    assert "OLD_WALLS" in note.message and "NEW_WALLS" in note.message  # the one left out is named too
