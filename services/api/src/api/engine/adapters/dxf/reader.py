@@ -749,6 +749,20 @@ def read_dxf(
     entities = [e for e in doc.modelspace() if only is None or e.dxf.handle in only]
     if not scope:
         issues += reading.leftover
+    zero_scaled: dict[str, list] = {}  # block name -> its INSERTs with a zero scale (no geometry: skipped, reported)
+    for e in (x for x in doc.modelspace() if not scope or x.dxf.handle in scope.handles):
+        if e.dxftype() == "INSERT" and any(e.dxf.get(a, 1.0) == 0 for a in ("xscale", "yscale", "zscale")):
+            zero_scaled.setdefault(e.dxf.name, []).append(e)
+    for name, ins in zero_scaled.items():
+        issues.append(
+            Issue(
+                code="insert_zero_scale",
+                severity="warning",
+                message=f"block {name}: {len(ins)} INSERT(s) have a zero scale (first handle {ins[0].dxf.handle}), "
+                "so they have no size and were skipped. Fix the scale in the CAD file if they are meant to show",
+                sources=[_ref(e) for e in ins[:settings.unmapped_ref_cap]],
+            )
+        )
     auto = None
     if settings.auto_walls and not blank and not _on_plan_layer(entities, settings) and (
             scope or len(floor_prefixes(entities, settings)) <= settings.auto_walls_max_floor_prefixes):

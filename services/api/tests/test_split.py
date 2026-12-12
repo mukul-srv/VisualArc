@@ -390,8 +390,15 @@ def test_block_inserted_with_zero_scale_does_not_crash_the_reader(tmp_path):
     msp = doc.modelspace()
     for a, b in (((0, 0), (4000, 0)), ((4000, 0), (4000, 3000)), ((4000, 3000), (0, 3000)), ((0, 3000), (0, 0))):
         msp.add_line(a, b, dxfattribs={"layer": "A-WALL"})
-    msp.add_blockref("TITLE", (0, 0), dxfattribs={"layer": "0", "zscale": 0.0})
+    msp.add_blockref("TITLE", (0, 0), dxfattribs={"layer": "0"})
     path = tmp_path / "zero.dxf"
     doc.saveas(path)
+    # ezdxf resets a zero scale to 1 on write, so a file that carries one is made by hand
+    text = path.read_text().replace("AcDbBlockReference\n  2\nTITLE\n", "AcDbBlockReference\n  2\nTITLE\n 41\n0.0\n 42\n0.0\n 43\n0.0\n")
+    assert " 41\n0.0\n 42\n0.0\n 43\n0.0\n" in text
+    path.write_text(text)
     assert detect_floors(load_doc(path), 1.0, DEFAULTS) is not None
-    assert read_dxf(path, 3000, ceiling_height=3000).buildings
+    result = read_dxf(path, 3000, ceiling_height=3000)
+    assert result.buildings
+    (note,) = [i for i in result.issues if i.code == "insert_zero_scale"]
+    assert note.severity == "warning" and "TITLE" in note.message and note.sources
