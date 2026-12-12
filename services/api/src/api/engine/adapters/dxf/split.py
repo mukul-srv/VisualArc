@@ -75,7 +75,10 @@ def _non_floor(layer: str, settings: Settings) -> bool:
 
 
 def _box(e, k: float):
-    ext = ezbbox.extents([e])
+    try:
+        ext = ezbbox.extents([e])
+    except (ZeroDivisionError, AttributeError, ValueError, TypeError):  # no extent: zero-scale block, DIMENSION missing its text point
+        return None
     if not ext.has_data:
         return None
     return (ext.extmin.x * k, ext.extmin.y * k, ext.extmax.x * k, ext.extmax.y * k)

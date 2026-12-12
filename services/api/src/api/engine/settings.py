@@ -475,7 +475,7 @@ class Settings:
     # that cannot get a slot within parser_wait_s is refused as busy (429), not queued without end.
     max_parsers: int = 2
     parser_wait_s: float = 5.0
-    max_entities: int = 5000  # all modelspace entities; backstop
+    max_entities: int = 20000  # all modelspace entities; backstop (PROVISIONAL: the 3 vector PDFs of 5.7k-14k read in 7-25 s)
     max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer (~7 s)
     max_opening_markers: int = 120  # LWPOLYLINEs and INSERTs on door/window layers (ratio-derived)
     # Block expansion (PROVISIONAL, round values far above the fixtures): total virtual entities the modelspace

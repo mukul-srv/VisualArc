@@ -50,8 +50,17 @@ def score(path: Path, ratio: float | None = None, from_pdf: bool = False) -> dic
     floors = [f for p in projects for b in p.buildings for f in b.floors]
     issues = [i for p in projects for i in p.issues]
     # shortcut: only modelspace TEXT/MTEXT with an English room word counts as a labelled room
+    # A note or title outside every floor's walls names no room, so it is not counted.
+    boxes = []
+    for s, p in zip(scopes, projects):
+        pts = [q for b in p.buildings for f in b.floors for w in f.walls for q in (w.centreline.start, w.centreline.end)]
+        if pts:
+            boxes.append((s.offset if s else (0.0, 0.0), min(q[0] for q in pts), min(q[1] for q in pts),
+                          max(q[0] for q in pts), max(q[1] for q in pts)))
     labelled = {e.dxf.handle for e in doc.modelspace().query("TEXT MTEXT")
-                if ROOM_WORD.search(e.plain_text())}
+                if ROOM_WORD.search(e.plain_text()) and any(
+                    x0 <= e.dxf.insert.x * k - ox <= x1 and y0 <= e.dxf.insert.y * k - oy <= y1
+                    for (ox, oy), x0, y0, x1, y1 in boxes)}
     closed = {r.entity_handle for f in floors for room in f.rooms for r in room.label_sources}
     walls, rooms = sum(len(f.walls) for f in floors), sum(len(f.rooms) for f in floors)
     result, reason = outcome([i.code for i in issues if i.severity == "blocking"], walls, rooms,
