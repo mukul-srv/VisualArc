@@ -25,7 +25,6 @@ from api.engine.settings import DEFAULTS
 ROOT = Path(__file__).resolve().parents[3] / "fixtures"
 COLUMNS = ("file", "floors", "walls", "rooms", "openings", "blocking", "warnings", "mm_per_unit", "scale",
            "labelled", "unclosed", "outcome", "reason")
-RANK = {"fail": 0, "partial": 1, "full": 2}
 KINDS = (".dxf", ".dwg", ".pdf", ".png", ".jpg", ".jpeg")
 ROOM_WORD = re.compile(r"\b(" + "|".join(DEFAULTS.room_words) + r")\b", re.IGNORECASE)
 
@@ -112,7 +111,7 @@ def score_corpus_file(path: Path, ratio: float | None = None) -> dict:
                 row = {**score(dxf, from_pdf=True), "file": path.name[:44], "scale": f"1:{r:g} pdf p{page['number']}"}
             except Exception as e:  # noqa: BLE001 - a page over a limit is a result for that page
                 row = {**fail, "reason": f"{type(e).__name__}: {e}"[:80], "walls": 0, "rooms": 0}
-            if best is None or (RANK[row["outcome"]], row.get("rooms", 0)) > (RANK[best["outcome"]], best.get("rooms", 0)):
+            if best is None or (row["outcome"] != "fail", row.get("rooms", 0), row.get("walls", 0)) > (best["outcome"] != "fail", best.get("rooms", 0), best.get("walls", 0)):
                 best = row
         return best
 

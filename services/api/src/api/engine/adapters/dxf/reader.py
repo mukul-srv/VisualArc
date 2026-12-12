@@ -1030,7 +1030,8 @@ def read_dxf(
     chords, chord_issues = tessellate(curves, settings, markers)
     segments += chords
     issues += chord_issues
-    _within(len(segments), settings.max_wall_segments, f"wall segments on {settings.wall_label} (after cutting curves into chords)")
+    _within(len(segments), settings.perception_max_wall_lines if inferred_walls else settings.max_wall_segments,
+            f"wall segments on {settings.wall_label} (after cutting curves into chords)")
     markers, snap_issues = snap_markers(markers, chords, settings)
     issues += snap_issues
     issues += dimension_check(entities, k, settings)

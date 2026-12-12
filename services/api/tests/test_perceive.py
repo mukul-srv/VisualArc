@@ -88,7 +88,7 @@ def test_tiny_edges_do_not_stop_wall_inference_over_the_edge_limit(tmp_path):
     doc.modelspace().add_lwpolyline([(1000 + 10 * i, 3000 + 10 * (i % 2)) for i in range(300)],
                                     dxfattribs={"layer": LAYER})  # 299 edges under the thinnest wall
     doc.saveas(path)
-    s = replace(DEFAULTS, perception_max_segments=150)
+    s = replace(DEFAULTS, perception_max_segments=150, max_wall_segments=10)  # inferred walls use their own limit
     p = read_dxf(path, **H, settings=s)
     assert "layers_auto_map_skipped" not in {i.code for i in p.issues}
     assert sorted(w.thickness.value for w in p.buildings[0].floors[0].walls) == [200] * 4
