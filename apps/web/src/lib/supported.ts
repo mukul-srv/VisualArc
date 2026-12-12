@@ -5,7 +5,7 @@ export const FORMATS = [
   { name: "DWG", note: "Converted to DXF first. The conversion is not always reliable; check the result." },
   { name: "PDF", note: "Vector PDF only. The scale is confirmed before building." },
   { name: "IFC", note: "Imported as a model; layers and units do not apply." },
-  { name: "Picture or scan", note: "Traced by hand. Nothing is detected." },
+  { name: "Picture or scan", note: "Walls are suggested; you confirm each one or trace by hand." },
 ];
 
 export const READS_WELL = [
