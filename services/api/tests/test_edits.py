@@ -127,6 +127,18 @@ def test_add_door_to_a_wall_is_user_modified(two):
     assert o.sill_height.source == "defaulted" and o.sources[0].format == "edit"
 
 
+def test_a_renamed_room_leaves_the_defaulted_name_issue(two):
+    def listed(p):
+        return [i.message for i in p.issues if i.code == "room_name_defaulted"]
+
+    rename = {"op": "rename_room", "id": "e1", "point": [1000, 1000], "name": "Kitchen"}
+    p, f = _read(two, [rename])
+    left = [r for r in f.rooms if r.name_source == "defaulted"]
+    assert listed(p) == [f"no label inside {left[0].name}; numbered names assumed"]
+    p, _ = _read(two, [rename, {**rename, "id": "e2", "point": [6000, 1000], "name": "Hall"}])
+    assert listed(p) == []
+
+
 def test_rename_room_is_user_modified(two):
     _, f = _read(two, [{"op": "rename_room", "id": "e1", "point": [1000, 1000], "name": " Kitchen "}])
     assert [(r.name, r.name_source) for r in f.rooms if r.name == "Kitchen"] == [("Kitchen", "user_modified")]

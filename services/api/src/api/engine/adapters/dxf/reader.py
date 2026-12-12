@@ -1406,6 +1406,11 @@ def read_dxf(
             sources=[p.labels[0].ref for p in named[:ref_cap]]))
     rooms, rename_issues = apply_room_edits(rooms, edits)
     issues += rename_issues
+    if any(e.op == "rename_room" for e in edits):  # a room the user named is no longer defaulted
+        left = ", ".join(r.name for r in rooms if r.name_source == "defaulted")
+        issues = [i if i.code != "room_name_defaulted"
+                  else i.model_copy(update={"message": f"no label inside {left}; numbered names assumed"})
+                  for i in issues if left or i.code != "room_name_defaulted"]
     columns = []
     for n, c in enumerate(sorted(cols, key=lambda c: (c[2][1], c[2][0])), 1):  # y, then x
         ref = c[0]
