@@ -492,3 +492,27 @@ def test_drawing_without_plan_layers_says_so(tmp_path: Path):
     assert [(i.code, i.severity) for i in p.issues] == [("no_plan_geometry", "blocking"), ("units_missing", "blocking")]
     p = read_dxf(path, 3000, ceiling_height=3000, user_units="m")
     assert "no_plan_geometry" in [i.code for i in p.issues] and "no_walls" in [i.code for i in p.issues]
+
+
+def test_polylines_without_subclass_markers_are_read_with_a_warning(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.units = ezdxf.units.MM
+    doc.layers.add("A-WALL")
+    doc.modelspace().add_lwpolyline([(0, 0), (4000, 0), (4000, 3000), (0, 3000)], close=True, dxfattribs={"layer": "A-WALL"})
+    path = tmp_path / "ok.dxf"
+    doc.saveas(path)
+    pairs = path.read_text().splitlines()
+    out, i, inside = [], 0, False
+    while i < len(pairs) - 1:
+        code, val = pairs[i].strip(), pairs[i + 1].strip()
+        inside = (val == "LWPOLYLINE") if code == "0" else inside
+        if not (inside and code == "100"):  # the writer leaves group 100 out
+            out += pairs[i : i + 2]
+        i += 2
+    bad = tmp_path / "bad.dxf"
+    bad.write_text("\n".join(out) + "\n")
+    with pytest.raises(ezdxf.DXFStructureError):
+        ezdxf.readfile(bad)
+    project = read_dxf(bad, 3000, ceiling_height=3000)
+    assert "dxf_read_tolerantly" in [i.code for i in project.issues]
+    assert "dxf_read_tolerantly" not in [i.code for i in read_dxf(path, 3000, ceiling_height=3000).issues]
