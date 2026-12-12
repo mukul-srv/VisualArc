@@ -156,3 +156,9 @@ def test_a_mitred_bend_with_a_cavity_leg_is_not_read_as_a_cavity_wall():
     # leg stays unpaired / ambiguous (reported), never a wall with a wrong thickness
     walls, _ = _bend(True)
     assert not any(w.cavity for w in walls) and all(w.thickness == 200 for w in walls)
+
+
+def test_two_walls_with_a_gap_narrower_than_any_wall_stay_two_walls():
+    walls, issues = pair_walls([_h(f"h{n}", y) for n, y in enumerate((0, 100, 140, 240))])
+    assert not any(w.cavity for w in walls) and "cavity_wall_read" not in _codes(issues)
+    assert [w.thickness for w in walls] == [100, 100]
