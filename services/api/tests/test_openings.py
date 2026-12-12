@@ -633,3 +633,24 @@ def test_8_wall_halves_that_differ_by_float_noise_merge_into_one_straight_host(t
     (w,) = _floor(p).walls
     (o,) = _floor(p).openings
     assert o.offset.value == pytest.approx(1000) and w.centreline.start[1] == pytest.approx(w.centreline.end[1], abs=1e-9)
+
+
+def test_8_pieces_either_side_of_a_gap_differ_by_drawing_rounding(tmp_path):
+    # the far piece is 0.3 mm off the centreline and 0.5 mm thicker (rounded PDF coordinates): still one wall
+    d = Drawing()
+    d.line("b1", (0, 0), (1000, 0))
+    d.line("t1", (0, 200), (1000, 200))
+    d.line("b2", (1900, 0.3), (5000, 0.3))
+    d.line("t2", (1900, 200.8), (5000, 200.8))
+    p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
+    assert not _codes(p, "blocking") and "unmarked_gap_bridged" in _codes(p)
+    (o,) = _floor(p).openings
+    assert (o.span.start[0], o.span.end[0]) == (1000, 1900)
+
+
+def test_8_window_frame_outline_across_the_gap_is_not_a_wall_face(tmp_path):
+    # one polyline closes the gap at both ends and runs along one face: the frame of the window, not the wall
+    d = _wall_with_gap(Drawing(), 1000, 1900, jambs=False)
+    d.doc.modelspace().add_lwpolyline([(1000, 200), (1000, 0), (1900, 0), (1900, 200)], dxfattribs={"layer": "A-WALL"})
+    p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
+    assert "partial_wall_gap" not in _codes(p) and "unmarked_gap_bridged" in _codes(p)

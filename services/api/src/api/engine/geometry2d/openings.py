@@ -134,14 +134,16 @@ def _touches(r: Polygon, other: Polygon, tol: float) -> bool:
     return inter.area > tol or inter.length > tol
 
 
-def _gaps(walls: list[PairedWall], tol: float) -> list[_Gap]:
+def _gaps(walls: list[PairedWall], tol: float, host_tol: float | None = None) -> list[_Gap]:
     """Spaces between consecutive collinear walls (ADR-002 §4.2, §4.4).
 
     A space touched by any other wall rectangle (a perpendicular wall at a T or
     cross, or a wall in between) is junction/wall space, not a gap (§4.4).
     Collinear neighbours with different thickness/centreline are kept with
-    host_ok=False so a marker there reports opening_host_mismatch.
+    host_ok=False so a marker there reports opening_host_mismatch. Pieces of one wall whose centreline or
+    thickness differ by at most `host_tol` (default `tol`; drawing rounding, not two walls) have one host.
     """
+    host_tol = tol if host_tol is None else host_tol
     rects = {id(w): w.rect() for w in walls}
     gaps = []
     for wa in walls:
@@ -161,7 +163,7 @@ def _gaps(walls: list[PairedWall], tol: float) -> list[_Gap]:
                 if w is not wa and w is not wb
             ):
                 continue
-            host_ok = abs(ca - cb) <= tol and abs(wa.thickness - wb.thickness) <= tol
+            host_ok = abs(ca - cb) <= host_tol and abs(wa.thickness - wb.thickness) <= host_tol
             region = (
                 strip
                 if host_ok
@@ -267,7 +269,7 @@ def _analyse(segments, markers, consumed, settings):
     tol = settings.tolerance_mm
     pair_in = [s for i, s in enumerate(segments) if i not in consumed]
     walls, issues = pair_walls(pair_in, settings, [m.rect for m in markers])
-    gaps = _gaps(walls, tol)
+    gaps = _gaps(walls, tol, settings.diagonal_tol_mm)
     assoc = [_associate(m, gaps, walls, tol) for m in markers]
     confirmed = {
         i
@@ -360,8 +362,8 @@ def _lane(
         return res
     new, why = [], {}
     for g in todo:
-        c, t = _geom(g.a)[1], g.a.thickness
-        rect = (g.lo, c - t / 2, g.hi, c + t / 2) if g.axis == "h" else (c - t / 2, g.lo, c + t / 2, g.hi)
+        t = g.a.thickness
+        rect = g.region.bounds  # the strip both pieces share (a marker must fill it exactly)
         swing = next((p for p in door_hints if box(*rect).buffer(t / 2).covers(Point(p))), None)
         kind = "door" if swing else "window"
         m = Marker(kind, g.a.sources[0].ref, rect, inferred=True)
@@ -528,6 +530,17 @@ def _world_marker(m: Marker, angle: float) -> Marker:
     return Marker(m.kind, m.ref, _bbox(quad), m.inferred, quad)
 
 
+def _frames(s: Segment, g: _Gap, segments: list[Segment], tol: float) -> bool:
+    """The line `s` is one side of an outline drawn as one polyline that closes the gap at both its ends (a window
+    frame set into the wall), not a wall face that runs on through the gap."""
+    ends = {g.lo: False, g.hi: False}
+    for t in segments:
+        if t.handle == s.handle and (b := _axial(t, tol)) and b.axis != g.axis:
+            for e in ends:
+                ends[e] |= abs(b.c - e) <= tol
+    return all(ends.values())
+
+
 def _resolve(
     segments: list[Segment], markers: list[Marker], settings: Settings = DEFAULTS, id_start: int = 1
 ) -> Resolution:
@@ -569,6 +582,7 @@ def _resolve(
             and a.axis == g.axis
             and min(abs(a.c - c + t / 2), abs(a.c - c - t / 2)) <= tol
             and min(a.hi, g.hi) - max(a.lo, g.lo) > tol
+            and not _frames(s, g, segments, tol)
         ]
         where = f"{g.lo:g}..{g.hi:g} on {_geom(g.a)[0]}-wall at {c:g}"
         if faces:
