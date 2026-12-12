@@ -875,9 +875,10 @@ PICTURE_AUTO_NOTE = "built automatically from picture"  # the note on every wall
 
 
 def auto_read_issue(ops: Sequence, ref_cap: int = 20) -> list[Issue]:
-    """One warning when walls came from an automatic picture read: nobody checked them one by one yet."""
-    ids = [o.id for o in ops if o.op == "add_wall" and o.note == PICTURE_AUTO_NOTE]
-    if not ids:
+    """One warning when walls came from an automatic picture read and no edit follows it: a later saved edit = reviewed."""
+    auto = [i for i, o in enumerate(ops) if o.op == "add_wall" and o.note == PICTURE_AUTO_NOTE]
+    ids = [ops[i].id for i in auto]
+    if not ids or auto[-1] != len(ops) - 1:
         return []
     more = f"; first {ref_cap} listed" if len(ids) > ref_cap else ""
     return [Issue(code="picture_auto_read", severity="warning", sources=[_ref(i) for i in ids[:ref_cap]],

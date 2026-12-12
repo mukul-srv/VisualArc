@@ -386,6 +386,9 @@ def test_walls_built_by_an_automatic_picture_read_raise_one_flag_and_hand_confir
 
     wall = lambda i, note: AddWall(op="add_wall", id=i, start=(0, 0), end=(1000, 0), thickness=100, note=note)
     assert auto_read_issue([wall("e1", "confirmed from picture suggestion"), wall("e2", None)]) == []
-    [issue] = auto_read_issue([wall("e1", PICTURE_AUTO_NOTE), wall("e2", PICTURE_AUTO_NOTE), wall("e3", None)])
+    [issue] = auto_read_issue([wall("e0", None), wall("e1", PICTURE_AUTO_NOTE), wall("e2", PICTURE_AUTO_NOTE)])
     assert issue.code == "picture_auto_read" and issue.severity == "warning"
     assert [r.entity_handle for r in issue.sources] == ["e1", "e2"] and "2 wall(s)" in issue.message
+    # any later edit means the user has been in the plan: reviewed, no warning
+    assert auto_read_issue([wall("e1", PICTURE_AUTO_NOTE), wall("e2", None)]) == []
+    assert auto_read_issue([wall("e1", None), wall("e2", PICTURE_AUTO_NOTE)])[0].code == "picture_auto_read"
