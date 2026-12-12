@@ -866,7 +866,7 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     return {"project_id": pid, "version": number, "floors": floors, "issues": issues}
 
 
-def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progress=None):
+def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progress=None, base: list[str] | None = None):
     """Replace one floor's stored edits and regenerate only that floor, as one new version. A blocking
     result (e.g. an edit that makes a bad opening, or walls that would be lost) changes nothing and returns
     the 409 response."""
@@ -879,6 +879,8 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
             row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
             manifest = row.data
             f = _floor(row, floor_id)
+            if base is not None and base != [e["id"] for e in f.get("edits", [])]:
+                raise HTTPException(409, "This floor changed. Check the rooms again.")
             top = max(g["elevation"]["value"] for g in manifest["floors"])
             moved, issues = _replay(db, pid, {**f, "edits": edits}, {}, f["elevation"]["value"] == top,
                                     user_id, progress, floors=manifest["floors"])

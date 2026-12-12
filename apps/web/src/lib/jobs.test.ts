@@ -59,6 +59,14 @@ test("saving edits PUTs the full list to the floor's edits URL; a blocking edit 
   expect(r).toMatchObject({ ok: false, kind: "blocked", issues: [{ code: "opening_exceeds_wall_height" }] });
 });
 
+test("saving edits can name the stored edits it was built on", async () => {
+  const f = vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === "PUT" ? json({ job_id: "j" }, 202) : json({ status: "succeeded", stage: "done", progress: 100, result: { version: 2, issues: [] } })) as unknown as typeof fetch;
+  await saveEditsJob("p1", "floor-0", [], undefined, f, 0, undefined, ["e1"]);
+  const put = (f as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0];
+  expect(JSON.parse(put[1].body as string)).toEqual({ edits: [], base: ["e1"] });
+});
+
 test("a throwing progress callback rethrows and does not leave the job running", async () => {
   resetJobs();
   const f = seq(json({ job_id: "j" }, 202), json({ status: "running", stage: "parsing", progress: 10, error: null, result: null }));

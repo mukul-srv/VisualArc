@@ -74,7 +74,7 @@ export function ProjectDetected({ projectId, floors, canEdit, unsavedPlans, onCh
       return { ok: false, message: "This floor changed. Check the rooms again." };
     }
     if (ops.length > EDIT.maxEdits) return { ok: false, message: "This floor has too many edits to add more." };
-    return saveEditsJob(projectId, floorId, ops, undefined, undefined, undefined, abort.current?.signal);
+    return saveEditsJob(projectId, floorId, ops, undefined, undefined, undefined, abort.current?.signal, (o.overlay.edits ?? []).map((e) => (e as { id: string }).id));
   };
   const save = (job: () => Promise<Outcome>) => {
     if (unsavedPlans() > 0) return setError("Save or discard the open plan's changes first.");
