@@ -64,30 +64,34 @@ def _union(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return [(a, b) for a, b in out]
 
 
-def _same_line(a: _Line, b: _Line, s: Settings) -> bool:
-    if abs(float(a.u @ b.u)) < math.cos(math.radians(s.raster_angle_tol_deg)):
-        return False
-    q = [b.o + b.u * t for t in (b.extent[0], b.extent[1])]
-    if max(abs(float((p - a.o) @ a.n)) for p in q) > s.raster_merge_perp_px:
-        return False
-    t = [float((p - a.o) @ a.u) for p in q]
-    gap = max(a.extent[0], min(t)) - min(a.extent[1], max(t))
-    return gap <= s.raster_merge_gap_px
-
-
 def merge_collinear(lines: list[_Line], s: Settings = DEFAULTS) -> list[_Line]:
     """Pieces on one line (within a few pixels across, gaps up to a few pixels along) become one line."""
     lines = sorted(lines, key=lambda l: -l.length)
     out: list[_Line] = []
+    cap = len(lines)  # arrays mirror `out` so each piece is tested against every kept line in one numpy step
+    O, U, E = np.zeros((cap, 2)), np.zeros((cap, 2)), np.zeros((cap, 2))
+    cos = math.cos(math.radians(s.raster_angle_tol_deg))
     for l in lines:
-        for k in out:
-            if _same_line(k, l, s):
-                k.spans = _union(k.spans + [(float((l.o + l.u * a - k.o) @ k.u), float((l.o + l.u * b - k.o) @ k.u))
-                                            for a, b in l.spans])
-                k.spans = [(min(a, b), max(a, b)) for a, b in k.spans]
-                k.longest = max(k.longest, l.longest)
-                break
+        m = len(out)
+        hit = []
+        if m:
+            q = np.array([l.o + l.u * t for t in l.extent])  # the piece's two ends
+            d = q[None, :, :] - O[:m, None, :]  # (kept line, end, xy)
+            along = d[..., 0] * U[:m, None, 0] + d[..., 1] * U[:m, None, 1]
+            across = np.abs(-d[..., 0] * U[:m, None, 1] + d[..., 1] * U[:m, None, 0])
+            gap = np.maximum(E[:m, 0], along.min(axis=1)) - np.minimum(E[:m, 1], along.max(axis=1))
+            ok = (np.abs(U[:m] @ l.u) >= cos) & (across.max(axis=1) <= s.raster_merge_perp_px) & (gap <= s.raster_merge_gap_px)
+            hit = np.flatnonzero(ok)
+        if len(hit):
+            ki = int(hit[0])
+            k = out[ki]
+            k.spans = _union(k.spans + [(float((l.o + l.u * a - k.o) @ k.u), float((l.o + l.u * b - k.o) @ k.u))
+                                        for a, b in l.spans])
+            k.spans = [(min(a, b), max(a, b)) for a, b in k.spans]
+            k.longest = max(k.longest, l.longest)
+            E[ki] = k.extent
         else:
+            O[m], U[m], E[m] = l.o, l.u, l.extent
             out.append(l)
     return out
 
@@ -97,36 +101,59 @@ def _along(a: _Line, b: _Line) -> list[float]:
     return [float((b.o + b.u * t - a.o) @ a.u) for t in b.extent]
 
 
+class _Arr:
+    """The lines as numpy columns, so one line is tested against all others in one step."""
+
+    def __init__(self, lines: list[_Line]):
+        self.o = np.array([l.o for l in lines]).reshape(-1, 2)
+        self.u = np.array([l.u for l in lines]).reshape(-1, 2)
+        self.n = np.stack([-self.u[:, 1], self.u[:, 0]], axis=1)
+        self.e = np.array([l.extent for l in lines]).reshape(-1, 2)
+        self.len = self.e[:, 1] - self.e[:, 0]
+
+    def along(self, a: int) -> tuple[np.ndarray, np.ndarray]:
+        """Every line's two ends as positions along line `a`: (low, high) per line."""
+        base = (self.o - self.o[a]) @ self.u[a]
+        slope = self.u @ self.u[a]
+        t = base[:, None] + slope[:, None] * self.e
+        return t.min(axis=1), t.max(axis=1)
+
+    def parallel(self, a: int, cos: float) -> np.ndarray:
+        return np.abs(self.u @ self.u[a]) >= cos
+
+    def across(self, a: int) -> np.ndarray:
+        """Signed distance of each line's origin from line `a`."""
+        return (self.o - self.o[a]) @ self.n[a]
+
+
 def _pair(lines: list[_Line], m: float, s: Settings) -> tuple[list[dict], set[int]]:
     reach = s.raster_wall_max_mm / m
+    cos = math.cos(math.radians(s.raster_angle_tol_deg))
+    A = _Arr(lines)
     cands = []
-    for i, a in enumerate(lines):
-        for j in range(i + 1, len(lines)):
-            b = lines[j]
-            if abs(float(a.u @ b.u)) < math.cos(math.radians(s.raster_angle_tol_deg)):
-                continue
-            off = float(np.mean([float((b.o + b.u * t - a.o) @ a.n) for t in b.extent]))
-            d = abs(off)
-            if not (s.raster_wall_min_mm <= d * m <= s.raster_wall_max_mm):
-                continue
-            ta = a.extent
-            tb = _along(a, b)
-            lo, hi = max(ta[0], min(tb)), min(ta[1], max(tb))
-            if hi - lo < s.raster_min_overlap * min(a.length, b.length):
-                continue
+    for i in range(len(lines)):
+        lo_b, hi_b = A.along(i)
+        off = A.across(i) + (A.u @ A.n[i]) * A.e.mean(axis=1)  # mean offset of b's two ends from a
+        d = np.abs(off)
+        lo, hi = np.maximum(A.e[i, 0], lo_b), np.minimum(A.e[i, 1], hi_b)
+        ok = A.parallel(i, cos) & (d * m >= s.raster_wall_min_mm) & (d * m <= s.raster_wall_max_mm) \
+            & (hi - lo >= s.raster_min_overlap * np.minimum(A.len[i], A.len))
+        ok[:i + 1] = False
+        for j in np.flatnonzero(ok):
+            ta, tb = A.e[i], (lo_b[j], hi_b[j])
+            dj = float(d[j])
             # where the longer line runs on past the other (an adjoining wall's face), the centreline reaches the middle of that wall
-            s0 = lo - d / 2 if min(ta[0], min(tb)) < lo - d / 2 else lo
-            s1 = hi + d / 2 if max(ta[1], max(tb)) > hi + d / 2 else hi
-            cands.append((hi - lo, i, j, off, s0, s1, lo, hi))
+            s0 = lo[j] - dj / 2 if min(ta[0], tb[0]) < lo[j] - dj / 2 else lo[j]
+            s1 = hi[j] + dj / 2 if max(ta[1], tb[1]) > hi[j] + dj / 2 else hi[j]
+            cands.append((float(hi[j] - lo[j]), i, int(j), float(off[j]), float(s0), float(s1), float(lo[j]), float(hi[j])))
     used: dict[int, list[tuple[float, float]]] = {}  # a long wall line may face several collinear walls, not one twice
     walls = []
     for _, i, j, off, s0, s1, lo, hi in sorted(cands, key=lambda c: -c[0]):
         a = lines[i]
         mid = off / 2
-        near = [k for k, l in enumerate(lines)  # hatch: many parallel lines close by, over this stretch
-                if abs(float(a.u @ l.u)) >= math.cos(math.radians(s.raster_angle_tol_deg))
-                and abs(float((l.o - a.o) @ a.n) - mid) <= reach + abs(off) / 2
-                and min(hi, max(_along(a, l))) - max(lo, min(_along(a, l))) > 0]
+        lo_l, hi_l = A.along(i)
+        near = np.flatnonzero(A.parallel(i, cos) & (np.abs(A.across(i) - mid) <= reach + abs(off) / 2)  # hatch: many parallel lines close by, over this stretch
+                              & (np.minimum(hi, hi_l) - np.maximum(lo, lo_l) > 0))
         if len(near) >= s.raster_hatch_lines:
             continue
         if any(min(hi, y) - max(lo, x) > 0.5 * (hi - lo) for k in (i, j) for x, y in used.get(k, [])):
@@ -136,11 +163,6 @@ def _pair(lines: list[_Line], m: float, s: Settings) -> tuple[list[dict], set[in
         p0, p1 = a.o + a.n * mid + a.u * s0, a.o + a.n * mid + a.u * s1
         walls.append({"p": (p0, p1), "t": abs(off) * m, "kind": "double"})
     return walls, set(used)
-
-
-def _seg_dist(p: np.ndarray, l: _Line) -> float:
-    t = min(max(float((p - l.o) @ l.u), l.extent[0]), l.extent[1])
-    return float(np.linalg.norm(p - (l.o + l.u * t)))
 
 
 def _on_wall(ends: list[np.ndarray], w: dict, m: float, s: Settings) -> bool:
@@ -160,22 +182,32 @@ def _singles(lines: list[_Line], paired: set[int], doubles: list[dict], m: float
     ticks (short, so not in `lines`), lettering is short, hatch has many parallel neighbours: none of them join."""
     join = s.raster_single_join_mm / m
     cos = math.cos(math.radians(s.raster_angle_tol_deg))
+    A = _Arr(lines)
     out = []
     for i, a in enumerate(lines):
         if i in paired or a.length * m < s.raster_single_min_mm:
             continue
         ends = [a.o + a.u * t for t in a.extent]
-        crossing = [l for l in lines if abs(float(a.u @ l.u)) < cos]  # not its own twin edge or a parallel neighbour
-        if not all(any(_seg_dist(e, l) <= join for l in crossing) for e in ends):
+        cross = ~A.parallel(i, cos)  # not its own twin edge or a parallel neighbour
+        if not all(_near_any(e, A, cross, join) for e in ends):
             continue
-        hatch = sum(1 for k, l in enumerate(lines) if k != i and abs(float(a.u @ l.u)) >= cos
-                    and abs(float((l.o - a.o) @ a.n)) <= s.raster_wall_max_mm / m and min(a.extent[1], max(_along(a, l))) - max(a.extent[0], min(_along(a, l))) > 0)
-        if hatch >= s.raster_hatch_lines:
+        lo_l, hi_l = A.along(i)
+        hatch = A.parallel(i, cos) & (np.abs(A.across(i)) <= s.raster_wall_max_mm / m) \
+            & (np.minimum(a.extent[1], hi_l) - np.maximum(a.extent[0], lo_l) > 0)
+        hatch[i] = False
+        if int(hatch.sum()) >= s.raster_hatch_lines:
             continue
         if any(_on_wall(ends, w, m, s) for w in doubles):  # a double-line wall wins over a line on its face or centreline
             continue
         out.append({"p": (ends[0], ends[1]), "t": s.raster_single_thickness_mm, "kind": "single"})
     return out
+
+
+def _near_any(p: np.ndarray, A: _Arr, mask: np.ndarray, within: float) -> bool:
+    """Some masked line lies within `within` of point `p` (distance to the segment, not the infinite line)."""
+    t = np.clip(((p - A.o) * A.u).sum(axis=1), A.e[:, 0], A.e[:, 1])
+    dist = np.linalg.norm(p - (A.o + A.u * t[:, None]), axis=1)
+    return bool(np.any(mask & (dist <= within)))
 
 
 def _dir(w: dict) -> np.ndarray:

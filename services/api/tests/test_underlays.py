@@ -352,3 +352,21 @@ def test_a_confirmed_suggestion_is_user_provided(client):
     assert client.get(f"/api/v1/jobs/{jid}").json()["stage"] == "done"
     walls = client.get(f"{P}/{pid}/floors/{fid}/plan").json()["model"]["walls"]
     assert len(walls) == 1 and walls[0]["provenance"] == "user_provided"
+
+
+def test_a_noisy_picture_is_not_quadratic_in_its_pieces():
+    import random
+    import time
+
+    from api.engine.perceive import raster
+
+    rnd = random.Random(1)
+    pieces = []
+    for _ in range(3000):
+        x, y, n = rnd.uniform(0, 3000), rnd.uniform(0, 2000), rnd.uniform(30, 300)
+        pieces.append(raster._from_piece(x, y, x + n, y + rnd.uniform(-2, 2)) if rnd.random() < 0.5 else raster._from_piece(x, y, x + rnd.uniform(-2, 2), y + n))
+    start = time.perf_counter()
+    lines = sorted(raster.merge_collinear(pieces), key=lambda l: -l.length)[: DEFAULTS.raster_max_lines]
+    walls, used = raster._pair(lines, 10.0, DEFAULTS)
+    raster._singles(lines, used, walls, 10.0, DEFAULTS)
+    assert time.perf_counter() - start < 5  # the loop version took 15 s for the merge alone; about 1 s now
