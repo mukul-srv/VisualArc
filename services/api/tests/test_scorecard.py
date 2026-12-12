@@ -26,3 +26,18 @@ def test_a_fixture_and_a_drawing_without_walls(tmp_path):
     doc.modelspace().add_line((0, 0), (1000, 0))
     doc.saveas(tmp_path / "nothing.dxf")
     assert score(tmp_path / "nothing.dxf")["outcome"] == "fail"
+
+
+def test_a_note_outside_the_walls_is_not_an_unclosed_room(tmp_path):
+    doc = ezdxf.new(units=4)
+    msp = doc.modelspace()
+    doc.layers.add("A-WALL")
+    for y in (0, 150, 3000, 3150):  # four 150 mm walls round a 4 m x 3 m room
+        msp.add_line((0, y), (4150, y), dxfattribs={"layer": "A-WALL"})
+    for x in (0, 150, 4000, 4150):
+        msp.add_line((x, 0), (x, 3150), dxfattribs={"layer": "A-WALL"})
+    msp.add_text("KITCHEN", dxfattribs={"insert": (2000, 1500), "height": 200})
+    msp.add_text("SEE NOTE: KITCHEN SPEC", dxfattribs={"insert": (2000, -3000), "height": 200})
+    doc.saveas(tmp_path / "plan.dxf")
+    got = score(tmp_path / "plan.dxf")
+    assert got["labelled"] == 1 and got["unclosed"] == 0
