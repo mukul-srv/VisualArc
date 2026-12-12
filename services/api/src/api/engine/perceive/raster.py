@@ -17,7 +17,7 @@ import numpy as np
 
 from api.engine.settings import DEFAULTS, Settings
 
-MAX_LINES = 3000  # line pieces kept; a photo of a textured wall gives far more than any plan
+MAX_PIECES = 6000  # longest line pieces kept (by length, not detector order); a photo of a textured wall gives far more than any plan
 
 
 @dataclass
@@ -311,8 +311,11 @@ def detect(png: bytes, mm_per_px: float, ocr: bool = True, s: Settings = DEFAULT
     ink = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
     min_len = max(s.raster_min_len_px, s.raster_min_len_mm / mm_per_px)
     found = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD).detect(ink)[0]
-    pieces = [_from_piece(*map(float, l)) for l in np.asarray(found if found is not None else []).reshape(-1, 4)[:MAX_LINES]
-              if math.hypot(l[2] - l[0], l[3] - l[1]) >= s.raster_min_len_px / 2]
+    raw = np.asarray(found if found is not None else []).reshape(-1, 4)
+    size = np.hypot(raw[:, 2] - raw[:, 0], raw[:, 3] - raw[:, 1])
+    keep = np.flatnonzero(size >= s.raster_min_len_px / 2)
+    keep = keep[np.argsort(-size[keep], kind="stable")[:MAX_PIECES]]  # the detector's order says nothing about length
+    pieces = [_from_piece(*map(float, raw[i])) for i in keep]
     lines = [l for l in merge_collinear(pieces, s) if l.longest >= min_len and l.drawn >= s.raster_min_cover * l.length]
     truncated = len(lines) > s.raster_max_lines  # noisy picture: only the longest lines are looked at, and the caller is told
     lines = sorted(lines, key=lambda l: -l.length)[:s.raster_max_lines]
