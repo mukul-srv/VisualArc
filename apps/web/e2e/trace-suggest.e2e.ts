@@ -90,6 +90,8 @@ test("picture: calibrate, accept the suggested walls, rooms close, name chip, bu
   await expect(page.getByText("Saved.")).toBeVisible(SLOW);
 
   await page.goto(`/app/projects/${pid}`);
-  await page.getByRole("button", { name: "View in 3D" }).click();
+  // createProject already added a floor, so each floor row has its own "View in 3D"
+  await page.getByRole("list", { name: "Floors" }).getByRole("listitem").filter({ hasText: "Traced" })
+    .getByRole("button", { name: "View in 3D" }).click();
   await expect(page.getByRole("button", { name: "Model info" })).toBeVisible(SLOW);
 });
