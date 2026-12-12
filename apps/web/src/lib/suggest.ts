@@ -5,7 +5,7 @@ import { nextId, pointInPolygon, type EditModel, type EditOp, type Pt } from "./
 // or built: a ghost only becomes a wall when the user accepts it, as a normal `add_wall` edit.
 type Fetch = typeof fetch;
 
-export type Ghost = { start: Pt; end: Pt; thickness: number };
+export type Ghost = { start: Pt; end: Pt; thickness: number; kind?: "double" | "single" }; // single: a one-line wall, its thickness is a default
 export type SuggestedLabel = { text: string; at: Pt };
 export type Suggestions = { walls: Ghost[]; labels: SuggestedLabel[] };
 
@@ -23,6 +23,12 @@ export function acceptOps(ghosts: Ghost[], ops: EditOp[]): EditOp[] {
   for (const g of ghosts) out.push(acceptOp(nextId([...ops, ...out]), g));
   return out;
 }
+
+/** The suggested walls to show: one-line walls only when the user asked for them. */
+export const visibleGhosts = (found: Ghost[], singles: boolean): Ghost[] => (singles ? found : found.filter((g) => g.kind !== "single"));
+
+/** A tap on this wall drops it: it came from "Accept all". Ids stay in `review` until save, so an undone drop can be dropped again. */
+export const inReview = (review: string[], wall: { handles: string[] }): boolean => wall.handles.some((h) => review.includes(h));
 
 /** Distance from `p` to the segment of `g` (plan mm). */
 function distance(g: Ghost, p: Pt): number {

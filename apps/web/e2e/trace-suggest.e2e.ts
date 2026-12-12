@@ -51,6 +51,12 @@ test("picture: calibrate, accept the suggested walls, rooms close, name chip, bu
   await page.getByRole("button", { name: "Suggest walls" }).click();
   const all = page.getByRole("button", { name: /^Accept all \(\d+\)$/ });
   await expect(all).toBeVisible(SLOW);
+  const single = page.getByLabel("Single lines"); // off by default; the drawn picture has only double-line walls, so the count holds
+  await expect(single).not.toBeChecked();
+  const count = await all.textContent();
+  await single.check();
+  await expect(all).toHaveText(count!);
+  await single.uncheck();
   await expect(page.getByRole("button", { name: /^Save/ })).toBeDisabled();
   await page.keyboard.press("Escape"); // dismisses them all
   await expect(all).toHaveCount(0);

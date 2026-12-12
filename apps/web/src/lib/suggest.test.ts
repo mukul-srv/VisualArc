@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { applyOps, EMPTY_HISTORY, push, removeWallOp, undo, type EditModel } from "./plan-edit";
-import { acceptOp, acceptOps, chips, CONFIRMED_NOTE, ghostAt, ghostsIn, type Ghost } from "./suggest";
+import { acceptOp, acceptOps, chips, inReview, visibleGhosts, CONFIRMED_NOTE, ghostAt, ghostsIn, type Ghost } from "./suggest";
 
 const g = (x0: number, y0: number, x1: number, y1: number): Ghost => ({ start: [x0, y0], end: [x1, y1], thickness: 120 });
 const empty: EditModel = { walls: [], openings: [], rooms: [] };
@@ -49,4 +49,23 @@ test("name chips appear only inside a room that does not carry the name yet", ()
   expect(chips(labels, empty)).toEqual([]); // no rooms yet: nothing to name
   expect(chips(labels, room("Room 1"))).toEqual([{ text: "Kitchen", at: [2000, 1000], point: [2000, 1500] }]);
   expect(chips(labels, room("kitchen"))).toEqual([]);
+});
+
+test("a dropped wall can be dropped again after undo: its id stays in the review list", () => {
+  const ops = acceptOps([g(0, 0, 4000, 0)], []);
+  let h = ops.reduce(push, EMPTY_HISTORY);
+  const review = ops.map((o) => o.id);
+  const wall = applyOps(empty, h.done).walls[0];
+  expect(inReview(review, wall)).toBe(true);
+  h = push(h, removeWallOp("e2", wall)); // dropped
+  h = undo(h); // brought back
+  const back = applyOps(empty, h.done).walls[0];
+  expect(inReview(review, back)).toBe(true);
+  expect(inReview([], back)).toBe(false);
+});
+
+test("the single-lines toggle shows or hides one-line suggestions without touching the others", () => {
+  const found: Ghost[] = [{ ...g(0, 0, 4000, 0), kind: "double" }, { ...g(0, 0, 0, 3000), kind: "single" }, g(4000, 0, 4000, 3000)];
+  expect(visibleGhosts(found, false)).toEqual([found[0], found[2]]);
+  expect(visibleGhosts(found, true)).toEqual(found);
 });

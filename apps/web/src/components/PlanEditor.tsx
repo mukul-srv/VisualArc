@@ -24,7 +24,7 @@ import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
 import { planElement } from "../lib/provenance-why";
 import { themeColor } from "@/lib/theme-color";
 import { GHOST_OPACITY } from "../lib/ghost";
-import { acceptOp, acceptOps, chips, ghostAt, ghostsIn, getSuggestions, type Ghost, type SuggestedLabel } from "../lib/suggest";
+import { acceptOps, chips, ghostAt, inReview, ghostsIn, visibleGhosts, getSuggestions, type Ghost, type SuggestedLabel } from "../lib/suggest";
 
 const W = 720;
 const H = 520;
@@ -49,6 +49,7 @@ function dragOp(d: Drag, committed: EditModel, id: string, scale: number, mode: 
   const g = dragEndpoint(d.wall, d.kind, snap(d.cur, committed, scale, d.wall.id), mode);
   return g && setWallOp(id, d.wall, g);
 }
+const SINGLES_KEY = "edifeye.suggest-single-lines";
 
 /** 2D plan editor for one floor: walls, doors/windows and room names. The server re-derives everything on save. */
 export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, onRoomChange }: { projectId: string; floor: Floor; onSaved: () => void; onClose: () => void; onDirtyChange?: (dirty: boolean) => void; onRoomChange?: (name: string | null) => void }) {
@@ -83,7 +84,9 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- report changes of `dirty` only
   }, [dirty]);
   const [asking, setAsking] = useState<"close" | "discard" | null>(null); // the discard question, as a dialog
-  const [ghosts, setGhosts] = useState<Ghost[]>([]); // suggested walls from the picture: shown only, never saved until accepted
+  const [found, setGhosts] = useState<Ghost[]>([]); // suggested walls from the picture: shown only, never saved until accepted
+  const [singles, setSingles] = useState(() => localStorage.getItem(SINGLES_KEY) === "1"); // also show one-line walls; remembered per browser (the editor mounts after its data loads, client side only)
+  const ghosts = useMemo(() => visibleGhosts(found, singles), [found, singles]);
   const [labels, setLabels] = useState<SuggestedLabel[]>([]);
   const [review, setReview] = useState<string[]>([]); // ids of the walls "Accept all" made: a tap on one drops it
   const [suggesting, setSuggesting] = useState(false);
@@ -314,15 +317,13 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     const hostOf = (h: Selection | null) => (h?.kind === "wall" ? committed.walls.find((w) => w.id === h.id) : h?.kind === "opening" ? committed.walls.find((w) => w.id === committed.openings.find((o) => o.id === h.id)?.wall_id) : undefined);
     const id = nextId(allOps);
     const mine = hit?.kind === "wall" ? committed.walls.find((w) => w.id === hit.id) : undefined;
-    if (tool === "select" && mine && mine.handles.some((h) => review.includes(h))) { // after "Accept all": a tap drops a wrong wall
-      setReview(review.filter((h) => !mine.handles.includes(h)));
+    if (tool === "select" && mine && inReview(review, mine)) { // after "Accept all": a tap drops a wrong wall
       return commit(removeWallOp(id, mine));
     }
     if (tool === "select" && ghosts.length && (!hit || hit.kind === "room")) {
       const g = ghostAt(ghosts, p, tol);
       if (g) {
-        setGhosts(ghosts.filter((x) => x !== g));
-        return commit(acceptOp(id, g));
+        return acceptGhosts([g], false);
       }
       if (e.shiftKey) {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -388,7 +389,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     if (existing.length + hist.done.length + ops.length > EDIT.maxEdits) return setError(`Too many edits at once (at most ${EDIT.maxEdits}): save first, then accept the rest.`);
     setError(null);
     setHist(ops.reduce(push, hist));
-    setGhosts(ghosts.filter((g) => !list.includes(g)));
+    setGhosts(found.filter((g) => !list.includes(g)));
     if (track) setReview(ops.map((o) => o.id));
   }
 
@@ -480,7 +481,10 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
             </>
           )}
           {review.length > 0 && <small>Tap a wrong wall to drop it.</small>}
-          <Hint text="Faint walls are suggestions found in the picture: nothing is saved or built until you accept. Tap one to accept it, shift + drag to accept a box of them, or Accept all and then tap any wrong wall to drop it. Undo brings it back. Esc dismisses them all." />
+          <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+            <input type="checkbox" checked={singles} onChange={(e) => (setSingles(e.target.checked), localStorage.setItem(SINGLES_KEY, e.target.checked ? "1" : "0"))} />Single lines
+          </label>
+          <Hint text="Single lines: also suggest walls drawn as one line, with an assumed thickness (150 mm) you can change after accepting. Off, only walls drawn as two lines or a filled bar are suggested. Faint walls are suggestions found in the picture: nothing is saved or built until you accept. Tap one to accept it, shift + drag to accept a box of them, or Accept all and then tap any wrong wall to drop it. Undo brings it back. Esc dismisses them all." />
         </div>
       )}
       <EditorToolbar tool={tool} setTool={(t) => { setTool(t); setAnchor(null); }}
