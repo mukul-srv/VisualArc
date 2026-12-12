@@ -93,3 +93,20 @@ def test_tiny_edges_do_not_stop_wall_inference_over_the_edge_limit(tmp_path):
     assert "layers_auto_map_skipped" not in {i.code for i in p.issues}
     assert sorted(w.thickness.value for w in p.buildings[0].floors[0].walls) == [200] * 4
     assert "299 shorter than the thinnest wall" in _issue(p, "noise_segments_skipped").message
+
+
+def test_wall_layers_of_two_states_are_read_one_at_a_time(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for layer, t in (("OLD_WALLS", 200), ("NEW_WALLS", 300)):  # the same room drawn twice, walls of two thicknesses
+        for d in (0, t):
+            msp.add_lwpolyline([(d, d), (6000 - d, d), (6000 - d, 4000 - d), (d, 4000 - d)], close=True,
+                               dxfattribs={"layer": layer})
+    path = tmp_path / "states.dxf"
+    doc.saveas(path)
+    p = read_dxf(path, **H)
+    floor = p.buildings[0].floors[0]
+    assert len({w.thickness.value for w in floor.walls}) == 1 and len(floor.rooms) == 1
+    note = _issue(p, "layer_states_separated")
+    assert "OLD_WALLS" in note.message and "NEW_WALLS" in note.message  # the one left out is named too

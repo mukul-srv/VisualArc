@@ -82,6 +82,10 @@ def test_defaults_match_document_08():
             "*DIM*", "*TEXT*", "*ANNO*", "*HATC*", "*FURN*", "*MUEB*", "*MOBIL*", "*AXIS*", "*GRID*", "DEFPOINTS",
         ),
         "auto_skip_linetypes": ("*DASH*", "*HIDDEN*", "*CENTER*", "*DOT*"),
+        "layer_state_words": (
+            ("ORIGINAL", "EXISTING", "EXIST", "OLD", "DEMO", "DEMOLISH", "DEMOLITION", "REMOVED"),
+            ("ACTUAL", "NEW", "PROPOSED", "PROPOSAL", "FUTURE", "CURRENT"),
+        ),
         "text_stroke_max_mm": 150.0,
         "text_cluster_gap_mm": 100.0,
         "text_cluster_min": 6,
