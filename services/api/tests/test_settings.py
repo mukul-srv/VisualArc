@@ -82,6 +82,7 @@ def test_defaults_match_document_08():
             "*DIM*", "*TEXT*", "*ANNO*", "*HATC*", "*FURN*", "*MUEB*", "*MOBIL*", "*AXIS*", "*GRID*", "DEFPOINTS",
         ),
         "auto_skip_linetypes": ("*DASH*", "*HIDDEN*", "*CENTER*", "*DOT*"),
+        "hatch_min_lines": 5,
         "layer_state_words": (
             ("ORIGINAL", "EXISTING", "EXIST", "OLD", "DEMO", "DEMOLISH", "DEMOLITION", "REMOVED"),
             ("ACTUAL", "NEW", "PROPOSED", "PROPOSAL", "FUTURE", "CURRENT"),
