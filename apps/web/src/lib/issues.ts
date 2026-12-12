@@ -118,6 +118,7 @@ const CATALOG: Record<string, Entry> = {
   roof_overhang_closed: { title: "Roof overhang closed a notch", help: "The overhang would close a narrow notch of the outline, so the roof was built without an overhang." },
   roof_ridge_cap_omitted: { title: "Ridge cap left out", help: "The ridge cap does not fit this roof, so it was left out. The roof itself is unchanged." },
   roof_shed_simplified: { title: "Shed roof outline simplified", help: "The roof outline has many points, so the shed roof was built on a slightly simplified outline (within a few centimetres) to keep it fast.", info: true },
+  dxf_read_tolerantly: { title: "Drawing read with repairs", help: "The file has small format defects, so it was repaired while reading. Check the result against the drawing." },
   insert_zero_scale: { title: "Block with zero size skipped", help: "A block is placed with a scale of zero, so it has no size and was left out. Fix its scale in the CAD file if it should show." },
   polyline_width_ignored: { title: "Polyline widths ignored", help: "A polyline has vertex widths. They are not wall thickness, so the wall thickness setting is used instead." },
   trace_floor_empty: { title: "Nothing traced yet", help: "This floor was made from a picture and has no walls yet. Draw them over the picture in the plan editor." },

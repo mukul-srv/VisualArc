@@ -246,6 +246,9 @@ def _check_finite(doc) -> None:
             raise InputError(f"{kind} {dxf.handle} has coordinates that are not finite numbers (nan or inf)")
 
 
+SUBCLASS = "100"  # DXF group code of a subclass marker
+
+
 def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
     """Some writers leave the subclass markers (group 100) out of LWPOLYLINE. Put them back (AcDbEntity before the
     layer, AcDbPolyline before the vertex count) so ezdxf can read it. Returns the new bytes and the entities fixed."""
@@ -261,18 +264,18 @@ def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
         while j < len(pairs) and pairs[j][0].strip() != "0":
             j += 1
         body = pairs[i:j]
-        if not any(c.strip() == "100" and v.strip() == "AcDbPolyline" for c, v in body):
+        if not any(c.strip() == SUBCLASS and v.strip() == "AcDbPolyline" for c, v in body):
             fixed += 1
-            need_entity = not any(c.strip() == "100" for c, _ in body)
+            need_entity = not any(c.strip() == SUBCLASS for c, _ in body)
             fresh, seen = [], set()
             for c, v in body:
                 code = c.strip()
                 if code in ("8", "90") and code not in seen:
                     seen.add(code)
                     if code == "8" and need_entity:
-                        fresh.append(("100", "AcDbEntity"))
+                        fresh.append((SUBCLASS, "AcDbEntity"))
                     if code == "90":
-                        fresh.append(("100", "AcDbPolyline"))
+                        fresh.append((SUBCLASS, "AcDbPolyline"))
                 fresh.append((c, v))
             body = fresh
         out += body
