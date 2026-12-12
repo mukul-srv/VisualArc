@@ -24,7 +24,7 @@ export const LIMITS = [
 export const MEASURED = {
   files: 18,
   mix: "8 DXF, 4 DWG, 3 PDF, 3 pictures",
-  full: 12,
+  full: 13,
   partial: 1,
-  notRead: 5,
+  notRead: 4,
 };
