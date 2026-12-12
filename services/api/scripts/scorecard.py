@@ -4,7 +4,8 @@ the user's scale for the extra files only.
 
 `--corpus [DIR]` scores every drawing under DIR (default fixtures/local; never committed) with an outcome: full,
 partial or fail, and why. DWG goes through the app's converter, vector PDF through the PDF adapter, every page at its first
-scale suggested, the best page kept. `DIR/answers.json` ({file name: scale ratio}) answers the scale question for a file. "full" is
+scale suggested, the best page kept. `DIR/answers.json` ({file name: scale ratio}) answers the scale question for a file;
+for a picture the answer is {"mm_per_px": N} (never guessed), and the picture is read and built as "Read and build" does it. "full" is
 a candidate only: the owner confirms it by eye."""
 
 import json
@@ -15,10 +16,17 @@ import tempfile
 from pathlib import Path
 
 from api.engine.adapters.dwg.convert import convert_in_place
-from api.engine.adapters.dxf.reader import load_doc, read_dxf, read_scale
+from api.engine.adapters.dxf.reader import (
+    load_doc,
+    make_blank_dxf,
+    read_dxf,
+    read_scale,
+)
 from api.engine.adapters.dxf.split import FloorScope
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1
+from api.engine.edits import PICTURE_AUTO_NOTE, AddWall
+from api.engine.perceive.raster import detect
 from api.engine.perceive.reading import floor_split
 from api.engine.settings import DEFAULTS
 
@@ -37,7 +45,7 @@ def outcome(blocking: list[str], walls: int, rooms: int, unclosed: int) -> tuple
     return ("partial", "rooms missing") if unclosed else ("full", "")
 
 
-def score(path: Path, ratio: float | None = None, from_pdf: bool = False) -> dict:
+def score(path: Path, ratio: float | None = None, from_pdf: bool = False, edits: tuple = ()) -> dict:
     doc = load_doc(path)
     k, reading = read_scale(doc, scale_ratio=ratio)
     split = floor_split(doc, k, DEFAULTS, reading) if k and not reading.blocked else None
@@ -45,7 +53,7 @@ def score(path: Path, ratio: float | None = None, from_pdf: bool = False) -> dic
     scopes = [FloorScope(c.handles, c.bbox[:2], tuple(split.issues)) for c in cands] if len(cands) > 1 else [None]
     # heights given so the counts measure reading the drawing, not missing user parameters
     projects = [read_dxf(path, wall_height=3000, ceiling_height=2700, scope=s, scale_ratio=ratio, doc=doc,
-                         scale_from_user=from_pdf)
+                         scale_from_user=from_pdf, edits=edits)
                 for s in scopes]
     floors = [f for p in projects for b in p.buildings for f in b.floors]
     issues = [i for p in projects for i in p.issues]
@@ -83,14 +91,31 @@ def score(path: Path, ratio: float | None = None, from_pdf: bool = False) -> dic
     }
 
 
-def score_corpus_file(path: Path, ratio: float | None = None) -> dict:
+def score_picture(path: Path, answer) -> dict:
+    """A picture needs the user's mm per pixel; with it, detect() and the app's automatic accept (every double-line wall, as
+    "Accept all" with single lines off) build the model from an empty floor."""
+    mm = answer.get("mm_per_px") if isinstance(answer, dict) else None
+    if not mm:
+        return {"file": path.name[:44], "outcome": "fail", "reason": "picture: scale needed (answers.json mm_per_px), trace by hand only"}
+    found = detect(path.read_bytes(), float(mm), ocr=False)
+    ops = tuple(AddWall(op="add_wall", id=f"e{i}", start=w["start"], end=w["end"], thickness=w["thickness"], note=PICTURE_AUTO_NOTE)
+                for i, w in enumerate((w for w in found["walls"] if w["kind"] != "single"), 1))
+    with tempfile.TemporaryDirectory() as tmp:
+        blank = Path(tmp, "blank.dxf")
+        make_blank_dxf(blank)
+        row = score(blank, edits=ops)
+    reason = row["reason"] or ("noisy picture, longest lines only" if found["truncated"] else "")
+    return {**row, "file": path.name[:44], "scale": f"{mm:g} mm/px picture", "reason": reason}
+
+
+def score_corpus_file(path: Path, ratio: float | dict | None = None) -> dict:
     """Score one file of any accepted kind the way an upload would read it."""
     kind = path.suffix.lower()
     fail = {"file": path.name[:44], "outcome": "fail"}
     if kind == ".dxf":
         return score(path, ratio)
     if kind not in (".dwg", ".pdf"):
-        return {**fail, "reason": "picture: trace by hand only"}
+        return score_picture(path, ratio)
     with tempfile.TemporaryDirectory() as tmp:
         dxf = Path(tmp, path.stem + ".dxf")
         if kind == ".dwg":

@@ -8,7 +8,7 @@ import ezdxf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from scorecard import outcome, score
+from scorecard import outcome, score, score_corpus_file
 
 INPUT = ROOT.parents[1] / "fixtures" / "input"
 
@@ -41,3 +41,18 @@ def test_a_note_outside_the_walls_is_not_an_unclosed_room(tmp_path):
     doc.saveas(tmp_path / "plan.dxf")
     got = score(tmp_path / "plan.dxf")
     assert got["labelled"] == 1 and got["unclosed"] == 0
+
+
+def test_a_picture_is_scored_only_with_the_users_scale(tmp_path):
+    import cv2
+    import numpy as np
+
+    img = np.full((600, 800), 255, np.uint8)
+    for a, b in [((100, 100), (500, 100)), ((100, 400), (500, 400)), ((100, 100), (100, 400)), ((500, 100), (500, 400))]:
+        cv2.line(img, a, b, 0, 14)  # a filled bar reads as a double wall
+    pic = tmp_path / "plan.png"
+    pic.write_bytes(cv2.imencode(".png", img)[1].tobytes())
+    asked = score_corpus_file(pic, None)
+    assert asked["outcome"] == "fail" and "scale needed" in asked["reason"]
+    row = score_corpus_file(pic, {"mm_per_px": 10})
+    assert row["walls"] == 4 and row["rooms"] == 1 and row["outcome"] == "full"
