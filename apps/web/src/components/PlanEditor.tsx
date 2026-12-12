@@ -24,7 +24,7 @@ import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
 import { planElement } from "../lib/provenance-why";
 import { themeColor } from "@/lib/theme-color";
 import { GHOST_OPACITY } from "../lib/ghost";
-import { acceptOps, chips, ghostAt, inReview, ghostsIn, visibleGhosts, getSuggestions, type Ghost, type SuggestedLabel } from "../lib/suggest";
+import { acceptPlan, chips, ghostAt, inReview, ghostsIn, visibleGhosts, getSuggestions, type Ghost, type SuggestedLabel } from "../lib/suggest";
 
 const W = 720;
 const H = 520;
@@ -90,6 +90,8 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
   const [labels, setLabels] = useState<SuggestedLabel[]>([]);
   const [review, setReview] = useState<string[]>([]); // ids of the walls "Accept all" made: a tap on one drops it
   const [suggesting, setSuggesting] = useState(false);
+  const [partial, setPartial] = useState(false); // the picture was too busy: only its longest lines were looked at
+  const [singleMm, setSingleMm] = useState<number | null>(null); // the thickness the server assumes for a one-line wall
   const under = data?.underlay ?? null;
   const needsScale = under !== null && under.calibration === null; // nothing can be traced before the scale is known
 
@@ -385,12 +387,12 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
   /** Accept suggested walls as normal edits (one undo step each); `track` = "Accept all": a tap on a wrong one drops it. */
   function acceptGhosts(list: Ghost[], track: boolean) {
     if (!list.length) return;
-    const ops = acceptOps(list, allOps);
-    if (existing.length + hist.done.length + ops.length > EDIT.maxEdits) return setError(`Too many edits at once (at most ${EDIT.maxEdits}): save first, then accept the rest.`);
+    const r = acceptPlan(list, found, allOps, existing.length + hist.done.length, EDIT.maxEdits);
+    if (!r.ok) return setError(r.error);
     setError(null);
-    setHist(ops.reduce(push, hist));
-    setGhosts(found.filter((g) => !list.includes(g)));
-    if (track) setReview(ops.map((o) => o.id));
+    setHist(r.ops.reduce(push, hist));
+    setGhosts(r.rest);
+    if (track) setReview(r.ops.map((o) => o.id));
   }
 
   async function suggest() {
@@ -401,6 +403,8 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     if (!r.ok) return setError(r.message);
     setGhosts(r.walls);
     setLabels(r.labels);
+    setPartial(!!r.truncated);
+    setSingleMm(r.single_thickness ?? null);
     if (!r.walls.length) setError("No walls were found in the picture. Trace them by hand.");
   }
 
@@ -484,7 +488,8 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
           <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
             <input type="checkbox" checked={singles} onChange={(e) => (setSingles(e.target.checked), localStorage.setItem(SINGLES_KEY, e.target.checked ? "1" : "0"))} />Single lines
           </label>
-          <Hint text="Single lines: also suggest walls drawn as one line, with an assumed thickness (150 mm) you can change after accepting. Off, only walls drawn as two lines or a filled bar are suggested. Faint walls are suggestions found in the picture: nothing is saved or built until you accept. Tap one to accept it, shift + drag to accept a box of them, or Accept all and then tap any wrong wall to drop it. Undo brings it back. Esc dismisses them all." />
+          <Hint text={`Single lines: also suggest walls drawn as one line, with an assumed thickness${singleMm ? ` (${singleMm} mm)` : ""} you can change after accepting. Off, only walls drawn as two lines or a filled bar are suggested. Faint walls are suggestions found in the picture: nothing is saved or built until you accept. Tap one to accept it, shift + drag to accept a box of them, or Accept all and then tap any wrong wall to drop it. Undo brings it back. Esc dismisses them all.`} />
+          {partial && ghosts.length > 0 && <small>Partial: picture too busy</small>}
         </div>
       )}
       <EditorToolbar tool={tool} setTool={(t) => { setTool(t); setAnchor(null); }}

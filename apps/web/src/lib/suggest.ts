@@ -7,7 +7,7 @@ type Fetch = typeof fetch;
 
 export type Ghost = { start: Pt; end: Pt; thickness: number; kind?: "double" | "single" }; // single: a one-line wall, its thickness is a default
 export type SuggestedLabel = { text: string; at: Pt };
-export type Suggestions = { walls: Ghost[]; labels: SuggestedLabel[] };
+export type Suggestions = { walls: Ghost[]; labels: SuggestedLabel[]; truncated?: boolean; single_thickness?: number }; // truncated: a busy picture, only its longest lines were looked at
 
 export const CONFIRMED_NOTE = "confirmed from picture suggestion"; // the server reads a note as "the user confirmed this"
 
@@ -22,6 +22,14 @@ export function acceptOps(ghosts: Ghost[], ops: EditOp[]): EditOp[] {
   const out: EditOp[] = [];
   for (const g of ghosts) out.push(acceptOp(nextId([...ops, ...out]), g));
   return out;
+}
+
+/** Accepting `list` out of `found`: the edits and the ghosts left, or an error (at the edit limit nothing changes, the ghosts stay). */
+export function acceptPlan(list: Ghost[], found: Ghost[], allOps: EditOp[], used: number, max: number):
+  { ok: true; ops: EditOp[]; rest: Ghost[] } | { ok: false; error: string } {
+  const ops = acceptOps(list, allOps);
+  if (used + ops.length > max) return { ok: false, error: `Too many edits at once (at most ${max}): save first, then accept the rest.` };
+  return { ok: true, ops, rest: found.filter((g) => !list.includes(g)) };
 }
 
 /** The suggested walls to show: one-line walls only when the user asked for them. */

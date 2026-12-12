@@ -4,7 +4,7 @@ import { createProject } from "./helpers";
 const uid = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const SLOW = { timeout: 90_000 };
 
-/** A drawn plan picture (a room with a cross wall and its name), made in the page: no fixture file, no coordinates to match. */
+/** A drawn plan picture (a room with a cross wall, one one-line wall and its name), made in the page: no fixture file, no coordinates to match. */
 async function pictureBuffer(page: Page): Promise<Buffer> {
   const b64 = await page.evaluate(async () => {
     const c = document.createElement("canvas");
@@ -15,6 +15,7 @@ async function pictureBuffer(page: Page): Promise<Buffer> {
     g.fillRect(0, 0, 800, 600);
     g.fillStyle = "#000";
     for (const [x, y, w, h] of [[100, 100, 412, 12], [100, 400, 412, 12], [100, 100, 12, 312], [500, 100, 12, 312], [300, 100, 12, 312]]) g.fillRect(x, y, w, h);
+    g.fillRect(112, 249, 188, 2); // one thin line between the left and the cross wall: a one-line wall
     g.font = "bold 40px sans-serif";
     g.fillText("KITCHEN", 330, 270);
     const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), "image/png"));
@@ -51,12 +52,14 @@ test("picture: calibrate, accept the suggested walls, rooms close, name chip, bu
   await page.getByRole("button", { name: "Suggest walls" }).click();
   const all = page.getByRole("button", { name: /^Accept all \(\d+\)$/ });
   await expect(all).toBeVisible(SLOW);
-  const single = page.getByLabel("Single lines"); // off by default; the drawn picture has only double-line walls, so the count holds
+  const single = page.getByLabel("Single lines"); // off by default: the one-line wall of the picture is not a ghost
   await expect(single).not.toBeChecked();
-  const count = await all.textContent();
+  const n = async () => Number((await all.textContent())!.match(/\d+/)![0]);
+  const count = await n();
   await single.check();
-  await expect(all).toHaveText(count!);
+  await expect.poll(n).toBeGreaterThan(count); // the one-line wall shows as a ghost
   await single.uncheck();
+  await expect.poll(n).toBe(count);
   await expect(page.getByRole("button", { name: /^Save/ })).toBeDisabled();
   await page.keyboard.press("Escape"); // dismisses them all
   await expect(all).toHaveCount(0);
