@@ -46,7 +46,7 @@ def _save(tmp_path, doc, name="t.dxf"):
 def test_enforced_defaults_are_the_approved_values():
     assert DEFAULTS.max_wall_segments == 600
     assert DEFAULTS.max_opening_markers == 120
-    assert DEFAULTS.max_entities == 5000
+    assert DEFAULTS.max_entities == 20000
     assert DEFAULTS.max_dxf_bytes == 5 * 2**20
 
 

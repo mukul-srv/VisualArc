@@ -111,7 +111,7 @@ def execute(job_id: str) -> None:
         elif kind == "draft":  # stores nothing; blocking issues are part of the result
             out = run_draft(DraftRequest(**request), owner, progress=progress)
         elif kind == "edits":
-            out = apply_edits(pid, request["floor_id"], request["edits"], owner, progress=progress)
+            out = apply_edits(pid, request["floor_id"], request["edits"], owner, progress=progress, base=request.get("base"))
         elif kind == "parameters":
             out = regenerate(pid, request, owner, progress=progress)
         else:
@@ -201,7 +201,7 @@ def start_edits(pid: str, floor_id: str, req: EditsRequest, user: CurrentUser):
     with session() as db, db.begin():
         check_regenerable(db, pid, user.id)
         _floor(owned(db, ProjectRow, pid, user.id, "unknown project", need="editor"), floor_id)
-        jid = _create(db, user, "edits", pid, {"floor_id": floor_id, "edits": req.model_dump(mode="json")["edits"]}).id
+        jid = _create(db, user, "edits", pid, {"floor_id": floor_id, **req.model_dump(mode="json", exclude_none=True)}).id
     submit(jid)
     return JSONResponse(status_code=202, content={"job_id": jid})
 

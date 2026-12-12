@@ -1,6 +1,8 @@
 """Find walls without layer names: normalise every candidate layer, separate the noise, and keep the result
 only when the existing pairing finds at least one wall."""
 
+import math
+import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
@@ -56,7 +58,7 @@ def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothe
             wall_like, short = short_strokes(wall_like, settings)
             if short:
                 noise["short traced strokes"] = short
-        if len(wall_like) > settings.max_wall_segments:
+        if len(wall_like) > settings.perception_max_wall_lines:
             over = (len(wall_like), jitter)
             continue
         lines, skip, seen, unread = wall_like, set(), {}, []
@@ -91,6 +93,17 @@ def _skipped(reason: str) -> Found:
                                message=f"walls could not be inferred from the unmapped layers: {reason}"),))
 
 
+def _states(names: set[str], settings: Settings) -> dict[str, set[str]]:
+    """State word -> the layers read for that state (its own plus the layers naming no state), when the names
+    carry more than one state; else empty."""
+    def state(n):
+        words = set(re.split(r"[^A-Z0-9]+", strip_floor_prefix(n, settings).upper()))
+        return next((g[0] for g in settings.layer_state_words if words & set(g)), None)
+    by = {n: state(n) for n in names}
+    seen = sorted({v for v in by.values() if v})
+    return {w: {n for n, v in by.items() if v in (None, w)} for w in seen} if len(seen) > 1 else {}
+
+
 def find_walls(entities, mm, settings: Settings) -> Found:
     if not entities:
         return Found()
@@ -111,12 +124,15 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         lt = (linetypes.get(e.dxf.layer, "") if lt.upper() == "BYLAYER" else lt).upper()
         read.append((e, *got, any(fnmatchcase(lt, p) for p in settings.auto_skip_linetypes)))
 
-    # layers named as walls are used alone when they do hold walls
-    for chosen in ({n for n, hint in layers.items() if hint}, set(layers)):
+    def attempt(chosen):  # a Found when it ends the search (skipped), else (used lines, readings with walls) or None
         used = [r for r in read if r[0].dxf.layer in chosen]
         solid = [s for _, segs, _, dashed in used if not dashed for s in segs]
         if not solid:
-            continue
+            return None
+        tiny: list[Segment] = []
+        if len(solid) > settings.perception_max_segments:  # glyph outlines and fill edges: noise by size, counted not read
+            tiny = [s for s in solid if math.dist(s.start, s.end) < settings.wall_thickness_min_mm]
+            solid = [s for s in solid if math.dist(s.start, s.end) >= settings.wall_thickness_min_mm]
         if len(solid) > settings.perception_max_segments:  # before anything that grows faster than the lines
             return _skipped(f"{len(solid)} straight edges, over the limit of {settings.perception_max_segments}")
         # before anything is judged by size: at sheet scale every threshold below would be wrong
@@ -126,25 +142,60 @@ def find_walls(entities, mm, settings: Settings) -> Found:
                             "units) and wall thicknesses cannot be recognised")
         found, over = _hypotheses(solid, replace(settings, merge_across_layers=True))
         if found:
-            break
+            return used, found, tiny
         if over:
             count, jitter = over
             how = f"straightened with a {jitter:g} mm tolerance" if jitter else "as drawn"
-            return _skipped(f"{count} wall-like lines {how}, over the limit of {settings.max_wall_segments}; "
+            return _skipped(f"{count} wall-like lines {how}, over the limit of {settings.perception_max_wall_lines}; "
                             "map the wall layer under Layer conventions")
-    else:
-        return Found()
+        return None
+
+    def plausibility(found):
+        longest = max(wall_length(h.built[0]) for h in found)
+        return max(score(*h.built, longest, settings) for h in found)
+
+    # layers named as walls are used alone when they do hold walls; layers of different states of the drawing
+    # (before / after) are alternative plans, so each state is read alone and the most plausible is kept
+    named = {n for n, hint in layers.items() if hint}
+    states = _states(named, settings)
+    state_note = None
+    if len(states) > 1:
+        tried = [(w, attempt(n)) for w, n in states.items()]
+        if any(isinstance(r, Found) for _, r in tried):
+            return next(r for _, r in tried if isinstance(r, Found))
+        tried = [(w, r) for w, r in tried if r]
+        if tried:
+            word, (used, found, tiny) = max(tried, key=lambda t: plausibility(t[1][1]))
+            left = sorted(set(named) - set(states[word]))
+            state_note = Issue(
+                code="layer_states_separated", severity="warning",
+                message=f"layers {', '.join(sorted(n for n in named))} hold more than one state of the drawing; "
+                f"only {', '.join(sorted(states[word]))} were read (the most plausible plan), "
+                f"{', '.join(left)} were left out; map the layers under Layer conventions to choose")
+    if state_note is None:
+        for chosen in (named, set(layers)):
+            r = attempt(chosen)
+            if isinstance(r, Found):
+                return r
+            if r:
+                used, found, tiny = r
+                break
+        else:
+            return Found()
 
     cap = settings.unmapped_ref_cap
     longest = max(wall_length(h.built[0]) for h in found)
     scores = [score(*h.built, longest, settings) for h in found]
     best = found[scores.index(max(scores))]
     wall_like, noise = best.segments, dict(best.noise)
+    if tiny:
+        key = "shorter than the thinnest wall"
+        noise[key] = [*noise.get(key, []), *tiny]
     if dashed := [s for _, segs, _, d in used if d for s in segs]:
         noise["dashed (overhead or hidden)"] = noise.get("dashed (overhead or hidden)", []) + dashed
     refs = list(dict.fromkeys(s.ref for s in wall_like))
     per_layer = Counter(s.layer for s in wall_like)
-    issues = [Issue(
+    issues = [*([state_note] if state_note else []), Issue(
         code="layers_auto_mapped", severity="warning",
         message="nothing is on a mapped wall or floor layer, so walls were inferred from parallel line pairs on "
         + ", ".join(f"{n} ({c} lines{', name says wall' if layers[n] else ''})" for n, c in per_layer.items())

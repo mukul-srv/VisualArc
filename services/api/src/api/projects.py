@@ -14,6 +14,7 @@ import shutil
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
@@ -655,6 +656,9 @@ def post_comment(pid: str, req: CommentRequest, user: CurrentUser):
 class ParametersRequest(ParamFields):
     """Fields present in the body are set (a value) or reset to the preset default (null)."""
 
+    # floor id -> mm (the underside of its slab). Not a project parameter: it belongs to the floor.
+    elevations: dict[str, Annotated[float, Field(allow_inf_nan=False, ge=-1e7, le=1e7)]] | None = Field(None, max_length=200)
+
 
 def parameter_overrides(req: ParametersRequest) -> dict:
     return {k: getattr(req, k) for k in req.model_fields_set}
@@ -796,6 +800,18 @@ def _replay_losses(f: dict, moved: dict, found: list[dict], req: FloorRequest) -
     return unbuilt_walls(before, after, edits, edits, missing)
 
 
+def _elevated(floors: list[dict], elevations: dict[str, float]) -> list[dict]:
+    """`floors` with the user's elevations; 404 for an unknown floor, 422 when two floors would share one."""
+    if set(elevations) - {f["id"] for f in floors}:
+        raise HTTPException(404, "unknown floor")
+    out = [f if f["id"] not in elevations else {
+        **f, "elevation": Measured(value=elevations[f["id"]], source="user_provided").model_dump(mode="json"),
+        "elevation_assumed": None} for f in floors]
+    if len({f["elevation"]["value"] for f in out}) < len(out):
+        raise HTTPException(422, "floor elevations must be unique")
+    return out
+
+
 def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     """Apply parameter overrides (None resets one) to the project and regenerate every floor from
     its stored request, as one new version. All-or-nothing: a blocking floor changes nothing and
@@ -803,11 +819,15 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     class _Blocked(Exception):
         pass
 
+    overrides = dict(overrides)
+    elevations = overrides.pop("elevations", None) or {}
     made: list[str] = []  # generations written by this attempt
     try:
         with session() as db, db.begin():
             row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
             manifest = row.data
+            if elevations:
+                manifest = {**manifest, "floors": _elevated(manifest["floors"], elevations)}
             params = {k: v for k, v in {**manifest.get("parameters", {}), **overrides}.items()
                       if v is not None and k != "scale_ratio"}
             # a scale belongs to a drawing: it goes to the floors read at a scale, or to all when none was
@@ -834,7 +854,7 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
                 raise _Blocked
             row.data = {**manifest, "floors": floors, "parameters": params,
                         "params": {f["id"]: _params(FloorRequest(**f["request"])) for f in floors}}
-            names = ", ".join(sorted(overrides)) or "none"
+            names = ", ".join(sorted([*overrides, *(["elevations"] if elevations else [])])) or "none"
             v = _version(db, row, user_id, f"Parameters changed: {names}"[:200])
             number = v.number
     except _Blocked:
@@ -846,7 +866,7 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     return {"project_id": pid, "version": number, "floors": floors, "issues": issues}
 
 
-def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progress=None):
+def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progress=None, base: list[str] | None = None):
     """Replace one floor's stored edits and regenerate only that floor, as one new version. A blocking
     result (e.g. an edit that makes a bad opening, or walls that would be lost) changes nothing and returns
     the 409 response."""
@@ -859,6 +879,8 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
             row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
             manifest = row.data
             f = _floor(row, floor_id)
+            if base is not None and base != [e["id"] for e in f.get("edits", [])]:
+                raise HTTPException(409, "This floor changed. Check the rooms again.")
             top = max(g["elevation"]["value"] for g in manifest["floors"])
             moved, issues = _replay(db, pid, {**f, "edits": edits}, {}, f["elevation"]["value"] == top,
                                     user_id, progress, floors=manifest["floors"])

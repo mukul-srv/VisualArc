@@ -23,7 +23,8 @@ import { PdfScalePanel } from "./PdfScalePanel";
 import type { PdfBody } from "@/lib/pdf-scale";
 import { ReviewPanel } from "./ReviewPanel";
 import { UploadForm } from "./UploadForm";
-import DropZone from "./DropZone";
+import DropZone, { DwgNotice } from "./DropZone";
+import { FORMATS } from "@/lib/supported";
 
 /** What the shell supplies: the project a tab adds floors to (instead of reading the URL) and what to do with the finished model
  *  (open it as a tab instead of navigating to the viewer page). Without it the flow behaves as a standalone page. */
@@ -381,7 +382,8 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
           <li key={l} data-label={l} data-on={i === (!pre ? (busy ? 1 : 0) : review === null ? 1 : busy ? 3 : 2) || undefined} />
         ))}
       </ol>
-      <DropZone label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" disabled={busy} file={fileName} size={fileSize} onFile={choose} />
+      <DropZone label="Floor plan file" accept=".dxf,.dwg,.ifc,.pdf" disabled={busy} file={fileName} size={fileSize} help={FORMATS.map((f) => `${f.name}: ${f.note}`)} onFile={choose} />
+      {/\.dwg$/i.test(fileName ?? "") && <DwgNotice key={fileName} />}
       {busy && <span className="viewer-line" data-unknown={!job || undefined} aria-hidden="true"><i style={job ? { scale: `${job.progress / 100} 1` } : undefined} /></span>}
       {busy && (
         <p role="status">

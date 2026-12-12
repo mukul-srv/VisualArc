@@ -51,6 +51,7 @@ class PairedWall:
     thickness: float
     sources: tuple[Segment, ...]  # 2 face segments; more after an opening merge or for a cavity wall (outer faces first)
     cavity: bool = False  # drawn as 3-4 parallel lines: thickness = the outer faces, inferred
+    single: bool = False  # drawn as one line (singles.py): thickness is the assumed default, not measured
 
     def rect(self) -> Polygon:
         h = self.thickness / 2
@@ -356,7 +357,7 @@ def _thickness_modes(cands: dict[_Axial, list[_Axial]], settings: Settings, tol:
         else:
             groups.append([p])
     need = settings.thickness_mode_min_share * sum(length for _, length, _ in pairs)
-    return [(g[0][0] - tol, g[-1][0] + tol) for g in groups
+    return [(g[0][0], g[-1][0]) for g in groups
             if len({at for *_, at in g}) > 1 and sum(length for _, length, _ in g) >= need]
 
 
@@ -396,14 +397,15 @@ def _merge_fragments(raw: list, settings: Settings, tol: float, keep_open=()) ->
     return [*out, *(r for r in raw if id(r) not in done)], joined
 
 
-def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple[list[_Axial], list[tuple]]:
+def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple[list[_Axial], list[tuple], list[tuple]]:
     """Walls drawn as 3-4 parallel lines (a brick cavity, a lined wall): lines with the same run (both ends within
     tol), each within the wall thickness range of the next, 3 or 4 in all, outer faces within that range, one gap
-    thinner than a wall could be, or at the thinnest wall and clearly thinner than the others (a cavity, a lining), and no other line between the outer ones. Returns (the other lines, raw walls (start, end, thickness, sources)).
+    thinner than a wall could be, or at the thinnest wall and clearly thinner than the others (a cavity, a lining), and no other line between the outer ones. Returns (the other lines, cavity walls, plain walls from two leaves with a too-thin gap), each (start, end, thickness, sources).
     Anything else is left for the pairing, which blocks it as ambiguous."""
     lo_t, hi_t = settings.wall_thickness_min_mm - tol, settings.wall_thickness_max_mm + tol
     used: set[_Axial] = set()
     out: list[tuple] = []
+    plain: list[tuple] = []
     for axis in ("h", "v"):
         lines = sorted((a for a in axial if a.axis == axis), key=lambda a: (a.lo, a.hi, a.c))
         runs: list[list[_Axial]] = []
@@ -431,15 +433,19 @@ def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple
                     for k, g in enumerate(gaps)
                 ):
                     continue
+                # two leaves each as thick as a wall with a gap narrower than any wall between them: two walls close
+                # together (a cavity that thin is not told from them by lines alone), never one cavity wall
+                two = len(ch) == 4 and min(gaps[0], gaps[2]) >= thin - tol and gaps[1] < thin - tol
                 if any(b not in ch and ch[0].c + tol < b.c < ch[-1].c - tol and min(b.hi, ch[0].hi) - max(b.lo, ch[0].lo) > tol
                        for b in axial if b.axis == axis):
                     continue
-                lo, hi, mid = max(a.lo for a in ch), min(a.hi for a in ch), (ch[0].c + ch[-1].c) / 2
-                start, end = ((lo, mid), (hi, mid)) if axis == "h" else ((mid, lo), (mid, hi))
-                inner = tuple(a.seg for a in ch[1:-1])
-                out.append((start, end, ch[-1].c - ch[0].c, (ch[0].seg, ch[-1].seg, *inner)))
+                lo, hi = max(a.lo for a in ch), min(a.hi for a in ch)
+                for sub in ([ch[:2], ch[2:]] if two else [ch]):
+                    mid = (sub[0].c + sub[-1].c) / 2
+                    start, end = ((lo, mid), (hi, mid)) if axis == "h" else ((mid, lo), (mid, hi))
+                    (plain if two else out).append((start, end, sub[-1].c - sub[0].c, (sub[0].seg, sub[-1].seg, *(a.seg for a in sub[1:-1]))))
                 used.update(ch)
-    return [a for a in axial if a not in used], out
+    return [a for a in axial if a not in used], out, plain
 
 
 def pair_walls(
@@ -452,7 +458,7 @@ def pair_walls(
     axial, issues = _usable(segments, tol)
     axial, merged = _merge_overlaps(axial, tol, settings.merge_across_layers)
     issues += merged
-    axial, stacks = _cavity_stacks(axial, settings, tol)
+    axial, stacks, leaves = _cavity_stacks(axial, settings, tol)
 
     cands: dict[_Axial, list[_Axial]] = {a: [] for a in axial}
     close = _overlap_pairs(axial, tol)
@@ -518,7 +524,11 @@ def pair_walls(
     modes = _thickness_modes(cands, settings, tol)
     for a in axial:
         clash = _clash(a, cands[a], tol)
-        fits = [b for b in cands[a] if b in clash and any(lo <= abs(b.c - a.c) <= hi for lo, hi in modes)]
+        def fit(slack: float, a=a, clash=clash) -> list[_Axial]:
+            return [b for b in cands[a] if b in clash and any(lo - slack <= abs(b.c - a.c) <= hi + slack for lo, hi in modes)]
+
+        # a thickness measured on its own may differ from the clear pairs' by drawing rounding: used only when none is exact
+        fits = fit(tol) or fit(settings.diagonal_tol_mm)
         # one line position only: the same usual thickness on both sides of `a` is still unclear
         if fits and max(b.c for b in fits) - min(b.c for b in fits) <= tol:
             reject(a, fits, [b for b in cands[a] if b in clash and b not in fits],
@@ -566,7 +576,7 @@ def pair_walls(
             "pieces of one wall were closed (inferred: narrower than any opening, so a fragment, not a door)",
             sources=[s.ref for r in fragments[:cap] for s in r]))
     cavity = [(*r, True) for r in stacks]
-    raw = sorted([*raw, *cavity], key=lambda r: wall_order(r[0], r[1]))
+    raw = sorted([*raw, *leaves, *cavity], key=lambda r: wall_order(r[0], r[1]))
     walls = [PairedWall(f"wall-{n:03d}", *r) for n, r in enumerate(raw, 1)]
     if stacks:
         cap = settings.unmapped_ref_cap

@@ -351,3 +351,12 @@ def test_one_split_wall_is_not_a_thickness_the_drawing_uses():
         ((0, 4000), (2000, 4000)), ((0, 4200), (2000, 4200)), ((0, 4320), (2000, 4320)),
     ])
     assert len(walls) == 2 and "ambiguous_pairing" in {i.code for i in issues}
+
+
+def test_thickness_mode_tolerates_drawing_rounding():
+    # two clear 153 mm walls set the drawing's thickness; a pair measured 152.6 mm (rounded coordinates) beside a
+    # 400 mm competitor still reads as that thickness
+    lines = [((0, 0), (3000, 0)), ((0, 153), (3000, 153)), ((0, 5000), (3000, 5000)), ((0, 5153), (3000, 5153)),
+             ((0, 10000), (3000, 10000)), ((0, 10152.6), (3000, 10152.6)), ((0, 10400), (3000, 10400))]
+    walls, _, _ = run(lines)
+    assert sorted(round(w.thickness, 1) for w in walls if w.start[1] > 9000) == [152.6]

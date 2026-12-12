@@ -26,7 +26,7 @@ export type OpSwing = { hinge: "start" | "end"; side: "left" | "right" }; // hin
 type Dims = { height?: number; sill_height?: number; swing?: OpSwing }; // swing: doors only; omitted = keep the read one
 export type EditOp =
   | { op: "set_wall"; id: string; target: WallRef; start: Pt; end: Pt; thickness: number }
-  | { op: "add_wall"; id: string; start: Pt; end: Pt; thickness: number }
+  | { op: "add_wall"; id: string; start: Pt; end: Pt; thickness: number; note?: string } // note: confirmed from a picture suggestion
   | { op: "remove_wall"; id: string; target: WallRef }
   | ({ op: "set_opening"; id: string; target: OpeningRef; kind: Kind; start: Pt; end: Pt } & Dims)
   | ({ op: "add_opening"; id: string; wall: WallRef; kind: Kind; start: Pt; end: Pt } & Dims)
@@ -416,7 +416,7 @@ export function applyOps(base: EditModel, ops: EditOp[]): EditModel {
         };
       }
     } else if (op.op === "add_wall") {
-      m = { ...m, walls: [...m.walls, { id: `new-${op.id}`, start: op.start, end: op.end, thickness: op.thickness, handles: [op.id], provenance: "user_modified" }] };
+      m = { ...m, walls: [...m.walls, { id: `new-${op.id}`, start: op.start, end: op.end, thickness: op.thickness, handles: [op.id], provenance: op.note ? "user_provided" : "user_modified" }] };
     } else if (op.op === "remove_wall") {
       const w = matchWall(m, op.target);
       if (w) m = { ...m, walls: m.walls.filter((x) => x !== w), openings: m.openings.filter((o) => o.wall_id !== w.id) };

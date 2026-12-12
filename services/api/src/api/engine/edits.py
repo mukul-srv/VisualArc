@@ -153,6 +153,7 @@ class AddWall(_Op):
     start: Pt
     end: Pt
     thickness: float = Field(gt=0, allow_inf_nan=False)
+    note: str | None = Field(None, max_length=200)  # set = the user confirmed a suggestion: measured from a picture, not typed
 
     @model_validator(mode="after")
     def _line(self) -> "AddWall":
@@ -227,6 +228,8 @@ class EditsRequest(_M):
     """The full ordered list of a floor's edits (replaces the stored list)."""
 
     edits: list[EditOp] = Field(max_length=DEFAULTS.max_edits)
+    # ids of the stored edits this list was built on; when given, a floor edited since is refused (409)
+    base: list[str] | None = Field(default=None, max_length=DEFAULTS.max_edits)
 
     @model_validator(mode="after")
     def _unique(self) -> "EditsRequest":
@@ -488,7 +491,8 @@ def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, laye
             segs = [*keep, _make(segs[left].handle, segs[left].layer, axis, c, _seg(segs[left], tol)[2], hi)]
         elif right is not None:
             segs = [*keep, _make(segs[right].handle, segs[right].layer, axis, c, lo, _seg(segs[right], tol)[3])]
-        else:
+        elif not any((a := _seg(s, tol)) and a[0] == axis and abs(a[1] - c) <= tol and a[2] <= lo + tol and a[3] >= hi - tol
+                     for s in segs):  # unless a line already runs across it: an added opening never broke the face
             segs = [*segs, _make(handle, layer, axis, c, lo, hi)]
     return segs
 
@@ -852,7 +856,7 @@ def opening_dimensions(ops: Sequence, settings: Settings = DEFAULTS) -> dict[str
 def modified_thickness(ops: Sequence, settings: Settings = DEFAULTS) -> set[str]:
     """Ids of the edits that give a wall a thickness the user chose (a new wall, or a changed thickness)."""
     tol = settings.edit_match_tolerance_mm
-    return {o.id for o in ops if o.op == "add_wall" or (o.op == "set_wall" and abs(o.thickness - o.target.thickness) > tol)}
+    return {o.id for o in ops if (o.op == "add_wall" and not o.note) or (o.op == "set_wall" and abs(o.thickness - o.target.thickness) > tol)}
 
 
 def apply_room_edits(rooms: list[Room], ops: Sequence) -> tuple[list[Room], list[Issue]]:
@@ -865,3 +869,23 @@ def apply_room_edits(rooms: list[Room], ops: Sequence) -> tuple[list[Room], list
             continue
         out[i] = out[i].model_copy(update={"name": op.name, "name_source": "user_modified"})
     return out, issues
+
+
+PICTURE_AUTO_NOTE = "built automatically from picture"  # the note on every wall of "read the picture and build"; the web app sends the same text
+
+
+def auto_read_issue(ops: Sequence, ref_cap: int = 20) -> list[Issue]:
+    """One warning when walls came from an automatic picture read and no edit follows it: a later saved edit = reviewed."""
+    auto = [i for i, o in enumerate(ops) if o.op == "add_wall" and o.note == PICTURE_AUTO_NOTE]
+    ids = [ops[i].id for i in auto]
+    if not ids or auto[-1] != len(ops) - 1:
+        return []
+    more = f"; first {ref_cap} listed" if len(ids) > ref_cap else ""
+    return [Issue(code="picture_auto_read", severity="warning", sources=[_ref(i) for i in ids[:ref_cap]],
+                  message=f"{len(ids)} wall(s) were read from the picture automatically, with low confidence: "
+                  f"check them in the plan editor{more}")]
+
+
+def confirmed_walls(ops: Sequence) -> set[str]:
+    """Ids of the new walls the user confirmed from a picture suggestion (thickness stays `user_provided`)."""
+    return {o.id for o in ops if o.op == "add_wall" and o.note}

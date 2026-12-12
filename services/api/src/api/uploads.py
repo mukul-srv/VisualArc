@@ -129,7 +129,7 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
             raise HTTPException(422, "empty upload: send the file as the request body")
         if is_pdf(path):  # the scale is the user's to confirm: nothing is converted yet
             return await _pdf_upload(path, upload_id, user, filename)
-        if is_dwg(path):  # converted to DXF in place; everything after is the DXF pipeline
+        if converted := is_dwg(path):  # converted to DXF in place; everything after is the DXF pipeline
             await run_in_threadpool(convert_in_place, path)
         if is_ifc(path):
             return await _ifc_upload(path, upload_id, user, filename)
@@ -145,6 +145,11 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
     except BaseException:
         path.unlink(missing_ok=True)  # no blob without its metadata row
         raise
+    if converted:
+        note = Issue(code="dwg_converted", severity="warning", message=(
+            "converted from DWG; the conversion is not always reliable, so check the plan against your drawing "
+            "(a DXF saved from your CAD program reads best)"))
+        path.with_name(path.name + ".dwg.json").write_text(note.model_dump_json(), "utf-8")
     return {"upload_id": upload_id, "inventory": inventory, **pre}
 
 

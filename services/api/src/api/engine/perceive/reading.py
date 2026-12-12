@@ -14,6 +14,7 @@ from functools import lru_cache
 import ezdxf
 from ezdxf import bbox as ezbbox
 
+from api.engine.adapters.dxf.interpret import UNIT_MM
 from api.engine.adapters.dxf.split import (
     Candidate,
     Split,
@@ -77,7 +78,7 @@ def _arcs(entities, shortest: float) -> list[_Arc]:
             found = [e] if kind == "ARC" else [
                 a for a in e.virtual_entities() if a.dxftype() == "ARC"
             ] if kind in ("INSERT", "LWPOLYLINE") else []
-        except (ValueError, TypeError, AttributeError, ezdxf.DXFError):
+        except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # ZeroDivisionError: a block inserted with a zero scale
             continue
         out += [_Arc(a.dxf.radius, math.radians((a.dxf.end_angle - a.dxf.start_angle) % 360))
                 for a in found if a.dxf.radius >= shortest]
@@ -133,8 +134,11 @@ def _sheet_plans(entities, segments, sheet, settings: Settings) -> tuple[tuple[S
         if got := where.get(e.dxf.handle):
             home = got.most_common(1)[0][0]
         else:
-            box = ezbbox.extents([e], fast=True)
-            centre = (box.center.x, box.center.y) if box.has_data else None
+            try:
+                box = ezbbox.extents([e], fast=True)
+            except (ZeroDivisionError, AttributeError, ValueError, TypeError):  # no extent: zero-scale block, DIMENSION missing its text point
+                box = None
+            centre = (box.center.x, box.center.y) if box and box.has_data else None
             home = next((n for n, p in enumerate(sheet.plans) if centre and inside(p.bbox, centre, 0.0)),
                         "outside every plan")
         if isinstance(home, int):
@@ -208,11 +212,24 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
                             f"from {seen}). Change the scale if a known length is different"))
     elif not result.applied and result.ratio is not None:
         guess = result.ratio
+        # exactly one other common unit giving a plausible footprint is the suggestion: the user confirms it once
+        fits = [n for n, mm in UNIT_MM.items() if mm != k and lo <= _span(judged) * mm <= hi]
+        if len(fits) > 1 and result.candidates:  # several plausible sizes: keep the units the strongest cue's spread allows
+            top = result.candidates[0]
+            fits = [n for n in fits if top.low <= UNIT_MM[n] / k <= top.high * (1 + 1e-6)]
+        if len(fits) == 1 and not lo <= span <= hi:
+            unit, guess = fits[0], UNIT_MM[fits[0]] / k
+            how = f"the header's units give an implausible footprint and {unit} gives a plausible one"
+            tips = [Suggestion(kind="units", value=unit, label=f"use units {unit}"),
+                    Suggestion(kind="scale", value=f"{guess:.4g}", label=f"use scale 1:{guess:.4g} ({unit})")]
+        else:
+            how = f"best guess 1:{guess:.4g}, from {seen}"
+            tips = [Suggestion(kind="scale", value=f"{guess:.4g}", label=f"use scale 1:{guess:.4g}")]
         blocked = Issue(
             code="scale_unconfirmed", severity="blocking",
             message=f"the drawing is only {span:.0f} mm across as drawn, so its real size is not certain: give the "
-            f"scale (1:N), or 1 if the sizes are right. Best guess 1:{guess:.4g}, from {seen}",
-            suggestions=[Suggestion(kind="scale", value=f"{guess:.4g}", label=f"use scale 1:{guess:.4g}")])
+            f"scale (1:N), or 1 if the sizes are right. Suggested 1:{guess:.4g}: {how}",
+            suggestions=tips)
     else:
         return mine
 
