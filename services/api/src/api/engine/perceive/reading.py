@@ -14,6 +14,7 @@ from functools import lru_cache
 import ezdxf
 from ezdxf import bbox as ezbbox
 
+from api.engine.adapters.dxf.interpret import UNIT_MM
 from api.engine.adapters.dxf.split import (
     Candidate,
     Split,
@@ -211,11 +212,24 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
                             f"from {seen}). Change the scale if a known length is different"))
     elif not result.applied and result.ratio is not None:
         guess = result.ratio
+        # exactly one other common unit giving a plausible footprint is the suggestion: the user confirms it once
+        fits = [n for n, mm in UNIT_MM.items() if mm != k and lo <= _span(judged) * mm <= hi]
+        if len(fits) > 1 and result.candidates:  # several plausible sizes: keep the units the strongest cue's spread allows
+            top = result.candidates[0]
+            fits = [n for n in fits if top.low <= UNIT_MM[n] / k <= top.high * (1 + 1e-6)]
+        if len(fits) == 1 and not lo <= span <= hi:
+            unit, guess = fits[0], UNIT_MM[fits[0]] / k
+            how = f"the header's units give an implausible footprint and {unit} gives a plausible one"
+            tips = [Suggestion(kind="units", value=unit, label=f"use units {unit}"),
+                    Suggestion(kind="scale", value=f"{guess:.4g}", label=f"use scale 1:{guess:.4g} ({unit})")]
+        else:
+            how = f"best guess 1:{guess:.4g}, from {seen}"
+            tips = [Suggestion(kind="scale", value=f"{guess:.4g}", label=f"use scale 1:{guess:.4g}")]
         blocked = Issue(
             code="scale_unconfirmed", severity="blocking",
             message=f"the drawing is only {span:.0f} mm across as drawn, so its real size is not certain: give the "
-            f"scale (1:N), or 1 if the sizes are right. Best guess 1:{guess:.4g}, from {seen}",
-            suggestions=[Suggestion(kind="scale", value=f"{guess:.4g}", label=f"use scale 1:{guess:.4g}")])
+            f"scale (1:N), or 1 if the sizes are right. Suggested 1:{guess:.4g}: {how}",
+            suggestions=tips)
     else:
         return mine
 

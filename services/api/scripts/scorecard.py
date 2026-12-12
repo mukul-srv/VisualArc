@@ -40,6 +40,12 @@ def outcome(blocking: list[str], walls: int, rooms: int, unclosed: int) -> tuple
 def score(path: Path, ratio: float | None = None, from_pdf: bool = False) -> dict:
     doc = load_doc(path)
     k, reading = read_scale(doc, scale_ratio=ratio)
+    unit = None
+    if reading.blocked and ratio is None:  # a suggested unit is read as a suggested PDF scale is: the user would confirm it
+        unit = next((s for s in reading.blocked.suggestions if s.kind == "units"), None)
+        if unit:
+            ratio = float(next(s.value for s in reading.blocked.suggestions if s.kind == "scale"))
+            k, reading = read_scale(doc, scale_ratio=ratio)
     split = floor_split(doc, k, DEFAULTS, reading) if k and not reading.blocked else None
     cands = split.candidates if split else []
     scopes = [FloorScope(c.handles, c.bbox[:2], tuple(split.issues)) for c in cands] if len(cands) > 1 else [None]
@@ -78,7 +84,7 @@ def score(path: Path, ratio: float | None = None, from_pdf: bool = False) -> dic
         "blocking": sum(i.severity == "blocking" for i in issues),
         "warnings": sum(i.severity == "warning" for i in issues),
         "mm_per_unit": k and round(k, 2),
-        "scale": ("asked" if reading.blocked else f"units {reading.units}" if reading.units
+        "scale": (f"units {unit.value} suggested" if unit else "asked" if reading.blocked else f"units {reading.units}" if reading.units
                   else f"1:{reading.factor:.4g} {reading.source}" if reading.source else ""),
     }
 
