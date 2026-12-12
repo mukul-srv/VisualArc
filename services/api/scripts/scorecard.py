@@ -3,8 +3,8 @@ A drawing with several floors is read floor by floor, as the confirmed split wou
 the user's scale for the extra files only.
 
 `--corpus [DIR]` scores every drawing under DIR (default fixtures/local; never committed) with an outcome: full,
-partial or fail, and why. DWG goes through the app's converter, vector PDF through the PDF adapter at the first
-scale it suggests. `DIR/answers.json` ({file name: scale ratio}) answers the scale question for a file. "full" is
+partial or fail, and why. DWG goes through the app's converter, vector PDF through the PDF adapter, every page at its first
+scale suggested, the best page kept. `DIR/answers.json` ({file name: scale ratio}) answers the scale question for a file. "full" is
 a candidate only: the owner confirms it by eye."""
 
 import json
@@ -25,6 +25,7 @@ from api.engine.settings import DEFAULTS
 ROOT = Path(__file__).resolve().parents[3] / "fixtures"
 COLUMNS = ("file", "floors", "walls", "rooms", "openings", "blocking", "warnings", "mm_per_unit", "scale",
            "labelled", "unclosed", "outcome", "reason")
+RANK = {"fail": 0, "partial": 1, "full": 2}
 KINDS = (".dxf", ".dwg", ".pdf", ".png", ".jpg", ".jpeg")
 ROOM_WORD = re.compile(r"\b(" + "|".join(DEFAULTS.room_words) + r")\b", re.IGNORECASE)
 
@@ -100,14 +101,20 @@ def score_corpus_file(path: Path, ratio: float | None = None) -> dict:
         pages = [p for p in inspect_pdf(path)["pages"] if not p["raster_only"]]
         if not pages:
             return {**fail, "reason": "scanned PDF: trace by hand only"}
-        # shortcut: reads one page, the first with a suggested scale; a user could pick another
-        page = next((p for p in pages if p["scale_candidates"]), pages[0])
-        ratio = ratio or next((c["ratio"] for c in page["scale_candidates"]), None)
-        if not ratio:
+        # a sheet set holds one floor plan among details: every page with a suggested scale is read, the best one is the row
+        tries = [(p, ratio or c["ratio"]) for p in pages for c in p["scale_candidates"][:1]]
+        if not tries:
             return {**fail, "reason": "scale asked, none suggested"}
-        convert_pdf(path, dxf, page["number"], ratio * MM_PER_PT_AT_1)
-        return {**score(dxf, from_pdf=True), "file": path.name[:44], "scale": f"1:{ratio:g} pdf"}
-
+        best = None
+        for page, r in tries:
+            try:
+                convert_pdf(path, dxf, page["number"], r * MM_PER_PT_AT_1)
+                row = {**score(dxf, from_pdf=True), "file": path.name[:44], "scale": f"1:{r:g} pdf p{page['number']}"}
+            except Exception as e:  # noqa: BLE001 - a page over a limit is a result for that page
+                row = {**fail, "reason": f"{type(e).__name__}: {e}"[:80], "walls": 0, "rooms": 0}
+            if best is None or (RANK[row["outcome"]], row.get("rooms", 0)) > (RANK[best["outcome"]], best.get("rooms", 0)):
+                best = row
+        return best
 
 def main(args: list[str]) -> None:
     ratio, answers, corpus = None, {}, args[:1] == ["--corpus"]
