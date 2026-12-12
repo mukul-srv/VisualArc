@@ -211,7 +211,6 @@ def put_calibration(pid: str, floor_id: str, req: Calibration, user: CurrentUser
     return u
 
 
-
 @lru_cache(maxsize=16)
 def _suggest(blob: str, mm_per_px: float) -> dict:
     """Cached per stored picture and scale: the picture of a blob never changes, so (blob, scale) is its identity."""
@@ -219,7 +218,7 @@ def _suggest(blob: str, mm_per_px: float) -> dict:
 
 
 @public_router.get("/projects/{pid}/floors/{floor_id}/underlay/suggestions")
-async def get_suggestions(pid: str, floor_id: str, who: Principal):
+def get_suggestions(pid: str, floor_id: str, who: Principal):
     """Walls and room names found in the picture, in plan mm, for the user to confirm one by one or all at once.
     Suggestions only: nothing is saved. Needs the scale first."""
     with session() as db:
@@ -229,4 +228,7 @@ async def get_suggestions(pid: str, floor_id: str, who: Principal):
         raise HTTPException(409, "Set the scale of the picture first (two points and their real distance), then suggestions can be made.")
     if not blob_path(f"underlays/{u['blob']}.png").is_file():
         raise HTTPException(404, "the underlay image is missing")
-    return await run_in_threadpool(_suggest, u["blob"], float(u["calibration"]["mm_per_px"]))
+    try:
+        return _suggest(u["blob"], float(u["calibration"]["mm_per_px"]))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e

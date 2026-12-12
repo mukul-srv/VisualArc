@@ -481,6 +481,11 @@ class Settings:
     raster_min_overlap: float = 0.6  # share of the shorter line of a pair that faces the other
     raster_hatch_lines: int = 4  # this many parallel lines within a wall's reach on one side = hatch, not a wall
     raster_ocr_min_score: float = 0.6
+    raster_max_lines: int = 600  # longest lines kept for pairing: pairing is quadratic, a noisy photo must not hang a worker
+    raster_single_min_mm: float = 1000.0  # a one-line wall is at least this long
+    raster_single_join_mm: float = 200.0  # both ends of a one-line wall must lie this close to another long line
+    raster_single_thickness_mm: float = 150.0  # ASSUMED thickness of a one-line wall: the picture does not show it
+    raster_snap_factor: float = 1.0  # a wall end moves to a crossing wall's centreline within this many wall thicknesses
     # IFC elements (IfcElement + IfcSpace) per file, PROVISIONAL: the largest round-trip fixture has 74, so 2000 is
     # 25x that; a file past it means minutes of meshing in a thread that cannot be cancelled.
     max_ifc_elements: int = 2000
