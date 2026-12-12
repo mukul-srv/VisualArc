@@ -6,6 +6,7 @@ A-DOOR/A-GLAZ filling wall gaps (ADR-002). Everything is converted to mm via
 $INSUNITS.
 """
 import math
+import re
 import tempfile
 from collections import Counter
 from collections.abc import Sequence
@@ -84,6 +85,7 @@ from api.engine.geometry2d.role import resolve_roles
 from api.engine.geometry2d.roof_style import flat_roof_label
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import Label, find_rooms
+from api.engine.geometry2d.singles import single_line_walls
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.stairwell import stairwell_holes
 from api.engine.geometry2d.terrace import infer_inside, plan_terrace
@@ -1142,6 +1144,36 @@ def read_dxf(
     res = resolve_openings(segments, markers, settings, tuple(arc_centres))
     paired, pieces = res.walls, res.junctions
     virtual = []  # edges that close a room outline and are not built
+    if paired and (extra := single_line_walls(res.segments, paired, settings)):
+        # single lines are read only when the double-line walls leave a room (a room-word label, or any room) open
+        tl = [(x.start, x.end) for x in segments] if inferred_walls else ()
+        word = re.compile(r"\b(" + "|".join(map(re.escape, settings.room_words)) + r")\b", re.IGNORECASE)
+        wanted = [x for x in labels if word.search(x.text)]
+
+        def read_rooms(ps, joined):
+            fills_, virt_, iss_ = complete(ps, res.junctions, settings) if joined else ([], [], [])
+            got, _ = find_rooms(ps, [*res.junctions, *fills_, *virt_], labels, settings, tl)
+            hit = {r.ref.entity_handle for p in got for r in p.labels}
+            # room-word labels closed in are the evidence a room is real; without any label, the room count
+            return (sum(x.ref.entity_handle in hit for x in wanted), 0 if wanted else len(got)), fills_, virt_, iss_
+
+        joined = inferred_walls or settings.close_rooms_when_none
+        base = read_rooms(paired, inferred_walls)
+        if base[0] == (0, 0) and joined:
+            base = read_rooms(paired, True)
+        if base[0] == (0, 0) or base[0][0] < len(wanted):
+            trial = read_rooms([*paired, *extra], joined)
+            if trial[0] > base[0]:
+                paired = [*paired, *extra]
+                if not inferred_walls:  # the inferred path completes right below
+                    pieces, virtual = [*pieces, *trial[1]], trial[2]
+                    issues += trial[3]
+                issues.append(Issue(
+                    code="single_line_walls_used", severity="warning",
+                    message=f"{len(extra)} single-line wall(s) were read at an assumed thickness of "
+                    f"{settings.raster_single_thickness_mm:g} mm (defaulted: a single line shows no thickness) because "
+                    "the double-line walls leave rooms open; check them and set the real thickness",
+                    sources=[x.sources[0].ref for x in extra][:settings.unmapped_ref_cap]))
     if inferred_walls:
         doors_from_jambs(res, markers)
         fills, virtual, completion_issues = complete(paired, pieces, settings)
@@ -1333,6 +1365,7 @@ def read_dxf(
                 value=w.thickness,
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
                 else "user_provided" if any(s.handle in confirmed for s in w.sources)
+                else "defaulted" if w.single
                 else "inferred" if inferred_walls or scaled or w.cavity else "user_provided" if from_user else "source_extracted",
             ),
             height=height,
