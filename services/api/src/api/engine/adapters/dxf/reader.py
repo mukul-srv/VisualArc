@@ -1158,7 +1158,7 @@ def read_dxf(
 
     def fallback_gain(r, segs):
         """The extra single-line walls, and whether they open rooms the double-line walls leave open."""
-        extra_ = single_line_walls(r.segments, r.walls, settings) if r.walls else []
+        extra_ = single_line_walls(r.segments, r.walls, settings)
         if not extra_:
             return extra_, None
         joined_now[0] = inferred_walls
@@ -1170,6 +1170,8 @@ def read_dxf(
             return extra_, None
         joined_now[0] = joined
         trial_ = read_rooms([*r.walls, *extra_], r.junctions, segs)
+        if not r.walls and not trial_[0][0]:  # single lines alone (a sheet frame, a box) are a plan only by named rooms
+            return extra_, None
         return extra_, trial_ if trial_[0] > base_[0] else None
 
     # The fallback is decided on the drawing as read, before the user's edits: an edit that closes the rooms must not
@@ -1197,8 +1199,13 @@ def read_dxf(
             code="single_line_walls_used", severity="warning",
             message=f"{len(extra)} single-line wall(s) were read at an assumed thickness of "
             f"{settings.raster_single_thickness_mm:g} mm (defaulted: a single line shows no thickness) because "
-            "the double-line walls leave rooms open; check them and set the real thickness",
+            + ("the double-line walls leave rooms open" if res.walls else "the drawing has no double-line walls")
+            + "; check them and set the real thickness",
             sources=[x.sources[0].ref for x in extra][:settings.unmapped_ref_cap]))
+        on = Counter(x.sources[0].ref.layer for x in extra)  # an unmapped layer's lines now partly read: say so
+        issues = [i.model_copy(update={"message": f"{i.message}; {on[i.sources[0].layer]} of its lines were then "
+                                       "read as single-line walls (single_line_walls_used)"})
+                  if i.code == "unmapped_layer" and i.sources and on[i.sources[0].layer] else i for i in issues]
     if inferred_walls:
         doors_from_jambs(res, markers)
         fills, virtual, completion_issues = complete(paired, pieces, settings)

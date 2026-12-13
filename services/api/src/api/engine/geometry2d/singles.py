@@ -2,6 +2,7 @@
 it is long, axis-aligned, lies on no double-line wall, is no hatch, and both its ends meet a double-line wall or another
 such line (dimension lines end in ticks, lettering is short) and the group it belongs to meets a double-line wall.
 Their thickness is not drawn: it is the assumed default (`raster_single_thickness_mm`), marked `defaulted`.
+With no double-line wall at all, the largest group of meeting lines is the building.
 Limits are shared with the picture path (`raster_single_*`, `raster_hatch_lines`)."""
 
 from shapely.geometry import LineString, Point
@@ -58,6 +59,12 @@ def single_line_walls(segments: list[Segment], walls: list[PairedWall], settings
         ok.append(all(met))
         near_wall.append(to_wall)
     anchored = {root(i) for i in range(len(keep)) if near_wall[i]}
+    if not walls and keep:  # a plan in single lines only: the building is the largest group of lines that meet
+        size: dict[int, float] = {}
+        for i, (_, _, ln, _) in enumerate(keep):
+            if ok[i]:
+                size[root(i)] = size.get(root(i), 0.0) + ln.length
+        anchored = {max(size, key=size.get)} if size else set()
     out = []
     taken = {w.id for w in walls}
     n = len(walls)
