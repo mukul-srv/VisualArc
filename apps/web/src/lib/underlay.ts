@@ -1,7 +1,7 @@
 import { API_BASE, send } from "./api";
 import type { Floor } from "./project";
 
-// Trace-assist underlay: a picture under an empty floor, to trace over by hand. Nothing is detected.
+// Trace-assist underlay: a picture under an empty floor, to trace over by hand; walls found in it are only suggestions.
 // Image pixel (px, py) has its origin top-left, y down; plan mm has y up. With m = mm per pixel,
 // pixel (px, py) is plan (px * m, (height_px - py) * m): the picture's bottom-left corner is the plan origin.
 type Fetch = typeof fetch;

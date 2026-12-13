@@ -6,12 +6,13 @@ import type { DraftResult } from "../lib/jobs";
 import type { FixAction } from "../lib/issues";
 import { IssueList } from "./IssueList";
 import { PlanOverlay } from "./PlanOverlay";
-
-const m2 = (mm2: number) => (mm2 / 1e6).toFixed(1);
+import { m2 } from "../lib/building-view";
+import { commonScale } from "../lib/scale";
+import { DetectedChip } from "./DetectedChip";
 
 /** Guided review before saving: per floor the plan drawn from the draft, stats and issues with fix
  *  actions. Accept is disabled while blocking issues remain. Nothing here is stored. */
-export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: boolean; progress?: ReactNode; onClose: () => void; onFix: (a: FixAction) => void; onRerun: () => void; onAccept: () => void }) {
+export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: boolean; progress?: ReactNode; onClose: () => void; onFix: (a: FixAction) => void; onRerun: () => void; onAccept: () => void; onScale: () => void }) {
   const { draft } = p;
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -30,6 +31,9 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
     <dialog ref={dialog} className="review" aria-labelledby="review-heading" onCancel={(e) => p.busy && e.preventDefault()} onClose={() => !dialog.current?.open && p.onClose()}>
     <section aria-label="Review">
       <h2 id="review-heading" tabIndex={-1} ref={heading}>Review before saving</h2>
+      <DetectedChip floors={draft.floors.length} scale={commonScale(draft.floors.map((f) => f.scale))}
+        walls={draft.floors.every((f) => f.stats) ? draft.floors.reduce((n, f) => n + f.stats!.walls, 0) : undefined}
+        needsScale={draft.floors.some((f) => f.issues.some((i) => i.code === "scale_unconfirmed"))} onChange={p.busy ? undefined : p.onScale} />
       {draft.floors.map((f, n) => (
         <div key={f.key ?? n} className="review-floor">
           {f.name && <h3>{f.name}</h3>}
@@ -37,7 +41,7 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
             <p>
               {f.stats.walls} walls,{" "}
               {f.stats.openings > 0 ? `${f.stats.openings} doors and windows` : "No doors or windows found"},{" "}
-              {f.stats.rooms > 0 ? `${f.stats.rooms} rooms, ${m2(f.stats.area)} m² total room area` : "No rooms found yet"}
+              {f.stats.rooms > 0 ? `${f.stats.rooms} rooms, ${m2(f.stats.area)} total room area` : "No rooms found yet"}
             </p>
           )}
           <div className="review-cols">

@@ -1,0 +1,112 @@
+"""Intent completion (engine/perceive/complete.py): synthetic plans on a layer whose name says nothing."""
+
+from dataclasses import replace
+from itertools import pairwise
+from pathlib import Path
+
+import ezdxf
+
+from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.perceive import walls as perceive_walls
+from api.engine.settings import DEFAULTS
+
+H = {"wall_height": 2700, "ceiling_height": 2700}
+
+
+def _read(tmp_path: Path, lines, settings=DEFAULTS):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    for a, b in lines:
+        doc.modelspace().add_line(a, b, dxfattribs={"layer": "SCAN"})
+    path = tmp_path / "scan.dxf"
+    doc.saveas(path)
+    p = read_dxf(path, settings=settings, **H)
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    return p.buildings[0].floors[0], {i.code: i for i in p.issues}
+
+
+def _rect(x0, y0, x1, y1):
+    return list(pairwise([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]))
+
+
+def _open_bottom():
+    """6 x 4 m room with 200 mm walls, without the bottom wall's two face lines (given by the caller)."""
+    return [(a, b) for a, b in _rect(0, 0, 6000, 4000) + _rect(200, 200, 5800, 3800) if not a[1] == b[1] <= 200]
+
+
+def _two_rooms(gap: float):
+    """The room split by a 100 mm partition from the top wall down, stopping `gap` short of the bottom wall."""
+    inner = [(a, b) for a, b in _rect(200, 200, 5800, 3800) if not a[1] == b[1] == 3800]
+    return [*_rect(0, 0, 6000, 4000), *inner, ((200, 3800), (3000, 3800)), ((3100, 3800), (5800, 3800)),
+            ((3000, 200 + gap), (3000, 3800)), ((3100, 200 + gap), (3100, 3800))]
+
+
+def test_an_end_that_almost_meets_a_wall_is_joined_and_marked(tmp_path):
+    floor, issues = _read(tmp_path, _two_rooms(150))
+    assert len(floor.rooms) == 2
+    assert "inferred" in issues["wall_ends_joined"].message and issues["wall_ends_joined"].sources
+    (partition,) = [w for w in floor.walls if w.thickness.value == 100]
+    assert min(partition.centreline.start[1], partition.centreline.end[1]) == 350  # the measured end stays
+
+
+def test_a_doorway_beside_a_corner_closes_the_room_without_building_anything(tmp_path):
+    floor, issues = _read(tmp_path, _two_rooms(900))
+    assert len(floor.rooms) == 2
+    assert "room_closed_virtually" in issues and "wall_ends_joined" not in issues
+    assert not [j for j in floor.junctions if any(2900 < x < 3200 and 250 < y < 1000 for x, y in j.polygon)]
+
+
+def test_a_third_line_inside_a_wall_is_a_window(tmp_path):
+    bottom = [((0, 0), (6000, 0)), ((200, 200), (5800, 200)), ((2000, 100), (3200, 100))]
+    floor, issues = _read(tmp_path, _open_bottom() + bottom)
+    (o,) = floor.openings
+    assert (o.kind, o.width.value, o.width.source) == ("window", 1200, "inferred")
+    assert len(floor.walls) == 4 and len(floor.rooms) == 1 and "window_from_inner_lines" in issues
+
+
+def test_when_windows_never_settle_the_valid_ones_stay_and_the_rest_are_reported(tmp_path, monkeypatch):
+    resolve = perceive_walls.resolve_openings
+
+    def refuse_left(segments, markers, settings):  # the left window never makes an opening
+        res = resolve(segments, markers, settings)
+        return replace(res, openings=[o for o in res.openings if o.marker.rect[0] > 2000])
+
+    monkeypatch.setattr(perceive_walls, "resolve_openings", refuse_left)
+    bottom = [((0, 0), (6000, 0)), ((200, 200), (5800, 200)), ((800, 100), (1700, 100)), ((3000, 100), (4200, 100))]
+    floor, issues = _read(tmp_path, _open_bottom() + bottom, replace(DEFAULTS, auto_window_attempts=1))
+    assert [(o.kind, o.width.value) for o in floor.openings if o.width.value == 1200] == [("window", 1200)]
+    assert "1 window(s)" in issues["window_from_inner_lines"].message
+    assert "1 line(s)" in issues["window_lines_not_read"].message and issues["window_lines_not_read"].sources
+
+
+def test_a_gap_with_jambs_is_a_door(tmp_path):
+    bottom = [((0, 0), (2000, 0)), ((2900, 0), (6000, 0)), ((200, 200), (2000, 200)), ((2900, 200), (5800, 200)),
+              ((2000, 0), (2000, 200)), ((2900, 0), (2900, 200))]
+    floor, issues = _read(tmp_path, _open_bottom() + bottom)
+    assert [(o.kind, o.width.value) for o in floor.openings] == [("door", 900)]
+    assert "jamb lines" in issues["unmarked_gap_bridged"].message and len(floor.rooms) == 1
+
+
+def test_dashes_drawn_as_pieces_are_not_walls(tmp_path):
+    dashes = [((800 + 400 * i, y), (1000 + 400 * i, y)) for i in range(5) for y in (2000, 2150)]
+    floor, issues = _read(tmp_path, _two_rooms(0) + dashes)
+    assert "10 dashed" in issues["noise_segments_skipped"].message
+    assert len(floor.rooms) == 2
+
+
+def test_traced_fragments_become_straight_walls(tmp_path):
+    wobble = (0, 6, -5, 4, -6)
+    lines = []
+    for a, b in _rect(0, 0, 6000, 4000) + _rect(200, 200, 5800, 3800):
+        n = int(max(abs(b[0] - a[0]), abs(b[1] - a[1])) // 120)
+        across = 1 if a[1] == b[1] else 0
+        pts = []
+        for i in range(n + 1):
+            p = [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]
+            p[across] += wobble[i % len(wobble)]
+            pts.append(tuple(p))
+        lines += pairwise(pts)
+    floor, issues = _read(tmp_path, lines)
+    assert len(floor.walls) == 4 and len(floor.rooms) == 1
+    assert all(abs(w.thickness.value - 200) < 10 and w.thickness.source == "inferred" for w in floor.walls)
+    assert issues["traced_lines_straightened"].sources and "plausibility" in issues["traced_lines_straightened"].message

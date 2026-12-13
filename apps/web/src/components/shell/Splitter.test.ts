@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
-import { clampSize, sizeForKey, STEP } from "./Splitter";
+import { clamp } from "../../lib/site";
+import { sizeForKey, STEP } from "./Splitter";
 
 test("clamp keeps size in range", () => {
-  expect(clampSize(5, 10, 20)).toBe(10);
-  expect(clampSize(50, 10, 20)).toBe(20);
-  expect(clampSize(15, 10, 20)).toBe(15);
+  expect(clamp(5, 10, 20)).toBe(10);
+  expect(clamp(50, 10, 20)).toBe(20);
+  expect(clamp(15, 10, 20)).toBe(15);
 });
 
 test("arrow keys step, clamp, and ignore other keys", () => {

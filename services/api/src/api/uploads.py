@@ -6,6 +6,7 @@ used; the file is stored under a server-generated id.
 """
 
 
+import os
 import shutil
 import uuid
 from dataclasses import asdict
@@ -15,20 +16,27 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import func, select
 
 from api.access import owned
 from api.auth import CurrentUser, current_user, user_rate_limit
-from api.db import UploadRow, session
+from api.db import GenerationRow, UploadRow, session
 from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
-from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, resolve_scale
-from api.engine.adapters.dxf.split import FloorScope, detect_floors, excluded_issue
+from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, read_scale
+from api.engine.adapters.dxf.split import FloorScope, excluded_issue
 from api.engine.adapters.ifc.reader import is_ifc, open_ifc, read_ifc, storeys
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1, ratio_from_two_points
 from api.engine.canonical.model import Issue
+from api.engine.perceive.reading import floor_split
 from api.engine.settings import DEFAULTS
-from api.generations import GenerationRequest, read_project, request_settings
+from api.generations import (
+    GenerationRequest,
+    pdf_scale_note,
+    read_project,
+    request_settings,
+)
 from api.layer_conventions import preflight, save_conventions
 from api.pipeline import has_blocking
 from api.projects import FloorRequest, add_floor, create_project, record_version
@@ -73,13 +81,27 @@ def _dxf_preflight(path) -> tuple[dict, dict]:
     return build_inventory(path, doc=doc), preflight(path, project, DEFAULTS, doc=doc)
 
 
+def _check_quota(user_id: str) -> None:
+    with session() as db:
+        # only uploads no model was built from yet: used ones are history, not a lifetime cap
+        used = select(1).where(GenerationRow.request["upload_id"].astext == UploadRow.id)
+        if db.scalar(select(func.count()).select_from(UploadRow).where(
+                UploadRow.owner_id == user_id, ~used.exists())) >= int(os.environ.get("MAX_USER_UPLOADS", "100")):
+            raise HTTPException(429, "too many uploads stored for this account")
+
+
+def _record_upload(upload_id: str, user_id: str, filename: str | None) -> None:
+    """Sync (DB): run in a thread. The name is display only: the base name the client claims, never a path."""
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
+    with session() as db:
+        db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user_id, filename=name))
+        db.commit()
+
+
 async def _ifc_upload(path, upload_id: str, user, filename: str | None) -> dict:
     """An IFC body: read once for the issues and the storeys; the project is made by POST /uploads/{id}/ifc."""
     project, floors = await run_in_threadpool(_ifc_read, path)
-    with session() as db:
-        name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
-        db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user.id, filename=name))
-        db.commit()
+    await run_in_threadpool(_record_upload, upload_id, user.id, filename)
     return {"upload_id": upload_id, "kind": "ifc", "storeys": floors,
             "inventory": {"layers": [], "entity_counts": {}},  # DXF-only parts of the contract: empty
             "issues": [i.model_dump(mode="json") for i in project.issues], "needs": [],
@@ -92,16 +114,14 @@ async def _pdf_upload(path, upload_id: str, user, filename: str | None) -> dict:
     if all(p["raster_only"] for p in info["pages"]):
         raise InputError("this PDF is a scanned image with no vector drawing. A scan can be traced by hand "
                          "instead (trace-assist: on the project Floors tab, Trace a floor from an image); a PDF exported from CAD converts directly.")
-    with session() as db:
-        name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
-        db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user.id, filename=name))
-        db.commit()
+    await run_in_threadpool(_record_upload, upload_id, user.id, filename)
     return {"upload_id": upload_id, **info, "inventory": {"layers": [], "entity_counts": {}}, "issues": [],
             "needs": ["scale"], "floor_candidates": []}
 
 
 @router.post("/uploads", status_code=201, dependencies=[Depends(user_rate_limit("upload", "UPLOAD_RATE_LIMIT_PER_MIN", 30))])
 async def create_upload(request: Request, user: CurrentUser, filename: str | None = None) -> dict:
+    await run_in_threadpool(_check_quota, user.id)
     upload_id = new_id()
     path = request.state.path = upload_path(upload_id)
     try:
@@ -109,7 +129,7 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
             raise HTTPException(422, "empty upload: send the file as the request body")
         if is_pdf(path):  # the scale is the user's to confirm: nothing is converted yet
             return await _pdf_upload(path, upload_id, user, filename)
-        if is_dwg(path):  # converted to DXF in place; everything after is the DXF pipeline
+        if converted := is_dwg(path):  # converted to DXF in place; everything after is the DXF pipeline
             await run_in_threadpool(convert_in_place, path)
         if is_ifc(path):
             return await _ifc_upload(path, upload_id, user, filename)
@@ -121,15 +141,15 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
         path.unlink(missing_ok=True)  # size limit, client disconnect, bug: no orphan
         raise
     try:
-        with session() as db:
-            # display only: the base name of what the client says it uploaded, never used as a path
-            name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255] or None
-            db.add(UploadRow(id=upload_id, blob_key=upload_key(upload_id), owner_id=user.id,
-                             filename=name))
-            db.commit()
+        await run_in_threadpool(_record_upload, upload_id, user.id, filename)
     except BaseException:
         path.unlink(missing_ok=True)  # no blob without its metadata row
         raise
+    if converted:
+        note = Issue(code="dwg_converted", severity="warning", message=(
+            "converted from DWG; the conversion is not always reliable, so check the plan against your drawing "
+            "(a DXF saved from your CAD program reads best)"))
+        path.with_name(path.name + ".dwg.json").write_text(note.model_dump_json(), "utf-8")
     return {"upload_id": upload_id, "inventory": inventory, **pre}
 
 
@@ -170,10 +190,13 @@ def split_plan(upload_id: str, req: GenerationRequest, rows: list[FloorConfirm],
     except InputError as e:
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
     settings = request_settings(req)
-    k = resolve_scale(doc, req.units, req.units_override)
+    k, reading = read_scale(doc, settings, req.units, req.units_override, req.scale_ratio,
+                            scale_from_user=pdf_scale_note(path) is not None)
     if k is None:
         raise HTTPException(422, "units missing, conflicting or unsupported; supply units")
-    split = detect_floors(doc, k, settings)
+    if reading.blocked:
+        raise HTTPException(422, reading.blocked.message)
+    split = floor_split(doc, k, settings, reading)
     cands = {c.key: c for c in split.candidates}
     if len(cands) < 2:
         raise HTTPException(422, "this upload has no floor split to confirm")

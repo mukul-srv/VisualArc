@@ -1,4 +1,4 @@
-import { API_BASE, send, type FloorParams, type GenerationParams, type Issue, type Failure, type Result } from "./api";
+import { API_BASE, send, type FloorParams, type GenerationParams, type Issue, type Failure, type Result, type DrawingScale } from "./api";
 import { finishJob, progressJob, startJob } from "./job-store";
 import type { OverlayData } from "./overlay";
 import type { Floor } from "./project";
@@ -88,7 +88,7 @@ const startPost = startReq("POST");
 export const generateJob = (params: GenerationParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
   run<{ generation_id: string; issues: Issue[] }>("Generate model", startPost("/generations", params, f), onProgress, f, intervalMs, undefined, signal);
 
-export const changeParametersJob = (projectId: string, values: Record<string, number | string | null>, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
+export const changeParametersJob = (projectId: string, values: Record<string, number | string | null | Record<string, number>>, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
   run<{ version: number; issues: Issue[] }>("Change parameters", startPost(`/projects/${projectId}/parameters`, values, f), onProgress, f, intervalMs, undefined, signal);
 
 export const addFloorJob = (projectId: string, params: FloorParams, onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
@@ -101,6 +101,7 @@ export type DraftFloor = {
   issues: Issue[];
   stats: { walls: number; openings: number; rooms: number; area: number } | null; // area in mm2
   overlay: Omit<OverlayData, "floor_id"> | null;
+  scale?: DrawingScale | null;
 };
 export type DraftResult = { floors: DraftFloor[]; blocking: boolean };
 export type DraftBody = Omit<GenerationParams, "upload_id"> & { floors?: unknown[]; conventions?: unknown };
@@ -110,8 +111,8 @@ export const draftJob = (uploadId: string, body: DraftBody, onProgress?: (p: Job
 
 /** Replace a floor's edits (the full ordered list) and regenerate that floor. A blocking edit comes back as a failed
  *  job with its issues (kind "blocked"); nothing is saved then. */
-export const saveEditsJob = (projectId: string, floorId: string, edits: unknown[], onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal) =>
-  run<{ version: number; issues: Issue[] }>("Save plan edits", startReq("PUT")(`/projects/${projectId}/floors/${floorId}/edits`, { edits }, f), onProgress, f, intervalMs, undefined, signal);
+export const saveEditsJob = (projectId: string, floorId: string, edits: unknown[], onProgress?: (p: JobProgress) => void, f: Fetch = fetch, intervalMs = 500, signal?: AbortSignal, base?: string[]) =>
+  run<{ version: number; issues: Issue[] }>("Save plan edits", startReq("PUT")(`/projects/${projectId}/floors/${floorId}/edits`, { edits, base }, f), onProgress, f, intervalMs, undefined, signal);
 
 const BAKE_TIMEOUT_MS = 45 * 60 * 1000; // a CPU bake can take minutes, and waits behind other bakes
 

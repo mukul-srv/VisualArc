@@ -5,6 +5,8 @@ import { expect, type Page } from "@playwright/test";
 // `known`: rule ids already failing on the untouched app (characterisation); each caller documents them.
 export async function expectNoA11yViolations(page: Page, known: string[] = []) {
   await expect(page).toHaveTitle(/\S/); // a client navigation swaps <title>; scan the settled page, not the gap
+  // a theme switch eases colours for ~400 ms (data-theming); axe's contrast check would read blended mid-fade colours
+  await expect(page.locator("html")).not.toHaveAttribute("data-theming", /.*/, { timeout: 10_000 });
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
   expect(violations.filter((v) => !known.includes(v.id)).map((v) => `${v.id}: ${v.nodes[0]?.target}`)).toEqual([]);
 }

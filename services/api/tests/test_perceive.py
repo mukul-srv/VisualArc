@@ -1,0 +1,129 @@
+"""Layer-agnostic walls (engine/perceive/): a synthetic plan on a layer whose name says nothing."""
+
+from pathlib import Path
+
+import ezdxf
+
+from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.conventions import resolve
+
+H = {"wall_height": 2700, "ceiling_height": 2700}
+LAYER = "SCAN_PAGE_1"
+
+
+def _plan(tmp_path: Path, scale: float = 1.0, layer: str = LAYER) -> Path:
+    """A 6 x 4 m room with 200 mm walls (two closed polylines), traced lettering, a stair and a sheet frame."""
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+
+    def poly(pts, close=True):
+        msp.add_lwpolyline([(x * scale, y * scale) for x, y in pts], close=close, dxfattribs={"layer": layer})
+
+    def rect(x0, y0, x1, y1):
+        poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+    rect(0, 0, 6000, 4000)
+    rect(200, 200, 5800, 3800)
+    rect(-3000, -3000, 9000, 7000)  # sheet frame
+    for i in range(10):  # lettering
+        poly([(1000 + 90 * i, 2000), (1030 + 90 * i, 2100), (1060 + 90 * i, 2000)], close=False)
+    for i in range(7):  # stair treads
+        poly([(3000 + 280 * i, 800), (3000 + 280 * i, 1900)], close=False)
+    path = tmp_path / "scan.dxf"
+    doc.saveas(path)
+    return path
+
+
+def _issue(p, code):
+    (i,) = [i for i in p.issues if i.code == code]
+    return i
+
+
+def test_walls_are_inferred_from_an_unknown_layer_and_the_noise_is_reported(tmp_path):
+    p = read_dxf(_plan(tmp_path), **H)
+    floor = p.buildings[0].floors[0]
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    assert sorted(w.thickness.value for w in floor.walls) == [200] * 4
+    assert {w.thickness.source for w in floor.walls} == {"inferred"}
+    assert len(floor.rooms) == 1
+    assert LAYER in _issue(p, "layers_auto_mapped").message
+    noise = _issue(p, "noise_segments_skipped")
+    for part in ("4 sheet frame", "20 text-like strokes", "7 stair treads"):
+        assert part in noise.message
+    assert noise.sources and "unmapped_layer" not in {i.code for i in p.issues}
+
+
+def test_the_users_mapping_wins(tmp_path):
+    p = read_dxf(_plan(tmp_path), **H, settings=resolve("custom", {LAYER: "ignore"}))
+    codes = {i.code for i in p.issues}
+    assert "layers_auto_mapped" not in codes and {"layer_ignored_by_user", "no_walls"} <= codes
+    mapped = read_dxf(_plan(tmp_path), **H, settings=resolve("custom", {LAYER: "wall"}))
+    assert "layers_auto_mapped" not in {i.code for i in mapped.issues}
+
+
+def test_a_sheet_scale_drawing_is_not_guessed_at(tmp_path):
+    p = read_dxf(_plan(tmp_path, scale=0.01), **H)
+    asked = _issue(p, "scale_unconfirmed")  # one cue (the stair) is not enough: asked, nothing is built
+    assert asked.severity == "blocking" and asked.suggestions[0].kind == "scale" and not p.buildings
+
+
+def test_a_floor_prefixed_wall_layer_is_plan_geometry(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    doc.modelspace().add_line((0, 0), (3000, 0), dxfattribs={"layer": "L1|A-WALL"})
+    path = tmp_path / "prefixed.dxf"
+    doc.saveas(path)
+    codes = {i.code for i in read_dxf(path, **H).issues}
+    assert "no_walls" in codes and not codes & {"no_plan_geometry", "layers_auto_mapped"}
+
+
+def test_tiny_edges_do_not_stop_wall_inference_over_the_edge_limit(tmp_path):
+    from dataclasses import replace
+
+    from api.engine.settings import DEFAULTS
+
+    path = _plan(tmp_path)
+    doc = ezdxf.readfile(path)
+    doc.modelspace().add_lwpolyline([(1000 + 10 * i, 3000 + 10 * (i % 2)) for i in range(300)],
+                                    dxfattribs={"layer": LAYER})  # 299 edges under the thinnest wall
+    doc.saveas(path)
+    s = replace(DEFAULTS, perception_max_segments=150, max_wall_segments=10)  # inferred walls use their own limit
+    p = read_dxf(path, **H, settings=s)
+    assert "layers_auto_map_skipped" not in {i.code for i in p.issues}
+    assert sorted(w.thickness.value for w in p.buildings[0].floors[0].walls) == [200] * 4
+    assert "299 shorter than the thinnest wall" in _issue(p, "noise_segments_skipped").message
+
+
+def test_wall_layers_of_two_states_are_read_one_at_a_time(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for layer, t in (("OLD_WALLS", 200), ("NEW_WALLS", 300)):  # the same room drawn twice, walls of two thicknesses
+        for d in (0, t):
+            msp.add_lwpolyline([(d, d), (6000 - d, d), (6000 - d, 4000 - d), (d, 4000 - d)], close=True,
+                               dxfattribs={"layer": layer})
+    path = tmp_path / "states.dxf"
+    doc.saveas(path)
+    p = read_dxf(path, **H)
+    floor = p.buildings[0].floors[0]
+    assert len({w.thickness.value for w in floor.walls}) == 1 and len(floor.rooms) == 1
+    note = _issue(p, "layer_states_separated")
+    assert "OLD_WALLS" in note.message and "NEW_WALLS" in note.message  # the one left out is named too
+
+
+def test_cut_wall_hatching_infers_the_face_the_drawing_leaves_out():
+    from api.engine.geometry2d.walls import Segment
+    from api.engine.perceive.classify import separate
+    from api.engine.settings import DEFAULTS
+
+    # a 150 mm wall drawn open on one side: one face line at x=0, hatching drawn twice, ending on x=0 and x=150
+    face = Segment("F", "L", (0, 0), (0, 2000))
+    hatch = [Segment(f"H{n}{k}", "L", (0, 100 * n), (150, 100 * n + 150)) for n in range(12) for k in "ab"]
+    kept, noise = separate([face, *hatch], DEFAULTS)
+    assert any("wall hatching" in reason for reason in noise) and len([s for s in kept if s.handle[0] == "H"]) == 1
+    (inferred,) = [s for s in kept if s.handle[0] == "H"]
+    assert inferred.start[0] == inferred.end[0] == 150 and face in kept
+    # a drawn face is not repeated
+    kept, _ = separate([face, Segment("G", "L", (150, 0), (150, 2000)), *hatch], DEFAULTS)
+    assert [s.handle for s in kept if s.handle[0] == "H"] == []

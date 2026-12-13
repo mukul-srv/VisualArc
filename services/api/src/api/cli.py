@@ -38,6 +38,31 @@ def _opening_flags(p) -> None:
     )
 
 
+def _dxf_flags(p, reading: bool = False) -> None:
+    """The DXF argument and size limit; `reading` adds the heights and units flags of interpret/build."""
+    p.add_argument("dxf", type=Path)
+    p.add_argument(
+        "--max-mb",
+        dest="max_bytes",
+        type=_max_bytes,
+        default=DEFAULTS.max_dxf_bytes,
+        help=f"input size limit in MB (provisional default {DEFAULTS.max_dxf_bytes / 2**20:g})",
+    )
+    if reading:
+        p.add_argument("--wall-height", type=_positive_mm, help="wall height in mm")
+        _opening_flags(p)
+        p.add_argument(
+            "--units",
+            choices=list(USER_UNITS),
+            help="drawing units; required if the DXF has no $INSUNITS, error if it conflicts",
+        )
+        p.add_argument(
+            "--units-override",
+            action="store_true",
+            help="--units replace a $INSUNITS header you know is wrong (reported as units_overridden)",
+        )
+
+
 def _read(args):
     return read_dxf(
         args.dxf,
@@ -75,58 +100,13 @@ def _main(argv: list[str] | None) -> None:
     p = sub.add_parser("sweep", help="remove orphan files and expired records (dry run unless --apply)")
     p.add_argument("--apply", action="store_true", help="delete; without it only list what would go")
     p = sub.add_parser("inspect", help="DXF inventory as JSON")
-    p.add_argument("dxf", type=Path)
-    p.add_argument(
-        "--max-mb",
-        dest="max_bytes",
-        type=_max_bytes,
-        default=DEFAULTS.max_dxf_bytes,
-        help=f"input size limit in MB (provisional default {DEFAULTS.max_dxf_bytes / 2**20:g})",
-    )
+    _dxf_flags(p)
     p.add_argument("--out", type=Path, help="write JSON here instead of stdout")
     p = sub.add_parser("interpret", help="DXF -> canonical model JSON")
-    p.add_argument("dxf", type=Path)
-    p.add_argument(
-        "--max-mb",
-        dest="max_bytes",
-        type=_max_bytes,
-        default=DEFAULTS.max_dxf_bytes,
-        help=f"input size limit in MB (provisional default {DEFAULTS.max_dxf_bytes / 2**20:g})",
-    )
-    p.add_argument("--wall-height", type=_positive_mm, help="wall height in mm")
-    _opening_flags(p)
-    p.add_argument(
-        "--units",
-        choices=list(USER_UNITS),
-        help="drawing units; required if the DXF has no $INSUNITS, error if it conflicts",
-    )
-    p.add_argument(
-        "--units-override",
-        action="store_true",
-        help="--units replace a $INSUNITS header you know is wrong (reported as units_overridden)",
-    )
+    _dxf_flags(p, reading=True)
     p.add_argument("--out", type=Path, help="write JSON here instead of stdout")
     p = sub.add_parser("build", help="DXF -> canonical JSON + GLB + meta report")
-    p.add_argument("dxf", type=Path)
-    p.add_argument(
-        "--max-mb",
-        dest="max_bytes",
-        type=_max_bytes,
-        default=DEFAULTS.max_dxf_bytes,
-        help=f"input size limit in MB (provisional default {DEFAULTS.max_dxf_bytes / 2**20:g})",
-    )
-    p.add_argument("--wall-height", type=_positive_mm, help="wall height in mm")
-    _opening_flags(p)
-    p.add_argument(
-        "--units",
-        choices=list(USER_UNITS),
-        help="drawing units; required if the DXF has no $INSUNITS, error if it conflicts",
-    )
-    p.add_argument(
-        "--units-override",
-        action="store_true",
-        help="--units replace a $INSUNITS header you know is wrong (reported as units_overridden)",
-    )
+    _dxf_flags(p, reading=True)
     p.add_argument("--out", type=Path, required=True, help="output directory")
     p.add_argument(
         "--expected",

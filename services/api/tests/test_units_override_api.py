@@ -40,10 +40,11 @@ def _split_body(cands, **extra):
     }
 
 
-def _run(c: TestClient, data: bytes):
+def _run(c: TestClient, data: bytes, noted: str):
     up = c.post(U, content=data).json()
     uid = up["upload_id"]
-    assert "units_implausible" in {i["code"] for i in up["issues"]}  # warned, nothing rescaled
+    # `units_corrected`: the cues agree on metres. `scale_unconfirmed`: they do not suffice, so it is asked
+    assert noted in {i["code"] for i in up["issues"]}
     lay = c.post(f"{U}/{uid}/layers?units=m&units_override=true", json={}).json()
     # the floors are found under the chosen unit, and the override stays on record in the issues (the
     # form keys the flag on it, also while the split is still unconfirmed)
@@ -54,7 +55,7 @@ def _run(c: TestClient, data: bytes):
 
 def test_units_override_through_upload_layers_split(tmp_path):
     c = TestClient(app)
-    uid, cands = _run(c, _two_floors_in_metres(tmp_path))
+    uid, cands = _run(c, _two_floors_in_metres(tmp_path), "scale_unconfirmed")
     refused = c.post(f"{U}/{uid}/split", json=_split_body(cands, units="m"))
     assert refused.status_code == 422 and "units" in refused.json()["detail"]  # a conflict is never silent
     ok = c.post(f"{U}/{uid}/split", json=_split_body(cands, units="m", units_override=True))
@@ -65,7 +66,7 @@ def test_units_override_through_upload_layers_split(tmp_path):
 @pytest.mark.skipif(not HOUSE.is_file(), reason="house drawing not present")
 def test_real_house_through_upload_layers_split():
     c = TestClient(app)
-    uid, cands = _run(c, HOUSE.read_bytes())
+    uid, cands = _run(c, HOUSE.read_bytes(), "units_corrected")
     ok = c.post(f"{U}/{uid}/split", json=_split_body(cands, units="m", units_override=True))
     assert ok.status_code == 201, ok.text
 
@@ -73,7 +74,7 @@ def test_real_house_through_upload_layers_split():
 @pytest.mark.skipif(not HOUSE.is_file(), reason="house drawing not present")
 def test_real_house_with_the_door_window_layer_mapped_reads_its_blocks_and_bridges_gaps():
     c = TestClient(app)
-    uid, cands = _run(c, HOUSE.read_bytes())
+    uid, cands = _run(c, HOUSE.read_bytes(), "units_corrected")
     spec = {"preset": "custom", "mapping": {"PUERYVENTA": "door"}}
     lay = c.post(f"{U}/{uid}/layers?units=m&units_override=true", json=spec).json()
     hint = [i for i in lay["issues"] if i["code"] == "unmapped_layer" and "PUERYVENTA" in i["message"]]

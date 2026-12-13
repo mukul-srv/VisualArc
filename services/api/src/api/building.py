@@ -431,6 +431,88 @@ def put_furnish_as(pid: str, floor_id: str, room_id: str, req: FurnishAsRequest,
     return {"furnish_as": chosen}
 
 
+# Furniture edits: the user's ordered op list per floor, `row.data["furniture"][floor_id]`, replayed by the viewer
+# over the rule-based staging (the canonical model is never touched). Piece ids are positional, so every op also
+# carries `at`/`room_at` (a point inside the room when the edit was made): the viewer reports an op whose piece or
+# room has changed instead of applying it elsewhere. The whole list is replaced on PUT (the viewer sends its own).
+MAX_FURNITURE_OPS = 500
+FURNITURE_KINDS = (
+    "sofa", "armchair", "coffee-table", "tv-unit", "rug", "plant", "floor-lamp", "bed", "bedside", "wardrobe",
+    "counter", "wall-cabinet", "fridge", "dining-table", "chair", "sideboard", "toilet", "vanity", "shower",
+    "desk", "bookcase", "console", "art", "curtain", "pendant", "runner", "stool", "island", "bench",
+    "side-table", "shelving", "boxes")
+FurnitureKind = Literal[FURNITURE_KINDS]  # type: ignore[valid-type]  # apps/web lib/furnish.ts Kind
+_Mm = Annotated[float, Field(ge=-1e8, le=1e8, allow_inf_nan=False)]
+_Point = Annotated[tuple[_Mm, _Mm], Field(description="plan mm")]
+_PieceId = Annotated[str, Field(min_length=1, max_length=80)]
+
+
+class _Op(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class MovePiece(_Op):
+    op: Literal["move"]
+    piece: _PieceId
+    at: _Point
+    x: _Mm
+    y: _Mm
+    rot: float = Field(ge=-1e3, le=1e3, allow_inf_nan=False, description="radians")
+
+
+class SwapPiece(_Op):
+    op: Literal["swap"]
+    piece: _PieceId
+    at: _Point
+    kind: FurnitureKind
+    model: str | None = Field(None, min_length=1, max_length=200, description="catalogue file; none = the parametric piece")
+
+
+class DeletePiece(_Op):
+    op: Literal["delete"]
+    piece: _PieceId
+    at: _Point
+
+
+class AddPiece(_Op):
+    op: Literal["add"]
+    id: _PieceId
+    room_at: _Point
+    kind: FurnitureKind
+    x: _Mm
+    y: _Mm
+    rot: float = Field(ge=-1e3, le=1e3, allow_inf_nan=False, description="radians")
+
+
+FurnitureOp = Annotated[MovePiece | SwapPiece | DeletePiece | AddPiece, Field(discriminator="op")]
+
+
+class FurnitureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ops: list[FurnitureOp] = Field(max_length=MAX_FURNITURE_OPS)
+    generation_id: str = Field(max_length=32, description="the floor's model the user was looking at")
+
+
+@router.put("/projects/{pid}/floors/{floor_id}/furniture")
+def put_furniture(pid: str, floor_id: str, req: FurnitureRequest, user: CurrentUser):
+    """Replace the floor's furniture edits (empty list clears them); a new version when they changed."""
+    ops = [o.model_dump(mode="json") for o in req.ops]
+    with session() as db, db.begin():
+        row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")
+        f = _floor(row, floor_id)
+        if req.generation_id != f["generation_id"]:
+            raise HTTPException(409, "this floor changed since you opened it; reload and edit again")
+        saved = dict(row.data.get("furniture", {}))
+        old = saved.pop(floor_id, None)
+        if ops:
+            saved[floor_id] = ops
+        if saved.get(floor_id) != old:
+            row.data = {**row.data, "furniture": saved}
+            _version(db, row, user.id, f"Floor {f['name']}: furniture edited ({len(ops)} changes)" if ops
+                     else f"Floor {f['name']}: furniture edits cleared")
+    return {"furniture": saved}
+
+
 # Saved viewpoints: where the walker stood and looked, kept in the manifest (snapshotted per version).
 # `pos` is the eye in metres in the floor model's own frame, so a later floor offset carries it along.
 MAX_VIEWPOINTS = 50

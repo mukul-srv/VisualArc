@@ -1,31 +1,7 @@
-import { expect, test, type CDPSession, type Page } from "@playwright/test";
-import { createProject, viewerReady } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { changed, createProject, still, touch, viewerReady } from "./helpers";
 
 // Walk mode on a phone, through a read-only link: stick, second-finger look, taps and Exit, upright and sideways.
-type Point = { x: number; y: number; id: number };
-const touch = (cdp: CDPSession, type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", touchPoints: Point[]) =>
-  cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
-
-/** The middle band of the screen, clear of the controls: what the walker sees. */
-const view = (page: Page) => {
-  const { width, height } = page.viewportSize()!;
-  return page.screenshot({ clip: { x: width * 0.3, y: height * 0.45, width: width * 0.4, height: height * 0.2 } });
-};
-const changed = async (page: Page, from: Buffer) => expect.poll(async () => (await view(page)).equals(from), { timeout: 20_000 }).toBe(false);
-/** Waits until two frames in a row are the same: nothing is moving. */
-async function still(page: Page) {
-  let last = await view(page);
-  await expect
-    .poll(async () => {
-      const now = await view(page);
-      const same = now.equals(last);
-      last = now;
-      return same;
-    }, { timeout: 30_000, intervals: [500] })
-    .toBe(true);
-  return last;
-}
-
 async function layout(page: Page) {
   const { width, height } = page.viewportSize()!;
   const boxes = await Promise.all(

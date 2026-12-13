@@ -23,6 +23,7 @@ from api.engine.canonical.model import (
     SourceRef,
     Swing,
 )
+from api.engine.geom import axis_of
 from api.engine.geometry2d.walls import (
     JunctionPiece,
     PairedWall,
@@ -65,13 +66,10 @@ def marker_rect(pts: list[Point2], tol: float) -> Rect | None:
         return None
     axes = []
     for a, b in zip(pts, pts[1:] + pts[:1], strict=True):
-        dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
-        if dy <= tol < dx:
-            axes.append("h")
-        elif dx <= tol < dy:
-            axes.append("v")
-        else:
+        i = axis_of(a, b, tol)
+        if i is None:
             return None
+        axes.append("hv"[i])
     if axes not in (["h", "v"] * 2, ["v", "h"] * 2):
         return None
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
@@ -136,14 +134,16 @@ def _touches(r: Polygon, other: Polygon, tol: float) -> bool:
     return inter.area > tol or inter.length > tol
 
 
-def _gaps(walls: list[PairedWall], tol: float) -> list[_Gap]:
+def _gaps(walls: list[PairedWall], tol: float, host_tol: float | None = None) -> list[_Gap]:
     """Spaces between consecutive collinear walls (ADR-002 §4.2, §4.4).
 
     A space touched by any other wall rectangle (a perpendicular wall at a T or
     cross, or a wall in between) is junction/wall space, not a gap (§4.4).
     Collinear neighbours with different thickness/centreline are kept with
-    host_ok=False so a marker there reports opening_host_mismatch.
+    host_ok=False so a marker there reports opening_host_mismatch. Pieces of one wall whose centreline or
+    thickness differ by at most `host_tol` (default `tol`; drawing rounding, not two walls) have one host.
     """
+    host_tol = tol if host_tol is None else host_tol
     rects = {id(w): w.rect() for w in walls}
     gaps = []
     for wa in walls:
@@ -163,7 +163,7 @@ def _gaps(walls: list[PairedWall], tol: float) -> list[_Gap]:
                 if w is not wa and w is not wb
             ):
                 continue
-            host_ok = abs(ca - cb) <= tol and abs(wa.thickness - wb.thickness) <= tol
+            host_ok = abs(ca - cb) <= host_tol and abs(wa.thickness - wb.thickness) <= host_tol
             region = (
                 strip
                 if host_ok
@@ -268,8 +268,8 @@ class Resolution:
 def _analyse(segments, markers, consumed, settings):
     tol = settings.tolerance_mm
     pair_in = [s for i, s in enumerate(segments) if i not in consumed]
-    walls, issues = pair_walls(pair_in, settings)
-    gaps = _gaps(walls, tol)
+    walls, issues = pair_walls(pair_in, settings, [m.rect for m in markers])
+    gaps = _gaps(walls, tol, settings.diagonal_tol_mm)
     assoc = [_associate(m, gaps, walls, tol) for m in markers]
     confirmed = {
         i
@@ -310,7 +310,12 @@ def cut_walls_at_markers(
                 for c in (c0, c1)
             ]
             if all(len(f) == 1 for f in faces):
-                hits.append((axis, lo, hi, [f[0] for f in faces]))
+                inner = [  # a cavity or lined wall: the lines between the faces are cut as well
+                    i for i, s in enumerate(segs)
+                    if (a := _axial(s, tol)) and a.axis == axis and c0 + tol < a.c < c1 - tol
+                    and a.lo < lo - tol and a.hi > hi + tol
+                ]
+                hits.append((axis, lo, hi, [f[0] for f in faces] + inner))
         if len(hits) != 1:  # none, or a square marker that could cut either way: not guessed
             continue
         axis, lo, hi, idx = hits[0]
@@ -323,7 +328,7 @@ def cut_walls_at_markers(
                         (q, a.c) if axis == "h" else (a.c, q))
                 for p, q in pieces
             ]))
-        faces_cut = [segs[i] for i in idx]
+        faces_cut = [segs[i] for i in idx[:2]]
         for i, pieces in sorted(cut, reverse=True):
             segs[i : i + 1] = pieces
         issues.append(
@@ -357,8 +362,8 @@ def _lane(
         return res
     new, why = [], {}
     for g in todo:
-        c, t = _geom(g.a)[1], g.a.thickness
-        rect = (g.lo, c - t / 2, g.hi, c + t / 2) if g.axis == "h" else (c - t / 2, g.lo, c + t / 2, g.hi)
+        t = g.a.thickness
+        rect = g.region.bounds  # the strip both pieces share (a marker must fill it exactly)
         swing = next((p for p in door_hints if box(*rect).buffer(t / 2).covers(Point(p))), None)
         kind = "door" if swing else "window"
         m = Marker(kind, g.a.sources[0].ref, rect, inferred=True)
@@ -488,7 +493,7 @@ def resolve_openings(
         lres = _lane(local_in, lm_list,
                      local, tuple(rotate(p, -angle) for p in door_hints), len(walls) + 1)
         walls += [PairedWall(w.id, rotate(w.start, angle), rotate(w.end, angle), w.thickness,
-                             tuple(drawn(x) for x in w.sources)) for w in lres.walls]
+                             tuple(drawn(x) for x in w.sources), w.cavity) for w in lres.walls]
         for o in lres.openings:
             world = lm.get(id(o.marker)) or _world_marker(o.marker, angle)
             ends = tuple(rotate(p, angle) for p in ((o.lo, o.c), (o.hi, o.c)))
@@ -523,6 +528,17 @@ def _world_marker(m: Marker, angle: float) -> Marker:
     x0, y0, x1, y1 = m.rect
     quad = tuple(rotate(p, angle) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
     return Marker(m.kind, m.ref, _bbox(quad), m.inferred, quad)
+
+
+def _frames(s: Segment, g: _Gap, segments: list[Segment], tol: float) -> bool:
+    """The line `s` is one side of an outline drawn as one polyline that closes the gap at both its ends (a window
+    frame set into the wall), not a wall face that runs on through the gap."""
+    ends = {g.lo: False, g.hi: False}
+    for t in segments:
+        if t.handle == s.handle and (b := _axial(t, tol)) and b.axis != g.axis:
+            for e in ends:
+                ends[e] |= abs(b.c - e) <= tol
+    return all(ends.values())
 
 
 def _resolve(
@@ -566,6 +582,7 @@ def _resolve(
             and a.axis == g.axis
             and min(abs(a.c - c + t / 2), abs(a.c - c - t / 2)) <= tol
             and min(a.hi, g.hi) - max(a.lo, g.lo) > tol
+            and not _frames(s, g, segments, tol)
         ]
         where = f"{g.lo:g}..{g.hi:g} on {_geom(g.a)[0]}-wall at {c:g}"
         if faces:
@@ -621,13 +638,13 @@ def _resolve(
         end = (end[0], chain[0].start[1]) if _geom(chain[0])[0] == "h" else (chain[0].start[0], end[1])
         m = PairedWall(
             "", chain[0].start, end, w.thickness,
-            tuple(s for c in chain for s in c.sources),
+            tuple(s for c in chain for s in c.sources), any(c.cavity for c in chain),
         )  # fmt: skip
         merged.append(m)
         host_of.update({id(c): m for c in chain})
     merged.sort(key=lambda w: wall_order(w.start, w.end))
     final = {
-        id(m): PairedWall(f"wall-{n:03d}", m.start, m.end, m.thickness, m.sources)
+        id(m): PairedWall(f"wall-{n:03d}", m.start, m.end, m.thickness, m.sources, m.cavity)
         for n, m in enumerate(merged, id_start)
     }
     out_walls = [final[id(m)] for m in merged]
@@ -863,14 +880,26 @@ def door_swings(
     out: dict[str, Swing] = {}
     missing, clashes = [], []
     for o in (f for f in found if f.kind == "door"):
-        if o.ends:  # a door on a diagonal wall: its hinge side is not read (no swing is guessed)
-            missing.append(o)
-            continue
         x0, y0, x1, y1 = o.marker.rect
-        corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        corners = list(o.marker.quad) if o.ends and o.marker.quad else [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
         mine = [a for a in arcs if any(math.dist(a.centre, c) <= tol for c in corners)]
         if len(mine) != 1:
             (clashes if mine else missing).append(o)
+            continue
+        if o.ends:  # a diagonal host: hinge = the span end nearest the arc centre, side = left/right of start -> end
+            (sx, sy), (ex, ey) = o.ends
+            ux, uy = ex - sx, ey - sy
+            a, length = mine[0], math.hypot(ux, uy)
+            along = ((a.centre[0] - sx) * ux + (a.centre[1] - sy) * uy) / length
+            across = (ux * (a.mid[1] - sy) - uy * (a.mid[0] - sx)) / length
+            if min(abs(along), abs(along - length)) > tol or abs(across) <= tol:
+                missing.append(o)  # not centred on a span end, or no side to read
+                continue
+            out[o.marker.ref.entity_handle] = Swing(
+                hinge="start" if abs(along) <= tol else "end",
+                side="left" if across > 0 else "right",
+                source=a.ref,
+            )
             continue
         a, i = mine[0], 0 if o.axis == "h" else 1
         hinge_at = a.centre[i]

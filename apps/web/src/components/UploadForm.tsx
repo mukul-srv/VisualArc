@@ -75,7 +75,7 @@ export function UploadForm(p: Props) {
           {pre.needs.includes("units")
             ? "What unit was this drawing made in?"
             : "The drawing's size looks wrong for the units in its header. If you know the real unit, choose it (it replaces the header):"}{" "}
-          <select id="f-units" value={form.units} onChange={(e) => setForm({ ...form, units: e.target.value })}>
+          <select id="f-units" value={form.units} onChange={(e) => setForm({ ...form, units: e.target.value, scaleRatio: "" })}>
             <option value="">{pre.needs.includes("units") ? "select (required)" : "keep the header's units"}</option>
             {UNITS.map((u) => (
               <option key={u}>{u}</option>

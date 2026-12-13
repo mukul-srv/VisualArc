@@ -32,6 +32,83 @@ class BuildingPreset:
 
 
 @dataclass(frozen=True)
+class SheetThresholds:
+    """PROVISIONAL: page frame and plans of a sheet (perceive/sheet.py); shares of the drawing's size."""
+
+    axis_slope: float = 0.02
+    frame_band: float = 0.03  # a frame line (single or double) lies within this share of the extent's edge
+    frame_cover: float = 0.7  # ... and its pieces cover this share of that side
+    frame_line: float = 0.005  # pieces this close across (traced lines wobble) are one line
+    frame_clear: float = 0.01  # nothing inside comes this close to it; walls meeting an outer wall do
+    plan_gap: float = 0.03  # strokes closer than this share of the content size belong together
+    plan_min_side: float = 0.15  # a plan is at least this share of the content size both ways
+    plan_min_line: float = 0.10  # ... and has a line this long for its size (a block of lettering does not)
+    title_reach: float = 0.10  # a floor title is at most this share of the content size from its plan
+    max_titles: int = 100  # floor titles read from one sheet
+
+
+SHEET = SheetThresholds()
+
+
+@dataclass(frozen=True)
+class ScaleThresholds:
+    """PROVISIONAL: drawing-scale cues (perceive/scale.py)."""
+
+    agree_tol: float = 0.10  # owner decision: 2+ independent cues within 10 % are applied
+    paper_max_mm: float = 2000.0  # a drawing no longer than this is a sheet (A0 is 1189); above it, it is drawn full size
+    axis_slope: float = 0.02  # off-axis run/rise still read as horizontal or vertical (traced lines wobble)
+    door_mm: tuple[float, ...] = (650.0, 850.0, 950.0)  # (low, typical, high) leaf width; bathroom doors are narrow
+    tread_mm: tuple[float, ...] = (250.0, 275.0, 300.0)
+    wall_mm: tuple[float, ...] = (100.0, 200.0, 350.0)  # interior partition to exterior wall: the weakest cue
+    swing_deg: tuple[float, ...] = (75.0, 105.0)
+    swing_min_share: float = 0.005  # of the drawing's size: a smaller arc is a fillet, not a door swing
+    min_doors: int = 2
+    min_treads: int = 5
+    tread_rel_tol: float = 0.12  # spacing and line ends within this share of the spacing
+    tread_width_per_run: tuple[float, ...] = (2.5, 8.0)  # stair width / tread run; outside it the lines are hatching or something else
+    min_wall_pairs: int = 4
+    wall_overlap_per_thickness: float = 3.0  # a face pair is at least this many times longer than it is thick
+    wall_thickness_max_share: float = 0.05  # of the drawing's longest side
+    wall_line_min_share: float = 0.03  # a shorter line is lettering or a symbol, not a wall face
+    min_dimensions: int = 3
+    dim_agree_tol: float = 0.05
+    dim_near_share: float = 0.15  # a dimension text is at most this share of the line's length away from it
+    max_dim_texts: int = 500  # bounds the matching and pairing work
+    max_lines: int = 4000
+    max_scan: int = 200  # neighbours (by position) a line is compared with: bounds the pairing loops on dense drawings
+    join_share: float = 0.003  # of the drawing's size: collinear pieces this close are one line (traced strokes)
+    gap_per_thickness: tuple[float, ...] = (2.0, 12.0)  # door width / wall thickness: 750-950 mm in a 75-350 mm wall
+    min_rooms: int = 2
+    room_ray_offsets: tuple[float, ...] = (-0.02, -0.01, 0.0, 0.01, 0.02)  # of the drawing's size; the median ray ignores a doorway
+    room_axes_tol: float = 0.10  # a room's width and depth must imply the same scale this closely
+    bare_feet: tuple[int, ...] = (4, 60)  # "15 x 20" without a unit: whole numbers in this range are feet
+
+
+SCALE = ScaleThresholds()
+
+
+@dataclass(frozen=True)
+class TextSettings:
+    """PROVISIONAL: round values, tried on one traced sheet and synthetic lettering only."""
+
+    glyph_max_ratio: float = 0.02  # a connected set of strokes no larger than this may be a letter
+    cluster_gap_ratio: float = 0.007  # letters this close belong to one label
+    min_segments: int = 6
+    min_side_ratio: float = 0.003  # flatter clusters are dash rows, not lettering
+    min_score: float = 0.5  # OCR confidence below this is not text
+    # bounds
+    max_glyphs: int = 50_000
+    max_clusters: int = 200
+    max_cluster_px: int = 1_000_000
+    max_total_px: int = 40_000_000  # all pictures of one drawing
+    max_seconds: float = 60.0  # all OCR of one drawing
+    glyph_px: int = 32  # letter height in the picture given to OCR
+
+
+TEXT = TextSettings()
+
+
+@dataclass(frozen=True)
 class Settings:
     # Layer names of the MVP-0 convention. Matched case-insensitively (the reader
     # upper-cases the entity's layer), so these must be written in upper case.
@@ -91,6 +168,7 @@ class Settings:
     terrace_railing_mm: float = 1100.0  # railing top above the deck (1000-1100 typical); a user's railing_height wins
     terrace_post_mm: float = 60.0  # square post section
     terrace_post_pitch_mm: float = 1500.0  # largest distance between post centres
+    terrace_max_bays: int = 2000  # railing bays on one roof (~3 km of railing); beyond it none is built and an issue says so
     terrace_handrail_w_mm: float = 60.0
     terrace_handrail_h_mm: float = 40.0
     terrace_baluster_mm: float = 16.0  # square baluster section
@@ -200,12 +278,19 @@ class Settings:
     # PROVISIONAL: not yet reviewed by an architect (MC-3).
     wall_thickness_min_mm: float = 50.0
     wall_thickness_max_mm: float = 600.0
+    cavity_gap_min_mm: float = 6.0  # lines of a cavity wall closer than the thinnest lining are not one. PROVISIONAL.
 
     # A wall line with partners at different distances over the same stretch is resolved only when
     # one distance clearly dominates: every other partner shares at most this fraction of the chosen
     # distance's shared length with the line (a corner or a stub touching it, not a second wall).
-    # Otherwise the pairing stays blocking. PROVISIONAL: a round fraction, not from a standard.
+    # Otherwise the drawing's own wall thicknesses decide, or the line is left out. PROVISIONAL: a round
+    # fraction, not from a standard.
     partner_dominance_ratio: float = 0.1
+    # Competing partners are then settled by the dominant thicknesses of the clear pairs: distances within
+    # thickness_mode_tol_mm are one thickness, which counts when it has at least two pairs and this share of
+    # the clear pairs' length. PROVISIONAL: round values.
+    thickness_mode_tol_mm: float = 10.0
+    thickness_mode_min_share: float = 0.15
 
     # A floor drawn without any floor-outline entity gets one inferred from the closed wall perimeter
     # (the interior faces of the walls around each enclosed space), reported as a warning.
@@ -225,8 +310,79 @@ class Settings:
     layer_name_hints: tuple[tuple[str, str], ...] = (
         ("PUERYVENTA", "door or window"), ("PUERTA", "door"), ("VENTANA", "window"), ("MURO", "wall"),
         ("DOOR", "door"), ("WINDOW", "window"), ("FENSTER", "window"), ("DØR", "door"),
-        ("VINDUE", "window"), ("TÜR", "door"),
+        ("VINDUE", "window"), ("TÜR", "door"), ("ESQUADRIA", "door or window"), ("JANELA", "window"),
+        ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"),
     )
+
+    # Layer-agnostic walls (engine/perceive/): used only when nothing lies on a mapped wall or floor layer.
+    # Layers whose names say annotation or furniture are not read as walls (fnmatch, upper case), nor are
+    # dashed linetypes (overhead or hidden). Both are cues only and always reported.
+    auto_walls: bool = True
+    auto_skip_layer_patterns: tuple[str, ...] = (
+        "*DIM*", "*TEXT*", "*ANNO*", "*HATC*", "*FURN*", "*MUEB*", "*MOBIL*", "*AXIS*", "*GRID*", "DEFPOINTS",
+    )
+    auto_skip_linetypes: tuple[str, ...] = ("*DASH*", "*HIDDEN*", "*CENTER*", "*DOT*")
+    # Words in a layer name (split at anything but letters and digits) that mark one state of a drawing that holds
+    # several (before / after a renovation). Wall layers of different states are alternative plans drawn on top of
+    # each other, not parts of one: auto-mapping reads each state alone and keeps the most plausible, and says so.
+    layer_state_words: tuple[tuple[str, ...], ...] = (
+        ("ORIGINAL", "EXISTING", "EXIST", "OLD", "DEMO", "DEMOLISH", "DEMOLITION", "REMOVED"),
+        ("ACTUAL", "NEW", "PROPOSED", "PROPOSAL", "FUTURE", "CURRENT"),
+    )
+    # Text traced as lines: at least text_cluster_min strokes shorter than text_stroke_max_mm, each within
+    # text_cluster_gap_mm of the next. PROVISIONAL: round values (drawing lettering is 100-300 mm high).
+    text_stroke_max_mm: float = 150.0
+    text_cluster_gap_mm: float = 100.0
+    text_cluster_min: int = 6
+    # Stair treads: block_min_treads or more equal parallel lines, equally spaced this far apart.
+    tread_spacing_mm: tuple[float, float] = (200.0, 400.0)
+    # A sheet frame is a rectangle around everything else; each side spans at least this share of it, and a
+    # drawing of fewer than frame_min_segments lines is only the rectangle itself.
+    frame_side_cover: float = 0.9
+    frame_min_segments: int = 5
+    # Walls are not inferred when one read holds more floor prefixes than this: floors may lie on top of each other.
+    auto_walls_max_floor_prefixes: int = 1
+    # Traced scans (inferred walls only): lines vectorised from a picture wobble and come in short pieces. When
+    # at least trace_jitter_share of the near-straight lines are slightly off the axes, lines within
+    # trace_axis_tol_deg are straightened, offsets within one of trace_jitter_mm become one line (each value is a
+    # hypothesis, the plausibility score picks) and pieces at most trace_join_gap_mm apart are joined (below the
+    # thinnest wall, so no opening is closed). PROVISIONAL: round values.
+    trace_jitter_share: float = 0.2
+    trace_axis_tol_deg: float = 2.0
+    trace_jitter_mm: tuple[float, ...] = (15.0, 30.0)
+    trace_join_gap_mm: float = 45.0
+    # Collinear pieces of one inferred wall up to this far apart are fragments of it (below the narrowest bridged
+    # opening, so a door or window is never closed).
+    trace_merge_gap_mm: float = 350.0
+    # Set by the reader to the handles of the inferred (unmapped-layer) wall lines: only these are joined. Empty = off:
+    # drawn walls and walls made by user edits keep every gap as an opening or an issue.
+    merge_wall_fragments_handles: frozenset[str] = frozenset()
+    # After joining, a traced stroke still shorter than this is not read as a wall face (lettering, symbols),
+    # unless it is a jamb: both of its ends lie on longer lines. PROVISIONAL: a round value.
+    trace_min_line_mm: float = 400.0
+    # A dashed line drawn as pieces: dash_min_pieces or more near-equal collinear pieces at near-equal gaps.
+    dash_min_pieces: int = 4
+    dash_max_mm: float = 600.0
+    dash_gap_max_mm: float = 300.0
+    dash_rel_tolerance: float = 0.2
+    # Hatching of a cut wall: hatch_min_lines or more parallel slanted lines, equally spaced, each ending on the
+    # same two parallel lines a wall thickness apart. The strip is a wall: a face line the drawing leaves out is
+    # inferred on that line. PROVISIONAL: a round count.
+    hatch_min_lines: int = 5
+    # Completion of inferred walls: an open wall end this close to another wall is joined to it (a solid fill,
+    # below the narrowest bridged opening); up to complete_virtual_max_mm the room is closed there by a virtual
+    # edge only (a doorway beside a corner), nothing solid is built. PROVISIONAL: round values.
+    complete_snap_mm: float = 350.0
+    complete_virtual_max_mm: float = 1500.0
+    # Drawn (mapped) walls that close no room: try the completion above before giving up on rooms.
+    close_rooms_when_none: bool = True
+    # A traced room name that lies in no closed room: the walls grown by each radius (up to half a 900 mm door)
+    # close doorways and broken wall lines; the smallest that encloses the name makes the room, if its area (m2)
+    # is plausible. PROVISIONAL: round values.
+    room_seed_closing_mm: tuple[float, ...] = (100.0, 200.0, 350.0, 450.0)
+    room_seed_area_m2: tuple[float, float] = (2.0, 60.0)
+    # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
+    merge_across_layers: bool = False
 
     # An unmarked gap in a wall run (no opening marker) becomes an opening when its width is within this
     # range (doors and windows; narrower is a slot, wider is a missing wall or an open front). Reported per
@@ -323,7 +479,32 @@ class Settings:
     underlay_max_pixels: int = 40_000_000
     underlay_max_side_px: int = 4096
     underlay_pdf_dpi: float = 150.0
-    max_entities: int = 5000  # all modelspace entities; backstop
+    # Picture trace suggestions (engine/perceive/raster.py, all PROVISIONAL, tuned on drawn test pictures only):
+    # wall thickness and length in mm at the calibrated scale; strokes, gaps and angles in pixels or degrees.
+    raster_wall_min_mm: float = 60.0  # PROVISIONAL
+    raster_wall_max_mm: float = 400.0  # PROVISIONAL
+    raster_min_len_mm: float = 600.0  # shorter lines are lettering, symbols or hatch pieces (PROVISIONAL)
+    raster_min_len_px: float = 25.0  # PROVISIONAL
+    raster_merge_perp_px: float = 3.0  # PROVISIONAL
+    raster_merge_gap_px: float = 8.0  # PROVISIONAL
+    raster_angle_tol_deg: float = 3.0  # PROVISIONAL
+    raster_min_cover: float = 0.8  # share of a merged line that really is drawn (a gapped dotted line is not a wall) (PROVISIONAL)
+    raster_min_overlap: float = 0.6  # share of the shorter line of a pair that faces the other (PROVISIONAL)
+    raster_hatch_lines: int = 4  # this many parallel lines within a wall's reach on one side = hatch, not a wall (PROVISIONAL)
+    raster_ocr_min_score: float = 0.6  # PROVISIONAL
+    raster_max_lines: int = 600  # longest lines kept for pairing: pairing is quadratic, a noisy photo must not hang a worker (PROVISIONAL)
+    raster_single_min_mm: float = 1000.0  # a one-line wall is at least this long (PROVISIONAL)
+    raster_single_join_mm: float = 200.0  # both ends of a one-line wall must lie this close to another long line (PROVISIONAL)
+    raster_single_thickness_mm: float = 150.0  # ASSUMED thickness of a one-line wall: the picture does not show it (PROVISIONAL)
+    raster_snap_factor: float = 1.0  # a wall end moves to a crossing wall's centreline within this many wall thicknesses (PROVISIONAL)
+    # IFC elements (IfcElement + IfcSpace) per file, PROVISIONAL: the largest round-trip fixture has 74, so 2000 is
+    # 25x that; a file past it means minutes of meshing in a thread that cannot be cancelled.
+    max_ifc_elements: int = 2000
+    # Parsers (DWG convert, IFC read, PDF inspect/convert) running at once, PROVISIONAL: the VM has 2 cores. A request
+    # that cannot get a slot within parser_wait_s is refused as busy (429), not queued without end.
+    max_parsers: int = 2
+    parser_wait_s: float = 5.0
+    max_entities: int = 20000  # all modelspace entities; backstop (PROVISIONAL: the 3 vector PDFs of 5.7k-14k read in 7-25 s)
     max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer (~7 s)
     max_opening_markers: int = 120  # LWPOLYLINEs and INSERTs on door/window layers (ratio-derived)
     # Block expansion (PROVISIONAL, round values far above the fixtures): total virtual entities the modelspace
@@ -394,6 +575,26 @@ class Settings:
         ("opening_glass", ("#9fd0e6", 0.1)),
         ("ceiling", ("#f4f4f0", 0.95)),
     )
+
+    # Perception of drawings the rules above cannot read (engine/perceive/reading.py). PROVISIONAL.
+    # A drawing with more straight edges than this is not examined (sheet, text and scale reading grow with it).
+    perception_max_segments: int = 20_000
+    # Wall-like lines (after noise is set aside) that wall inference will pair: a layer-less sheet holds far more than
+    # a mapped wall layer (~10 s at this size on the vector-PDF corpus).
+    perception_max_wall_lines: int = 2_000
+    # Windows read from lines inside walls are re-tried without the ones that made no opening; each try resolves
+    # every opening again, so after this many none is read.
+    auto_window_attempts: int = 6
+    # An inferred or rescaled reading can raise hundreds of like notes: more than this many of one code become one.
+    aggregate_issues_over: int = 3
+    # Room names read from traced lettering (OCR): only a close match to one of these words names a room.
+    room_words: tuple[str, ...] = (
+        "BALCONY", "BATH", "BATHROOM", "BEDROOM", "CHAMBER", "CLOSET", "DINING", "DINING ROOM", "DRESSING ROOM",
+        "ENTRANCE HALL", "FAMILY ROOM", "FOYER", "GARAGE", "HALL", "HALLWAY", "KITCHEN", "LAUNDRY", "LIBRARY",
+        "LIVING", "LIVING ROOM", "LOBBY", "MASTER BEDROOM", "NURSERY", "OFFICE", "PANTRY", "PARLOR", "PORCH",
+        "SITTING ROOM", "STAIR HALL", "STAIRCASE HALL", "STORE", "STUDY", "TERRACE", "TOILET",
+    )
+    room_word_min_ratio: float = 0.75  # difflib similarity of the letters read to the word
 
     # Regional roof style: a drawn room label containing one of these whole words (case-insensitive;
     # Gulf-style plans) makes the default roof flat with a parapet. Only strong regional words: STORE or

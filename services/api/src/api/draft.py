@@ -4,6 +4,7 @@ generate/split/add-floor calls, so there is one commit path."""
 
 from api.engine.adapters.dxf.reader import InputError, load_doc
 from api.generations import GenerationRequest, read_project, request_settings
+from api.layer_conventions import scale_of
 from api.plan_overlay import overlay_of, segments_in_doc
 from api.storage import upload_path
 from api.uploads import FloorConfirm, split_plan
@@ -17,7 +18,8 @@ class DraftRequest(GenerationRequest):
 def _entry(project, req, name: str | None, key: str | None, scope, docs: dict) -> dict:
     issues = [i.model_dump(mode="json") for i in project.issues]
     floors = [f for b in project.buildings for f in b.floors]
-    out = {"key": key, "name": name, "issues": issues, "stats": None, "overlay": None}
+    out = {"key": key, "name": name, "issues": issues, "stats": None, "overlay": None,
+           "scale": scale_of(project.model_dump(mode="json")["parameters"])}
     if not floors:
         return out
     fl = floors[0].model_dump(mode="json")
@@ -29,7 +31,8 @@ def _entry(project, req, name: str | None, key: str | None, scope, docs: dict) -
             docs[req.upload_id] = load_doc(upload_path(req.upload_id))
         segs = segments_in_doc(docs[req.upload_id], req.units, req.units_override,
                                None if scope is None else tuple(sorted(scope.handles)),
-                               (0.0, 0.0) if scope is None else tuple(scope.offset))
+                               (0.0, 0.0) if scope is None else tuple(scope.offset),
+                               (out["scale"] or {}).get("ratio", 1.0))
     except InputError:
         segs = None
     if segs is not None:

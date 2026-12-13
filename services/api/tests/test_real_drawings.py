@@ -65,7 +65,7 @@ def test_real_drawing_without_a_floor_outline_gets_an_inferred_one_and_its_openi
 @pytest.mark.skipif(not HOUSE.is_file(), reason="house drawing not present")
 def test_house_wrong_units_header_is_flagged_and_overridable():
     p = read_dxf(HOUSE, **KW)  # header says inches; the house is metres
-    assert "units_implausible" in {i.code for i in p.issues}
+    assert "units_corrected" in {i.code for i in p.issues} and p.parameters["units_read"].value == "m"
     doc = ezdxf.readfile(HOUSE)
     split = detect_floors(doc, 1000.0)  # as metres: the two floors side by side
     assert len(split.candidates) == 2

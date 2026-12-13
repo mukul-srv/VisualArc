@@ -44,9 +44,9 @@ def material_key(el) -> str:
     return "wall_neutral" if el.type == "junction" else el.type
 
 
-def box_uv(mesh: trimesh.Trimesh) -> None:
-    """Box-projected world UVs in metres (call after the mm -> m transform): each face projects on the
-    axis its normal points along most, so a texture tiles at real scale. Unmerges vertices (UVs
+def box_uv(mesh: trimesh.Trimesh, material) -> None:
+    """Box-projected world UVs in metres (call after the mm -> m transform) and the mesh's
+    material: each face projects on the axis its normal points along most, so a texture tiles at real scale. Unmerges vertices (UVs
     differ per face), so watertightness (index topology) is recorded in `metadata` first."""
     mesh.metadata["watertight"] = bool(mesh.is_watertight)
     mesh.unmerge_vertices()
@@ -54,7 +54,7 @@ def box_uv(mesh: trimesh.Trimesh) -> None:
     v = mesh.vertices.reshape(-1, 3, 3)  # faces are now consecutive vertex triples
     pairs = np.array([[2, 1], [0, 2], [0, 1]])  # glTF (x, y up, z): X-facing -> (z, y), Y -> (x, z), Z -> (x, y)
     uv = np.take_along_axis(v, pairs[axis][:, None, :].repeat(3, 1), axis=2)
-    mesh.visual = trimesh.visual.TextureVisuals(uv=uv.reshape(-1, 2), material=mesh.visual.material)
+    mesh.visual = trimesh.visual.TextureVisuals(uv=uv.reshape(-1, 2), material=material)
     _ = mesh.vertex_normals  # computed (= the face normal: vertices are unmerged) so the exporter writes NORMAL
 
 
@@ -90,6 +90,13 @@ def build_scene(project: Project) -> trimesh.Scene:
         names.add(name)
         scene.add_geometry(mesh, node_name=name, geom_name=name)
 
+    def place(mesh, material: str, meta: dict, el_id: str) -> None:
+        """mm -> m, metadata, box-projected UVs with the shared material, then the node."""
+        mesh.apply_transform(PLAN_MM_TO_GLTF_M)  # baked: viewer gets metres
+        mesh.metadata = meta
+        box_uv(mesh, materials[material])
+        add(mesh, el_id)
+
     for building in project.buildings:
         ground = min(f.elevation.value for f in building.floors)
         for floor in building.floors:
@@ -107,12 +114,7 @@ def build_scene(project: Project) -> trimesh.Scene:
             for el in _elements(floor):
                 if el.id not in meshes:  # a column without a height (reported): nothing to extrude
                     continue
-                mesh = meshes[el.id]
-                mesh.apply_transform(PLAN_MM_TO_GLTF_M)  # baked: viewer gets metres
-                mesh.visual = trimesh.visual.TextureVisuals(
-                    material=materials[material_key(el)]
-                )
-                mesh.metadata = {
+                meta = {
                     "floor_id": floor.id,
                     # openings are measured from the finished floor, which is this far above the
                     # wall's base (the viewer places aperture boxes with it)
@@ -121,41 +123,28 @@ def build_scene(project: Project) -> trimesh.Scene:
                     **el.model_dump(mode="json", exclude={"centreline", "polygon"}),
                 }
                 if el.id in hosted:  # key absent otherwise: pre-T12 GLBs unchanged
-                    mesh.metadata["openings"] = hosted[el.id]
-                box_uv(mesh)
-                add(mesh, el.id)
+                    meta["openings"] = hosted[el.id]
+                place(meshes[el.id], material_key(el), meta, el.id)
             for pid, (bal, mesh) in build_balcony_railings(floor).items():
-                mesh.apply_transform(PLAN_MM_TO_GLTF_M)
-                mesh.visual = trimesh.visual.TextureVisuals(material=materials["balcony_railing"])
-                mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "balcony_railing",
-                                 "balcony_id": bal.id, "height": bal.railing_height.model_dump(mode="json"),
-                                 "thickness": bal.railing_thickness.model_dump(mode="json"),
-                                 "sources": [s.model_dump(mode="json") for s in bal.sources]}
-                box_uv(mesh)
-                add(mesh, pid)
+                place(mesh, "balcony_railing", {
+                    "floor_id": floor.id, "id": pid, "type": "balcony_railing",
+                    "balcony_id": bal.id, "height": bal.railing_height.model_dump(mode="json"),
+                    "thickness": bal.railing_thickness.model_dump(mode="json"),
+                    "sources": [s.model_dump(mode="json") for s in bal.sources]}, pid)
             for pid, (part, roof, mesh) in build_roof_extras(floor).items():
-                mesh.apply_transform(PLAN_MM_TO_GLTF_M)
-                mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"roof_{part}"])
-                mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "roof_part", "part": part,
-                                 "roof_id": roof.id, "kind": roof.kind,
-                                 "sources": [x.model_dump(mode="json") for x in roof.sources]}
-                box_uv(mesh)
-                add(mesh, pid)
+                place(mesh, f"roof_{part}", {
+                    "floor_id": floor.id, "id": pid, "type": "roof_part", "part": part,
+                    "roof_id": roof.id, "kind": roof.kind,
+                    "sources": [x.model_dump(mode="json") for x in roof.sources]}, pid)
             for pid, fp in facade.parts.items():
-                fp.mesh.apply_transform(PLAN_MM_TO_GLTF_M)
-                fp.mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"facade_{fp.part}"])
-                fp.mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "facade_part", "part": fp.part,
-                                    "host_id": fp.host, "source": "inferred"}
-                box_uv(fp.mesh)
-                add(fp.mesh, pid)
+                place(fp.mesh, f"facade_{fp.part}", {
+                    "floor_id": floor.id, "id": pid, "type": "facade_part", "part": fp.part,
+                    "host_id": fp.host, "source": "inferred"}, pid)
             for pid, (part, o, mesh) in build_opening_parts(floor, facade.insets).items():
-                mesh.apply_transform(PLAN_MM_TO_GLTF_M)
-                mesh.visual = trimesh.visual.TextureVisuals(material=materials[f"opening_{part}"])
                 # `opening` (the whole record, swing and detail included) is what the inspector shows
-                mesh.metadata = {"floor_id": floor.id, "id": pid, "type": "opening_part",
-                                 "part": part, "opening": o.model_dump(mode="json")}
-                box_uv(mesh)
-                add(mesh, pid)
+                place(mesh, f"opening_{part}", {
+                    "floor_id": floor.id, "id": pid, "type": "opening_part",
+                    "part": part, "opening": o.model_dump(mode="json")}, pid)
     scene.metadata["facade_issues"] = [i.model_dump(mode="json") for i in facade_issues]
     return scene
 

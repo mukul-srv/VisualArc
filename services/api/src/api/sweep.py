@@ -24,11 +24,10 @@ from api.db import (
     UserRow,
     session,
 )
-from api.storage import blob_path, data_dir
+from api.storage import blob_path, data_dir, valid_id
 
 _UPLOAD_FILE = re.compile(r"[0-9a-f]{32}\.dxf.*")
 _STALE_TMP = re.compile(r"[0-9a-f]{32}\.dxf\.[0-9a-f]{32}\.tmp")  # PDF conversion temp files
-_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def _old(path, cutoff: datetime) -> bool:
@@ -47,7 +46,7 @@ def sweep(apply: bool = False, now: datetime | None = None) -> dict[str, list[st
         known_uploads = set(db.scalars(select(UploadRow.id)))
         gen_root = blob_path("generations")
         dirs = [d for d in gen_root.iterdir()] if gen_root.is_dir() else []
-        found["generation_dirs"] = [d.name for d in dirs if d.is_dir() and _ID.fullmatch(d.name)
+        found["generation_dirs"] = [d.name for d in dirs if d.is_dir() and valid_id(d.name)
                                     and d.name not in known_gens and _old(d, day)]
         files = [f for f in data_dir().iterdir() if f.is_file() and _old(f, day) and (
             (_UPLOAD_FILE.fullmatch(f.name) and f.name[:32] not in known_uploads) or _STALE_TMP.fullmatch(f.name))]

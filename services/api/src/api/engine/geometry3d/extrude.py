@@ -177,12 +177,6 @@ def build_ramp(r, z0: float) -> trimesh.Trimesh | None:
     return mesh
 
 
-def build_roof(r: Roof) -> trimesh.Trimesh | None:
-    """All parts of the roof as one mesh (see `roof_parts`); None without a base elevation (no walls)."""
-    parts = build_roof_parts(r)
-    return trimesh.util.concatenate(list(parts.values())) if parts else None
-
-
 def build_roof_extras(floor: Floor) -> dict[str, tuple[str, Roof, trimesh.Trimesh]]:
     """`<roof id>-<part>` -> (part, roof, mesh) for every part but the surface (which is the roof's own node)."""
     return {

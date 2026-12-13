@@ -11,7 +11,7 @@ const cand = (key: string, x: number, w: number): FloorCandidate => ({
 });
 const cs = [cand("cluster-1", 0, 6000), cand("cluster-2", 14000, 5000)];
 const pre: Preflight = { upload_id: "u", issues: [], needs: [], inventory: { layers: [], entity_counts: {} }, floor_candidates: cs };
-const form: FormValues = { buildingType: "commercial", wallHeight: "3000", ceilingHeight: "3000", units: "", doorHeight: "", windowHeight: "", windowSill: "" };
+const form: FormValues = { buildingType: "commercial", wallHeight: "3000", ceilingHeight: "3000", units: "", doorHeight: "", windowHeight: "", windowSill: "", scaleRatio: "" };
 const filled = () => initialRows(cs).map((r, i) => ({ ...r, name: ["Ground", "First"][i], elevation: ["0", "3200"][i] }));
 
 test("bbox size and prefilled rows: offsets proposed from the engine, elevation never guessed", () => {

@@ -7,10 +7,12 @@ import { saveEditsJob, STAGE_LABEL, type JobProgress } from "../lib/jobs";
 import { fit, getPlanOverlay, overlayBounds, panBy, toPlan, toScreen, wallCorners, zoomAt, type Fit, type OverlayData } from "../lib/overlay";
 import type { Floor } from "../lib/project";
 import {
-  EDIT, EMPTY_HISTORY, addWallOp, dragOpeningOp, openingDims, applyOps, canAdd, constrain, dragEndpoint, dragged, isNoop, snapMove, endpointAt, hitTest, moveWall, nextId, push, pxToMm, redo,
+  EDIT, EMPTY_HISTORY, addWallOp, doorSymbol, dragOpeningOp, openingDims, applyOps, canAdd, constrain, dragEndpoint, dragged, isNoop, snapMove, endpointAt, hitTest, moveWall, nextId, push, pxToMm, redo,
   removeOpeningOp, removeWallOp, setOpeningOp, setWallOp, slideOpening, snap, toEditModel, undo, type AngleMode, type EditModel, type EditOp, type EditOpening, type EditWall, type Pt, type Selection,
 } from "../lib/plan-edit";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Hint } from "./Hint";
+import { checkHandles } from "../lib/scale";
 import { IssueList } from "./IssueList";
 import { UnderlayPanel, type Calibrating } from "./UnderlayPanel";
 import { API_BASE, canonicalUrl, glbUrl } from "../lib/api";
@@ -21,6 +23,8 @@ import { EditorToolbar, PlanInspector, type Tool } from "./PlanEditorParts";
 import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
 import { planElement } from "../lib/provenance-why";
 import { themeColor } from "@/lib/theme-color";
+import { GHOST_OPACITY } from "../lib/ghost";
+import { AUTO_NOTE, acceptPlan, chips, ghostAt, inReview, ghostsIn, visibleGhosts, getSuggestions, type Ghost, type SuggestedLabel } from "../lib/suggest";
 
 const W = 720;
 const H = 520;
@@ -28,11 +32,12 @@ type Drag =
   | { kind: "move" | "start" | "end"; wall: EditWall; origin: Pt; cur: Pt }
   | { kind: "slide"; opening: EditOpening; host: EditWall; origin: Pt; cur: Pt }
   | { kind: "draw"; host: EditWall; open: "door" | "window"; dims: { height?: number; sill_height?: number }; origin: Pt; cur: Pt }
-  | { kind: "pan"; last: [number, number] };
+  | { kind: "pan"; last: [number, number] }
+  | { kind: "box"; origin: Pt; cur: Pt }; // shift + drag: accept the suggested walls inside
 
 /** The transient op of a drag, from the committed model: the same op that is saved when the pointer is released. */
 function dragOp(d: Drag, committed: EditModel, id: string, scale: number, mode: AngleMode): EditOp | null {
-  if (d.kind === "pan" || !dragged(d.origin, d.cur, scale)) return null; // a click is not a drag: nothing is snapped or saved
+  if (d.kind === "pan" || d.kind === "box" || !dragged(d.origin, d.cur, scale)) return null; // a click is not a drag: nothing is snapped or saved
   if (d.kind === "draw") return dragOpeningOp(id, d.host, d.open, d.origin, d.cur, committed.openings, d.dims);
   if (d.kind === "slide") {
     const g = slideOpening(d.opening, d.host, [d.cur[0] - d.origin[0], d.cur[1] - d.origin[1]], committed.openings);
@@ -44,6 +49,7 @@ function dragOp(d: Drag, committed: EditModel, id: string, scale: number, mode: 
   const g = dragEndpoint(d.wall, d.kind, snap(d.cur, committed, scale, d.wall.id), mode);
   return g && setWallOp(id, d.wall, g);
 }
+const SINGLES_KEY = "edifeye.suggest-single-lines";
 
 /** 2D plan editor for one floor: walls, doors/windows and room names. The server re-derives everything on save. */
 export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, onRoomChange }: { projectId: string; floor: Floor; onSaved: () => void; onClose: () => void; onDirtyChange?: (dirty: boolean) => void; onRoomChange?: (name: string | null) => void }) {
@@ -78,6 +84,14 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- report changes of `dirty` only
   }, [dirty]);
   const [asking, setAsking] = useState<"close" | "discard" | null>(null); // the discard question, as a dialog
+  const [found, setGhosts] = useState<Ghost[]>([]); // suggested walls from the picture: shown only, never saved until accepted
+  const [singles, setSingles] = useState(() => localStorage.getItem(SINGLES_KEY) === "1"); // also show one-line walls; remembered per browser (the editor mounts after its data loads, client side only)
+  const ghosts = useMemo(() => visibleGhosts(found, singles), [found, singles]);
+  const [labels, setLabels] = useState<SuggestedLabel[]>([]);
+  const [review, setReview] = useState<string[]>([]); // ids of the walls "Accept all" made: a tap on one drops it
+  const [suggesting, setSuggesting] = useState(false);
+  const [partial, setPartial] = useState(false); // the picture was too busy: only its longest lines were looked at
+  const [singleMm, setSingleMm] = useState<number | null>(null); // the thickness the server assumes for a one-line wall
   const under = data?.underlay ?? null;
   const needsScale = under !== null && under.calibration === null; // nothing can be traced before the scale is known
 
@@ -92,7 +106,8 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       b = b ? { minX: Math.min(b.minX, q.x0), minY: Math.min(b.minY, q.y0), maxX: Math.max(b.maxX, q.x1), maxY: Math.max(b.maxY, q.y1) } : { minX: q.x0, minY: q.y0, maxX: q.x1, maxY: q.y1 };
     }
     if (b) setView(fit(b, W, H));
-  }, [projectId, floor.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new generation is a new plan
+  }, [projectId, floor.id, floor.generation_id]);
   useEffect(() => {
     queueMicrotask(load);
   }, [load]);
@@ -150,6 +165,15 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     document.addEventListener("theme", bump);
     return () => document.removeEventListener("theme", bump);
   }, []);
+
+  const inShell = useInShell();
+  const tabFocused = useTabFocused();
+  const canonical = useCanonical(inShell && tabFocused ? canonicalUrl(glbUrl(floor.generation_id)) : null);
+  const [showCheck, setShowCheck] = useState(true);
+  const toCheck = useMemo(() => {
+    const handles = checkHandles(canonical?.issues ?? []);
+    return data?.source.segments.filter((s) => s.handle && handles.has(s.handle)) ?? [];
+  }, [canonical, data]);
 
   // draw
   useEffect(() => {
@@ -209,6 +233,53 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.beginPath();
       path([o.start, o.end], false);
       ctx.stroke();
+      const sym = o.kind === "door" ? doorSymbol(o) : null; // leaf and arc from the swing, the same one the 3D door opens by
+      if (sym) {
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        path([sym.hinge, sym.open], false);
+        ctx.stroke();
+        ctx.beginPath();
+        path(sym.arc, false);
+        ctx.stroke();
+      }
+    }
+    if (ghosts.length) { // suggestions: faint walls, not part of the model
+      ctx.strokeStyle = color.accent;
+      ctx.lineCap = "butt";
+      for (const g of ghosts) {
+        ctx.globalAlpha = GHOST_OPACITY * 2;
+        ctx.lineWidth = Math.max(g.thickness * view.scale, 3);
+        ctx.beginPath();
+        path([g.start, g.end], false);
+        ctx.stroke();
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (drag?.kind === "box") {
+      const [[ax, ay], [bx, by]] = [S(drag.origin), S(drag.cur)];
+      ctx.strokeStyle = color.accent;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+      ctx.setLineDash([]);
+    }
+    if (showCheck && toCheck.length) { // over the walls: lines left out, or read as something not drawn
+      ctx.strokeStyle = themeColor("warn");
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (const s of toCheck) {
+        ctx.moveTo(...S([s.p[0], s.p[1]]));
+        ctx.lineTo(...S([s.p[2], s.p[3]]));
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     const w = sel?.kind === "wall" ? now.walls.find((x) => x.id === sel.id) : undefined;
     if (w) {
@@ -224,7 +295,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev]);
+  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev, showCheck, toCheck, ghosts, drag]);
 
   const point = (e: RPointerEvent<HTMLCanvasElement>): { s: [number, number]; p: Pt } | null => {
     const c = canvas.current;
@@ -247,6 +318,20 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     const hit = hitTest(committed, p, tol);
     const hostOf = (h: Selection | null) => (h?.kind === "wall" ? committed.walls.find((w) => w.id === h.id) : h?.kind === "opening" ? committed.walls.find((w) => w.id === committed.openings.find((o) => o.id === h.id)?.wall_id) : undefined);
     const id = nextId(allOps);
+    const mine = hit?.kind === "wall" ? committed.walls.find((w) => w.id === hit.id) : undefined;
+    if (tool === "select" && mine && inReview(review, mine)) { // after "Accept all": a tap drops a wrong wall
+      return commit(removeWallOp(id, mine));
+    }
+    if (tool === "select" && ghosts.length && (!hit || hit.kind === "room")) {
+      const g = ghostAt(ghosts, p, tol);
+      if (g) {
+        return acceptGhosts([g], false);
+      }
+      if (e.shiftKey) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        return setDrag({ kind: "box", origin: p, cur: p });
+      }
+    }
     if (tool === "wall") {
       const at = snap(p, committed, view.scale);
       if (!anchor) return setAnchor(at);
@@ -294,8 +379,47 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
   }
 
   function onUp() {
-    if (drag && drag.kind !== "pan") commit(transient);
+    if (drag?.kind === "box") acceptGhosts(ghostsIn(ghosts, drag.origin, drag.cur), false);
+    else if (drag && drag.kind !== "pan") commit(transient);
     setDrag(null);
+  }
+
+  /** Accept suggested walls as normal edits (one undo step each); `track` = "Accept all": a tap on a wrong one drops it. */
+  function acceptGhosts(list: Ghost[], track: boolean) {
+    if (!list.length) return;
+    const r = acceptPlan(list, found, allOps, existing.length + hist.done.length, EDIT.maxEdits);
+    if (!r.ok) return setError(r.error);
+    setError(null);
+    setHist(r.ops.reduce(push, hist));
+    setGhosts(r.rest);
+    if (track) setReview(r.ops.map((o) => o.id));
+  }
+
+  /** Read the picture and build every suggested wall at once, flagged as a low-confidence read; the user then reviews it here. */
+  async function buildFromPicture() {
+    setSuggesting(true);
+    setError(null);
+    const r = await getSuggestions(projectId, floor.id);
+    setSuggesting(false);
+    if (!r.ok) return setError(r.message);
+    const list = visibleGhosts(r.walls, singles);
+    if (!list.length) return setError("No walls were found in the picture. Trace them by hand.");
+    const p = acceptPlan(list, list, allOps, existing.length + hist.done.length, EDIT.maxEdits, AUTO_NOTE);
+    if (!p.ok) return setError(p.error);
+    await save([...allOps, ...p.ops]);
+  }
+
+  async function suggest() {
+    setSuggesting(true);
+    setError(null);
+    const r = await getSuggestions(projectId, floor.id);
+    setSuggesting(false);
+    if (!r.ok) return setError(r.message);
+    setGhosts(r.walls);
+    setLabels(r.labels);
+    setPartial(!!r.truncated);
+    setSingleMm(r.single_thickness ?? null);
+    if (!r.walls.length) setError("No walls were found in the picture. Trace them by hand.");
   }
 
   async function saveCalibration() {
@@ -313,16 +437,17 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     onSaved();
   }
 
-  async function save() {
+  async function save(ops: EditOp[] = allOps) {
     setBusy(true);
     setBlocked(null);
     setSaved(null);
     setError(null);
-    const r = await saveEditsJob(projectId, floor.id, allOps, setJob, undefined, undefined, abort.current?.signal);
+    const r = await saveEditsJob(projectId, floor.id, ops, setJob, undefined, undefined, abort.current?.signal);
     setBusy(false);
     setJob(null);
     if (r.ok) {
       setHist(EMPTY_HISTORY);
+      setReview([]);
       setSel(null);
       setSaved(r.issues);
       await load();
@@ -331,14 +456,17 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     else setError(r.message);
   }
 
-  const inShell = useInShell();
-  const tabFocused = useTabFocused();
+  useEffect(() => { // Esc: dismiss every suggestion
+    if (!tabFocused || (!ghosts.length && !review.length)) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && (setGhosts([]), setReview([]));
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [tabFocused, ghosts.length, review.length]);
   useEffect(() => {
     if (!tabFocused || busy) return;
     return onEditCommand((k) => setHist((h) => (k === "undo" ? undo(h) : redo(h)))); // Edit menu, palette and shortcuts
   }, [tabFocused, busy]);
   useReportIssues(blocked ?? saved);
-  const canonical = useCanonical(inShell && tabFocused ? canonicalUrl(glbUrl(floor.generation_id)) : null);
   // provenance comes from the saved model, not the local preview
   const record = sel && canonical ? planElement(canonical.floor, sel) : null;
   useTabAnchor({ projectId, floorId: floor.id, floorName: floor.name, generationId: floor.generation_id, ...(record ? { elementId: record.id, elementLabel: record.title } : {}) });
@@ -360,10 +488,31 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         <UnderlayPanel underlay={under} opacity={opacity} setOpacity={setOpacity} hidden={hideImg} setHidden={setHideImg} locked={locked} setLocked={setLocked}
           calib={calib} setCalib={(c) => { setCalib(c); setCalibError(null); }} onSaveCalibration={saveCalibration} busy={busy} error={calibError} />
       )}
+      {under && !needsScale && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "8px 0" }}>
+          {ghosts.length === 0 ? (
+            <>
+              <button type="button" onClick={suggest} disabled={busy || suggesting}>{suggesting ? "Looking…" : "Suggest walls"}</button>
+              <button type="button" onClick={buildFromPicture} disabled={busy || suggesting}>Read and build</button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={() => acceptGhosts(ghosts, true)} disabled={busy}>Accept all ({ghosts.length})</button>
+              <button type="button" onClick={() => (setGhosts([]), setReview([]))}>Dismiss</button>
+            </>
+          )}
+          {review.length > 0 && <small>Tap a wrong wall to drop it.</small>}
+          <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+            <input type="checkbox" checked={singles} onChange={(e) => (setSingles(e.target.checked), localStorage.setItem(SINGLES_KEY, e.target.checked ? "1" : "0"))} />Single lines
+          </label>
+          <Hint text={`Single lines: also suggest walls drawn as one line, with an assumed thickness${singleMm ? ` (${singleMm} mm)` : ""} you can change after accepting. Off, only walls drawn as two lines or a filled bar are suggested. Faint walls are suggestions found in the picture: nothing is saved or built until you accept. Tap one to accept it, shift + drag to accept a box of them, or Accept all and then tap any wrong wall to drop it. Undo brings it back. Esc dismisses them all.`} />
+          {partial && ghosts.length > 0 && <small>Partial: picture too busy</small>}
+        </div>
+      )}
       <EditorToolbar tool={tool} setTool={(t) => { setTool(t); setAnchor(null); }}
         height={height} setHeight={setHeight} sill={sill} setSill={setSill} thickness={thickness} setThickness={setThickness} mode={mode} setMode={setMode}
         canUndo={hist.done.length > 0} canRedo={hist.undone.length > 0} onUndo={() => setHist(undo(hist))} onRedo={() => setHist(redo(hist))}
-        pending={hist.done.length} busy={busy} onSave={save} onDiscard={() => setAsking("discard")} />
+        pending={hist.done.length} busy={busy} onSave={() => save()} onDiscard={() => setAsking("discard")} />
       {asking && (
         <ConfirmDialog label={asking === "close" ? "Confirm close" : "Confirm discard"} confirmLabel={asking === "close" ? "Discard changes and close" : "Discard changes"} onCancel={() => setAsking(null)}
           onConfirm={() => {
@@ -376,6 +525,12 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
           }}>
           Discard {hist.done.length} unsaved change{hist.done.length === 1 ? "" : "s"}?
         </ConfirmDialog>
+      )}
+      {toCheck.length > 0 && (
+        <div className="detected">
+          <label><input type="checkbox" checked={showCheck} onChange={(e) => setShowCheck(e.target.checked)} /> Lines to check</label>
+          <Hint text="Dashed lines were left out, or read as something that was not drawn that way. Fix them with the wall, door, window and delete tools, then save." />
+        </div>
       )}
       {busy && <p role="status">{job ? `${STAGE_LABEL[job.stage] ?? job.stage} (${job.progress}%)` : "Saving…"}</p>}
       {error && <p role="alert" className="error-text">{error}</p>}
@@ -393,8 +548,18 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         </div>
       )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+        <div style={{ position: "relative", maxWidth: "100%", lineHeight: 0 }}>
         <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "var(--raised)", maxWidth: "100%", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)} />
+        {view && !drag && chips(labels, committed).map((c) => { // room names read from the picture, offered inside the room they fall in
+          const [x, y] = toScreen(view, c.at[0], c.at[1]);
+          return (
+            <button key={`${c.text}-${c.at}`} type="button" disabled={busy} aria-label={`Name room ${c.text}`}
+              style={{ position: "absolute", left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%`, transform: "translate(-50%, -50%)", lineHeight: 1.2, padding: "2px 8px", borderRadius: 999, fontSize: 12, border: "1px solid var(--accent)", background: "var(--raised)", color: "var(--ink)", cursor: "pointer" }}
+              onClick={() => { commit({ op: "rename_room", id: nextId(allOps), point: c.point, name: c.text }); setLabels(labels.filter((l) => l.text !== c.text || l.at !== c.at)); }}>{c.text}</button>
+          );
+        })}
+        </div>
         {side(<PlanInspector base={base} committed={committed} now={now} sel={sel} allOps={allOps} onOp={commit} disabled={busy} />)}
       </div>
     </section>

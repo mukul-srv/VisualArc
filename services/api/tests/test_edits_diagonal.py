@@ -118,3 +118,16 @@ def test_stale_diagonal_target_is_reported_not_applied(tmp_path):
     ref["start"] = [ref["start"][0] + 500, ref["start"][1]]  # a wall that is not in the drawing any more
     p, g = _run(tmp_path, [{"op": "remove_wall", "id": "e1", "target": ref}])
     assert "edit_target_missing" in _codes(p) and len(g.walls) == 5
+
+
+def test_swing_edit_on_a_diagonal_door_carries_a_side(tmp_path):
+    _, f = _run(tmp_path, window=False)
+    w = _diag(f)
+    (x0, y0), (x1, y1) = w.centreline.start, w.centreline.end
+    n = math.dist((x0, y0), (x1, y1))
+    at = lambda s: [x0 + s * (x1 - x0) / n, y0 + s * (y1 - y0) / n]
+    add = {"op": "add_opening", "id": "e1", "wall": _ref(w), "kind": "door", "start": at(600), "end": at(1500),
+           "swing": {"hinge": "end", "side": "right"}}
+    _, g = _run(tmp_path, [add], window=False)
+    s = g.openings[0].swing
+    assert (s.hinge, s.side, s.opens_toward, s.provenance) == ("end", "right", None, "user_provided")

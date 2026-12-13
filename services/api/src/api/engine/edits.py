@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -21,26 +22,34 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
 
-from api.engine.canonical.model import Issue, Room, SourceRef
+from api.engine.canonical.model import Issue, Room, SourceRef, Swing
+from api.engine.geom import axis_of, inside
 from api.engine.geometry2d.openings import Marker, Rect
-from api.engine.geometry2d.walls import Segment
+from api.engine.geometry2d.walls import PairedWall, Segment
 from api.engine.settings import DEFAULTS, Settings
 
-F = Annotated[float, Field(allow_inf_nan=False)]
+COORD_MAX = 1e10  # mm: far beyond survey/UTM origins (~5e8); only an absurd value is refused
+
+
+def _bounded(v: float, info: ValidationInfo) -> float:
+    """New requests only: edits stored before this rule replay as saved (the railing bay cap bounds the build)."""
+    if not (info.context or {}).get("stored") and abs(v) > COORD_MAX:
+        raise ValueError(f"a coordinate must be within {COORD_MAX:g} mm")
+    return v
+
+
+F = Annotated[float, Field(allow_inf_nan=False), AfterValidator(_bounded)]
 Pt = tuple[F, F]
 
 
 def _axis(a: Pt, b: Pt, tol: float = DEFAULTS.edit_match_tolerance_mm) -> str | None:
     """"h" (constant y), "v" (constant x) or None (skewed or zero length), within the edit tolerance
     (the settings' value where the caller has settings)."""
-    dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
-    if dy <= tol < dx:
-        return "h"
-    if dx <= tol < dy:
-        return "v"
-    return None
+    i = axis_of(a, b, tol)
+    return None if i is None else "hv"[i]
 
 
 def _need_line(a: Pt, b: Pt, what: str) -> None:
@@ -112,9 +121,18 @@ class _Op(_M):
         return v
 
 
+class OpSwing(_M):
+    """A door's swing as the user sets it: the hinge at an end of the op's span, the leaf opening to the left or
+    right of the op's direction start -> end (y up). The same words on axis and diagonal hosts."""
+
+    hinge: Literal["start", "end"]
+    side: Literal["left", "right"]
+
+
 class _Dims(_M):
     height: float | None = Field(None, gt=0, allow_inf_nan=False)
     sill_height: float | None = Field(None, ge=0, allow_inf_nan=False)
+    swing: OpSwing | None = None  # doors only; None = keep the swing read from the drawing
 
 
 class SetWall(_Op):
@@ -135,6 +153,7 @@ class AddWall(_Op):
     start: Pt
     end: Pt
     thickness: float = Field(gt=0, allow_inf_nan=False)
+    note: str | None = Field(None, max_length=200)  # set = the user confirmed a suggestion: measured from a picture, not typed
 
     @model_validator(mode="after")
     def _line(self) -> "AddWall":
@@ -157,6 +176,8 @@ class SetOpening(_Op, _Dims):
     @model_validator(mode="after")
     def _same_axis(self) -> "SetOpening":
         _need_line(self.start, self.end, "an opening")
+        if self.swing and self.kind != "door":
+            raise ValueError("only a door has a swing")
         if not _parallel(self.start, self.end, self.target.start, self.target.end):
             raise ValueError("an opening stays on its wall: its span must keep its direction")
         return self
@@ -172,6 +193,8 @@ class AddOpening(_Op, _Dims):
     @model_validator(mode="after")
     def _on_wall(self) -> "AddOpening":
         _need_line(self.start, self.end, "an opening")
+        if self.swing and self.kind != "door":
+            raise ValueError("only a door has a swing")
         if not _parallel(self.start, self.end, self.wall.start, self.wall.end):
             raise ValueError("an opening must run along its wall")
         return self
@@ -205,6 +228,8 @@ class EditsRequest(_M):
     """The full ordered list of a floor's edits (replaces the stored list)."""
 
     edits: list[EditOp] = Field(max_length=DEFAULTS.max_edits)
+    # ids of the stored edits this list was built on; when given, a floor edited since is refused (409)
+    base: list[str] | None = Field(default=None, max_length=DEFAULTS.max_edits)
 
     @model_validator(mode="after")
     def _unique(self) -> "EditsRequest":
@@ -212,6 +237,155 @@ class EditsRequest(_M):
         if len(set(ids)) < len(ids):
             raise ValueError("edit ids must be unique")
         return self
+
+
+def rescale(edits: list[dict], factor: float) -> list[dict]:
+    """Stored edits after the drawing's scale changed: positions and the drawing's own wall thicknesses follow it;
+    a thickness, height or sill the user typed is a real measurement and stays. `edits` are in the order made."""
+    def pt(p):
+        return [p[0] * factor, p[1] * factor]
+
+    out = []
+    typed: set[str] = set()  # ids of the edits whose wall has the user's thickness, also after later moves
+    for op in edits:
+        new = {**op, **{k: pt(op[k]) for k in ("start", "end", "point") if k in op}}
+        for key in ("target", "wall"):
+            if ref := op.get(key):
+                moved = {**ref, "start": pt(ref["start"]), "end": pt(ref["end"])}
+                if "thickness" in ref:
+                    users = not typed.isdisjoint(ref["handles"])  # an earlier edit's value, not the drawing's
+                    if not users:
+                        moved["thickness"] = ref["thickness"] * factor
+                    if op.get("thickness") == ref["thickness"]:  # carried over, so it is what the target's was
+                        new["thickness"] = moved["thickness"]
+                        if users:
+                            typed.add(op["id"])
+                    elif "thickness" in op:
+                        typed.add(op["id"])
+                new[key] = moved
+        if op["op"] == "add_wall":
+            typed.add(op["id"])
+        out.append(new)
+    return out
+
+
+def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], missing: set[str],
+                  settings: Settings = DEFAULTS, closed_over: bool = False) -> list[Issue]:
+    """Blocking issues when a save would lose walls or rooms: a wall the user added or moved is not built, wall
+    material that was there and that no edit removes is gone, or a room no removal explains is gone (`closed_over` =
+    the rooms now only close through the reader's inferred gap closing, which the stored floor did not need).
+    Reading a drawing may build in part; saving an edit may not.
+    `before`/`after` = canonical floors, `old`/`ops` = the stored and the new edits, `missing` = ids not applied."""
+    tol = settings.edit_match_tolerance_mm
+
+    def rect(start, end, t):
+        return PairedWall("", tuple(start), tuple(end), t, ()).rect()
+
+    def union(shapes):
+        return unary_union(list(shapes)).buffer(tol, join_style="mitre")
+
+    def walls(floor):
+        return [(w, rect(w["centreline"]["start"], w["centreline"]["end"], w["thickness"]["value"]))
+                for w in floor["walls"]]
+
+    def taken(some):  # the footprints these ops take away
+        return [rect(o["target"]["start"], o["target"]["end"], o["target"]["thickness"])
+                for o in some if o["op"] in ("remove_wall", "set_wall") and o["id"] not in missing]
+
+    made = ("add_wall", "set_wall")
+    now = walls(after)
+    solid = union(r for _, r in now)
+    filled = union([*(r for _, r in now), *(Polygon(j["polygon"]) for j in after["junctions"])])
+
+    def unbuilt(part, own, start, end) -> bool:
+        """`part` of the wall `own` (start->end) is not there. A corner or T fill only completes a wall that is
+        built running the same way: a fill alone does not stand for a wall."""
+        if part.difference(solid).area <= tol * tol:
+            return False
+        if part.difference(filled).area > tol * tol:
+            return True
+        return not any(_parallel(start, end, w["centreline"]["start"], w["centreline"]["end"])
+                       and r.intersection(own).area > tol * tol for w, r in now)
+
+    out = []
+    for n, op in enumerate(ops):
+        if op["op"] not in made or op["id"] in missing:
+            continue
+        own = rect(op["start"], op["end"], op["thickness"])
+        if unbuilt(own.difference(union(taken(ops[n + 1:]))), own, op["start"], op["end"]):
+            out.append(Issue(
+                code="edit_wall_not_built", severity="blocking",
+                message=f"edit {op['id']} ({op['op']}): the wall cannot be built as drawn (it clashes with the "
+                "lines around it); move it clear of other walls or onto them",
+                sources=[_ref(op["id"])]))
+    kept = {o["id"] for o in ops}
+    undone = [rect(o["start"], o["end"], o["thickness"]) for o in old if o["op"] in made and o["id"] not in kept]
+    allowed = union([*taken(ops), *undone])
+    lost = [w for w, r in walls(before)
+            if unbuilt(r.difference(allowed), r, w["centreline"]["start"], w["centreline"]["end"])]
+    if lost:
+        out.append(Issue(
+            code="edit_wall_lost", severity="blocking",
+            message=f"{len(lost)} wall(s) that were there would be lost by this save",
+            sources=[SourceRef.model_validate(x) for w in lost for x in w["sources"]][:settings.unmapped_ref_cap]))
+    changed = [o for o in ops if o not in old] + [o for o in old if o not in ops]
+    if changed and all(o["op"] not in (*made, "remove_wall") for o in changed):
+        return out  # openings and room names move no wall: never refused for rooms
+    removed = [o["target"] for o in ops if o["op"] == "remove_wall" and o not in old and o["id"] not in missing]
+    removed += [o for o in old if o["op"] in made and o["id"] not in kept]
+    lost = _rooms_lost(before, after, removed, tol)
+    if lost or closed_over:
+        out.append(Issue(
+            code="edit_room_lost", severity="blocking",
+            message="this save would open up the walls so that "
+            + (f"{lost} room(s) are lost" if lost else "rooms no longer close")
+            + "; keep the walls joined, or remove the wall to merge rooms",
+            sources=[_ref(o["id"]) for o in ops if o not in old][:settings.unmapped_ref_cap]))
+    return out
+
+
+def _rooms_lost(before: dict, after: dict, removed: list[dict], tol: float) -> int:
+    """Rooms of `before` that are gone and no removal (`removed`: start, end, thickness) explains. Every room needs a
+    room of its own in `after`; without one it must have merged, across a removed wall, into the room of a neighbour
+    of that wall, or have been opened to the outside by removing a wall that is not itself interior."""
+    was, now = ([Polygon(r["polygon"], r["holes"]) for r in f["rooms"]] for f in (before, after))
+    group = [{i} for i in range(len(was))]
+    opened: set[int] = set()
+    for o in removed:
+        fr, h = _Frame(o["start"], o["end"]), o["thickness"] / 2
+        edges = [(fr.at(0, v), fr.at(fr.length, v)) for v in (-h, h)]
+        if fr.length < o["thickness"]:  # a stub: the rooms it parts may lie past its ends
+            edges += [(fr.at(x, -h), fr.at(x, h)) for x in (0, fr.length)]
+        strips = unary_union([LineString(e).buffer(tol, cap_style="flat") for e in edges])
+        beside = [i for i, r in enumerate(was) if r.boundary.intersection(strips).length > 5 * tol]
+        merged = set().union(*(group[i] for i in beside))
+        for i in merged:
+            group[i] = merged
+        shape = Polygon(_quad(fr, 0, fr.length, -h, h))
+        # the removed wall's own role: a wall it only meets (running another way) says nothing
+        if any(w.get("role") != "interior"
+               and _parallel(o["start"], o["end"], w["centreline"]["start"], w["centreline"]["end"])
+               and Polygon(_quad(_Frame(w["centreline"]["start"], w["centreline"]["end"]), 0,
+                                 math.dist(w["centreline"]["start"], w["centreline"]["end"]),
+                                 -w["thickness"]["value"] / 2, w["thickness"]["value"] / 2)
+                           ).intersection(shape).area > tol * o["thickness"]
+               for w in before["walls"]):
+            opened.update(beside)
+    # a room covers another when they share more than half of the smaller one (a moved wall's strip does not count)
+    cover = [[j for j, q in enumerate(now) if r.intersection(q).area > 0.5 * min(r.area, q.area)] for r in was]
+    owner: dict[int, int] = {}
+
+    def place(i: int, seen: set[int]) -> bool:  # one-to-one matching, so a shrunk room does not look merged
+        for j in cover[i]:
+            if j not in seen:
+                seen.add(j)
+                if j not in owner or place(owner[j], seen):
+                    owner[j] = i
+                    return True
+        return False
+
+    unmatched = [i for i in range(len(was)) if not place(i, set())]
+    return sum(not (any(owner[j] in group[i] for j in cover[i]) or (not cover[i] and i in opened)) for i in unmatched)
 
 
 def _ref(op_id: str) -> SourceRef:
@@ -240,12 +414,10 @@ def _gone(op: _Op, m: Marker, why: str) -> Issue:
 
 def _seg(s: Segment, tol: float):
     """(axis, constant coordinate, lo, hi) of an axis-parallel segment, else None."""
-    (x0, y0), (x1, y1) = s.start, s.end
-    if abs(y1 - y0) <= tol < abs(x1 - x0):
-        return "h", (y0 + y1) / 2, min(x0, x1), max(x0, x1)
-    if abs(x1 - x0) <= tol < abs(y1 - y0):
-        return "v", (x0 + x1) / 2, min(y0, y1), max(y0, y1)
-    return None
+    i = axis_of(s.start, s.end, tol)
+    if i is None:
+        return None
+    return "hv"[i], (s.start[1 - i] + s.end[1 - i]) / 2, min(s.start[i], s.end[i]), max(s.start[i], s.end[i])
 
 
 def _make(handle: str, layer: str, axis: str, c: float, lo: float, hi: float) -> Segment:
@@ -263,10 +435,6 @@ def _wall(start: Pt, end: Pt, t: float):
     return "v", c, lo, hi, (c - t / 2, lo, c + t / 2, hi)
 
 
-def _inside(p, r: Rect, tol: float) -> bool:
-    return r[0] - tol <= p[0] <= r[2] + tol and r[1] - tol <= p[1] <= r[3] + tol
-
-
 def _drop_across(segs: list[Segment], axis: str, rect: Rect, tol: float) -> list[Segment]:
     """Remove the lines running across a wall from one face to the other inside `rect` (jambs, end caps): what
     they closed is gone. A crossing wall's own lines are longer than that or run along the wall, so they stay."""
@@ -275,7 +443,7 @@ def _drop_across(segs: list[Segment], axis: str, rect: Rect, tol: float) -> list
     def across(s: Segment) -> bool:
         a = _seg(s, tol)
         return (a is not None and a[0] != axis and a[3] - a[2] >= cross - tol
-                and _inside(s.start, rect, tol) and _inside(s.end, rect, tol))
+                and inside(rect, s.start, tol) and inside(rect, s.end, tol))
 
     return [s for s in segs if not across(s)]
 
@@ -302,7 +470,7 @@ def _clip(segs: list[Segment], ref: WallRef, tol: float):
 
 
 def _markers_in(markers: list[Marker], rect: Rect, tol: float) -> list[Marker]:
-    return [m for m in markers if _inside(((m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2), rect, tol)]
+    return [m for m in markers if inside(rect, ((m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2), tol)]
 
 
 def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, layer: str, handle: str, tol: float):
@@ -323,7 +491,8 @@ def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, laye
             segs = [*keep, _make(segs[left].handle, segs[left].layer, axis, c, _seg(segs[left], tol)[2], hi)]
         elif right is not None:
             segs = [*keep, _make(segs[right].handle, segs[right].layer, axis, c, lo, _seg(segs[right], tol)[3])]
-        else:
+        elif not any((a := _seg(s, tol)) and a[0] == axis and abs(a[1] - c) <= tol and a[2] <= lo + tol and a[3] >= hi - tol
+                     for s in segs):  # unless a line already runs across it: an added opening never broke the face
             segs = [*segs, _make(handle, layer, axis, c, lo, hi)]
     return segs
 
@@ -420,6 +589,79 @@ def _marker_span(m: Marker, fr: _Frame) -> tuple[float, float]:
     return min(ss), max(ss)
 
 
+def _follow(segs: list[Segment], op, layer: str, settings: Settings) -> list[Segment]:
+    """Keep joined lines joined to a moved or re-sized wall: a line ending on one of its old faces is extended or
+    trimmed to the new face, and a corner leg of a face (past the wall's end, up to a crossing line) goes with it.
+    Where a face goes on into the next wall in line, a short step line joins the two.
+    Nothing else moves. A turned wall, or a line that would flip, is left as it is (the save guard reports a loss)."""
+    tol, t = settings.edit_match_tolerance_mm, op.target
+    fr = _Frame(t.start, t.end)
+    (s0, v0), (s1, v1) = fr.to(op.start), fr.to(op.end)
+    if abs(v1 - v0) > tol:
+        return segs
+    lo, hi = min(s0, s1), max(s0, s1)
+    out = list(segs)
+    for old, new in ((-t.thickness / 2, v0 - op.thickness / 2), (t.thickness / 2, v0 + op.thickness / 2)):
+        crossing = [fr.to(p) for sg in out if _par(sg, fr, tol) is None for p in (sg.start, sg.end)]
+        a, b = max(0.0, lo), min(fr.length, hi)
+        for i, sg in enumerate(out):
+            par = _par(sg, fr, tol)
+            if not par or abs(par[0] - old) > tol:
+                continue
+            for end, near, far, kept in ((0.0, par[2], par[1], abs(lo) <= tol),
+                                         (fr.length, par[1], par[2], abs(hi - fr.length) <= tol)):
+                if (kept and abs(near - end) <= tol and tol < abs(far - end) <= settings.wall_thickness_max_mm
+                        and (far < end) == (end == 0.0)
+                        and any(abs(s - far) <= tol and abs(v - old) <= tol for s, v in crossing)):
+                    out[i] = Segment(sg.handle, sg.layer, *(fr.at(fr.to(p)[0], new) for p in (sg.start, sg.end)))
+                    a, b = min(a, far), max(b, far)
+        if abs(new - old) > tol:  # the face goes on past an unmoved end: close the step there
+            for end, side, kept in ((0.0, 1, abs(lo) <= tol), (fr.length, 2, abs(hi - fr.length) <= tol)):
+                if kept and any((par := _par(sg, fr, tol)) and abs(par[0] - old) <= tol
+                                and abs(par[3 - side] - end) <= tol and (par[side] < end) == (side == 1)
+                                for sg in out):
+                    out.append(Segment(op.id, layer, fr.at(end, old), fr.at(end, new)))
+        for i, sg in enumerate(out):
+            if _par(sg, fr, tol) is not None:
+                continue
+            ends = [sg.start, sg.end]
+            for k in (0, 1):
+                (s, v), (so, vo) = fr.to(ends[k]), fr.to(ends[1 - k])
+                if abs(v - old) <= tol and a - tol <= s <= b + tol and abs(v - vo) > tol:
+                    f = (new - vo) / (v - vo)
+                    if f * math.dist(ends[0], ends[1]) > tol:
+                        ends[k] = fr.at(so + f * (s - so), new)
+            out[i] = Segment(sg.handle, sg.layer, *ends)
+    return out
+
+
+def _rejoin(segs: list[Segment], ref: WallRef, tol: float) -> list[Segment]:
+    """Where a removed wall met a face line that stopped at both its sides, extend one piece to meet the other.
+    At a corner only one side stops: carry that line across to where the removed wall's far face still ends,
+    or the wall outline stays open and no junction is filled anywhere along it.
+    Every line is kept, so each keeps its source handle."""
+    fr, half = _Frame(ref.start, ref.end), ref.thickness / 2
+    out = list(segs)
+    for end in (0.0, fr.length):
+        stops = {}  # side of the removed wall -> (index of a line stopping there, its near end, its far end)
+        for i, sg in enumerate(out):
+            for near, far in ((sg.start, sg.end), (sg.end, sg.start)):
+                (s, v), (so, vo) = fr.to(near), fr.to(far)
+                if (abs(s - end) <= tol and abs(so - end) <= tol and abs(abs(v) - half) <= tol
+                        and abs(vo) > abs(v) + tol and v * vo > 0):
+                    stops[v > 0] = (i, near, far)
+        if len(stops) == 2:
+            (_, meet, _), (j, _, far) = stops[False], stops[True]
+            out[j] = Segment(out[j].handle, out[j].layer, meet, far)
+        elif stops:
+            (side, (j, _, far)), = stops.items()
+            across = fr.at(end, -half if side else half)
+            meet = next((p for sg in out for p in (sg.start, sg.end) if math.dist(p, across) <= tol), None)
+            if meet:
+                out[j] = Segment(out[j].handle, out[j].layer, meet, far)
+    return out
+
+
 def apply_geometry_edits(
     segments: list[Segment], markers: list[Marker], ops: Sequence, settings: Settings = DEFAULTS
 ) -> tuple[list[Segment], list[Marker], list[Issue]]:
@@ -465,10 +707,12 @@ def apply_geometry_edits(
                 on_wall = [m for m in mks if box.contains(Point(centre(m)))]
                 mks = [m for m in mks if m not in on_wall]
                 if op.op == "remove_wall":
+                    segs = _rejoin(segs, t, tol)
                     issues += [_gone(op, m, "it was in the removed wall") for m in on_wall]
                     continue
                 new = _Frame(op.start, op.end)
                 h = op.thickness / 2
+                segs = _follow(segs, op, layer, settings)
                 segs += _faces_any(op.id, layer, op.start, op.end, op.thickness)
                 for m in on_wall:  # openings travel with their wall
                     a, b = _marker_span(m, fr)
@@ -522,10 +766,11 @@ def apply_geometry_edits(
             on_wall = _markers_in(mks, rect, tol)
             mks = [m for m in mks if m not in on_wall]
             if op.op == "remove_wall":
+                segs = _rejoin(segs, t, tol)
                 issues += [_gone(op, m, "it was in the removed wall") for m in on_wall]
                 continue
             n_axis, _, n_lo, n_hi, n_rect = _wall(op.start, op.end, op.thickness)
-            segs += faces_of(op.id, layer, op.start, op.end, op.thickness)
+            segs = _follow(segs, op, layer, settings) + faces_of(op.id, layer, op.start, op.end, op.thickness)
             for m in on_wall:  # openings travel with their wall
                 m_lo, m_hi = (m.rect[0], m.rect[2]) if axis == "h" else (m.rect[1], m.rect[3])
                 shift = n_lo - lo if abs((n_hi - n_lo) - (hi - lo)) <= tol else 0.0
@@ -569,6 +814,24 @@ def apply_geometry_edits(
     return segs, mks, issues
 
 
+def user_swing(op, span: tuple[Pt, Pt], settings: Settings = DEFAULTS) -> Swing:
+    """The swing an edit sets on the opening it made (`span` = the built opening's span, start -> end). The op's hinge
+    and side are read against the op's own start -> end (a drag can run either way), so a reversed op is mapped."""
+    (sx, sy), (ex, ey) = span
+    flip = (op.end[0] - op.start[0]) * (ex - sx) + (op.end[1] - op.start[1]) * (ey - sy) < 0
+    hinge = {"start": "end", "end": "start"}[op.swing.hinge] if flip else op.swing.hinge
+    side = {"left": "right", "right": "left"}[op.swing.side] if flip else op.swing.side
+    sign = 1 if side == "left" else -1
+    lx, ly = -(ey - sy) * sign, (ex - sx) * sign  # the side's direction, perpendicular to the span
+    toward = None
+    if _axis(span[0], span[1], settings.edit_match_tolerance_mm):  # axis host: the enum names the side
+        toward = f"{'+' if lx + ly > 0 else '-'}{'x' if abs(lx) > abs(ly) else 'y'}"
+    return Swing(
+        hinge=hinge, opens_toward=toward, side=None if toward else side,
+        provenance="user_provided", source=_ref(op.id),
+    )
+
+
 def opening_dimensions(ops: Sequence, settings: Settings = DEFAULTS) -> dict[str, tuple[float | None, float | None, bool, bool]]:
     """Per edited opening (its marker handle = the op id): the height and sill the user gave, if any, and whether
     its width and its offset really changed against the snapshot the edit started from (a new opening: both)."""
@@ -593,7 +856,7 @@ def opening_dimensions(ops: Sequence, settings: Settings = DEFAULTS) -> dict[str
 def modified_thickness(ops: Sequence, settings: Settings = DEFAULTS) -> set[str]:
     """Ids of the edits that give a wall a thickness the user chose (a new wall, or a changed thickness)."""
     tol = settings.edit_match_tolerance_mm
-    return {o.id for o in ops if o.op == "add_wall" or (o.op == "set_wall" and abs(o.thickness - o.target.thickness) > tol)}
+    return {o.id for o in ops if (o.op == "add_wall" and not o.note) or (o.op == "set_wall" and abs(o.thickness - o.target.thickness) > tol)}
 
 
 def apply_room_edits(rooms: list[Room], ops: Sequence) -> tuple[list[Room], list[Issue]]:
@@ -606,3 +869,23 @@ def apply_room_edits(rooms: list[Room], ops: Sequence) -> tuple[list[Room], list
             continue
         out[i] = out[i].model_copy(update={"name": op.name, "name_source": "user_modified"})
     return out, issues
+
+
+PICTURE_AUTO_NOTE = "built automatically from picture"  # the note on every wall of "read the picture and build"; the web app sends the same text
+
+
+def auto_read_issue(ops: Sequence, ref_cap: int = 20) -> list[Issue]:
+    """One warning when walls came from an automatic picture read and no edit follows it: a later saved edit = reviewed."""
+    auto = [i for i, o in enumerate(ops) if o.op == "add_wall" and o.note == PICTURE_AUTO_NOTE]
+    ids = [ops[i].id for i in auto]
+    if not ids or auto[-1] != len(ops) - 1:
+        return []
+    more = f"; first {ref_cap} listed" if len(ids) > ref_cap else ""
+    return [Issue(code="picture_auto_read", severity="warning", sources=[_ref(i) for i in ids[:ref_cap]],
+                  message=f"{len(ids)} wall(s) were read from the picture automatically, with low confidence: "
+                  f"check them in the plan editor{more}")]
+
+
+def confirmed_walls(ops: Sequence) -> set[str]:
+    """Ids of the new walls the user confirmed from a picture suggestion (thickness stays `user_provided`)."""
+    return {o.id for o in ops if o.op == "add_wall" and o.note}

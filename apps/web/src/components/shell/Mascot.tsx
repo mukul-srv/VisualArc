@@ -33,7 +33,7 @@ export function Mascot({ ctx, ...about }: { ctx: CmdCtx } & About) {
   const [opens, setOpens] = useState(0); // a reopen during the exit gets a fresh, focused popover
 
   return (
-    <div ref={root} className={styles.root}>
+    <div ref={root} className={styles.root} data-3d={ctx.activeKind === "model" || undefined}>
       {exit.mounted && (
         // leaving: out of reach at once, then gone
         <div data-closing={exit.closing || undefined} inert={exit.closing} aria-hidden={exit.closing || undefined}>

@@ -160,3 +160,27 @@ def test_wall_height_is_a_project_parameter_and_changes_the_walls(client):
     _change(c, pid, wall_height=None)  # back to the preset
     canon = _canon(c, c.get(f"{P}/{pid}").json()["floors"][0]["generation_id"])
     assert canon["walls"][0]["height"] == {"value": 2700.0, "unit": "mm", "source": "defaulted"}
+
+
+def test_a_height_edit_replays_saved_plan_edits_and_elevations_are_editable(client):
+    c = client
+    pid = _project(c)
+    fid = c.get(f"{P}/{pid}").json()["floors"][0]["id"]
+    room = c.get(f"{P}/{pid}/floors/{fid}/plan").json()["model"]["rooms"][0]
+    ops = [{"op": "rename_room", "id": "e1", "point": room["label_point"], "name": "Den"}]
+    r = c.put(f"/api/v1/jobs/projects/{pid}/floors/{fid}/edits", json={"edits": ops})
+    jobs.execute(r.json()["job_id"])
+    n = c.get(f"{P}/{pid}").json()["version"]
+
+    assert _change(c, pid, wall_height=3100, elevations={fid: 450})["status"] == "succeeded"
+    m = c.get(f"{P}/{pid}").json()
+    assert m["version"] == n + 1  # one save, one version
+    assert m["floors"][0]["elevation"] == {"value": 450.0, "unit": "mm", "source": "user_provided"}
+    canon = _canon(c, m["floors"][0]["generation_id"])
+    assert canon["elevation"] == {"value": 450.0, "unit": "mm", "source": "user_provided"}
+    assert canon["walls"][0]["height"]["source"] == "user_provided"
+    assert [(x["name"], x["name_source"]) for x in canon["rooms"] if x["name"] == "Den"] == [("Den", "user_modified")]
+
+    assert _change(c, pid, elevations={"nope": 1})["status"] == "failed"
+    assert c.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"elevations": {fid: "x"}}).status_code == 422
+    assert c.get(f"{P}/{pid}").json()["version"] == n + 1

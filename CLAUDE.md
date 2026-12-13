@@ -13,7 +13,7 @@ Portfolio project: restricted DXF floor plans → canonical building model with 
 - Implement only agreed scope. No unrelated refactors or new dependencies. Free/open-source only; ask before paid services.
 - Never guess, silently discard unsupported geometry, or alter known measurements. Record unsupported inputs and uncertainty explicitly.
 - Never weaken tests or hardcode fixture coordinates.
-- Builds beyond ~30 lines go to the section's `implementer` (`.claude/agents/`, local to the owner's machine, not in git); main session plans, reviews, commits. Spawning `implementer` and `reviewer` is owner-approved.
+- Sizeable builds that can be briefed in a few lines go to the section's `implementer` (`.claude/agents/`, local to the owner's machine, not in git); main session plans, reviews, commits. Spawning `implementer` and `reviewer` is owner-approved.
 - Never push to `main` directly. Push feature branches and merge their PRs only after review, per `.claude/playbooks/orchestration.md`. Never mark a manual checkpoint verified.
 
 ## Load on demand (Read the file only when the task matches)

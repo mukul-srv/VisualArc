@@ -75,3 +75,14 @@ def test_overlay_parses_source_and_model_once_across_gets(monkeypatch):
     a = c.get(f"{P}/{pid}/floors/{fid}/plan").json()
     b = c.get(f"{P}/{pid}/floors/{fid}/plan").json()
     assert a == b and len(calls) == 1
+
+
+def test_overlay_carries_each_doors_swing_and_none_for_windows():
+    c = TestClient(app)
+    pid, fid = _project(c)
+    ops = c.get(f"{P}/{pid}/floors/{fid}/plan").json()["model"]["openings"]
+    doors = [o for o in ops if o["kind"] == "door" and o["swing"]]
+    assert doors
+    for o in doors:
+        assert o["swing"]["hinge"] in ("start", "end") and bool(o["swing"]["opens_toward"]) != bool(o["swing"]["side"])
+    assert all(o["swing"] is None for o in ops if o["kind"] == "window")

@@ -1,0 +1,272 @@
+"""Complete intent (inferred walls only): straighten traced lines, read windows from lines inside a wall and doors
+from jambs, join wall ends that almost meet and close rooms across doorways. Every change is inferred and
+reported; nothing here runs for a drawing whose layers are mapped."""
+
+import math
+from bisect import bisect_left, bisect_right
+from dataclasses import replace
+
+from shapely import STRtree
+from shapely.geometry import Polygon, box
+from shapely.ops import unary_union
+
+from api.engine.canonical.model import Issue
+from api.engine.geometry2d.openings import Marker, Resolution
+from api.engine.geometry2d.rooms import free_ends
+from api.engine.geometry2d.walls import (
+    JunctionPiece,
+    PairedWall,
+    Segment,
+    _axial,
+    _ring,
+)
+from api.engine.settings import Settings
+
+
+def _near_axis(s: Segment, jitter: float, settings: Settings) -> tuple[str, float] | None:
+    """(axis, how far off it) of a line that is straight but for tracing wobble."""
+    dx, dy = abs(s.end[0] - s.start[0]), abs(s.end[1] - s.start[1])
+    axis, major, minor = ("h", dx, dy) if dx >= dy else ("v", dy, dx)
+    slope = math.tan(math.radians(settings.trace_axis_tol_deg))
+    return (axis, minor) if major > 0 and (minor <= major * slope or (minor <= jitter and major > 2 * minor)) else None
+
+
+def traced(segments: list[Segment], settings: Settings) -> bool:
+    """Vectorised from a picture: many long nearly-straight lines are not exactly straight (CAD lines are)."""
+    off = [got[1] for s in segments if math.dist(s.start, s.end) >= settings.wall_thickness_min_mm
+           and (got := _near_axis(s, min(settings.trace_jitter_mm), settings))]
+    return bool(off) and sum(v > settings.diagonal_tol_mm for v in off) >= settings.trace_jitter_share * len(off)
+
+
+def straighten(segments: list[Segment], jitter: float, settings: Settings) -> tuple[list[Segment], list[Segment], float]:
+    """(segments with the traced pieces made straight lines, the drawn pieces that changed, largest shift in mm).
+    A joined line keeps its longest piece's handle."""
+    lines, out = {"h": [], "v": []}, []
+    for s in segments:
+        if got := _near_axis(s, jitter, settings):
+            i = 0 if got[0] == "h" else 1
+            lo, hi = sorted((s.start[i], s.end[i]))
+            lines[got[0]].append(((s.start[1 - i] + s.end[1 - i]) / 2, lo, hi, s))
+        else:
+            out.append(s)
+
+    clusters, cs = {}, {}  # axis -> [(coordinate, pieces)], its coordinates
+    for axis, found in lines.items():
+        groups: list[list] = []
+        for p in sorted(found, key=lambda p: p[0]):
+            if groups and p[0] - groups[-1][0][0] <= jitter:
+                groups[-1].append(p)
+            else:
+                groups.append([p])
+        clusters[axis] = [(sum(c * (hi - lo) for c, lo, hi, _ in g) / sum(hi - lo for _, lo, hi, _ in g), g)
+                          for g in groups]
+        cs[axis] = [c for c, _ in clusters[axis]]
+
+    def snap(v: float, other: str) -> float:  # an end onto the crossing line it nearly reaches: exact corners
+        near = cs[other][max(bisect_left(cs[other], v) - 1, 0):][:2]
+        best = min(near, key=lambda c: abs(c - v), default=v)
+        return best if abs(best - v) <= jitter else v
+
+    changed, shift = [], 0.0
+    for axis, groups in clusters.items():
+        for c, g in groups:
+            chains: list[list] = []
+            reach = -math.inf
+            for p in sorted(g, key=lambda p: p[1]):
+                if p[1] - reach <= settings.trace_join_gap_mm:
+                    chains[-1].append(p)
+                else:
+                    chains.append([p])
+                reach = max(reach, p[2])
+            for chain in chains:
+                s = max(chain, key=lambda p: p[2] - p[1])[3]
+                lo = snap(min(p[1] for p in chain), "v" if axis == "h" else "h")
+                hi = snap(max(p[2] for p in chain), "v" if axis == "h" else "h")
+                if hi <= lo:  # both ends snap to one line: a tick, kept as drawn
+                    out += [p[3] for p in chain]
+                    continue
+                a, b = ((lo, c), (hi, c)) if axis == "h" else ((c, lo), (c, hi))
+                new = Segment(s.handle, s.layer, a, b)
+                if len(chain) > 1 or max(min(math.dist(p, a), math.dist(p, b)) for p in (s.start, s.end)) > settings.tolerance_mm:
+                    changed += [p[3] for p in chain]
+                    shift = max(shift, *(abs(p[0] - c) for p in chain))
+                out.append(new)
+    return out, changed, shift
+
+
+def short_strokes(segments: list[Segment], settings: Settings) -> tuple[list[Segment], list[Segment]]:
+    """(kept, left out) of straightened traced lines: short ones are lettering and symbol fragments, except jambs."""
+    tol, least = settings.diagonal_tol_mm, settings.trace_min_line_mm
+    axial = [a for s in segments if math.dist(s.start, s.end) >= least and (a := _axial(s, tol))]
+    long = {axis: sorted((a for a in axial if a.axis == axis), key=lambda a: a.c) for axis in "hv"}
+    cs = {axis: [a.c for a in found] for axis, found in long.items()}
+
+    def on_long(p, axis: str) -> bool:  # p lies on a long line crossing a stroke of this axis
+        i, other = (1, "v") if axis == "h" else (0, "h")
+        first, last = bisect_left(cs[other], p[1 - i] - tol), bisect_right(cs[other], p[1 - i] + tol)
+        return any(a.lo - tol <= p[i] <= a.hi + tol for a in long[other][first:last])
+
+    kept, out = [], []
+    for s in segments:
+        keep = math.dist(s.start, s.end) >= least or (
+            (a := _axial(s, tol)) is not None and a.hi - a.lo <= settings.wall_thickness_max_mm
+            and on_long(s.start, a.axis) and on_long(s.end, a.axis))
+        (kept if keep else out).append(s)
+    return kept, out
+
+
+def _rect(axis: str, lo: float, hi: float, c0: float, c1: float) -> tuple[float, float, float, float]:
+    return (lo, c0, hi, c1) if axis == "h" else (c0, lo, c1, hi)
+
+
+def windows(segments: list[Segment], settings: Settings, skip=(), only=None) -> tuple[list[Segment], list[Marker]]:
+    """A line inside a wall, between faces that run on past both of its ends (the third line of a window symbol),
+    is a window: the line leaves the pairing, the faces are cut at its ends and an inferred marker fills the gap.
+    `skip` = marker rects that did not resolve into an opening: their lines stay as drawn. `only` (when given) =
+    the rects to read, every other candidate stays as drawn too."""
+    tol = settings.tolerance_mm
+    lo_w, hi_w = settings.bridged_opening_width_mm
+    t_min, t_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
+    axial = [a for s in segments if (a := _axial(s, tol))]
+    drop, found = set(), []  # inner lines; (axis, lo, hi, c0, c1, line)
+    by_axis = {axis: sorted((a for a in axial if a.axis == axis), key=lambda a: a.c) for axis in "hv"}
+    cs = {axis: [a.c for a in v] for axis, v in by_axis.items()}
+    for m in sorted((a for a in axial if lo_w <= a.hi - a.lo <= hi_w), key=lambda a: (a.axis, a.c, a.lo)):
+        runs: dict[float, list] = {}
+        first, last = bisect_right(cs[m.axis], m.c - t_max), bisect_left(cs[m.axis], m.c + t_max)
+        for a in by_axis[m.axis][first:last]:
+            if abs(a.c - m.c) > tol:
+                runs.setdefault(a.c, []).append((a.lo, a.hi))
+
+        def past(c, m=m, runs=runs):  # the line at c is unbroken from before the window to after it
+            reach = m.lo - t_min
+            for lo, hi in sorted(runs[c]):
+                if lo <= reach + tol:
+                    reach = max(reach, hi)
+            return reach >= m.hi + t_min - tol
+
+        faces = [c for c in runs if past(c)]
+        below, above = max((c for c in faces if c < m.c), default=None), min((c for c in faces if c > m.c), default=None)
+        if below is None or above is None or not t_min <= above - below <= t_max:
+            continue
+        if abs(m.c - (above + below) / 2) > (above - below) / 4:
+            continue
+        rect = _rect(m.axis, m.lo, m.hi, below, above)
+        if rect in skip or (only is not None and rect not in only):
+            continue
+        drop.add(m.seg)
+        if not any(w[0] == m.axis and w[3:5] == (below, above) and w[1] < m.hi and m.lo < w[2] for w in found):
+            found.append((m.axis, m.lo, m.hi, below, above, m.seg))
+    if not found:
+        return segments, []
+    out = []
+    for s in segments:
+        if s in drop:
+            continue
+        a = _axial(s, tol)
+        cuts = [(lo, hi) for axis, lo, hi, c0, c1, _ in found
+                if a and a.axis == axis and min(abs(a.c - c0), abs(a.c - c1)) <= tol and a.lo < hi and lo < a.hi]
+        if not cuts:
+            out.append(s)
+            continue
+        at = a.lo
+        for lo, hi in [*sorted(cuts), (a.hi, a.hi)]:
+            if lo - at > tol:
+                p, q = ((at, a.c), (lo, a.c)) if a.axis == "h" else ((a.c, at), (a.c, lo))
+                out.append(Segment(s.handle, s.layer, p, q))
+            at = max(at, hi)
+    return out, [Marker("window", s.ref, _rect(axis, lo, hi, c0, c1), inferred=True)
+                 for axis, lo, hi, c0, c1, s in found]
+
+
+def doors_from_jambs(res: Resolution, drawn: list[Marker]) -> None:
+    """A bridged gap closed by a jamb line on both sides, with no window lines in it, is a door (not the window a
+    bare gap is assumed to be). `drawn` are the markers that already say their kind."""
+    for n, o in enumerate(res.openings):
+        if o.kind != "window" or not o.marker.inferred or o.marker in drawn or len(o.jambs) < 2:
+            continue
+        res.openings[n] = replace(o, kind="door", marker=replace(o.marker, kind="door"))
+        for i, issue in enumerate(res.issues):
+            if issue.code == "unmarked_gap_bridged" and issue.message.startswith(f"unmarked gap {o.lo:g}..{o.hi:g} "):
+                res.issues[i] = issue.model_copy(update={
+                    "message": f"unmarked gap {o.lo:g}..{o.hi:g} ({o.hi - o.lo:g} mm) on {o.wall_id} bridged as a door "
+                    "opening (inferred, not drawn): jamb lines close both sides and no window lines cross it"})
+
+
+def _span(w: PairedWall) -> tuple[int, float, float, float]:
+    """(axis index along the wall, centreline coordinate, lo, hi)."""
+    i = 0 if w.start[1] == w.end[1] else 1
+    return (i, w.start[1 - i], *sorted((w.start[i], w.end[i])))
+
+
+def _strip(i: int, a: float, b: float, c: float, t: float) -> Polygon:
+    (a, b), h = sorted((a, b)), t / 2
+    return box(a, c - h, b, c + h) if i == 0 else box(c - h, a, c + h, b)
+
+
+def complete(
+    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings
+) -> tuple[list[JunctionPiece], list[JunctionPiece], list[Issue]]:
+    """(solid fills, virtual room edges, issues) for the open wall ends. The walls keep their measured lengths.
+    shortcut: axis-aligned walls only, add rotated frames when traced diagonal plans need it."""
+    tol, snap = settings.tolerance_mm, settings.complete_snap_mm
+    straight = [w for w in walls if w.start[0] == w.end[0] or w.start[1] == w.end[1]]
+    shapes = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
+    tree, added = STRtree(shapes), []
+    fills, virtual, joined, closed = [], [], [], []
+    for w, p in free_ends(walls, pieces, settings):
+        if w not in straight:
+            continue
+        i, c, _, hi = _span(w)
+        end, out = p[i], 1 if p[i] == hi else -1
+        hits = []  # (gap to the near face, how far the target falls short sideways, target)
+        for t in straight:
+            if t is w:
+                continue
+            j, tc, tlo, thi = _span(t)
+            if j != i:
+                gap, short = (tc - end) * out - t.thickness / 2, max(tlo - c, c - thi, 0.0) - w.thickness / 2
+                if gap + t.thickness > tol and short <= snap:
+                    hits.append((max(gap, 0.0), max(short, 0.0), t))
+            elif abs(tc - c) <= (w.thickness + t.thickness) / 4:
+                gap = ((tlo if out > 0 else thi) - end) * out
+                if gap > tol:
+                    hits.append((gap, 0.0, t))
+        if not hits:
+            continue
+        gap, short, t = min(hits, key=lambda h: (h[0], h[1]))
+        j, tc, tlo, thi = _span(t)
+        ids = [w.id, t.id]
+        if gap <= snap:
+            far = end + out * (gap + (t.thickness if j != i else 0))
+            shape = _strip(i, end, far, c, w.thickness)
+            if j != i and short > tol:  # an L: the other wall stops short of this one too
+                tip = tlo if c < tlo else thi
+                shape = unary_union([shape, _strip(j, tip, c + (w.thickness / 2 if c < tip else -w.thickness / 2), tc, t.thickness)])
+            near = [shapes[i] for i in tree.query(shape)] + [a for a in added if a.intersects(shape)]
+            left = shape.difference(unary_union(near))
+            for part in getattr(left, "geoms", [left]):
+                if isinstance(part, Polygon) and part.area > tol and not part.interiors:
+                    # "gap": its own id says the fill bridges what was not drawn, unlike a measured corner
+                    fills.append(JunctionPiece(f"junction-gap-{len(fills) + 1:03d}", _ring(part), ids))
+                    joined.append((w, t))
+                    added.append(part)
+        elif gap <= settings.complete_virtual_max_mm and short <= tol:
+            virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}",
+                                         _ring(_strip(i, end, end + out * gap, c, w.thickness)), ids))
+            closed.append((w, t))
+    issues = []
+    cap = settings.unmapped_ref_cap
+    for code, found, what in (
+        ("wall_ends_joined", joined,
+         (f"wall end(s) within {snap:g} mm of another wall were joined to it with a solid fill (inferred, not "
+          f"drawn): {', '.join(f.id for f in fills)}")),
+        ("room_closed_virtually", closed,
+         (f"opening(s) of up to {settings.complete_virtual_max_mm:g} mm between a wall end and a wall were closed "
+          "for the room outline only; nothing solid was built there")),
+    ):
+        if found:
+            issues.append(Issue(
+                code=code, severity="warning", message=f"{len(found)} {what}",
+                sources=list(dict.fromkeys(s.ref for pair in found for x in pair for s in x.sources))[:cap]))
+    return fills, virtual, issues

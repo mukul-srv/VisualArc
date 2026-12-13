@@ -5,8 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
-from api import mail, verification
-from api.db import EmailCodeRow, UserRow, session
+from api import auth, mail, verification
+from api.db import EmailCodeRow, SessionRow, UserRow, session
 from api.main import app
 
 pytestmark = pytest.mark.anon
@@ -183,3 +183,41 @@ def test_resend_does_not_reset_guess_count(client, sent):
     n = len(sent)
     client.post(f"{A}/resend", json={"email": email})
     assert len(sent) == n  # locked until the window ends: no fresh code, no fresh guesses
+
+
+def _oauth_profile(monkeypatch, email, uid="sq-1"):
+    from api import auth
+
+    async def fake(provider, request):
+        return auth.OAuthProfile(provider_user_id=uid, email=email, email_verified=True, name="Own")
+
+    monkeypatch.setattr(auth, "fetch_profile", fake)
+    monkeypatch.setattr(auth, "_client", lambda p: object())
+
+
+def test_oauth_takes_over_unverified_password_account(client, sent, monkeypatch):
+    _register(client, "sq@verify.example")  # squatter: unverified, code pending
+    _oauth_profile(monkeypatch, "sq@verify.example")
+    with session() as db:
+        uid = db.scalar(select(UserRow.id).where(UserRow.email == "sq@verify.example"))
+    old = auth.create_session(uid)  # a login the squatter already holds
+    c2 = TestClient(app)
+    r = c2.get(f"{A}/oauth/google/callback", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/"
+    assert c2.get(f"{A}/me").status_code == 200
+    with session() as db:
+        assert db.get(SessionRow, auth._digest(old)) is None
+    with session() as db:
+        u = db.scalar(select(UserRow).where(UserRow.email == "sq@verify.example"))
+        assert u.password_hash is None and u.email_verified_at is not None
+        assert db.get(EmailCodeRow, "sq@verify.example") is None
+    # squatter's password no longer works
+    assert TestClient(app).post(f"{A}/login", json={"email": "sq@verify.example", "password": PW}).status_code == 401
+
+
+def test_oauth_still_refuses_verified_password_account(client, sent, monkeypatch):
+    _register(client, "ok@verify.example")
+    client.post(f"{A}/verify", json={"email": "ok@verify.example", "code": _code(sent)})
+    _oauth_profile(monkeypatch, "ok@verify.example", "ok-1")
+    r = TestClient(app).get(f"{A}/oauth/google/callback", follow_redirects=False)
+    assert r.headers["location"] == "/login?error=email_exists"

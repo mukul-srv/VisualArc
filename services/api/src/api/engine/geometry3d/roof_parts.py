@@ -268,6 +268,10 @@ def _railings(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh
         runs.append((_edges(ring.difference(gap)), lambda t: top, lambda t: top + rh))
     if r.access is not None and r.access_kind == "inferred":
         runs += _guard(r.access, top, rh, s)
+    bays = sum(max(1, math.ceil(math.dist(a, b) / s.terrace_post_pitch_mm)) for edges, _, _ in runs for a, b in edges)
+    if bays > s.terrace_max_bays:
+        notes.append(("terrace_railing_too_long", f"the railing would need {bays} bays, limit {s.terrace_max_bays}; no railing built"))
+        return {}
     parts: dict[str, list] = {}
     for edges, base, high in runs:
         for k, m in railing(edges, base, high, s).items():

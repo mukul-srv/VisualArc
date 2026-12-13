@@ -8,14 +8,14 @@ allowlisted name.
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import or_, select
 
 from api.access import owned
 from api.auth import CurrentUser, current_user
-from api.bakes import delete_bakes
+from api.bakes import delete_bakes, revalidated
 from api.db import GenerationRow, ProjectGenerationRow, ProjectRow, UploadRow, session
 from api.engine.adapters.dxf.reader import USER_UNITS, InputError, read_dxf
 from api.engine.adapters.ifc.reader import is_ifc, read_ifc
@@ -57,10 +57,7 @@ class ConventionsSpec(BaseModel):
 
     @model_validator(mode="after")
     def _valid(self) -> "ConventionsSpec":
-        try:
-            resolve(self.preset, self.mapping)
-        except ValueError as e:
-            raise ValueError(str(e)) from e
+        resolve(self.preset, self.mapping)  # raises ValueError for an unknown preset or role
         return self
 
 
@@ -82,6 +79,9 @@ class ParamFields(BaseModel):
     stair_run: float | None = Field(None, gt=0, allow_inf_nan=False, description="mm")
     lintel_height: float | None = Field(None, gt=0, allow_inf_nan=False, description="mm")
     railing_height: float | None = Field(None, gt=0, allow_inf_nan=False, description="mm")
+    # N of 1:N (real size / size in the drawing's units). None = as read (engine/perceive); a value always wins.
+    # Not a project parameter (engine/parameters.py): it belongs to a floor's drawing.
+    scale_ratio: float | None = Field(None, gt=0, le=100_000, allow_inf_nan=False)
 
 
 class GenerationRequest(ParamFields):
@@ -108,6 +108,12 @@ def request_settings(req: "GenerationRequest"):
 def pdf_scale_note(dxf_path) -> Issue | None:
     """The `pdf_scale_applied` note stored with a PDF-derived upload (None for any other upload)."""
     side = dxf_path.with_name(dxf_path.name + ".pdfscale.json")
+    return Issue.model_validate_json(side.read_text("utf-8")) if side.is_file() else None
+
+
+def dwg_note(dxf_path) -> Issue | None:
+    """The `dwg_converted` note stored with a DWG-derived upload (None for any other upload)."""
+    side = dxf_path.with_name(dxf_path.name + ".dwg.json")
     return Issue.model_validate_json(side.read_text("utf-8")) if side.is_file() else None
 
 
@@ -147,14 +153,15 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
             building_type=req.building_type,
             settings=request_settings(req),
             scale_from_user=pdf_scale is not None,
+            scale_ratio=req.scale_ratio,
             **floor,
         )
     except InputError as e:
         raise HTTPException(
             422, str(e).replace(str(upload_path(req.upload_id)), "the uploaded file")
         ) from e
-    if pdf_scale is not None:
-        project = project.model_copy(update={"issues": [*project.issues, pdf_scale]})
+    if notes := [n for n in (pdf_scale, dwg_note(upload_path(req.upload_id))) if n]:
+        project = project.model_copy(update={"issues": [*project.issues, *notes]})
     return project
 
 
@@ -277,7 +284,7 @@ def delete_generation(generation_id: str, user: CurrentUser) -> Response:
 
 
 @public_router.get("/generations/{generation_id}/artifacts/{name}")
-def get_artifact(generation_id: str, name: str, who: Principal):
+def get_artifact(generation_id: str, name: str, who: Principal, request: Request):
     if name not in ARTIFACTS:
         raise HTTPException(404, "not found")
     with session() as db:
@@ -286,4 +293,4 @@ def get_artifact(generation_id: str, name: str, who: Principal):
     path = blob_path(f"{_prefix(generation_id)}/{_STEM}.{suffix}")
     if not path.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(path, media_type=media)
+    return revalidated(request, path, media)

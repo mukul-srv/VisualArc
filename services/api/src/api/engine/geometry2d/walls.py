@@ -2,14 +2,15 @@
 
 Input: wall boundary segments in mm. Output: walls (centreline + thickness from
 the distance between two parallel face lines), inferred junction pieces filling
-L/T corners, and Issues. Never guesses: ambiguous pairings are blocking. Collinear
+L/T corners, and Issues. Never guesses: a line whose pairing stays ambiguous is left out and reported. Collinear
 segments that overlap are the same line drawn twice: they are merged into one (the
 union of the same points, nothing measured changes) and reported as a warning.
 """
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from itertools import combinations
+from itertools import combinations, pairwise
 
 from shapely import set_precision
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
@@ -48,7 +49,9 @@ class PairedWall:
     start: Point2
     end: Point2
     thickness: float
-    sources: tuple[Segment, ...]  # 2 face segments; more after an opening merge
+    sources: tuple[Segment, ...]  # 2 face segments; more after an opening merge or for a cavity wall (outer faces first)
+    cavity: bool = False  # drawn as 3-4 parallel lines: thickness = the outer faces, inferred
+    single: bool = False  # drawn as one line (singles.py): thickness is the assumed default, not measured
 
     def rect(self) -> Polygon:
         h = self.thickness / 2
@@ -152,8 +155,9 @@ def _usable(segments: list[Segment], tol: float) -> tuple[list[_Axial], list[Iss
     return axial, issues
 
 
-def _merge_overlaps(axial: list[_Axial], tol: float) -> tuple[list[_Axial], list[Issue]]:
-    """Merge collinear segments (same axis, line and layer) that overlap into one covering their union.
+def _merge_overlaps(axial: list[_Axial], tol: float, across_layers: bool = False) -> tuple[list[_Axial], list[Issue]]:
+    """Merge collinear segments (same axis, line and layer; any layer when `across_layers`, for auto-mapped
+    layers, which carry no wall role) that overlap into one covering their union.
     Segments that only touch end to end (split faces) stay as they are. Overlapping lines on different
     layers are not merged: the layer carries the wall role, so pair_walls blocks on them."""
     axial_pos = {a: n for n, a in enumerate(axial)}
@@ -165,7 +169,8 @@ def _merge_overlaps(axial: list[_Axial], tol: float) -> tuple[list[_Axial], list
         if prev is None or a.axis != prev.axis or a.c - prev.c > tol:
             n, prev = n + 1, a
         line_id[a] = n
-    by_line = sorted(axial, key=lambda a: (line_id[a], a.seg.layer, a.lo))
+    layer = (lambda a: "") if across_layers else (lambda a: a.seg.layer)
+    by_line = sorted(axial, key=lambda a: (line_id[a], layer(a), a.lo))
     i = 0
     while i < len(by_line):
         first = by_line[i]
@@ -174,7 +179,7 @@ def _merge_overlaps(axial: list[_Axial], tol: float) -> tuple[list[_Axial], list
         while (
             i < len(by_line)
             and by_line[i].axis == first.axis
-            and by_line[i].seg.layer == first.seg.layer
+            and layer(by_line[i]) == layer(first)
             and abs(by_line[i].c - first.c) <= tol
             and by_line[i].lo < hi - tol
         ):
@@ -337,15 +342,123 @@ def _overlap_pairs(axial: list[_Axial], tol: float) -> list[tuple[int, int]]:
     return sorted(close)
 
 
+def _thickness_modes(cands: dict[_Axial, list[_Axial]], settings: Settings, tol: float) -> list[tuple[float, float]]:
+    """The drawing's dominant wall thicknesses as (min, max) ranges, from the pairs neither of whose lines has
+    competing partners: each holds at least two walls (pairs on different line positions, so one wall split into
+    pieces is one) and `thickness_mode_min_share` of their shared length."""
+    clear = {a for a, partners in cands.items() if partners and not _clash(a, partners, tol)}
+    step = settings.thickness_mode_tol_mm
+    pairs = sorted((abs(a.c - b.c), _shared(a, b), (a.axis, round(a.c / step), round(b.c / step)))
+                   for a in clear for b in cands[a] if b in clear and a.c < b.c)
+    groups: list[list[tuple]] = []
+    for p in pairs:
+        if groups and p[0] - groups[-1][0][0] <= settings.thickness_mode_tol_mm:
+            groups[-1].append(p)
+        else:
+            groups.append([p])
+    need = settings.thickness_mode_min_share * sum(length for _, length, _ in pairs)
+    return [(g[0][0], g[-1][0]) for g in groups
+            if len({at for *_, at in g}) > 1 and sum(length for _, length, _ in g) >= need]
+
+
+def _merge_fragments(raw: list, settings: Settings, tol: float, keep_open=()) -> tuple[list, list]:
+    """(walls with collinear fragments joined, the face lines of each join). Two walls on one line with the same
+    thickness and a gap of at most `trace_merge_gap_mm` (below the narrowest opening) are one wall. Only walls whose
+    face lines were all inferred (`merge_wall_fragments_handles`), and never across a marker."""
+    limit, inferred = settings.trace_merge_gap_mm, settings.merge_wall_fragments_handles
+    if not inferred:
+        return raw, []
+
+    def marked(a: float, b: float, c: float, i: int) -> bool:  # a marker lies in the gap a..b of the wall at c
+        return any(m[i] < b - tol and m[i + 2] > a + tol and m[1 - i] - tol <= c <= m[3 - i] + tol for m in keep_open)
+    axis = lambda r: "h" if r[0][1] == r[1][1] else "v" if r[0][0] == r[1][0] else None
+    out, joined, done = [], [], set()
+    for k in ("h", "v"):
+        i = 0 if k == "h" else 1  # index of the coordinate along the wall
+        mine = sorted((r for r in raw if axis(r) == k), key=lambda r: (round(r[0][1 - i] / tol), min(r[0][i], r[1][i])))
+        cur = None
+        for r in mine:
+            if cur and abs(cur[0][1 - i] - r[0][1 - i]) <= tol and abs(cur[2] - r[2]) <= tol \
+                    and tol < min(r[0][i], r[1][i]) - max(cur[0][i], cur[1][i]) <= limit \
+                    and all(s.handle in inferred for s in (*cur[3], *r[3])) \
+                    and not marked(max(cur[0][i], cur[1][i]), min(r[0][i], r[1][i]), cur[0][1 - i], i):
+                lo, hi = min(cur[0][i], cur[1][i]), max(r[0][i], r[1][i])
+                c = cur[0][1 - i]
+                a, b = ((lo, c), (hi, c)) if k == "h" else ((c, lo), (c, hi))
+                joined.append((cur[3][0], r[3][0]))
+                cur = (a, b, cur[2], (*cur[3], *r[3]))
+                continue
+            if cur:
+                out.append(cur)
+            cur = r
+        if cur:
+            out.append(cur)
+        done.update(id(r) for r in mine)
+    return [*out, *(r for r in raw if id(r) not in done)], joined
+
+
+def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple[list[_Axial], list[tuple], list[tuple]]:
+    """Walls drawn as 3-4 parallel lines (a brick cavity, a lined wall): lines with the same run (both ends within
+    tol), each within the wall thickness range of the next, 3 or 4 in all, outer faces within that range, one gap
+    thinner than a wall could be, or at the thinnest wall and clearly thinner than the others (a cavity, a lining), and no other line between the outer ones. Returns (the other lines, cavity walls, plain walls from two leaves with a too-thin gap), each (start, end, thickness, sources).
+    Anything else is left for the pairing, which blocks it as ambiguous."""
+    lo_t, hi_t = settings.wall_thickness_min_mm - tol, settings.wall_thickness_max_mm + tol
+    used: set[_Axial] = set()
+    out: list[tuple] = []
+    plain: list[tuple] = []
+    for axis in ("h", "v"):
+        lines = sorted((a for a in axial if a.axis == axis), key=lambda a: (a.lo, a.hi, a.c))
+        runs: list[list[_Axial]] = []
+        for a in lines:
+            for r in runs:
+                if abs(r[0].lo - a.lo) <= tol and abs(r[0].hi - a.hi) <= tol:
+                    r.append(a)
+                    break
+            else:
+                runs.append([a])
+        for run in runs:
+            run.sort(key=lambda a: a.c)
+            chains = [[run[0]]]
+            for a in run[1:]:
+                chains[-1].append(a) if a.c - chains[-1][-1].c <= hi_t else chains.append([a])
+            for ch in chains:
+                if not 3 <= len(ch) <= 4 or not lo_t <= ch[-1].c - ch[0].c <= hi_t:
+                    continue
+                gaps = [b.c - a.c for a, b in pairwise(ch)]
+                # no gap thinner than a lining (a drawing in the wrong units, one line drawn twice), and one gap too thin for a wall:
+                # evenly spaced lines are two walls sharing a line, which stays ambiguous
+                thin = settings.wall_thickness_min_mm
+                if min(gaps) < settings.cavity_gap_min_mm or not any(
+                    g < thin - tol or (g <= thin + tol and all(h > g + tol for m, h in enumerate(gaps) if m != k))
+                    for k, g in enumerate(gaps)
+                ):
+                    continue
+                # two leaves each as thick as a wall with a gap narrower than any wall between them: two walls close
+                # together (a cavity that thin is not told from them by lines alone), never one cavity wall
+                two = len(ch) == 4 and min(gaps[0], gaps[2]) >= thin - tol and gaps[1] < thin - tol
+                if any(b not in ch and ch[0].c + tol < b.c < ch[-1].c - tol and min(b.hi, ch[0].hi) - max(b.lo, ch[0].lo) > tol
+                       for b in axial if b.axis == axis):
+                    continue
+                lo, hi = max(a.lo for a in ch), min(a.hi for a in ch)
+                for sub in ([ch[:2], ch[2:]] if two else [ch]):
+                    mid = (sub[0].c + sub[-1].c) / 2
+                    start, end = ((lo, mid), (hi, mid)) if axis == "h" else ((mid, lo), (mid, hi))
+                    (plain if two else out).append((start, end, sub[-1].c - sub[0].c, (sub[0].seg, sub[-1].seg, *(a.seg for a in sub[1:-1]))))
+                used.update(ch)
+    return [a for a in axial if a not in used], out, plain
+
+
 def pair_walls(
-    segments: list[Segment], settings: Settings = DEFAULTS
+    segments: list[Segment], settings: Settings = DEFAULTS,
+    keep_open: Sequence[tuple[float, float, float, float]] = (),  # marker rects: no fragment join across them
 ) -> tuple[list[PairedWall], list[Issue]]:
     tol = settings.tolerance_mm
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
     segments, groups = skewed_groups(segments, settings)
     axial, issues = _usable(segments, tol)
-    axial, merged = _merge_overlaps(axial, tol)
+    axial, merged = _merge_overlaps(axial, tol, settings.merge_across_layers)
     issues += merged
+    axial, stacks, leaves = _cavity_stacks(axial, settings, tol)
 
     cands: dict[_Axial, list[_Axial]] = {a: [] for a in axial}
     close = _overlap_pairs(axial, tol)
@@ -376,48 +489,66 @@ def pair_walls(
     # One long face pairing with several split faces at the same offset is fine, and so are
     # partners at different offsets along different stretches (the wall changes thickness).
     # Partners at different offsets that compete for the same stretch (or sit on both sides of
-    # it) mean we cannot tell which lines form the wall -> blocking, unless one distance clearly
-    # dominates (see _dominant): then that pairing is kept, the others are rejected, and a warning
-    # lists both. No rule picking one stays blocking, never a guess.
+    # it) mean we cannot tell which lines form the wall, unless one distance clearly dominates (see
+    # _dominant) or exactly one is a thickness the drawing's clear walls use (_thickness_modes): then that
+    # pairing is kept, the others are rejected, and a warning lists both. No rule picking one leaves the
+    # line out (partial build, reported), never a guess.
     ambiguous = set()
     unpaired: list[_Axial] = []
+
+    def reject(a: _Axial, keep: list[_Axial], rejected: list[_Axial], how: str, why: str) -> None:
+        for b in rejected:
+            cands[a].remove(b)
+            cands[b].remove(a)
+        issues.append(
+            Issue(
+                code="ambiguous_pairing_resolved",
+                severity="warning",
+                message=f"segment {a.seg.handle} had partners at different distances over the same "
+                f"stretch; {how}; rejected {', '.join(_describe(a, b, tol) for b in rejected)} {why}",
+                sources=[a.seg.ref, *(b.seg.ref for b in keep), *(b.seg.ref for b in rejected)],
+            )
+        )
+
     for a in axial:
         clash = _clash(a, cands[a], tol)
         if clash and (pick := _dominant(a, clash, settings.partner_dominance_ratio, tol, (thk_min, thk_max))):
             keep, rejected = pick
-            for b in rejected:
-                cands[a].remove(b)
-                cands[b].remove(a)
             how = (
                 f"paired with {', '.join(_describe(a, b, tol) for b in keep)}"
                 if keep
                 else "left unpaired (its partners already form walls with each other over a far longer stretch)"
             )
-            issues.append(
-                Issue(
-                    code="ambiguous_pairing_resolved",
-                    severity="warning",
-                    message=f"segment {a.seg.handle} had partners at different distances over the same "
-                    f"stretch; {how}; rejected {', '.join(_describe(a, b, tol) for b in rejected)} "
-                    f"(each shares at most {settings.partner_dominance_ratio:.0%} of the other stretch: "
-                    "a corner or stub, not a second wall)",
-                    sources=[a.seg.ref, *(b.seg.ref for b in keep), *(b.seg.ref for b in rejected)],
-                )
-            )
-            clash = _clash(a, cands[a], tol)
-        offsets = [b.c - a.c for b in cands[a]]
+            reject(a, keep, rejected, how, f"(each shares at most {settings.partner_dominance_ratio:.0%} of the "
+                   "other stretch: a corner or stub, not a second wall)")
+    modes = _thickness_modes(cands, settings, tol)
+    for a in axial:
+        clash = _clash(a, cands[a], tol)
+        def fit(slack: float, a=a, clash=clash) -> list[_Axial]:
+            return [b for b in cands[a] if b in clash and any(lo - slack <= abs(b.c - a.c) <= hi + slack for lo, hi in modes)]
+
+        # a thickness measured on its own may differ from the clear pairs' by drawing rounding: used only when none is exact
+        fits = fit(tol) or fit(settings.diagonal_tol_mm)
+        # one line position only: the same usual thickness on both sides of `a` is still unclear
+        if fits and max(b.c for b in fits) - min(b.c for b in fits) <= tol:
+            reject(a, fits, [b for b in cands[a] if b in clash and b not in fits],
+                   f"paired with {', '.join(_describe(a, b, tol) for b in fits)}",
+                   "(only the kept distance is a wall thickness the rest of the drawing uses)")
+    for a in axial:
+        clash = _clash(a, cands[a], tol)
         if clash:
             ambiguous.add(a)
             issues.append(
                 Issue(
                     code="ambiguous_pairing",
-                    severity="blocking",
+                    severity="warning",
                     message=f"segment {a.seg.handle} has parallel partners at different "
-                    f"offsets {sorted({round(b.c - a.c, 3) for b in clash})} mm over the same stretch",
+                    f"offsets {sorted({round(b.c - a.c, 3) for b in clash})} mm over the same stretch; "
+                    "left out, no wall was made from it",
                     sources=[a.seg.ref] + [b.seg.ref for b in cands[a] if b in clash],
                 )
             )
-        elif not offsets:
+        elif not cands[a]:
             unpaired.append(a)
 
     idx = {a: i for i, a in enumerate(axial)}
@@ -436,8 +567,24 @@ def pair_walls(
 
     raw, box_issues = _one_wall_per_box(raw, tol)
     issues += box_issues
-    raw.sort(key=lambda r: wall_order(r[0], r[1]))
+    raw, fragments = _merge_fragments(raw, settings, tol, keep_open)
+    if fragments:
+        cap = settings.unmapped_ref_cap
+        issues.append(Issue(
+            code="wall_fragments_merged", severity="warning",
+            message=f"{len(fragments)} gap(s) of up to {settings.trace_merge_gap_mm:g} mm between collinear "
+            "pieces of one wall were closed (inferred: narrower than any opening, so a fragment, not a door)",
+            sources=[s.ref for r in fragments[:cap] for s in r]))
+    cavity = [(*r, True) for r in stacks]
+    raw = sorted([*raw, *leaves, *cavity], key=lambda r: wall_order(r[0], r[1]))
     walls = [PairedWall(f"wall-{n:03d}", *r) for n, r in enumerate(raw, 1)]
+    if stacks:
+        cap = settings.unmapped_ref_cap
+        issues.append(Issue(
+            code="cavity_wall_read", severity="warning",
+            message=f"{len(stacks)} wall(s) drawn as 3-4 parallel lines over the same run, read as one wall each "
+            "(thickness = the outer faces, inferred); check against the drawing",
+            sources=[s.ref for r in stacks[:cap] for s in r[3]]))
     if groups:  # each direction group is paired in its own frame (its lines horizontal), then turned back
         local = replace(settings, tolerance_mm=settings.diagonal_tol_mm, diagonal_walls=False)
         found = []
@@ -446,7 +593,7 @@ def pair_walls(
             ws, iss = pair_walls([turn(sg, -angle) for sg in segs], local)
             issues += iss
             found += [PairedWall("", rotate(w.start, angle), rotate(w.end, angle), w.thickness,
-                                 tuple(turn(sg, angle) for sg in w.sources)) for w in ws]
+                                 tuple(turn(sg, angle) for sg in w.sources), w.cavity) for w in ws]
         walls += found
         walls = [replace(w, id=f"wall-{n:03d}") for n, w in enumerate(walls, 1)]
     caps = [a for a in unpaired if any(_is_end_cap(a, w, tol) for w in walls)]

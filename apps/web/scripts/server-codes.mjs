@@ -1,9 +1,11 @@
-// Lists the issue codes the API can raise (code="...", why = ("...", ...), SkeletonError(..., "..."), ternaries, in services/api/src). Run from apps/web:
-//   node scripts/server-codes.mjs > src/lib/server-issue-codes.json
+// Lists the issue codes the API can raise (code="...", why = ("...", ...), SkeletonError(..., "..."), ternaries, in services/api/src).
+// issues.test.ts calls serverCodes(); `node scripts/server-codes.mjs` prints the list.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../../../services/api/src", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const root = fileURLToPath(new URL("../../../services/api/src", import.meta.url));
+export function serverCodes() {
 const codes = new Set();
 const walk = (dir) => {
   for (const name of readdirSync(dir)) {
@@ -18,4 +20,7 @@ const walk = (dir) => {
   }
 };
 walk(root);
-console.log(JSON.stringify([...codes].sort(), null, 2));
+return [...codes].sort();
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) console.log(JSON.stringify(serverCodes(), null, 2));

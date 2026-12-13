@@ -104,6 +104,7 @@ def test_restart_recovery_fails_running_and_queued_only():
         db.get(JobRow, done).status = "succeeded"
         db.commit()
     assert jobs.recover_jobs() >= 2
+
     for jid, want in ((queued, "failed"), (running, "failed"), (done, "succeeded")):
         assert _status(c, jid).json()["status"] == want
     assert _status(c, running).json()["error"] == jobs.RESTART_ERROR

@@ -10,6 +10,7 @@ const SECTIONS: Record<string, string> = {
   materials: "Materials",
   lighting: "Lighting",
   furnish_as: "Furnishing choices",
+  furniture: "Furniture edits",
   viewpoints: "Saved views",
 };
 

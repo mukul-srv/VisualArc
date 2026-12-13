@@ -9,7 +9,7 @@ const presets: Presets = {
   residential: { wall_height: 2700, ceiling_height: 2700, door_height: 2100, window_height: 1200, window_sill: 900, floor_to_floor: 3000 },
   commercial: { wall_height: 3000, ceiling_height: 2700, door_height: 2100, window_height: 1500, window_sill: 900, floor_to_floor: 3600 },
 };
-const form: FormValues = { buildingType: "residential", wallHeight: "", ceilingHeight: "", units: "", doorHeight: "", windowHeight: "", windowSill: "" };
+const form: FormValues = { buildingType: "residential", wallHeight: "", ceilingHeight: "", units: "", doorHeight: "", windowHeight: "", windowSill: "", scaleRatio: "" };
 const cands = [0, 1].map((n) => ({
   key: `L${n}`,
   bbox: { min: [0, 0] as [number, number], max: [5000, 4000] as [number, number] },

@@ -81,7 +81,8 @@ export function floorAtHeight(b: Building, v: View, feetY: number, slack = 0.35)
 }
 
 export type Stats = { floors?: number; rooms: number; area: string; height: string };
-const m2 = (mm2: number) => `${(mm2 / 1e6).toFixed(1)} m²`;
+/** mm² as "12.3 m²". */
+export const m2 = (mm2: number, decimals = 1) => `${(mm2 / 1e6).toFixed(decimals)} m²`;
 const metres = (mm: number) => `${(mm / 1000).toFixed(2)} m`;
 export const buildingStats = (b: Building): Stats => ({
   floors: b.stats.floor_count, rooms: b.stats.room_count, area: m2(b.stats.total_area_mm2), height: metres(b.stats.height_mm),

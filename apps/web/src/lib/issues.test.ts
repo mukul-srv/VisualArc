@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test } from "vitest";
 import { actionOf, catalogEntry, focusSelector, groupIssues, levelOf, problemCount, summarize } from "./issues";
 import type { Issue } from "./api";
+import { serverCodes } from "../../scripts/server-codes.mjs";
 test("fix actions map issue codes to the control to focus", () => {
   expect(actionOf("unmapped_layer")?.kind).toBe("layer");
   expect(focusSelector(actionOf("unmapped_layer")!)).toContain("Layer conventions");
@@ -20,6 +21,12 @@ test("roof fallbacks and assumptions are info; real roof problems stay warnings"
   for (const c of ["roof_without_walls", "roof_base_unknown", "roof_not_top_floor", "roof_outlines_overlap", "roof_pitch_unknown", "roof_pitch_invalid"])
     expect(levelOf(iss(c)), c).toBe("warning");
   expect(levelOf(iss("roof_shape_unsupported", "blocking"))).toBe("error");
+});
+
+test("assumed or inferred codes are info; blocking stays error", () => {
+  for (const c of ["roof_type_unknown", "wall_role_inferred", "wall_gap_healed", "corner_square_inferred", "floor_boundary_inferred", "ambiguous_pairing_resolved", "elevation_defaulted", "room_name_defaulted"])
+    expect(levelOf(iss(c)), c).toBe("info");
+  expect(levelOf(iss("roof_type_unknown", "blocking"))).toBe("error");
 });
 
 test("info is quiet: the tab badge and the summary count it apart", () => {
@@ -43,8 +50,8 @@ test("the low-wall warning the engine emits has a calm catalog entry", () => {
   expect(catalogEntry("wall_height_below_standard")?.help).toContain("2700");
 });
 
-test("every code the server can raise has a catalogue entry (list: node scripts/server-codes.mjs > src/lib/server-issue-codes.json)", () => {
-  const codes = JSON.parse(readFileSync(path.join(__dirname, "server-issue-codes.json"), "utf8")) as string[];
+test("every code the server can raise has a catalogue entry", () => {
+  const codes = serverCodes();
   expect(codes.length).toBeGreaterThan(100);
   expect(codes.filter((c) => !catalogEntry(c))).toEqual([]);
 });

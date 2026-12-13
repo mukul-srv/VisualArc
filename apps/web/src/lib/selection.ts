@@ -2,6 +2,7 @@
 // `userData` (the canonical element's fields, written by the API exporter) and nothing
 // else: every displayed value and provenance comes straight from that element, never
 // from a default or another element.
+import { m2 as fmtM2 } from "./building-view";
 
 export type Provenance = "source_extracted" | "user_provided" | "defaulted" | "inferred" | "user_modified";
 export type Measured = { value: number; unit: string; source: Provenance };
@@ -18,7 +19,7 @@ export type OpeningData = {
   height: Measured;
   sill_height: Measured;
   sources: SourceRef[];
-  swing?: { hinge: "start" | "end"; opens_toward: "+x" | "-x" | "+y" | "-y"; source: SourceRef } | null; // doors
+  swing?: { hinge: "start" | "end"; opens_toward?: "+x" | "-x" | "+y" | "-y" | null; side?: "left" | "right" | null; provenance?: "source_extracted" | "user_provided"; source: SourceRef } | null; // doors
   detail?: { frame_width: Measured; panel: "leaf" | "glass"; panel_thickness: Measured } | null;
 };
 
@@ -86,7 +87,8 @@ export type Panel = { title: string; id: string; quietId?: true; rows: Row[]; so
 const mm = (v: number) => `${Number(v.toFixed(3))} mm`;
 const measured = (label: string, m: Measured | null | undefined): Row =>
   m ? { label, value: mm(m.value), provenance: m.source } : { label, value: "not set" };
-export const refs = (s: SourceRef[] | undefined) => (s ?? []).map((r) => `${r.layer}:${r.entity_handle}`);
+// each entity once: an edited wall has two faces under one edit id, and the panels key their rows by this text
+export const refs = (s: SourceRef[] | undefined) => [...new Set((s ?? []).map((r) => `${r.layer}:${r.entity_handle}`))];
 
 /** Which opening, if any, a click on a host wall landed in (wall bore or reveal surface).
  *  `hit` is the three.js world point in metres (Y up, plan y -> -z); `baseY` the wall's
@@ -125,7 +127,7 @@ export function describeOpening(o: OpeningData): Panel {
       ...(o.kind === "door"
         ? [
             o.swing
-              ? { label: "Swing", value: `hinge at span ${o.swing.hinge}, opens toward ${o.swing.opens_toward} (leaf drawn closed)`, provenance: "source_extracted" as const }
+              ? { label: "Swing", value: `hinge at span ${o.swing.hinge}, opens ${o.swing.opens_toward ? `toward ${o.swing.opens_toward}` : `to the ${o.swing.side}`} (leaf drawn closed)`, provenance: o.swing.provenance ?? ("source_extracted" as const) }
               : { label: "Swing", value: "not set (no swing arc found in the drawing)" },
           ]
         : []),
@@ -137,12 +139,12 @@ export function describeOpening(o: OpeningData): Panel {
         : [{ label: "Frame and panel", value: "not modelled (opening too small)" }]),
     ],
     sourcesLabel: "Source entities (marker first, then jamb lines, then swing arc)",
-    sources: [...refs(o.sources), ...(o.swing ? refs([o.swing.source]) : [])],
+    sources: refs([...(o.sources ?? []), ...(o.swing ? [o.swing.source] : [])]),
   };
 }
 
 /** Square metres with the provenance; the canonical value stays in mm2. */
-export const m2 = (a: Area) => `${(a.value / 1e6).toFixed(2)} m²`;
+export const m2 = (a: Area) => fmtM2(a.value, 2);
 
 export function describeRoom(r: RoomData, floorId?: string): Panel {
   return {

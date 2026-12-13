@@ -15,7 +15,7 @@ from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.canonical.model import Project
 from api.engine.conventions import ROLES, layer_roles, resolve
 from api.engine.exporters.glb import build_meta, build_scene
-from api.engine.geometry3d.extrude import build_meshes, build_roof
+from api.engine.geometry3d.extrude import build_meshes
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.settings import DEFAULTS
 from api.main import app
@@ -179,7 +179,7 @@ def test_missing_wall_height_records_the_roof_without_a_base(tmp_path):
     p = read_dxf(ROOFS, params={"roof_type": "gable", "roof_pitch": 30})  # no heights, no preset
     (r,) = _floor(p).roofs
     assert r.base_elevation is None and "roof_base_unknown" in _codes(p)
-    assert build_roof(r) is None  # nothing invented
+    assert build_roof_parts(r) == {}  # nothing invented
 
 
 def test_no_walls_means_no_roof_and_a_reported_outline(tmp_path):
