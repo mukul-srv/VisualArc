@@ -363,6 +363,29 @@ def test_a_confirmed_suggestion_is_user_provided(client):
     assert len(walls) == 1 and walls[0]["provenance"] == "user_provided"
 
 
+def _right_wall_pieces(extra, width=12):
+    from api.engine.perceive.raster import detect
+
+    walls = detect(_drawn(ROOM, width, extra=extra), 10.0, ocr=False)["walls"]
+    return [w for w in walls if abs(w["start"][0] - 5000) < 100 and abs(w["end"][0] - 5000) < 100]  # plan x of the wall at px 500
+
+
+@pytest.mark.parametrize("right", [497, 494, 490, 484])  # the lettering ends inside the wall, on its face, and short of it
+def test_lettering_touching_one_wall_face_does_not_split_the_wall(right):
+    def kitchen(img, cv2):
+        tw = cv2.getTextSize("KITCHEN", cv2.FONT_HERSHEY_SIMPLEX, 1.2, 3)[0][0]
+        cv2.putText(img, "KITCHEN", (right - tw, 270), cv2.FONT_HERSHEY_SIMPLEX, 1.2, 0, 3)
+
+    assert len(_right_wall_pieces(kitchen)) == 1
+
+
+def test_a_door_gap_in_both_faces_keeps_the_wall_split():
+    def door(img, cv2):
+        cv2.rectangle(img, (480, 250), (520, 280), 255, -1)  # clears both faces and the wall between
+
+    assert len(_right_wall_pieces(door)) == 2
+
+
 def test_a_noisy_picture_is_not_quadratic_in_its_pieces():
     import random
     import time

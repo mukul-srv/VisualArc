@@ -215,10 +215,29 @@ def _dir(w: dict) -> np.ndarray:
     return d / np.linalg.norm(d)
 
 
-def _join_split(walls: list[dict], m: float, s: Settings) -> list[dict]:
+def _face_runs(lines: list[_Line], A: _Arr, a: dict, u: np.ndarray, t: float, lo: float, hi: float, s: Settings) -> bool:
+    """A line on one face of wall `a` (t px thick, direction `u`) is drawn across the whole stretch lo..hi along it."""
+    n = np.array([-u[1], u[0]])
+    on = np.flatnonzero((np.abs(A.u @ u) >= math.cos(math.radians(s.raster_angle_tol_deg)))
+                        & (np.abs(np.abs((A.o - a["p"][0]) @ n) - t / 2) <= s.raster_merge_perp_px))
+    spans = []
+    for k in on:
+        l, base, sign = lines[k], float((lines[k].o - a["p"][0]) @ u), float(lines[k].u @ u)
+        spans += [tuple(sorted((base + sign * x, base + sign * y))) for x, y in l.spans]
+    reach = lo
+    for x, y in sorted(spans):  # drawn spans in order, holes up to the merge gap count as drawn
+        if x > reach + s.raster_merge_gap_px:
+            break
+        reach = max(reach, y)
+    return reach >= hi
+
+
+def _join_split(walls: list[dict], m: float, s: Settings, lines: list[_Line] | None = None) -> list[dict]:
     """One wall met by a cross wall shows as two collinear pieces with the cross wall's thickness between them: join
-    them when another wall's end sits in that gap."""
+    them when another wall's end sits in that gap. Room lettering that touches one face of a double wall breaks that
+    face but not the other (an opening breaks both): with `lines`, join when a face line runs across the gap."""
     cos = math.cos(math.radians(s.raster_angle_tol_deg))
+    A = _Arr(lines) if lines else None
     walls = list(walls)
     again = True
     while again:  # a merged wall may now meet an earlier one, so repeat whole passes (few) instead of restarting per merge
@@ -248,7 +267,8 @@ def _join_split(walls: list[dict], m: float, s: Settings) -> list[dict]:
                 lo, hi = min(ia[1], ib[1]), max(ia[0], ib[0])
                 mid = a["p"][0] + u * (lo + hi) / 2
                 if gap > 0 and not any(k not in (i, j - 1) and any(np.linalg.norm(q - mid) <= max(gap, t) for q in c["p"])
-                                       for k, c in enumerate(walls)):
+                                       for k, c in enumerate(walls)) \
+                        and not (A is not None and a["kind"] == "double" and _face_runs(lines, A, a, u, t, lo, hi, s)):
                     continue
                 s0, s1 = min(ia[0], ib[0]), max(ia[1], ib[1])
                 walls[i] = {**a, "p": (a["p"][0] + u * s0, a["p"][0] + u * s1), "t": max(a["t"], b["t"])}
@@ -321,7 +341,7 @@ def detect(png: bytes, mm_per_px: float, ocr: bool = True, s: Settings = DEFAULT
     lines = sorted(lines, key=lambda l: -l.length)[:s.raster_max_lines]
     to_plan = lambda p: [round(float(p[0]) * mm_per_px, 1), round((h - float(p[1])) * mm_per_px, 1)]
     paired, used = _pair(lines, mm_per_px, s)
-    found_walls = _snap(_join_split(paired + _singles(lines, used, paired, mm_per_px, s), mm_per_px, s), mm_per_px, s)
+    found_walls = _snap(_join_split(paired + _singles(lines, used, paired, mm_per_px, s), mm_per_px, s, lines), mm_per_px, s)
     walls = [{"start": to_plan(w["p"][0]), "end": to_plan(w["p"][1]), "thickness": round(w["t"], 1),
               "kind": w["kind"]} for w in found_walls]
     return {"walls": walls, "labels": _labels(img, mm_per_px, h, s) if ocr else [], "truncated": truncated,
