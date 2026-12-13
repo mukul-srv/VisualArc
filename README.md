@@ -9,8 +9,8 @@ every value carries its provenance (`source_extracted`, `user_provided`, `defaul
 Pipeline: **DXF -> inventory/interpretation -> canonical model (JSON, with provenance)
 -> 3D geometry -> GLB + metadata + report -> browser viewer**.
 
-Status: Phase 0 complete (local workflow: CLI, API, web upload, viewer, multi-floor
-projects). Not deployed. Limits below are provisional.
+Status: local app (CLI, API, accounts, web workspace and viewer; DXF, DWG, IFC, PDF and
+picture input). Not deployed. Limits below are provisional.
 
 ## Features
 - **Issues:** each issue links to its source drawing entities in the issue list.
