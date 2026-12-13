@@ -216,7 +216,8 @@ def _dir(w: dict) -> np.ndarray:
 
 
 def _face_runs(lines: list[_Line], A: _Arr, a: dict, u: np.ndarray, t: float, lo: float, hi: float, s: Settings) -> bool:
-    """A line on one face of wall `a` (t px thick, direction `u`) is drawn across the whole stretch lo..hi along it."""
+    """At every point of lo..hi along wall `a` (t px thick, direction `u`) some face line is drawn: lettering breaks one
+    face, an opening breaks both at the same place, so holes in different faces at different places still join."""
     n = np.array([-u[1], u[0]])
     on = np.flatnonzero((np.abs(A.u @ u) >= math.cos(math.radians(s.raster_angle_tol_deg)))
                         & (np.abs(np.abs((A.o - a["p"][0]) @ n) - t / 2) <= s.raster_merge_perp_px))
