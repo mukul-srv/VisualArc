@@ -20,7 +20,7 @@ test.describe("exports", () => {
       expect(await dl.failure()).toBeNull();
       const body = readFileSync((await dl.path())!);
       expect(body.length).toBeGreaterThan(100);
-      expect(body.toString("utf8", 0, 400)).toContain(fmt === "OBJ" ? "v " : "ISO-10303-21");
+      expect(body.toString("utf8")).toMatch(fmt === "OBJ" ? /^v /m : /^ISO-10303-21/);
     });
   }
 
