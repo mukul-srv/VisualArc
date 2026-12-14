@@ -163,6 +163,7 @@ class Settings:
     roof_offset_area_tol: float = 0.01  # an overhang that changes the outline's area by more closed a notch
     roof_cap_fit_steps: int = 16  # a ridge cap end is pulled in at most this many steps to fit on the roof
     roof_cap_step_ratio: float = 0.25  # of the cap width per step
+    roof_cap_min_dihedral_deg: float = 5.0  # flatter ridges and hips (facets of a round roof) get no cap
     # Terrace roof (a flat deck with a low parapet kerb, a railing on every open edge, a stair up).
     terrace_parapet_mm: float = 300.0  # kerb: top (coping included) above the deck; the railing stands on it
     terrace_railing_mm: float = 1100.0  # railing top above the deck (1000-1100 typical); a user's railing_height wins
@@ -478,6 +479,9 @@ class Settings:
     # IFC/PDF parser child process (engine/isolate.py); PROVISIONAL, round values
     parser_timeout_s: float = 120.0
     parser_memory_bytes: int = 2 * 1024**3  # virtual address space on Linux, committed memory on Windows
+    # JSON the parent reads back from that child. PROVISIONAL: the fixtures' largest is 17 KB from a 200 KB IFC,
+    # so a file at the 5 MB upload limit stays far below this.
+    parser_result_max_bytes: int = 16 * 1024**2
     # Trace-assist underlay images (PROVISIONAL, round values): input bytes and pixels (the decompression-bomb
     # guard), the longest side kept after downscaling, and the render resolution of a PDF page.
     underlay_max_bytes: int = 15 * 1024 * 1024
@@ -492,6 +496,7 @@ class Settings:
     raster_min_len_px: float = 25.0  # PROVISIONAL
     raster_merge_perp_px: float = 3.0  # PROVISIONAL
     raster_merge_gap_px: float = 8.0  # PROVISIONAL
+    raster_merge_short_gap_px: float = 2.0  # the same for a piece under raster_min_len_px: lettering near a face (PROVISIONAL)
     raster_angle_tol_deg: float = 3.0  # PROVISIONAL
     raster_min_cover: float = 0.8  # share of a merged line that really is drawn (a gapped dotted line is not a wall) (PROVISIONAL)
     raster_min_overlap: float = 0.6  # share of the shorter line of a pair that faces the other (PROVISIONAL)

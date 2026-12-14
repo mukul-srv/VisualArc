@@ -59,7 +59,7 @@ def normalize(data: bytes) -> tuple[bytes, int, int]:
     if len(data) > s.underlay_max_bytes:
         raise ValueError(f"the file is {len(data) / 2**20:.1f} MB, limit {s.underlay_max_bytes / 2**20:g} MB")
     if data.lstrip()[:5] == b"%PDF-":
-        im = isolated(render_first_page, data, s)
+        im = isolated(render_first_page, data, s, image=True)
     else:
         # no global Image.MAX_IMAGE_PIXELS: the header check below enforces our limit before any decode
         try:
