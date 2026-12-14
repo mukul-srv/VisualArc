@@ -89,10 +89,12 @@ def _dashes(segments: list[Segment], settings: Settings) -> list[Segment]:
     return out
 
 
-def _hatched(segments: list[Segment], settings: Settings) -> tuple[list[Segment], list[Segment]]:
-    """(hatch lines, face lines) of cut-wall hatching: equally spaced parallel slanted lines that all end on the
-    same two parallel lines a wall thickness apart. A face the drawing leaves out (a wall drawn open on one side)
-    is inferred on that line over the hatched run; a face already drawn there is not repeated."""
+def _hatched(segments: list[Segment], settings: Settings) -> tuple[list[Segment], list[Segment], list[tuple]]:
+    """(hatch lines, face lines, strips) of cut-wall hatching: equally spaced parallel lines that all end on the
+    same two parallel lines a wall thickness apart. Slanted: a face the drawing leaves out (a wall drawn open on one
+    side) is inferred on that line over the hatched run; a face already drawn there is not repeated. Square to the
+    wall (ladder): closely spaced, and only between two drawn faces. A strip is (axis, a, b, lo, hi): axis 0 runs
+    along y between x = a and x = b, axis 1 along x."""
     tol, (thk_min, thk_max) = settings.diagonal_tol_mm, (settings.wall_thickness_min_mm, settings.wall_thickness_max_mm)
     slanted = [s for s in segments if abs(s.end[0] - s.start[0]) > tol and abs(s.end[1] - s.start[1]) > tol]
     by_angle: dict[tuple, list[Segment]] = {}
@@ -100,9 +102,10 @@ def _hatched(segments: list[Segment], settings: Settings) -> tuple[list[Segment]
         turn = math.atan2(s.end[1] - s.start[1], s.end[0] - s.start[0]) % math.pi
         by_angle.setdefault(round(math.degrees(turn) * 2), []).append(s)
     lines = list(_axis_lines(segments, tol))
-    hatch, faces = [], []
-    for group in by_angle.values():
-        for axis in (0, 1):  # a vertical strip has its line ends on two x values, a horizontal one on two y values
+    hatch, faces, strips = [], [], []
+    rungs = [(axis, [s for s in segments if abs(s.end[1 - axis] - s.start[1 - axis]) <= tol]) for axis in (0, 1)]
+    for axes, group, ladder in [*(((0, 1), g, False) for g in by_angle.values()), *(((a,), g, True) for a, g in rungs)]:
+        for axis in axes:  # a vertical strip has its line ends on two x values, a horizontal one on two y values
             ends: dict[tuple, list[Segment]] = {}
             for s in group:
                 lo, hi = sorted((s.start[axis], s.end[axis]))
@@ -118,6 +121,8 @@ def _hatched(segments: list[Segment], settings: Settings) -> tuple[list[Segment]
                 if len(rows) < settings.hatch_min_lines:
                     continue
                 step = sorted(gaps)[len(gaps) // 2]
+                if ladder and step > settings.hatch_ladder_max_step_mm:
+                    continue
                 chunks = [next(iter(rows.values()))]
                 for r, gap in zip(list(rows.values())[1:], gaps):
                     if abs(gap - step) <= settings.block_rel_tolerance * step + tol:
@@ -129,8 +134,13 @@ def _hatched(segments: list[Segment], settings: Settings) -> tuple[list[Segment]
                         continue
                     lo = min(min(s.start[1 - axis], s.end[1 - axis]) for s in chunk)
                     hi = max(max(s.start[1 - axis], s.end[1 - axis]) for s in chunk)
-                    hatch += chunk
                     kind = "v" if axis == 0 else "h"
+                    drawn = [sum(max(min(h, hi) - max(l, lo), 0) for k, c, l, h, _ in lines
+                                 if k == kind and abs(c - x * tol) <= tol) >= 0.9 * (hi - lo) for x in (a, b)]
+                    short = math.dist(chunk[0].start, chunk[0].end) <= settings.text_stroke_max_mm
+                    if (ladder and not all(drawn)) or (short and not any(drawn)):  # zigzag lettering is evenly spaced too
+                        continue
+                    hatch += chunk
                     for at, other in ((a * tol, b * tol), (b * tol, a * tol)):
                         # the end of the hatched run is as far as its slanted lines reach; the wall's other face,
                         # when drawn, says where the wall really ends (within one hatch step)
@@ -139,10 +149,35 @@ def _hatched(segments: list[Segment], settings: Settings) -> tuple[list[Segment]
                         lo, hi = min([lo, *(e for e in near if e < lo)]), max([hi, *(e for e in near if e > hi)])
                         covered = sum(min(h, hi) - max(l, lo) for k, c, l, h, _ in lines
                                       if k == kind and abs(c - at) <= tol and min(h, hi) > max(l, lo))
-                        if covered < 0.9 * (hi - lo):
+                        if not ladder and covered < 0.9 * (hi - lo):
                             p, q = ((at, lo), (at, hi)) if axis == 0 else ((lo, at), (hi, at))
                             faces.append(Segment(chunk[0].handle, chunk[0].layer, p, q))
-    return list(dict.fromkeys(hatch)), faces
+                    strips.append((axis, a * tol, b * tol, lo, hi))
+    faces = list({(f.start, f.end): f for f in faces}.values())  # cross-hatching names each face twice
+    return list(dict.fromkeys(hatch)), faces, list(dict.fromkeys(strips))
+
+
+def hatched_lines(
+    segments: list[Segment], wall_like: list[Segment], settings: Settings
+) -> tuple[list[Segment], list[Segment], int] | None:
+    """(lines of the hatched walls, lines outside them, strips) of `wall_like`: what stays when the drawing's wall
+    hatching is taken as its mark for walls. A line belongs to a strip when it lies in its band and at most a doorway
+    beyond its run (faces, glazing and jambs). None when the drawing has too few hatched strips to mean that."""
+    strips = _hatched(segments, settings)[2]
+    if len(strips) < settings.hatch_min_strips:
+        return None
+    slack, reach = settings.role_face_tolerance_mm, settings.complete_virtual_max_mm
+
+    def inside(s: Segment) -> bool:
+        return any(all(a - slack <= p[axis] <= b + slack for p in (s.start, s.end))
+                   and min(s.start[1 - axis], s.end[1 - axis]) <= hi + reach
+                   and max(s.start[1 - axis], s.end[1 - axis]) >= lo - reach
+                   for axis, a, b, lo, hi in strips)
+
+    kept, left = [], []
+    for s in wall_like:
+        (kept if inside(s) else left).append(s)
+    return kept, left, len(strips)
 
 
 def separate(segments: list[Segment], settings: Settings) -> tuple[list[Segment], dict[str, list[Segment]]]:
@@ -158,13 +193,14 @@ def separate(segments: list[Segment], settings: Settings) -> tuple[list[Segment]
 
     drop("sheet frame", _frame(segments, settings))
     drop("dashed (overhead or hidden)", _dashes(segments, settings))
+    # before the text filter: the strokes hatching a thin wall are as short as lettering, but evenly ruled
+    hatch, faces, _ = _hatched([s for s in segments if id(s) not in gone], settings)
+    drop("wall hatching (a face line it ends on, left out of the drawing, was inferred)" if faces else "wall hatching",
+         hatch)
     short = [s for s in segments if math.dist(s.start, s.end) < settings.text_stroke_max_mm]
     clusters = _clusters([_box(s) for s in short], settings.text_cluster_gap_mm)
     drop("text-like strokes", [short[i] for g in clusters if len(g) >= settings.text_cluster_min for i in g])
     drop("shorter than the thinnest wall",
          [s for s in segments if math.dist(s.start, s.end) < settings.wall_thickness_min_mm])
     drop("stair treads", _treads([s for s in segments if id(s) not in gone], settings))
-    hatch, faces = _hatched([s for s in segments if id(s) not in gone], settings)
-    drop("wall hatching (a face line it ends on, left out of the drawing, was inferred)" if faces else "wall hatching",
-         hatch)
     return [*(s for s in segments if id(s) not in gone), *faces], noise

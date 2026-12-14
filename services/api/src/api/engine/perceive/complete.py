@@ -274,10 +274,16 @@ def complete(
                     fills.append(JunctionPiece(f"junction-gap-{len(fills) + 1:03d}", _ring(part), ids))
                     joined.append((w, t))
                     added.append(part)
-        elif short <= tol and (gap <= settings.complete_virtual_max_mm
-                               or (straight_on and _spanned(drawn, i, c, w.thickness, end, end + out * gap, settings))):
-            virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}",
-                                         _ring(_strip(i, end, end + out * gap, c, w.thickness)), ids))
+        elif ((short <= tol or not straight_on)  # a doorway in a corner: the other wall starts past this one
+              and (gap <= settings.complete_virtual_max_mm
+                   or (straight_on and _spanned(drawn, i, c, w.thickness, end, end + out * gap, settings)))):
+            shape = _strip(i, end, end + out * gap, c, w.thickness)
+            if not straight_on and short > tol:
+                tip = tlo if c < tlo else thi
+                shape = unary_union([_strip(i, end, end + out * (gap + t.thickness), c, w.thickness),
+                                     _strip(j, tip, c + (w.thickness / 2 if c < tip else -w.thickness / 2), tc,
+                                            t.thickness)])
+            virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}", _ring(shape), ids))
             closed.append((w, t))
     issues = []
     cap = settings.unmapped_ref_cap

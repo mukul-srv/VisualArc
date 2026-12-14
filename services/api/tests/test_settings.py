@@ -83,6 +83,9 @@ def test_defaults_match_document_08():
         ),
         "auto_skip_linetypes": ("*DASH*", "*HIDDEN*", "*CENTER*", "*DOT*"),
         "hatch_min_lines": 5,
+        "hatch_ladder_max_step_mm": 100.0,
+        "hatch_min_strips": 4,
+        "hatch_swatch_max_mm": 1000.0,
         "layer_state_words": (
             ("ORIGINAL", "EXISTING", "EXIST", "OLD", "DEMO", "DEMOLISH", "DEMOLITION", "REMOVED"),
             ("ACTUAL", "NEW", "PROPOSED", "PROPOSAL", "FUTURE", "CURRENT"),

@@ -7,13 +7,17 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 
+from shapely.geometry import LineString
+from shapely.ops import unary_union
+
 from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue, SourceRef
 from api.engine.conventions import known_roles, layer_hint_role
+from api.engine.geometry2d.floor import closed_outer_perimeter
 from api.engine.geometry2d.openings import Marker, resolve_openings
 from api.engine.geometry2d.rooms import find_rooms
 from api.engine.geometry2d.walls import Segment
-from api.engine.perceive.classify import separate
+from api.engine.perceive.classify import hatched_lines, separate
 from api.engine.perceive.complete import (
     complete,
     short_strokes,
@@ -24,6 +28,8 @@ from api.engine.perceive.complete import (
 from api.engine.perceive.primitives import edges
 from api.engine.perceive.score import score, wall_length
 from api.engine.settings import Settings
+
+_OUTSIDE = "outside every hatched wall (the drawing marks its walls by hatching)"
 
 
 @dataclass(frozen=True)
@@ -45,6 +51,55 @@ class _Hypothesis:
     shift: float
     built: tuple  # (walls, junctions + virtual edges, openings, rooms)
     unread: list[Marker]  # window candidates left out because the openings never settled
+    strips: int = 0  # read by the drawing's wall hatching: how many hatched strips
+
+
+def _read(wall_like: list[Segment], noise: dict, strips: int, settings: Settings) -> _Hypothesis | None:
+    """One set of wall lines taken through windows, openings, completion and rooms; None when it holds no wall."""
+    lines, skip, seen, unread = wall_like, set(), {}, []
+    for _ in range(settings.auto_window_attempts):  # a window that makes no opening is no window: its lines go back
+        wall_like, markers = windows(lines, settings, skip)
+        res = resolve_openings(wall_like, markers, settings)
+        placed = {o.marker.rect for o in res.openings}
+        seen.update((m.rect, m) for m in markers)
+        if not (failed := {m.rect for m in markers} - placed):
+            break
+        skip |= failed
+    else:  # still failing: keep the windows that did make an opening
+        wall_like, markers = windows(lines, settings, skip, placed)
+        res = resolve_openings(wall_like, markers, settings)
+        if {m.rect for m in markers} - {o.marker.rect for o in res.openings}:  # not even alone: read none
+            wall_like, markers = lines, []
+            res = resolve_openings(wall_like, markers, settings)
+        kept = {m.rect for m in markers}
+        unread = [m for rect, m in seen.items() if rect not in kept]
+    walls, junctions = res.walls, res.junctions
+    if strips and (alone := _swatches(walls, settings)):
+        walls = [w for w in walls if w.id not in alone]
+        junctions = [j for j in junctions if not alone & set(j.wall_ids)]
+        # their lines go too: the adapter pairs the returned lines again
+        shapes = [w.rect().buffer(settings.role_face_tolerance_mm) for w in res.walls if w.id in alone]
+        dropped = [s for s in wall_like if any(g.covers(LineString([s.start, s.end])) for g in shapes)]
+        wall_like = [s for s in wall_like if s not in dropped]
+        noise = {**noise, "lone hatched strip (a legend swatch?)": dropped}
+    if not walls:
+        return None
+    fills, virtual, _ = complete(walls, junctions, settings)
+    pieces = [*junctions, *fills, *virtual]
+    rooms, _ = find_rooms(walls, pieces, [], settings)
+    return _Hypothesis(0.0, wall_like, markers, noise, [], 0.0, (walls, pieces, res.openings, rooms), unread, strips)
+
+
+def _swatches(walls, settings: Settings) -> set[str]:
+    """Hatched walls in a cluster of only short ones, far from the rest: a key to the hatching, not the building."""
+    shapes = [w.rect() for w in walls]
+    near = unary_union([g.buffer(settings.complete_virtual_max_mm / 2) for g in shapes])
+    out: set[str] = set()
+    for part in getattr(near, "geoms", [near]):
+        cluster = [w for w, g in zip(walls, shapes, strict=True) if part.intersects(g)]
+        if all(math.dist(w.start, w.end) < settings.hatch_swatch_max_mm for w in cluster):
+            out |= {w.id for w in cluster}
+    return out
 
 
 def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothesis], tuple[int, float] | None]:
@@ -61,30 +116,13 @@ def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothe
         if len(wall_like) > settings.perception_max_wall_lines:
             over = (len(wall_like), jitter)
             continue
-        lines, skip, seen, unread = wall_like, set(), {}, []
-        for _ in range(settings.auto_window_attempts):  # a window that makes no opening is no window: its lines go back
-            wall_like, markers = windows(lines, settings, skip)
-            res = resolve_openings(wall_like, markers, settings)
-            placed = {o.marker.rect for o in res.openings}
-            seen.update((m.rect, m) for m in markers)
-            if not (failed := {m.rect for m in markers} - placed):
-                break
-            skip |= failed
-        else:  # still failing: keep the windows that did make an opening
-            wall_like, markers = windows(lines, settings, skip, placed)
-            res = resolve_openings(wall_like, markers, settings)
-            if {m.rect for m in markers} - {o.marker.rect for o in res.openings}:  # not even alone: read none
-                wall_like, markers = lines, []
-                res = resolve_openings(wall_like, markers, settings)
-            kept = {m.rect for m in markers}
-            unread = [m for rect, m in seen.items() if rect not in kept]
-        if not res.walls:
-            continue
-        fills, virtual, _ = complete(res.walls, res.junctions, settings)
-        pieces = [*res.junctions, *fills, *virtual]
-        rooms, _ = find_rooms(res.walls, pieces, [], settings)
-        out.append(_Hypothesis(jitter, wall_like, markers, noise, changed, shift,
-                               (res.walls, pieces, res.openings, rooms), unread))
+        readings = [(wall_like, noise, 0)]
+        if not jitter and (got := hatched_lines(lines, wall_like, settings)):
+            kept, left, strips = got
+            readings.append((kept, {**noise, _OUTSIDE: left} if left else noise, strips))
+        for wall_like, noise, strips in readings:
+            if h := _read(wall_like, noise, strips, settings):
+                out.append(replace(h, jitter=jitter, changed=changed, shift=shift))
     return out, over
 
 
@@ -191,7 +229,13 @@ def find_walls(entities, mm, settings: Settings) -> Found:
     cap = settings.unmapped_ref_cap
     longest = max(wall_length(h.built[0]) for h in found)
     scores = [score(*h.built, longest, settings) for h in found]
-    best = found[scores.index(max(scores))]
+    closed = [closed_outer_perimeter(h.built[0], h.built[1], settings) is not None for h in found]
+    # hatching is the drafter's own wall mark: a hatched reading that closes the building wins, whatever the score
+    # (which favours length, and so a noisy reading)
+    plain = [i for i, h in enumerate(found) if not h.strips]
+    hatched = [i for i, h in enumerate(found) if h.strips and closed[i]]
+    pick = max(hatched or plain or range(len(found)), key=lambda i: scores[i])
+    best = found[pick]
     wall_like, noise = best.segments, dict(best.noise)
     if tiny:
         key = "shorter than the thinnest wall"
@@ -216,13 +260,21 @@ def find_walls(entities, mm, settings: Settings) -> Found:
                             message=f"line segments not read as walls: {', '.join(parts)}",
                             sources=list(dict.fromkeys(lost))[:cap]))
     if best.jitter:
-        other = max((s for h, s in zip(found, scores, strict=True) if h is not best), default=None)
-        than = "the only reading with walls" if other is None else f"{max(scores) - other:+.2f} over the next reading"
+        other = max((score(*h.built, longest, settings) for h in found if h is not best and not h.strips),
+                    default=None)
+        mine = score(*best.built, longest, settings)
+        than = "the only reading with walls" if other is None else f"{mine - other:+.2f} over the next reading"
         issues.append(Issue(
             code="traced_lines_straightened", severity="warning",
             message=f"the lines look traced from a picture: {len(best.changed)} pieces were straightened and joined "
-            f"(moved up to {best.shift:.0f} mm, tolerance {best.jitter:g} mm; plausibility {max(scores):.2f}, {than})",
+            f"(moved up to {best.shift:.0f} mm, tolerance {best.jitter:g} mm; plausibility {mine:.2f}, {than})",
             sources=list(dict.fromkeys(s.ref for s in best.changed))[:cap]))
+    if best.strips:
+        issues.append(Issue(
+            code="walls_from_hatching", severity="warning",
+            message=f"the drawing marks its walls by hatching: {best.strips} hatched strips were read as walls, "
+            f"{len(noise.get(_OUTSIDE, []))} lines outside them left out",
+            sources=refs[:cap]))
     if best.markers:
         issues.append(Issue(
             code="window_from_inner_lines", severity="warning",

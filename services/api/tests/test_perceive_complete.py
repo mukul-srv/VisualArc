@@ -110,3 +110,20 @@ def test_traced_fragments_become_straight_walls(tmp_path):
     assert len(floor.walls) == 4 and len(floor.rooms) == 1
     assert all(abs(w.thickness.value - 200) < 10 and w.thickness.source == "inferred" for w in floor.walls)
     assert issues["traced_lines_straightened"].sources and "plausibility" in issues["traced_lines_straightened"].message
+
+
+def _corner_doorway(bottom_from: float):
+    """6 x 4 m room, 200 mm walls: the left wall stops 1 m above the bottom wall, which starts at `bottom_from`."""
+    return [((0, 1200), (0, 4000)), ((200, 1200), (200, 3800)), ((0, 4000), (6000, 4000)),
+            ((200, 3800), (5800, 3800)), ((6000, 4000), (6000, 0)), ((5800, 3800), (5800, 200)),
+            ((6000, 0), (bottom_from, 0)), ((5800, 200), (bottom_from, 200))]
+
+
+def test_a_doorway_in_a_corner_closes_virtually(tmp_path):
+    floor, issues = _read(tmp_path, _corner_doorway(200.4))
+    assert len(floor.rooms) == 1 and issues["room_closed_virtually"].message.startswith("1 opening")
+
+
+def test_a_corner_open_both_ways_stays_open(tmp_path):
+    floor, _ = _read(tmp_path, _corner_doorway(200 + DEFAULTS.complete_snap_mm + 100))
+    assert not floor.rooms
