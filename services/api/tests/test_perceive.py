@@ -127,3 +127,58 @@ def test_cut_wall_hatching_infers_the_face_the_drawing_leaves_out():
     # a drawn face is not repeated
     kept, _ = separate([face, Segment("G", "L", (150, 0), (150, 2000)), *hatch], DEFAULTS)
     assert [s.handle for s in kept if s.handle[0] == "H"] == []
+
+
+def test_short_cross_hatch_and_ladder_hatch_are_hatching_not_text():
+    from api.engine.geometry2d.walls import Segment
+    from api.engine.perceive.classify import separate
+    from api.engine.settings import DEFAULTS
+
+    def seg(n, a, b):
+        return Segment(n, "L", a, b)
+
+    # a 100 mm wall cross-hatched with strokes shorter than lettering, one face drawn
+    face = seg("F", (0, 0), (0, 2000))
+    cross = [seg(f"H{n}{k}", (0, 100 * n + y0), (100, 100 * n + 100 - y0))
+             for n in range(12) for k, y0 in (("a", 0), ("b", 100))]
+    kept, noise = separate([face, *cross], DEFAULTS)
+    assert [reason for reason in noise if "wall hatching" in reason] and "text-like strokes" not in noise
+    assert [s.start[0] for s in kept if s.handle != "F"] == [100]  # the other face, inferred once
+    # rungs between two drawn faces
+    faces = [face, seg("G", (100, 0), (100, 2000))]
+    rungs = [seg(f"R{n}", (0, 30 * n), (100, 30 * n)) for n in range(40)]
+    kept, noise = separate([*faces, *rungs], DEFAULTS)
+    assert kept == faces and len(noise["wall hatching"]) == len(rungs)
+    # without the faces they are not a wall, and nothing is inferred
+    kept, noise = separate(rungs, DEFAULTS)
+    assert "wall hatching" not in noise
+
+
+def test_a_hatched_plan_is_read_by_its_hatching_when_other_lines_hide_its_walls(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+
+    def line(a, b):
+        msp.add_line(a, b, dxfattribs={"layer": "SCAN"})
+
+    for x0, y0, x1, y1 in ((0, 0, 6000, 4000), (150, 150, 5850, 3850), (175, 175, 5825, 3825)):
+        for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+            line(a, b)  # outer face, inner face, and a third line 25 mm inside it (fittings)
+    for x in range(300, 5600, 100):
+        for y in (0, 3850):
+            line((x, y), (x + 150, y + 150))
+    for y in range(300, 3600, 100):
+        for x in (0, 5850):
+            line((x, y), (x + 150, y + 150))
+    for a, b in (((-4000, 0), (-3450, 0)), ((-4000, 150), (-3450, 150))):  # a legend swatch
+        line(a, b)
+    for x in range(-4000, -3500, 100):
+        line((x, 0), (x + 150, 150))
+    path = tmp_path / "hatched.dxf"
+    doc.saveas(path)
+    p = read_dxf(path, **H)
+    floor = p.buildings[0].floors[0]
+    assert len(floor.rooms) == 1 and len(floor.walls) == 4
+    assert _issue(p, "walls_from_hatching")
+    assert "lone hatched strip" in _issue(p, "noise_segments_skipped").message

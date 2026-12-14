@@ -370,6 +370,12 @@ class Settings:
     # same two parallel lines a wall thickness apart. The strip is a wall: a face line the drawing leaves out is
     # inferred on that line. PROVISIONAL: a round count.
     hatch_min_lines: int = 5
+    # Ladder hatching (strokes square to the wall) is this closely spaced, under any stair tread spacing. A drawing
+    # with hatch_min_strips hatched strips may mark all its walls so; a hatched strip shorter than
+    # hatch_swatch_max_mm with no wall near it is a legend swatch. PROVISIONAL: round values.
+    hatch_ladder_max_step_mm: float = 100.0
+    hatch_min_strips: int = 4
+    hatch_swatch_max_mm: float = 1000.0
     # Completion of inferred walls: an open wall end this close to another wall is joined to it (a solid fill,
     # below the narrowest bridged opening); up to complete_virtual_max_mm the room is closed there by a virtual
     # edge only (a doorway beside a corner), nothing solid is built. PROVISIONAL: round values.
