@@ -11,9 +11,11 @@ import pytest
 from shapely.geometry import LineString, Polygon
 
 from api.engine.adapters.dxf.reader import read_dxf
-from api.engine.edits import RemoveOpening
+from api.engine.canonical.model import SourceRef
+from api.engine.edits import RemoveOpening, SetOpening
 from api.engine.exporters.glb import build_scene, export_glb
 from api.engine.exporters.ifc import build_ifc
+from api.engine.geometry2d.openings import Marker, Segment, cut_walls_at_turned_markers
 from api.engine.settings import DEFAULTS
 
 T = 200.0  # wall thickness
@@ -427,6 +429,28 @@ def test_a_window_held_back_by_the_pane_minimum_still_warns(tmp_path):
     doc_settings = replace(DEFAULTS, arc_opening_min_pane_mm=5000.0)
     p = _read(tmp_path, _window_on_circle(2000.0), doc_settings)
     assert len(_floor(p).openings) == 1 and "opening_chord_deviates" in _codes(p)
+    assert "opening_faceted" not in _codes(p)
+
+
+def test_a_window_split_into_panes_still_past_the_limit_says_so_once(tmp_path):
+    p = _read(tmp_path, _window_on_circle(2000.0), replace(DEFAULTS, arc_opening_min_pane_mm=900.0))
+    assert len(_floor(p).openings) == 2 and "opening_chord_deviates" not in _codes(p)
+    (note,) = [i for i in p.issues if i.code == "opening_faceted"]
+    assert "over the 40 mm limit" in note.message
+
+
+def test_a_short_turned_marker_that_is_not_a_pane_is_left_alone():
+    h = math.sqrt(0.5)
+
+    def at(x, y):
+        return (h * (x - y), h * (x + y))
+
+    faces = [Segment(f"F{v}", "A-WALL", at(0, v), at(3000, v)) for v in (-100, 100)]
+    quad = tuple(at(x, y) for x, y in ((1000, -100), (1400, -100), (1400, 100), (1000, 100)))  # 400 x 200: both edges fit
+    m = Marker("window", SourceRef(layer="A-GLAZ", entity_handle="M"), (0.0, 0.0, 0.0, 0.0), quad=quad)
+    assert cut_walls_at_turned_markers(faces, [m]) == (faces, [])
+    segs, issues = cut_walls_at_turned_markers(faces, [replace(m, pane=True)])
+    assert len(segs) == 4 and [i.code for i in issues] == ["opening_cut_into_wall"]
 
 
 def _window_on_circle(length):  # a window on the seam (angle 0) of a ring of radius 3000
@@ -458,4 +482,22 @@ def test_removing_one_pane_leaves_the_others(tmp_path, which):
     p = _quarter_arc_with_two(tmp_path, window_len=2000.0, edits=[op])
     left = [o for o in _floor(p).openings if o.kind == "window"]
     assert sorted(o.span.start for o in left) == sorted(o.span.start for o in panes if o is not target)
+    assert not [i for i in p.issues if i.severity == "blocking"]
+
+
+@pytest.mark.parametrize("which", [0, 1, -1])
+def test_editing_one_pane_leaves_the_others(tmp_path, which):
+    before = _floor(_quarter_arc_with_two(tmp_path, window_len=2000.0))
+    panes = [o for o in before.openings if o.kind == "window"]
+    target = panes[which]
+    op = SetOpening(op="set_opening", id="e1", kind="window", height=900.0,
+                    start=target.span.start, end=target.span.end, target={
+                        "kind": "window", "handles": [s.entity_handle for s in target.sources],
+                        "start": target.span.start, "end": target.span.end})
+    p = _quarter_arc_with_two(tmp_path, window_len=2000.0, edits=[op])
+    after = [o for o in _floor(p).openings if o.kind == "window"]
+    assert len(after) == len(panes)
+    (changed,) = [o for o in after if o.height.value == 900.0]
+    assert changed.sources[0].entity_handle == "e1"
+    assert math.dist(changed.span.start, target.span.start) < 1.0
     assert not [i for i in p.issues if i.severity == "blocking"]

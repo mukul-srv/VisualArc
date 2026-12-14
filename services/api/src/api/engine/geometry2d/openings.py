@@ -47,6 +47,7 @@ class Marker:
     rect: Rect
     inferred: bool = False  # made from an unmarked gap (kind by rule), not drawn
     quad: tuple[Point2, ...] | None = None  # a turned (diagonal) marker's 4 corners; `rect` is then their bounding box
+    pane: bool = False  # one of the flat panes of a window on a curved wall; the panes share the handle
 
     def edges(self, axis: str | None = None) -> list[tuple[Point2, Point2]]:
         """All 4 edges, or only those perpendicular to a host running along `axis`."""
@@ -395,15 +396,20 @@ def cut_walls_at_turned_markers(
 ) -> tuple[list[Segment], list[Issue]]:
     """cut_walls_at_markers for markers turned to a diagonal wall (`Marker.quad`): when the marker's two long
     edges are the wall's two face lines, which run on past both of its ends, each face line is split at the
-    marker bounds. Same reporting; a marker that fits no wall that way (or could cut either way) is left alone."""
+    marker bounds. Same reporting; a marker that fits no wall that way (or could cut either way) is left alone.
+    A marker both of whose edges could run along the wall is skipped, except a curved wall's pane, which is
+    tried both ways."""
     tol = settings.diagonal_tol_mm
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
     segs, issues = list(segments), []
     for m in (m for m in markers if m.quad is not None):
         q = m.quad
         edges = [math.dist(q[i], q[(i + 1) % 4]) for i in (0, 1)]
-        ways = []  # the cuts for each edge that can run along the wall (a short marker has two)
-        for k in (k for k in (0, 1) if thk_min - tol <= edges[1 - k] <= thk_max + tol):
+        fits = [k for k in (0, 1) if thk_min - tol <= edges[1 - k] <= thk_max + tol]  # k: the edge along the wall
+        if len(fits) != 1 and not m.pane:
+            continue
+        ways = []  # the cuts for each edge that fits
+        for k in fits:
             a, b = q[k], q[k + 1]
             length = math.dist(a, b)
             u = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
