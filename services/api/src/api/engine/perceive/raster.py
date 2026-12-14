@@ -72,7 +72,8 @@ def _onto(k: _Line, l: _Line, spans: list[tuple[float, float]]) -> list[tuple[fl
 
 
 def merge_collinear(lines: list[_Line], s: Settings = DEFAULTS) -> list[_Line]:
-    """Pieces on one line (within a few pixels across, gaps up to a few pixels along) become one line."""
+    """Pieces on one line (within a few pixels across, gaps up to a few pixels along) become one line.
+    A piece too short to be a wall line may be lettering, so it joins only across a much smaller gap."""
     lines = sorted(lines, key=lambda l: -l.length)
     out: list[_Line] = []
     cap = len(lines)  # arrays mirror `out` so each piece is tested against every kept line in one numpy step
@@ -81,13 +82,14 @@ def merge_collinear(lines: list[_Line], s: Settings = DEFAULTS) -> list[_Line]:
     for l in lines:
         m = len(out)
         hit = []
+        max_gap = s.raster_merge_short_gap_px if l.length < s.raster_min_len_px else s.raster_merge_gap_px
         if m:
             q = np.array([l.o + l.u * t for t in l.extent])  # the piece's two ends
             d = q[None, :, :] - O[:m, None, :]  # (kept line, end, xy)
             along = d[..., 0] * U[:m, None, 0] + d[..., 1] * U[:m, None, 1]
             across = np.abs(-d[..., 0] * U[:m, None, 1] + d[..., 1] * U[:m, None, 0])
             gap = np.maximum(E[:m, 0], along.min(axis=1)) - np.minimum(E[:m, 1], along.max(axis=1))
-            ok = (np.abs(U[:m] @ l.u) >= cos) & (across.max(axis=1) <= s.raster_merge_perp_px) & (gap <= s.raster_merge_gap_px)
+            ok = (np.abs(U[:m] @ l.u) >= cos) & (across.max(axis=1) <= s.raster_merge_perp_px) & (gap <= max_gap)
             hit = np.flatnonzero(ok)
         if len(hit):
             ki = int(hit[0])

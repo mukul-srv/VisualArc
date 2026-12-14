@@ -397,6 +397,30 @@ def test_short_strokes_along_a_face_across_a_door_gap_keep_the_wall_split(off):
     assert len(_right_wall_pieces(door_with_lettering)) == 2
 
 
+def test_lettering_strokes_past_a_wall_end_and_along_its_faces_do_not_lengthen_the_wall():
+    from api.engine.perceive.raster import detect
+
+    def wall(img, cv2):
+        cv2.rectangle(img, (100, 294), (500, 306), 0, -1)  # square end: faces at y 294 and 306, ending at x 500
+
+    def labelled(img, cv2):
+        wall(img, cv2)
+        for y in (294, 306):
+            for x in (506, 529, 552):  # 18 px strokes, each about 5 px past the one before
+                cv2.line(img, (x, y), (x + 18, y), 0, 2)
+
+    ends = lambda extra: [(w["start"], w["end"]) for w in detect(_drawn([], 1, extra=extra), 10.0, ocr=False)["walls"]]
+    plain = ends(wall)
+    assert len(plain) == 1 and ends(labelled) == plain
+
+
+def test_a_face_broken_by_a_small_gap_is_still_one_line():
+    from api.engine.perceive import raster
+
+    [line] = raster.merge_collinear([raster._from_piece(0, 0, 100, 0), raster._from_piece(106, 0, 200, 0)])
+    assert line.extent == (0, 200)
+
+
 def test_a_noisy_picture_is_not_quadratic_in_its_pieces():
     import random
     import time

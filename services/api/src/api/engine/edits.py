@@ -542,12 +542,12 @@ def _bounds(pts) -> Rect:
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def _marker_at(kind: str, ref: SourceRef, fr: _Frame, a: float, b: float, v0: float, v1: float, inferred=False) -> Marker:
+def _marker_at(kind: str, ref: SourceRef, fr: _Frame, a: float, b: float, v0: float, v1: float, inferred=False, pane=False) -> Marker:
     """A marker over s in [a, b] across v0..v1 of the frame: a turned one when the frame is, else axis-aligned."""
     quad = _quad(fr, a, b, v0, v1)
     if _axis(fr.at(0, 0), fr.at(1, 0)) is None:
-        return Marker(kind, ref, _bounds(quad), inferred, quad)
-    return Marker(kind, ref, _bounds(quad), inferred)
+        return Marker(kind, ref, _bounds(quad), inferred, quad, pane)
+    return Marker(kind, ref, _bounds(quad), inferred, pane=pane)
 
 
 def _clip_diag(segs: list[Segment], ref: WallRef, tol: float):
@@ -731,6 +731,15 @@ def apply_geometry_edits(
         pts = m.quad or ((m.rect[0], m.rect[1]), (m.rect[2], m.rect[3]))
         return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
 
+    def marker_of(t) -> Marker | None:
+        """The marker an opening op targets: the first with a target handle. The panes of a faceted window share
+        one, so among panes the nearest."""
+        hits = [m for m in mks if m.ref.entity_handle in t.handles]
+        if not hits or not hits[0].pane:
+            return hits[0] if hits else None
+        mid = ((t.start[0] + t.end[0]) / 2, (t.start[1] + t.end[1]) / 2)
+        return min(hits, key=lambda m: math.dist(centre(m), mid))
+
     for op in ops:
         turned = (
             (op.op in ("remove_wall", "set_wall") and (_axis(op.target.start, op.target.end, tol) is None
@@ -778,7 +787,7 @@ def apply_geometry_edits(
                     if a < -tol or b > new.length + tol:
                         issues.append(_gone(op, m, "it no longer fits the edited wall"))
                         continue
-                    mks.append(_marker_at(m.kind, m.ref, new, a, b, -h, h, m.inferred))
+                    mks.append(_marker_at(m.kind, m.ref, new, a, b, -h, h, m.inferred, m.pane))
             elif op.op == "add_opening":
                 w = op.wall
                 if not _clip_diag(segs, w, tol)[2]:
@@ -790,7 +799,7 @@ def apply_geometry_edits(
                 mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=layer, entity_handle=op.id), fr, a, b, -half, half))
             else:  # remove_opening / set_opening
                 t = op.target
-                m = next((m for m in mks if m.ref.entity_handle in t.handles), None)
+                m = marker_of(t)
                 if m is None:
                     issues.append(_missing(op, "the opening"))
                     continue
@@ -806,7 +815,7 @@ def apply_geometry_edits(
                 mks.remove(m)
                 if op.op == "set_opening":
                     a, b = sorted(fr.to(p)[0] for p in (op.start, op.end))
-                    mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), fr, a, b, v0, v1))
+                    mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), fr, a, b, v0, v1, pane=m.pane))
             continue
         if op.op in ("remove_wall", "set_wall"):
             t = op.target
@@ -832,7 +841,7 @@ def apply_geometry_edits(
                     continue
                 a, b = m_lo + shift, m_hi + shift
                 moved = (a, n_rect[1], b, n_rect[3]) if n_axis == "h" else (n_rect[0], a, n_rect[2], b)
-                mks.append(Marker(m.kind, m.ref, moved, m.inferred))
+                mks.append(Marker(m.kind, m.ref, moved, m.inferred, pane=m.pane))
         elif op.op == "add_wall":
             segs += (faces_of if _axis(op.start, op.end, tol) else _faces_any)(op.id, wall_layer, op.start, op.end, op.thickness)
         elif op.op == "add_opening":
@@ -849,7 +858,7 @@ def apply_geometry_edits(
             mks.append(Marker(op.kind, SourceRef(format="edit", layer=layer, entity_handle=op.id), rect))
         elif op.op in ("remove_opening", "set_opening"):
             t = op.target
-            m = next((m for m in mks if m.ref.entity_handle in t.handles), None)
+            m = marker_of(t)
             if m is None:
                 issues.append(_missing(op, "the opening"))
                 continue
@@ -863,7 +872,7 @@ def apply_geometry_edits(
                 i = 0 if axis == "h" else 1
                 a, b = sorted((op.start[i], op.end[i]))
                 rect = (a, faces[0], b, faces[1]) if axis == "h" else (faces[0], a, faces[1], b)
-                mks.append(Marker(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), rect))
+                mks.append(Marker(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), rect, pane=m.pane))
     return segs, mks, issues
 
 

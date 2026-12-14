@@ -10,12 +10,12 @@ import os
 import shutil
 import uuid
 from dataclasses import asdict
-from typing import Literal
+from typing import Literal, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy import func, select
 
 from api.access import owned
@@ -28,7 +28,7 @@ from api.engine.adapters.dxf.split import FloorScope, excluded_issue
 from api.engine.adapters.ifc.reader import is_ifc, read_with_storeys
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1, ratio_from_two_points
-from api.engine.canonical.model import Issue
+from api.engine.canonical.model import Issue, Project
 from api.engine.isolate import isolated
 from api.engine.perceive.reading import floor_split
 from api.engine.settings import DEFAULTS
@@ -101,9 +101,26 @@ def _record_upload(upload_id: str, user_id: str, filename: str | None) -> None:
         db.commit()
 
 
+class _Storey(TypedDict):
+    key: str
+    name: str
+    elevation: float | None
+
+
+# what the parser child's JSON must be, per call (engine/isolate.py)
+_ifc_result = TypeAdapter(tuple[Project, list[_Storey]]).validate_python
+_issues = TypeAdapter(list[Issue]).validate_python
+
+
+def _pdf_info(value: dict) -> dict:
+    if not all(isinstance(p["raster_only"], bool) for p in value["pages"]):
+        raise ValueError("raster_only is not a flag")
+    return {"kind": "pdf", "pages": value["pages"]}
+
+
 async def _ifc_upload(path, upload_id: str, user, filename: str | None) -> dict:
     """An IFC body: read once for the issues and the storeys; the project is made by POST /uploads/{id}/ifc."""
-    project, floors = await run_in_threadpool(isolated, read_with_storeys, path)
+    project, floors = await run_in_threadpool(isolated, read_with_storeys, path, decode=_ifc_result)
     await run_in_threadpool(_record_upload, upload_id, user.id, filename)
     return {"upload_id": upload_id, "kind": "ifc", "storeys": floors,
             "inventory": {"layers": [], "entity_counts": {}},  # DXF-only parts of the contract: empty
@@ -113,7 +130,7 @@ async def _ifc_upload(path, upload_id: str, user, filename: str | None) -> dict:
 
 async def _pdf_upload(path, upload_id: str, user, filename: str | None) -> dict:
     """A PDF body: describe its pages (vector groups, scale suggestions); POST /uploads/{id}/pdf converts it."""
-    info = await run_in_threadpool(isolated, inspect_pdf, path)
+    info = await run_in_threadpool(isolated, inspect_pdf, path, decode=_pdf_info)
     if all(p["raster_only"] for p in info["pages"]):
         raise InputError("this PDF is a scanned image with no vector drawing. A scan can be traced by hand "
                          "instead (trace-assist: on the project Floors tab, Trace a floor from an image); a PDF exported from CAD converts directly.")
@@ -297,7 +314,7 @@ def import_ifc(upload_id: str, req: IfcImport, user: CurrentUser):
     if not path.is_file() or not is_ifc(path):
         raise HTTPException(422, "this upload is not an IFC file")
     try:
-        whole, levels = isolated(read_with_storeys, path)
+        whole, levels = isolated(read_with_storeys, path, decode=_ifc_result)
     except InputError as e:
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
     issues = [i.model_dump(mode="json") for i in whole.issues]
@@ -377,7 +394,8 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
         tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # unique: two conversions never share a file
         side = path.with_name(path.name + ".pdfscale.json")
         try:
-            notes = isolated(convert_pdf, src, tmp, req.page, ratio * MM_PER_PT_AT_1)
+            notes = isolated(convert_pdf, src, tmp, req.page, ratio * MM_PER_PT_AT_1,
+                             decode=_issues)
             side.unlink(missing_ok=True)  # the earlier conversion's scale note goes before its plan; rewritten on success
             tmp.replace(path)
         finally:

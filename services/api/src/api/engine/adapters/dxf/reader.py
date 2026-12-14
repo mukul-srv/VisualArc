@@ -1047,7 +1047,7 @@ def read_dxf(
                 )
             )
 
-    chords, chord_issues = tessellate(curves, settings, markers)
+    chords, chord_issues, markers = tessellate(curves, settings, markers)
     segments += chords
     issues += chord_issues
     _within(len(segments), settings.perception_max_wall_lines if inferred_walls else settings.max_wall_segments,

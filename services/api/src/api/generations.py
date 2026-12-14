@@ -136,7 +136,7 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
         try:
             return isolated(read_ifc, upload_path(req.upload_id), next(iter(scope.handles)) if scope else None,
                             floor.get("floor_id"), floor.get("floor_name"), floor.get("floor_elevation"),
-                            floor.get("elevation_assumed"))
+                            floor.get("elevation_assumed"), decode=Project.model_validate)
         except InputError as e:
             raise HTTPException(422, str(e).replace(str(upload_path(req.upload_id)), "the uploaded file")) from e
     pdf_scale = pdf_scale_note(upload_path(req.upload_id))

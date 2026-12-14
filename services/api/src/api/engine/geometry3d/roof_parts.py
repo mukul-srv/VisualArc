@@ -130,41 +130,74 @@ def _sheet(faces: list[np.ndarray], drop: float) -> tuple[dict[str, trimesh.Trim
     return parts, free
 
 
+def _dihedral_deg(fa: np.ndarray, fb: np.ndarray) -> float:
+    """Angle between the planes of two roof faces."""
+    normals = []
+    for f in (fa, fb):
+        z = _plane_z(f)
+        n = np.array([z(0, 0) - z(1, 0), z(0, 0) - z(0, 1), 1.0])
+        normals.append(n / np.linalg.norm(n))
+    return math.degrees(math.acos(min(1.0, float(normals[0] @ normals[1]))))
+
+
+def _reach(face: Polygon, a: np.ndarray, step: np.ndarray) -> float:
+    """Length of the straight run from `a` towards `a + step` that stays on the face."""
+    cut = LineString([a, a + step]).intersection(face)
+    return next((g.length for g in getattr(cut, "geoms", [cut]) if g.distance(Point(a)) <= _CONTAIN_TOL), 0.0)
+
+
 def _caps(faces: list[np.ndarray], arcs: list, s: Settings, notes: list) -> trimesh.Trimesh | None:
-    """A chevron-section cap along every convex arc (ridge, hip): its underside lies on the two roof
-    planes, so it touches the surface and never sinks into it."""
-    w, h, solids = s.roof_ridge_cap_w_mm, s.roof_ridge_cap_h_mm, []
+    """A chevron-section cap along every visible convex arc (ridge, hip): its underside lies on the two roof
+    planes, so it touches the surface and never sinks into it. Where a face is narrower than the cap (the
+    facets of a round outline) the cap tapers to the face, so it meets its neighbours at the shared node."""
+    h, half, plans = s.roof_ridge_cap_h_mm, s.roof_ridge_cap_w_mm / 2, []
+    step = s.roof_ridge_cap_w_mm * s.roof_cap_step_ratio
     for p, q, ia, ib in arcs:
         fa, fb = faces[ia], faces[ib]
         d = q[:2] - p[:2]
         length = float(np.hypot(*d))
-        if length < s.tolerance_mm or not _is_ridge(fa, fb):
+        if length < s.tolerance_mm or not _is_ridge(fa, fb) or _dihedral_deg(fa, fb) < s.roof_cap_min_dihedral_deg:
             continue
         n = np.array([-d[1], d[0]]) / length  # left, horizontal
         left, right = (fa, fb) if (fa[:, :2].mean(axis=0) - p[:2]) @ n > 0 else (fb, fa)
-        zl, zr = _plane_z(left), _plane_z(right)
         pl, pr = Polygon(left[:, :2]).buffer(_CONTAIN_TOL), Polygon(right[:, :2]).buffer(_CONTAIN_TOL)
         # an end on the roof edge (a hip's foot) is pulled in until the cap's sides lie on the roof
-        ends, k = [], 0
+        ends = []
         for e, sign in ((p, 1), (q, -1)):
-            k = 0
-            while k < s.roof_cap_fit_steps and not (pl.contains(Point(e[:2] + n * w / 2)) and pr.contains(Point(e[:2] - n * w / 2))):
-                k += 1
-                e = e + (q - p) / length * sign * w * s.roof_cap_step_ratio
-            ends.append(e)
-            if k >= s.roof_cap_fit_steps:
-                break
-        if k >= s.roof_cap_fit_steps or (ends[1] - ends[0]) @ (q - p) <= 0:  # no place where the cap fits: left out, said so
-            notes.append(("roof_ridge_cap_omitted", "a ridge or hip is too short or narrow for its cap; the cap was left out"))
-            continue
-        ring = []
-        for e in ends:
-            lb, rb = e[:2] + n * w / 2, e[:2] - n * w / 2
-            ring.append([(*lb, zl(*lb)), (*e[:2], e[2] + h), (*rb, zr(*rb)), tuple(e)])
-        verts = np.array(ring[0] + ring[1], dtype=float)
-        tris = [(i, (i + 1) % 4, 4 + (i + 1) % 4) for i in range(4)] + [(i, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
-        tris += [(4, 5, 7), (5, 6, 7), (3, 1, 0), (3, 2, 1)]  # end caps: Q end with the ring order, P end reversed
-        m = trimesh.Trimesh(verts, tris, process=False)
+            for k in range(s.roof_cap_fit_steps):
+                x = e + (q - p) / length * sign * k * step
+                if k * step < length and pl.contains(Point(x[:2] + n * half)) and pr.contains(Point(x[:2] - n * half)):
+                    ends.append((x, True))
+                    break
+            else:
+                ends.append((e, False))
+        (a, fit_a), (b, fit_b) = ends
+        plans.append((p, q, a, b, fit_a, fit_b, n, pl, pr, _plane_z(left), _plane_z(right)))
+    if plans and not any(fit_a or fit_b for _, _, _, _, fit_a, fit_b, *_ in plans):  # the cap is too big for this roof
+        notes.append(("roof_ridge_cap_omitted", "every ridge and hip is too short or narrow for the cap; the caps were left out"))
+        return None
+
+    solids = []
+    for p, q, a, b, fit_a, fit_b, n, pl, pr, zl, zr in plans:
+        if (b - a) @ (q - p) <= 0:  # the pulled-in ends crossed: taper from node to node instead
+            a, b, fit_a, fit_b = p, q, False, False
+        sections = [(a, fit_a), (b, fit_b)]
+        if not (fit_a and fit_b):  # a middle section keeps the cap's width where both nodes are pointed
+            sections.insert(1, ((a + b) / 2, False))
+        verts = []
+        for e, fit in sections:
+            wl = half if fit else _reach(pl, e[:2], n * half)
+            wr = half if fit else _reach(pr, e[:2], -n * half)
+            lb, rb = e[:2] + n * wl, e[:2] - n * wr
+            verts += [(*lb, zl(*lb)), (*e[:2], e[2] + h), (*rb, zr(*rb)), tuple(e)]
+        last = len(verts) - 4
+        tris = []
+        for c in range(0, last, 4):
+            tris += [(c + i, c + (i + 1) % 4, c + 4 + (i + 1) % 4) for i in range(4)]
+            tris += [(c + i, c + 4 + (i + 1) % 4, c + 4 + i) for i in range(4)]
+        tris += [(last, last + 1, last + 3), (last + 1, last + 2, last + 3), (3, 1, 0), (3, 2, 1)]  # end caps: Q end with the ring order, P end reversed
+        m = trimesh.Trimesh(np.array(verts, dtype=float), tris, process=True)  # a pointed end merges its corners
+        m.update_faces(m.nondegenerate_faces())
         if m.volume < 0:
             m.invert()
         solids.append(m)
