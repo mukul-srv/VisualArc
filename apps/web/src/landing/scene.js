@@ -37,6 +37,8 @@ const END_POS = V3(5, 9, -14).sub(END_LOOK).multiplyScalar(1.12).add(END_LOOK);
 
 // Staged lamp starts: R1 living, Y1 majlis, Y2 kitchen, then the table and floor lamps.
 const TABLE_LAMPS = 14;
+// demo walk starts that the clear-corner rule gets wrong: [plan mm, yaw, pitch]; the living room is seen from the sofa's front
+const WALK_STARTS = { 'room-008': [[10500, 10800], 2.45, -0.2] };
 const LAMPS = [
   ...[6687.5, 8062.5, 9437.5, 10812.5].flatMap((x) => [7375, 10125].map((y) => [x, y, 3.4])),
   ...[1000, 3000, 5000].flatMap((x) => [7375, 10125].map((y) => [x, y, 3.55])),
@@ -542,13 +544,13 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
     };
     for (let i = 0; i < N; i++) {
       box(i * TREAD, (i + 1) * TREAD, 0, TW, (i + 1) * riser, 'step');  // flight 1 climbs away from the foot end
-      box(FL - (i + 1) * TREAD, FL - i * TREAD, TW, 2 * TW, half + (i + 1) * riser, 'step');  // flight 2 climbs back toward it
+      box(FL - (i + 1) * TREAD, FL - i * TREAD, TW, 2 * TW, half + (i + 1) * riser, 'step', half + (i - 1) * riser);  // flight 2 climbs back toward it, open underneath
+      box(i * TREAD, (i + 1) * TREAD, TW - 20, TW + 20, (i + 1) * riser + 250, 'rail');  // low stringer wall between the flights
       const y1 = (i + 1) * riser, y2 = half + y1;  // timber treads with a nosing over each riser
       box(i * TREAD - 30, (i + 1) * TREAD, 0, TW, y1 + 8, 'tread', y1 - 40);
       box(FL - (i + 1) * TREAD, FL - i * TREAD + 30, TW, 2 * TW, y2 + 8, 'tread', y2 - 40);
     }
     box(FL, SL, 0, 2 * TW, half, 'step');  // landing
-    box(0, FL, TW - 20, TW + 20, RISE, 'rail');  // wall between the flights
     const ring = PLAN.boundaries.flat(), D = [0, 1].map((k) => [Math.min(...ring.map((p) => p[k])) - 100, Math.max(...ring.map((p) => p[k])) + 100]);
     const shape = new THREE.Shape([[D[0][0], D[1][0]], [D[0][1], D[1][0]], [D[0][1], D[1][1]], [D[0][0], D[1][1]]].map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000)));
     shape.holes.push(new THREE.Path(rect([0, SL, 0, 2 * TW]).map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000))));
@@ -580,11 +582,20 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
       outline(coping);
       group.add(m, coping);
     }
+    // the pieces drawn in the stair's room stand where the stair is: the walking copy drops them while the stair shows
+    const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+    const under = new Set(PIECES.filter(([, , , x0, , z0, x1, , z1]) => {
+      const x = (x0 + x1) * 500, y = -(z0 + z1) * 500;
+      return x > Math.min(...xs) && x < Math.max(...xs) && y > Math.min(...ys) && y < Math.max(...ys);
+    }).map(([id]) => id));
+    const full = geometry.furn, piece = full.getAttribute('_piece'), index = full.index.array, cleared = full.clone();
+    cleared.setIndex(Array.from(index).filter((_, i) => !under.has(Math.round(piece.getX(index[i - i % 3])))));
+    const foot = [rect([60, 60, TW / 2, TW / 2])[0], Math.atan2(-r[0], r[1]), -0.2];  // walk start: bottom of flight 1, looking up it
     group.visible = false;  // shown while the walker is on the stair or deck: the ground storey keeps its open sky
     scene.add(group);
     const bounds = [D[0][0] + EDGE, D[1][0] + EDGE, D[0][1] - EDGE, D[1][1] - EDGE];
     const plan = (s, t) => [O[0] + s * r[0] + t * l[0], O[1] + s * r[1] + t * l[1]];
-    return { TW, FL, SL, RISE, loc, plan, height, group, tones, bounds };
+    return { TW, FL, SL, RISE, loc, plan, height, group, tones, bounds, foot, furn: { full, cleared } };
   })();
 
   // az/el are offsets from the approved view (radians), zoom scales the framing, dolly blends to the LIVING close view
@@ -599,7 +610,10 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
   }
 
   function frame() {
-    if (stair) stair.group.visible = !!view.walk?.up;
+    if (stair) {
+      stair.group.visible = !!view.walk?.up;
+      parts.furn.node.geometry = stair.group.visible ? stair.furn.cleared : stair.furn.full;
+    }
     if (walls) parts.walls.node.geometry = view.walk ? walls.walk : walls.orbit;
     for (const d of doors) d.leaf.visible = !!view.walk;  // from above the bakes' own open leaves are enough
     camera.near = view.walk ? 0.05 : 1;
@@ -820,7 +834,7 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
     const on = o.id === id;
     o.mesh.material.opacity = on ? alpha : 0;
     o.mesh.visible = on && (alpha > 0.001 || outline);
-    o.edge.visible = on && outline;
+    o.edge.visible = on && outline && !view.walk;  // drawn without depth test: in first person it cuts across walls and furniture
   });
 
   resize();
@@ -1017,6 +1031,8 @@ function walk(canvas, viewer, redraw, onHint = () => {}) {
         if (corner) { at = corner; yaw = Math.atan2(corner[0] - mid[0], mid[1] - corner[1]); pitch = -0.15; }
       }
       joy[0] = joy[1] = 0;
+      const pose = !SET && (roomId === STAIR_ROOM && st ? st.foot : WALK_STARTS[roomId]);
+      if (pose) [at, yaw, pitch] = pose;
       level = st && inFp(at) ? 'stair' : 'ground';  // the box centre can lie on the stair: stand on it
       v.walk = { x: 0, z: 0, y: 0, up: false, yaw, pitch };
       eye = target();
