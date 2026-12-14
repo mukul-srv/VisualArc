@@ -13,7 +13,7 @@ test("sign-up needs consent; the data downloads and the account deletes from the
   await expect(page).toHaveURL(/\/register/); // the browser holds the form until the box is ticked
   await consent.check();
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/app$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/app$/, { timeout: 90_000 }); // the first visit compiles the route in dev
 
   await page.goto("/app/profile");
   const download = page.waitForEvent("download");
