@@ -243,6 +243,7 @@ def test_defaults_match_document_08():
         "arc_max_radius_mm": 1e9,
         "arc_opening_margin_mm": 5.0,
         "arc_opening_sagitta_warn_mm": 40.0,
+        "arc_opening_min_pane_mm": 300.0,
         "heal_wall_gaps": True,
         "heal_gap_max_mm": 30.0,
         "dimension_rel_tolerance": 0.02,
