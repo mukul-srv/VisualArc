@@ -2,11 +2,15 @@
 
 `isolated(fn, *args)` calls the module-level `fn` in `python -m api.engine.isolate`; overrun or a crash is an
 InputError. Memory: RLIMIT_AS on Linux, a Job Object on Windows; where neither applies (macOS) only the time
-limit holds. The request and the result travel as pickles in a private temp dir; this contains resource use,
-it is not a security sandbox (the child has the server user's file rights).
+limit holds. The request is a pickle the parent writes into a private temp dir. The result channel is data only
+(out.json, plus out.png for a picture): the parent never unpickles what the child wrote, and reads a bounded
+number of bytes. This contains resource use and the result, it is not a security sandbox (the child has the
+server user's file rights).
 """
 
 import ctypes
+import io
+import json
 import logging
 import os
 import pickle
@@ -14,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from PIL import Image
 
 from api.engine.adapters.dwg.convert import _run
 from api.engine.adapters.dxf.reader import InputError
@@ -23,10 +29,30 @@ from api.engine.settings import DEFAULTS
 log = logging.getLogger(__name__)
 _SRC = str(Path(__file__).resolve().parents[2])  # the folder that holds the `api` package
 _TOO_BIG = "reading this file needed too much memory (or the reader crashed); upload a smaller or simpler file"
+_UNREADABLE = "the reader's result could not be used (too large or malformed); upload a smaller or simpler file"
+
+
+def _read_capped(path: Path, cap: int) -> bytes:
+    with path.open("rb") as f:
+        data = f.read(cap + 1)
+    if len(data) > cap:
+        raise ValueError(f"{path.name} is over {cap} bytes")
+    return data
+
+
+def _read_png(path: Path) -> Image.Image:
+    # cap: an RGBA picture of the longest side we render, uncompressed
+    data = _read_capped(path, DEFAULTS.underlay_max_side_px**2 * 4)
+    with Image.open(io.BytesIO(data), formats=["PNG"]) as im:
+        if im.width * im.height > DEFAULTS.underlay_max_pixels:  # header only: nothing decoded yet
+            raise ValueError("the picture has too many pixels")
+        return im.convert("RGB")
 
 
 @parser_slot
-def isolated(fn, *args, timeout: float | None = None, memory: int | None = None):
+def isolated(fn, *args, decode=None, image: bool = False, timeout: float | None = None, memory: int | None = None):
+    """`fn(*args)` in the child, as parsed JSON passed through `decode` (run here, in the parent).
+    `image`: `fn` returns a PIL image, which comes back as an RGB image."""
     timeout = DEFAULTS.parser_timeout_s if timeout is None else timeout
     memory = DEFAULTS.parser_memory_bytes if memory is None else memory
     with tempfile.TemporaryDirectory(prefix="parse-") as tmp:
@@ -39,15 +65,23 @@ def isolated(fn, *args, timeout: float | None = None, memory: int | None = None)
         except subprocess.TimeoutExpired as e:
             raise InputError(f"reading this file took longer than {timeout:g} s and was stopped; "
                              "upload a smaller or simpler file") from e
-        out = Path(tmp, "out")
+        out = Path(tmp, "out.json")
         if r.returncode != 0 or not out.is_file():
             log.error("parser child exited %s: %s", r.returncode, r.stderr[-4000:])
             raise InputError(_TOO_BIG)
-        ok, value = pickle.loads(out.read_bytes())
-    if ok:
-        return value
+        try:  # everything the child wrote is untrusted
+            result = json.loads(_read_capped(out, DEFAULTS.parser_result_max_bytes))
+            if "ok" in result:
+                if image:
+                    return _read_png(Path(tmp, "out.png"))
+                return result["ok"] if decode is None else decode(result["ok"])
+            kind, message = result["kind"], str(result["message"])
+            error = {"input": InputError, "oom": InputError, "bug": RuntimeError}[kind]
+        except Exception as e:
+            log.exception("unreadable parser result")
+            raise InputError(_UNREADABLE) from e
     log.warning("parser child failed: %s", r.stderr[-4000:])
-    raise value
+    raise error(message)
 
 
 def _limit_memory(limit: int) -> None:
@@ -96,16 +130,21 @@ def _child(tmp: str, limit: int) -> None:
     _limit_memory(limit)
     try:
         fn, args = pickle.loads(Path(tmp, "in").read_bytes())  # imports the parser, under the limit
-        result = (True, fn(*args))
+        value = fn(*args)
+        if isinstance(value, Image.Image):
+            value.save(Path(tmp, "out.png"), "PNG")
+            value = None
+        result = json.dumps({"ok": value}, default=lambda model: model.model_dump(mode="json"))  # pydantic only
     except Exception as e:
         log.exception("parser failed")
         if _out_of_memory(e):
-            result = (False, InputError(_TOO_BIG))
+            kind, message = "oom", _TOO_BIG
         elif isinstance(e, InputError):
-            result = (False, e)
+            kind, message = "input", str(e)
         else:  # a bug, not bad input: the parent raises it as one
-            result = (False, RuntimeError(f"{type(e).__name__}: {e}"))
-    Path(tmp, "out").write_bytes(pickle.dumps(result))
+            kind, message = "bug", f"{type(e).__name__}: {e}"
+        result = json.dumps({"kind": kind, "message": message})
+    Path(tmp, "out.json").write_text(result, "ascii")
 
 
 if __name__ == "__main__":

@@ -476,6 +476,9 @@ class Settings:
     # IFC/PDF parser child process (engine/isolate.py); PROVISIONAL, round values
     parser_timeout_s: float = 120.0
     parser_memory_bytes: int = 2 * 1024**3  # virtual address space on Linux, committed memory on Windows
+    # JSON the parent reads back from that child. PROVISIONAL: the fixtures' largest is 17 KB from a 200 KB IFC,
+    # so a file at the 5 MB upload limit stays far below this.
+    parser_result_max_bytes: int = 16 * 1024**2
     # Trace-assist underlay images (PROVISIONAL, round values): input bytes and pixels (the decompression-bomb
     # guard), the longest side kept after downscaling, and the render resolution of a PDF page.
     underlay_max_bytes: int = 15 * 1024 * 1024
