@@ -49,8 +49,8 @@ type Props = {
   recording?: number | null; // seconds left while a clip records, null when idle
   onRecord?: () => void;
   onRender?: () => void;
-  /** OBJ and IFC download links (absent for local /models files, which have no API model). */
-  exports?: { obj: string; ifc: string } | null;
+  /** OBJ and IFC download links and the GLB export (absent for local /models files, which have no API model). */
+  exports?: { obj: string; ifc: string; glb: () => void } | null;
 };
 
 // The shown dock's height (plus a gap) as --dock-clear on <html>, so job toasts stay above it. A hidden tab's dock
@@ -164,6 +164,7 @@ export function Dock(p: Props) {
         <>
           <a data-button className="vm-item" href={p.exports.obj} download title={HELP.exportObj}><span>Export OBJ</span></a>
           <a data-button className="vm-item" href={p.exports.ifc} download title={HELP.exportIfc}><span>Export IFC</span></a>
+          <Item label="Export GLB" tip={HELP.exportGlb} once onClick={p.exports.glb} />
         </>
       )}
     </>

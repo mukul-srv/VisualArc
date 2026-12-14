@@ -10,6 +10,7 @@ test("theme: View menu flips light and dark; the choice survives a reload withou
   await page.goto("/app");
   const html = page.locator("html");
   await expect(html).toHaveAttribute("data-theme", "light", EXPECT); // first visit: the OS look, once
+  await expect(page.getByText("Loading…")).toHaveCount(0, EXPECT); // the lists land first, or the scan reads them arriving
   await expectNoA11yViolations(page); // light
 
   await menuItem(page, "View", "Change theme (light, dark)"); // light -> dark

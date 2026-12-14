@@ -65,10 +65,13 @@
 .splitV:active::after, .splitH:active::after { background: var(--accent); }
 
 /* an overlay above the status bar, not a grid row: a toast arriving or leaving must not resize the editor (the 3D view reframed with each one). Right padding keeps clear of the mascot launcher */
-.toasts { position: fixed; z-index: var(--z-toast); right: 0; bottom: 28px; max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-height: 30vh; max-height: 30dvh; overflow: hidden auto; padding: 0 80px 0 8px; pointer-events: none; }
+.toasts { position: fixed; z-index: var(--z-toast); right: 0; bottom: max(28px, calc(var(--dock-clear, -16px) + 44px)); max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-height: 30vh; max-height: 30dvh; overflow: hidden auto; padding: 0 80px 0 8px; pointer-events: none; }
 .toast { pointer-events: auto; position: relative; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; padding: 8px 12px; overflow-wrap: anywhere; animation: toast-in var(--dur-3) var(--spring-ui); }
 .toast[data-state="failed"] > svg:first-child { color: var(--danger); }
 .toast[data-state="succeeded"] > svg:first-child { color: var(--ok); }
+/* an open dock menu would sit under a toast: the toast waits, unseen, until it closes */
+:global(body):has(:global(.viewer-bar [aria-expanded="true"])) .toasts { opacity: 0; }
+:global(body):has(:global(.viewer-bar [aria-expanded="true"])) .toasts .toast { pointer-events: none; }
 /* a success toast shows how long it has left */
 .toast[data-state="succeeded"]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 3px; height: 1px; background: var(--accent); transform-origin: left; animation: toast-time 6s linear forwards; }
 @keyframes toast-in { from { opacity: 0; translate: 16px 0; } }
@@ -131,6 +134,7 @@
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: 56px minmax(0, 1fr) auto 56px 28px; grid-template-areas: "menu" "editor" "bottom" "activity" "status"; }
   .shell > .inspector { grid-area: auto; }
   .toasts { bottom: calc(84px + var(--dock-clear, 0px)); } /* above the activity bar and the status bar, and above the shown 3D tab's dock (--dock-clear: components/viewer/Dock.tsx) */
+  :global(body):has(:global(.viewer-dock[data-walking])) .toasts { bottom: calc(140px + var(--dock-clear, 0px)); } /* the walk stick stands taller than the dock */
   .menu { gap: 4px; padding: 0 8px; }
   .menu :global(.wordmark) { display: none; }
   .brandMark { display: block; }
