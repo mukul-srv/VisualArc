@@ -63,6 +63,14 @@ async def _save(request: Request, limit: int) -> int:
     return size
 
 
+def _refuse_containers(path) -> None:
+    """ifcZIP and ifcXML are never unpacked or parsed (zip and XML entity bombs): refused by their first bytes."""
+    with path.open("rb") as f:
+        head = f.read(64)
+    if head.startswith(b"PK\x03\x04") or head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
+        raise InputError("zip and XML files (ifcZIP, ifcXML) are not accepted; upload the plain .ifc, .dxf or .pdf")
+
+
 @router.get("/presets")
 def get_presets() -> dict:
     """Nominal values per building type (mm), so the web never duplicates them."""
@@ -122,6 +130,7 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
     try:
         if not await _save(request, DEFAULTS.max_dxf_bytes):
             raise HTTPException(422, "empty upload: send the file as the request body")
+        _refuse_containers(path)
         if is_pdf(path):  # the scale is the user's to confirm: nothing is converted yet
             return await _pdf_upload(path, upload_id, user, filename)
         if converted := is_dwg(path):  # converted to DXF in place; everything after is the DXF pipeline
