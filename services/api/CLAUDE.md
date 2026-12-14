@@ -31,6 +31,8 @@ Turns restricted DXF floor plans into a canonical building model with provenance
 - Env: `SMTP_HOST/PORT/USER/PASSWORD/FROM/STARTTLS`, `REQUIRE_EMAIL_VERIFICATION`, `ODA_CONVERTER_PATH`, `GITHUB_CLIENT_ID/SECRET`, `GOOGLE_CLIENT_ID/SECRET` (provider off = 503), `WEB_BASE_URL`, `AUTH_COOKIE_SECURE`, `SESSION_SECRET`, `AUTH_RATE_LIMIT_PER_MIN`, `UPLOAD_RATE_LIMIT_PER_MIN` (30 per user), `MAX_USER_JOBS` (3), `TRUSTED_PROXY_HOPS` (proxies in front, default 1; 0 ignores X-Forwarded-For). `python -m api.cli sweep [--apply]` removes orphan files and expired rows (dry run by default).
 - Share links show only the latest project version and its generations; owner and grantees see history.
 - Known limits (accepted for beta): registering an existing address answers 409 (email enumeration) and login has only the per-IP rate limit, no per-account backoff; bake keys are not tied to a server hash of the GLB (editors are trusted).
+- Untrusted files: IFC and PDF are parsed only through `engine/isolate.isolated` (child process, `parser_timeout_s` / `parser_memory_bytes`); zip/XML uploads are refused.
+- Logs (`logs.py`): JSON lines to `LOG_FILE` (default `<data>/logs/api.log`, rotated at `LOG_MAX_BYTES`), `X-Request-ID` per request, errors on 5xx and job failures.
 - Data dir: `API_DATA_DIR`, else `<repo>/var/data`; in a linked git worktree the main checkout's `var/data` (`storage.default_dir`), so worktrees share one (an old per-worktree `var/data` is no longer used unless `API_DATA_DIR` points to it).
 - Tests: `conftest.py` logs in every `TestClient` automatically; mark auth tests `@pytest.mark.anon`.
 

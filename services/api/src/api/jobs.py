@@ -8,6 +8,7 @@ issues. shortcut: a single runner in one API process; on startup `recover_jobs` 
 previous process left queued or running. Move to a real queue before running several API workers.
 """
 
+import contextvars
 import json
 import logging
 import os
@@ -61,11 +62,11 @@ _uploading: set[str] = set()  # bake uploads still streaming: they count towards
 
 
 def submit(job_id: str) -> None:
-    _pool.submit(execute, job_id)
+    _pool.submit(contextvars.copy_context().run, execute, job_id)  # keeps the request id in the job's records
 
 
 def submit_bake(job_id: str) -> None:
-    _bake_pool.submit(execute, job_id)
+    _bake_pool.submit(contextvars.copy_context().run, execute, job_id)
 
 
 def _set(job_id: str, **fields) -> None:
@@ -76,6 +77,7 @@ def _set(job_id: str, **fields) -> None:
 
 def _fail(job_id: str, error: str, result: dict | None = None) -> None:
     """Best effort: a DB error here is logged; recover_jobs cleans up on the next start."""
+    log.error("job %s failed: %s", job_id, error)
     try:
         _set(job_id, status="failed", error=error[:2000], result=result)
     except Exception:

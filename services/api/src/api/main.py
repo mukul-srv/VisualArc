@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from api import auth, verification
+from api import auth, logs, verification
 from api import building as _building  # noqa: F401  (registers its routes on the projects routers)
 from api import exports as _exports  # noqa: F401
 from api import plan_overlay as _plan_overlay  # noqa: F401
@@ -53,8 +53,12 @@ log = logging.getLogger(__name__)
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     check_secrets()
-    recover_jobs()  # single runner: jobs left running by a dead process can never finish
-    yield
+    stop_logging = logs.setup()
+    try:
+        recover_jobs()  # single runner: jobs left running by a dead process can never finish
+        yield
+    finally:
+        stop_logging()
 
 
 def _load_dotenv() -> None:
@@ -77,6 +81,8 @@ app = FastAPI(title="Edifeye API", lifespan=_lifespan)
 async def _busy(_: Request, e: Busy) -> JSONResponse:
     return JSONResponse({"detail": str(e)}, status_code=429)
 
+
+app.add_middleware(logs.RequestLog)  # added first = innermost: CORS and session headers still apply
 
 # Browser origins allowed to call the API (local web dev by default).
 _ORIGINS = os.environ.get(
