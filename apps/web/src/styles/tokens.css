@@ -89,7 +89,7 @@ html:not(:has([data-landing])), html:not(:has([data-landing])) body { max-width:
 @property --p4 { syntax: "<number>"; inherits: true; initial-value: 1; }
 @property --p6 { syntax: "<number>"; inherits: true; initial-value: 1; }
 @property --glance { syntax: "<length>"; inherits: true; initial-value: 0px; }
-.wordmark { display: block; height: 28px; width: auto; aspect-ratio: 420 / 144; flex: none; overflow: visible; color: var(--ink); --ve: none; --wm-w: 9px; --dash: 1 2;
+.wordmark { display: block; height: 28px; width: auto; aspect-ratio: 612 / 144; flex: none; overflow: visible; color: var(--ink); --ve: none; --wm-w: 9px; --dash: 1 2;
   animation: o0 420ms var(--ease-io) both, o1 420ms var(--ease-io) 70ms both, o2 420ms var(--ease-io) 140ms both, o3 420ms var(--ease-io) 210ms both, o4 420ms var(--ease-io) 280ms both, o5 420ms var(--ease-io) 350ms both, o6 420ms var(--ease-io) 420ms both, p4 240ms var(--spring-ui) 700ms both, p6 240ms var(--spring-ui) 840ms both; }
 .wordmark[data-size="menu"] { height: 20px; --wm-w: 10.8px; --fine: none; --coarse: inline; }
 .wordmark[data-size="footer"] { height: auto; width: 100%; --ve: non-scaling-stroke; --wm-w: 1.25px; --dash: none; }

@@ -1,6 +1,7 @@
 "use client";
 
 import { fetchCanonical } from "../lib/canonical";
+import { BuildMark } from "./PlanLoader";
 import { disposeModel } from "../lib/dispose-model";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
@@ -1751,9 +1752,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
       {live && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="72" height="72">
-            <use href="#edifeye-mark" />
-          </svg>
+          <BuildMark />
           <span className="viewer-line" data-unknown={progress === null || undefined}>
             <i style={progress === null ? undefined : { scale: `${progress} 1` }} />
           </span>

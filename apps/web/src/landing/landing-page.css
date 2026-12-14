@@ -259,8 +259,8 @@ html.pinwho .who .skip-who { display: inline-flex; position: absolute; right: 40
 .band footer .d { grid-column: span 4; position: relative; padding-bottom: 52px; }
 .band footer .id { grid-column: 1 / -1; border-bottom: 1px solid rgba(244,241,234,.28); padding: 32px 20px 20px; }
 .band footer .id + * { border-left: 0; }
-.wm-lg { display: block; margin-inline: auto; height: clamp(96px, 16vw, 220px); width: auto; aspect-ratio: 420 / 144; max-width: 100%; --wm-w: 1.25px; color: rgba(244,241,234,.92); }
-.dimline { position: relative; margin-inline: auto; width: min(100%, calc(clamp(96px, 16vw, 220px) * 420 / 144)); margin: 12px auto 0; text-align: center; }
+.wm-lg { display: block; margin-inline: auto; height: clamp(96px, 16vw, 220px); width: auto; aspect-ratio: 612 / 144; max-width: 100%; --wm-w: 1.25px; color: rgba(244,241,234,.92); }
+.dimline { position: relative; margin-inline: auto; width: min(100%, calc(clamp(96px, 16vw, 220px) * 612 / 144)); margin: 12px auto 0; text-align: center; }
 .dimline > svg { display: block; overflow: visible; fill: none; stroke: rgba(244,241,234,.5); stroke-width: 1; }
 .band footer .dimline .lab { display: block; margin-top: 8px; white-space: pre-wrap; }
 .band footer .lab, .band footer dt { font: 400 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: rgba(244,241,234,.6); }
