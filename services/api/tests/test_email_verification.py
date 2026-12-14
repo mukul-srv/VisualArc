@@ -221,3 +221,12 @@ def test_oauth_still_refuses_verified_password_account(client, sent, monkeypatch
     _oauth_profile(monkeypatch, "ok@verify.example", "ok-1")
     r = TestClient(app).get(f"{A}/oauth/google/callback", follow_redirects=False)
     assert r.headers["location"] == "/login?error=email_exists"
+
+
+def test_code_sending_and_checking_share_the_per_ip_limit(sent, client, monkeypatch):
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "3")
+    assert _register(client, "lim@verify.example").status_code == 202
+    assert client.post(f"{A}/resend", json={"email": "lim@verify.example"}).status_code == 204
+    assert client.post(f"{A}/verify", json={"email": "lim@verify.example", "code": "000000"}).status_code == 400
+    for path, body in (("resend", {"email": "other@verify.example"}), ("register", {"email": "o@verify.example", "password": PW})):
+        assert client.post(f"{A}/{path}", json=body).status_code == 429
