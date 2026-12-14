@@ -9,7 +9,6 @@ import logging
 import shutil
 import tempfile
 import zipfile
-from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -107,7 +106,9 @@ def _add_upload(z: zipfile.ZipFile, upload_id: str, filename: str | None) -> Non
     path = upload_path(upload_id)
     if not path.is_file():
         return
-    name = filename if filename not in (None, ".", "..") else "drawing"
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1]  # a stored name must not leave its zip folder
+    if name in ("", ".", ".."):
+        name = "drawing"
     original = path.with_name(path.name + ".pdf")  # a converted PDF keeps its original beside the DXF
     if original.is_file():
         z.write(original, f"uploads/{upload_id}/{name}")
@@ -172,12 +173,6 @@ def _delete_rows(db, uid: str) -> tuple[list[str], list[str], set[str], int]:
             db.execute(update(UploadRow).where(UploadRow.id == upload_id).values(owner_id=keep_uploads[upload_id]))
     gens = [g for g in gens if g not in keep_gens]
     uploads = [u for u in uploads if u not in keep_uploads]
-
-    # collaborators' floors in my projects: hidden with the project, not resurfacing as their loose models
-    theirs = select(ProjectGenerationRow.generation_id).where(ProjectGenerationRow.project_id.in_(mine))
-    db.execute(update(GenerationRow).where(
-        GenerationRow.id.in_(theirs), GenerationRow.id.not_in(list(keep_gens)), GenerationRow.owner_id != uid,
-        GenerationRow.deleted_at.is_(None)).values(deleted_at=datetime.now(UTC)))
 
     db.execute(delete(CommentRow).where(or_(CommentRow.author_id == uid, CommentRow.project_id.in_(mine))))
     db.execute(delete(JobRow).where(or_(JobRow.owner_id == uid, JobRow.project_id.in_(mine))))

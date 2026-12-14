@@ -156,13 +156,13 @@ def test_delete_keeps_what_another_owner_uses_and_their_data():
     assert owner.get(f"{A}/export").status_code == 200
 
 
-def test_delete_owner_hides_collaborator_floors_but_keeps_the_collaborator():
+def test_delete_owner_leaves_collaborators_their_own_models():
     owner, editor = _user("o2@example.com"), _user("e2@example.com")
     pid = _project(owner, "Shared")
     owner.put(f"{P}/{pid}/access", json={"email": "e2@example.com", "role": "editor"})
     floor = _floor(editor, pid, "Ground", 0)
     assert owner.delete(f"{A}/account").status_code == 204
     assert editor.get(f"{A}/me").status_code == 200
-    assert editor.get("/api/v1/generations/recent").json() == []
+    assert editor.get("/api/v1/generations/recent").json() != []
     with session() as db:
-        assert db.get(GenerationRow, floor["generation_id"]).deleted_at is not None
+        assert db.get(GenerationRow, floor["generation_id"]).deleted_at is None
