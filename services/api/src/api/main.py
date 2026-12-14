@@ -20,6 +20,7 @@ from api import building as _building  # noqa: F401  (registers its routes on th
 from api import exports as _exports  # noqa: F401
 from api import plan_overlay as _plan_overlay  # noqa: F401
 from api import underlays as _underlays  # noqa: F401
+from api.account import router as account_router
 from api.auth import router as auth_router
 from api.bakes import public_router as bakes_public
 from api.db import session
@@ -98,6 +99,7 @@ app.add_middleware(
     https_only=os.environ.get("AUTH_COOKIE_SECURE", "").lower() in ("1", "true", "yes"),
 )
 app.include_router(auth_router)
+app.include_router(account_router)
 app.include_router(uploads_router)
 app.include_router(generations_router)
 app.include_router(projects_router)
