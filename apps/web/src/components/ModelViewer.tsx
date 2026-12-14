@@ -1884,7 +1884,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           recording={recLeft}
           onRecord={record}
           onRender={target ? () => setRenderOpen(true) : undefined}
-          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
+          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken), glb: exportGlb }}
         />
       )}
       {noGl ? (
