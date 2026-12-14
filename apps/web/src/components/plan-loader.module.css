@@ -8,16 +8,16 @@
 /* .final alone shows under reduced motion: the finished logo */
 .label { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
 
-/* one 4.8s clock for every layer, so the stages never drift apart */
+/* one 1.4s clock for every layer, so the stages never drift apart */
 @media (prefers-reduced-motion: no-preference) {
-  .build > * { animation: 4.8s var(--ease-io) infinite both; }
+  .build > * { animation: 1.4s var(--ease-io) infinite both; }
   .guides { animation-name: guides; }
   .arcs { animation-name: arcs; }
   .points { animation-name: points; }
   .outline { animation-name: outline; }
   .faces { animation-name: faces; }
   .final { animation-name: final; }
-  .guides path, .arcs path, .outline path { stroke-dasharray: 1 2; animation: 4.8s var(--ease-io) infinite both; }
+  .guides path, .arcs path, .outline path { stroke-dasharray: 1 2; animation: 1.4s var(--ease-io) infinite both; }
   .guides path { animation-name: draw-guides; }
   .arcs path { animation-name: draw-arcs; }
   .outline path { animation-name: draw-outline; }
