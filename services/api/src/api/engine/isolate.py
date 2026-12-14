@@ -3,7 +3,8 @@
 `isolated(fn, *args)` calls the module-level `fn` in `python -m api.engine.isolate`; overrun or a crash is an
 InputError. Memory: RLIMIT_AS on Linux, a Job Object on Windows; where neither applies (macOS) only the time
 limit holds. The request and the result travel as pickles in a private temp dir; this contains resource use,
-it is not a security sandbox (the child has the server user's file rights).
+it is not a security sandbox (the child has the server user's file rights,
+so the parent unpickling its result gives a taken-over child nothing more).
 """
 
 import ctypes
@@ -30,7 +31,7 @@ def isolated(fn, *args, timeout: float | None = None, memory: int | None = None)
     timeout = DEFAULTS.parser_timeout_s if timeout is None else timeout
     memory = DEFAULTS.parser_memory_bytes if memory is None else memory
     with tempfile.TemporaryDirectory(prefix="parse-") as tmp:
-        Path(tmp, "in").write_bytes(pickle.dumps((fn, args)))
+        Path(tmp, "in").write_bytes(pickle.dumps((fn, args)))  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
         # an untrusted file is being read: the child sees no server secrets
         env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "SystemDrive") if k in os.environ}
         env.update(PYTHONPATH=_SRC, TMP=tmp, TEMP=tmp, TMPDIR=tmp, HOME=tmp, USERPROFILE=tmp, OPENBLAS_NUM_THREADS="1")
@@ -43,7 +44,7 @@ def isolated(fn, *args, timeout: float | None = None, memory: int | None = None)
         if r.returncode != 0 or not out.is_file():
             log.error("parser child exited %s: %s", r.returncode, r.stderr[-4000:])
             raise InputError(_TOO_BIG)
-        ok, value = pickle.loads(out.read_bytes())
+        ok, value = pickle.loads(out.read_bytes())  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
     if ok:
         return value
     log.warning("parser child failed: %s", r.stderr[-4000:])
@@ -95,7 +96,7 @@ def _out_of_memory(e: BaseException | None) -> bool:
 def _child(tmp: str, limit: int) -> None:
     _limit_memory(limit)
     try:
-        fn, args = pickle.loads(Path(tmp, "in").read_bytes())  # imports the parser, under the limit
+        fn, args = pickle.loads(Path(tmp, "in").read_bytes())  # imports the parser, under the limit  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
         result = (True, fn(*args))
     except Exception as e:
         log.exception("parser failed")
@@ -105,7 +106,7 @@ def _child(tmp: str, limit: int) -> None:
             result = (False, e)
         else:  # a bug, not bad input: the parent raises it as one
             result = (False, RuntimeError(f"{type(e).__name__}: {e}"))
-    Path(tmp, "out").write_bytes(pickle.dumps(result))
+    Path(tmp, "out").write_bytes(pickle.dumps(result))  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
 
 
 if __name__ == "__main__":

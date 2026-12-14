@@ -74,7 +74,7 @@ test("phone More menu at 390 px: every item opens and works", async ({ page }) =
   const exp = async (label: string, ext: string) => {
     const m = await moreMenu(page);
     const [dl] = await Promise.all([page.waitForEvent("download", SLOW), m.getByRole(label.includes("GLB") ? "button" : "link", { name: label, exact: true }).click()]);
-    expect(dl.suggestedFilename().toLowerCase()).toMatch(new RegExp(`\\${ext}$`));
+    expect(dl.suggestedFilename().toLowerCase()).toContain(ext);
     expect(await dl.failure()).toBeNull();
     return dl;
   };

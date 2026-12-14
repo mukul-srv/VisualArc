@@ -404,7 +404,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
           <h2>What we found</h2>
           <IssueList issues={shown} />
           <p>Storeys (each becomes a floor; names, elevations and sizes come from the file):</p>
-          <ul>{(pre.storeys ?? []).map((s) => <li key={s.key}>{s.name}{s.elevation === null ? "" : `, elevation ${s.elevation} mm`}</li>)}</ul>
+          <ul aria-label="Storeys">{(pre.storeys ?? []).map((s) => <li key={s.key}>{s.name}{s.elevation === null ? "" : `, elevation ${s.elevation} mm`}</li>)}</ul>
           {errors.map((e) => <p key={e} role="alert" className="error-text">{e}</p>)}
           <label>Project name <input value={projectName} maxLength={100} onChange={(e) => setProjectName(e.target.value)} /></label>{" "}
           <button disabled={busy || shown.some((i) => i.severity === "blocking")} onClick={onImportIfc}>Import IFC</button>

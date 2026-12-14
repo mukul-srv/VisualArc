@@ -83,7 +83,8 @@ def _run(argv: list[str], timeout: float, **kw) -> subprocess.CompletedProcess:
     """subprocess.run, but on POSIX the converter gets its own process group and a timeout kills the whole
     group (the converter's helper processes included), not just the converter."""
     group = os.name == "posix"
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+    # false positive: the rule is about Python < 3.6
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",  # nosemgrep: python.lang.compatibility.python36.python36-compatibility-Popen1
                           start_new_session=group, **kw) as proc:
         try:
             out, err = proc.communicate(timeout=timeout)

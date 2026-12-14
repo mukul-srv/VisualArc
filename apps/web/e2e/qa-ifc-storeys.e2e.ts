@@ -34,7 +34,7 @@ test("multi-storey IFC: storeys listed with elevations, imported, 3D viewer open
   await page.goto("/new");
   await page.getByLabel("Floor plan file").setInputFiles({ name: "qa-storeys.ifc", mimeType: "application/octet-stream", buffer: ifc });
   await expect(page.getByText(/^Storeys \(each becomes a floor/)).toBeVisible(SLOW);
-  const storeys = page.getByText(/^Storeys \(each becomes a floor/).locator("xpath=following-sibling::ul[1]/li");
+  const storeys = page.getByRole("list", { name: "Storeys" }).getByRole("listitem");
   await expect(storeys).toHaveCount(2);
   for (const li of await storeys.all()) await expect(li).toContainText(/elevation -?\d+ mm/);
 
