@@ -26,6 +26,7 @@ import { floorAtHeight, floorState, GAP, manifestBuilding, placements, type View
 import { setGhost } from "@/lib/ghost";
 import { BuildingControls, BuildingStats } from "@/components/BuildingControls";
 import { emitOpenInspector, onProjectsChanged } from "@/lib/shell-events";
+import { useCompact } from "./viewer/Pop";
 import { hrefs } from "@/lib/tabs";
 import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manifest } from "@/lib/project";
 import { resolveStem } from "@/lib/model-stem";
@@ -93,6 +94,7 @@ export type ModelViewerParams = {
 export function ModelViewer({ params, active = true, focused = true, embedded = false, onClose }: { params: ModelViewerParams; active?: boolean; focused?: boolean; embedded?: boolean; onClose?: () => void }) {
   const [retry, setRetry] = useState(0); // "Retry" after a failed load resolves the model again
   const saveModel = useSaveModel();
+  const compact = useCompact(); // a phone has no inspector on screen: the measurement shows over the scene
   const inShell = useInShell(); // in the shell the side panels render into its inspector, not over the scene
   const glCanvas = useRef<HTMLCanvasElement | null>(null);
   const embeddedRef = useRef(embedded);
@@ -1728,6 +1730,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const live = !failed && !noGl;
   const transient = !(dims !== null && status.endsWith(dims)) && !status.startsWith("loading") && !status.startsWith("error") ? status : null;
   const notes = [
+    compact && measuring ? (result ? `Measured ${(result.m.total_mm / 1000).toFixed(2)} m` : "Tap point A, then point B") : null,
     transient,
     hint,
     bake.busy ?? bake.note,

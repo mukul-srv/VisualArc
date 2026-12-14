@@ -135,12 +135,14 @@ test("finishes and lighting on a saved project survive a reload", async ({ page 
   // a finish: pick an element, set its material
   const material = inspector.getByLabel("Material");
   const box = (await page.locator("canvas").first().boundingBox())!;
-  for (let y = 0.3; y < 0.8 && !(await material.first().isVisible()); y += 0.05)
-    for (let x = 0.25; x < 0.75 && !(await material.first().isVisible()); x += 0.05) await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
-  await expect(material.first()).toBeVisible();
-  const option = material.first().locator("option").nth(1);
-  const wanted = await option.getAttribute("value");
-  await expect(async () => material.first().selectOption({ index: 1 }, { timeout: 5000 })).toPass({ timeout: 60_000 });
+  let wanted: string | null = null;
+  // re-pick on retry: a model still settling can drop the selection
+  await expect(async () => {
+    for (let y = 0.3; y < 0.8 && !(await material.first().isVisible()); y += 0.05)
+      for (let x = 0.25; x < 0.75 && !(await material.first().isVisible()); x += 0.05) await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+    wanted = await material.first().locator("option").nth(1).getAttribute("value", { timeout: 5000 });
+    await material.first().selectOption({ index: 1 }, { timeout: 5000 });
+  }).toPass({ timeout: 90_000 });
   await expect.poll(async () => Object.values((await manifest(page, pid)).materials ?? {}), { timeout: 30_000 }).toEqual([wanted]);
 
   // lighting: site location and north

@@ -21,6 +21,7 @@ for (const s of SIZES) {
 
     test("login", async ({ page }) => {
       await page.goto("/login");
+      await page.waitForLoadState("networkidle"); // shoot after hydration: the screenshot styles the inputs
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page).toHaveScreenshot(`login-${s.name}.png`);
     });

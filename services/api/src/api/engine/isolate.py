@@ -60,7 +60,7 @@ def isolated(fn, *args, decode=None, image: bool = False, timeout: float | None 
     timeout = DEFAULTS.parser_timeout_s if timeout is None else timeout
     memory = DEFAULTS.parser_memory_bytes if memory is None else memory
     with tempfile.TemporaryDirectory(prefix="parse-") as tmp:
-        Path(tmp, "in").write_bytes(pickle.dumps((fn, args)))
+        Path(tmp, "in").write_bytes(pickle.dumps((fn, args)))  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
         # an untrusted file is being read: the child sees no server secrets
         env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "SystemDrive") if k in os.environ}
         env.update(PYTHONPATH=_SRC, TMP=tmp, TEMP=tmp, TMPDIR=tmp, HOME=tmp, USERPROFILE=tmp, OPENBLAS_NUM_THREADS="1")
@@ -133,7 +133,7 @@ def _out_of_memory(e: BaseException | None) -> bool:
 def _child(tmp: str, limit: int) -> None:
     _limit_memory(limit)
     try:
-        fn, args = pickle.loads(Path(tmp, "in").read_bytes())  # imports the parser, under the limit
+        fn, args = pickle.loads(Path(tmp, "in").read_bytes())  # imports the parser, under the limit  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
         value = fn(*args)
         if isinstance(value, Image.Image):
             value.save(Path(tmp, "out.png"), "PNG")

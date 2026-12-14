@@ -191,7 +191,7 @@ void main(){
 #endif
   c = mix(c, t.rgb * (L / .55), t.a);  // finish: the swatch, lit by the bake
   float pool = 0.;  // demo evening: warm pools around the table and floor lamps (the bake alone reads flat)
-  for (int i = ${LAMPS.length - TABLE_LAMPS}; i < ${LAMPS.length}; i++) { vec2 d = vW.xz - uLamps[i].xy; pool += exp(-dot(d, d) * 1.6); }
+  if (uGlow * uDusk > 0.) for (int i = ${LAMPS.length - TABLE_LAMPS}; i < ${LAMPS.length}; i++) { vec2 d = vW.xz - uLamps[i].xy; pool += exp(-dot(d, d) * 1.6); }
   c += uGlow * uDusk * min(pool, 1.) * (c * vec3(.9, .55, .2) + vec3(.07, .035, .008));
   gl_FragColor = vec4(c, uOpacity);
   #include <colorspace_fragment>
