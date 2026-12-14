@@ -64,7 +64,8 @@ try {
 try {
   if (viewer) start();
 } finally {
-  root.classList.add('booted');  // the loader lifts even if the sequence fails
+  // the loader lifts even if the sequence fails, but not before its drawing has finished once (1.2 s)
+  setTimeout(() => root.classList.add('booted'), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(0, 1200 - performance.now()));
 }
 
 function start() {
