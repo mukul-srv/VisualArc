@@ -24,10 +24,10 @@ const shots = [
   { kind: "orbit", keys: [[0, { az: -0.55, el: 0.02, zoom: 1, dusk: 0 }], [4, { az: 0.2, el: -0.06, zoom: 1.18, dusk: 0 }]] },
   { kind: "walk", keys: [  // hall, the living room door opens, walk through
     walk(4, 6900, 5100, -1.25, -0.04), walk(5.4, 8200, 5050, -0.45, -0.06), walk(6, 8500, 5000, 0, -0.06),
-    walk(7.2, 8520, 5200, 0, -0.06, 1), walk(9, 8600, 7300, 0.1, -0.24, 1)] },
+    walk(7.2, 8520, 5200, 0, -0.06, 1), walk(9, 8200, 6500, -0.1, -0.16, 1)] },
   { kind: "walk", keys: [  // evening falls in the living room
-    walk(9, 8600, 7300, 0.1, -0.24, 1, 0), walk(9.6, 8650, 7350, 0.1, -0.24, 1, 0),
-    walk(12.4, 8900, 7500, -0.55, -0.26, 1, 1), walk(13, 8950, 7500, -0.65, -0.26, 1, 1)] },
+    walk(9, 8200, 6500, -0.1, -0.16, 1, 0), walk(9.6, 8000, 6500, -0.2, -0.16, 1, 0),  // from the corner: the whole room, not the sofa
+    walk(12.4, 6800, 6500, -0.65, -0.17, 1, 1), walk(13, 6700, 6500, -0.7, -0.17, 1, 1)] },
 ];
 // the stair shot is written in the stair's own frame (s along the run, t across) and resolved in the page
 const stairKeys = [
