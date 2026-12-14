@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import * as THREE from "three";
 import type { Kind } from "./furnish";
-import { buildPiece } from "./furniture";
+import { buildFurniture, buildPiece, updateFurniture } from "./furniture";
 
 // [small, large] as [w, d, h] mm, spanning what the solver asks for
 const SIZES: Record<Kind, [[number, number, number], [number, number, number]]> = {
@@ -40,4 +40,24 @@ test("every kind builds inside its footprint, front +z, at small and large sizes
       expect(tris, label).toBeLessThan(8000);
     }
   }
+});
+
+test("an edit updates the built furniture in place", () => {
+  const floor = { rooms: [{ id: "r", name: "Living room", polygon: [[0, 0], [6000, 0], [6000, 5000], [0, 5000]] as [number, number][] }], openings: [] };
+  const built = buildFurniture(floor, 0);
+  const [moved, deleted, ...rest] = built.group.children;
+  const id = (o: THREE.Object3D) => o.userData.pieceId as string;
+  const at: [number, number] = [3000, 2500];
+  const after = updateFurniture(built.group, floor, 0, undefined, [
+    { op: "move", piece: id(moved), at, x: 1000, y: 1200, rot: 0 },
+    { op: "delete", piece: id(deleted), at },
+    { op: "add", id: "user-1", room_at: at, kind: "plant", x: 500, y: 500, rot: 0 },
+  ]);
+  expect(after.group).toBe(built.group);
+  expect(after.count).toBe(built.count);
+  expect(moved.parent).toBe(built.group);
+  expect([moved.position.x, moved.position.z]).toEqual([1, -1.2]);
+  expect(deleted.parent).toBeNull();
+  rest.forEach((g) => expect(g.parent).toBe(built.group)); // untouched pieces keep their meshes
+  expect(built.group.children.at(-1)!.userData.pieceId).toBe("user-1");
 });

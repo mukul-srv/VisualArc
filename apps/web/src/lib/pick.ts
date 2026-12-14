@@ -43,6 +43,17 @@ export function rayOpening(ray: THREE.Ray, o: OpeningData, thicknessMm: number, 
   return p ? c.clone().add(p.sub(c).applyAxisAngle(up, yaw)) : null;
 }
 
+/** Distance to the first drawn building surface along the ray (what hides things behind it): not what the cutaway
+ *  removed above its plane, and not a see-through pane. */
+export function surfaceDistance(model: THREE.Object3D[], ray: THREE.Ray): number {
+  const drawn = (h: THREE.Intersection) => {
+    for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (!o.visible) return false;
+    const m = [(h.object as THREE.Mesh).material].flat()[h.face?.materialIndex ?? 0];
+    return !(m.transparent && m.opacity < 1) && !m.clippingPlanes?.some((p) => p.distanceToPoint(h.point) < 0);
+  };
+  return new THREE.Raycaster(ray.origin, ray.direction).intersectObjects(model, true).find((h) => h.object.userData?.type && drawn(h))?.distance ?? Infinity;
+}
+
 /** `model`: the pickable floor models (hidden or ghosted floors are left out by the caller). Facade parts never take
  *  the pick (measuring reads the wall); `opts.facade` lets a click select a visible one, the wall finish still excepted. */
 export function pickElement(model: THREE.Object3D | THREE.Object3D[], ray: THREE.Ray, opts: { facade?: boolean } = {}): Pick | null {
