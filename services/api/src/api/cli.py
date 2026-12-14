@@ -95,8 +95,6 @@ def main(argv: list[str] | None = None) -> None:
 def _main(argv: list[str] | None) -> None:
     parser = argparse.ArgumentParser(prog="api")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("import-projects", help="import legacy project.json files into the DB")
-    p.add_argument("--owner", metavar="EMAIL", help="account that owns the imported projects")
     p = sub.add_parser("sweep", help="remove orphan files and expired records (dry run unless --apply)")
     p.add_argument("--apply", action="store_true", help="delete; without it only list what would go")
     p = sub.add_parser("inspect", help="DXF inventory as JSON")
@@ -115,16 +113,6 @@ def _main(argv: list[str] | None) -> None:
     )
     args = parser.parse_args(argv)
 
-    if args.cmd == "import-projects":
-        from api.importer import import_projects
-
-        try:
-            imported, skipped = import_projects(args.owner)
-        except ValueError as e:
-            print(f"error: {e}", file=sys.stderr)
-            sys.exit(2)
-        print(f"imported {imported}, skipped {skipped}")
-        return
     if args.cmd == "sweep":
         from api.sweep import sweep
 
