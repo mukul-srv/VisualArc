@@ -270,10 +270,11 @@ def rescale(edits: list[dict], factor: float) -> list[dict]:
 
 
 def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], missing: set[str],
-                  settings: Settings = DEFAULTS, closed_over: bool = False) -> list[Issue]:
+                  settings: Settings = DEFAULTS, closed_over: bool = False, had_closed: bool = False) -> list[Issue]:
     """Blocking issues when a save would lose walls or rooms: a wall the user added or moved is not built, wall
     material that was there and that no edit removes is gone, or a room no removal explains is gone (`closed_over` =
-    the rooms now only close through the reader's inferred gap closing, which the stored floor did not need).
+    the rooms only close through the reader's inferred gap closing; `had_closed` = the stored floor needed it too,
+    so only a closing over ground this save took a wall off counts).
     Reading a drawing may build in part; saving an edit may not.
     `before`/`after` = canonical floors, `old`/`ops` = the stored and the new edits, `missing` = ids not applied."""
     tol = settings.edit_match_tolerance_mm
@@ -334,6 +335,13 @@ def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], m
     removed = [o["target"] for o in ops if o["op"] == "remove_wall" and o not in old and o["id"] not in missing]
     removed += [o for o in old if o["op"] in made and o["id"] not in kept]
     lost = _rooms_lost(before, after, removed, tol)
+    if closed_over and had_closed:
+        # a new closing = a room edge over no wall where a wall stood; more than its thickness, so not one it crossed
+        gone = [o["target"] for o in ops if o["op"] in ("remove_wall", "set_wall") and o not in old
+                and o["id"] not in missing] + [o for o in old if o["op"] in made and o not in ops]
+        bare = unary_union([Polygon(r["polygon"], r["holes"]).boundary for r in after["rooms"]]).difference(filled)
+        closed_over = any(bare.intersection(rect(o["start"], o["end"], o["thickness"]).buffer(tol)).length
+                          > o["thickness"] + 5 * tol for o in gone)
     if lost or closed_over:
         out.append(Issue(
             code="edit_room_lost", severity="blocking",
