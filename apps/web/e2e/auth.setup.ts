@@ -6,7 +6,7 @@ import { e2eEmail } from "./helpers";
 for (const role of ["owner", "viewer"]) {
   setup(`auth ${role}`, async ({ request }) => {
     const creds = { email: e2eEmail(role), password: process.env.E2E_PASSWORD ?? "e2e-password-1234" };
-    const reg = await request.post("/api/v1/auth/register", { data: { ...creds, display_name: `E2E ${role}` } });
+    const reg = await request.post("/api/v1/auth/register", { data: { ...creds, display_name: `E2E ${role}`, consent: true } });
     expect([201, 409]).toContain(reg.status());
     const res = await request.post("/api/v1/auth/login", { data: creds });
     expect(res.ok()).toBeTruthy();

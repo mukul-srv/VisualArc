@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { credentialErrors, getProviders, login, loginUrl, me, oauthUrl, register, safeNext, updateProfile } from "./auth";
+import { credentialErrors, deleteAccount, getProviders, login, loginUrl, me, oauthUrl, register, safeNext, updateProfile } from "./auth";
 
 const reply = (status: number, body: unknown) =>
   (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
@@ -52,7 +52,7 @@ test("bad login surfaces the server's generic message", async () => {
 
 test("me is unauthorized without a session; register/profile errors pass through", async () => {
   expect(await me(reply(401, { detail: "not authenticated" }))).toMatchObject({ kind: "unauthorized" });
-  expect(await register("a@b.co", "longenoughpw", "", reply(409, { detail: "exists" }))).toMatchObject({ message: "exists" });
+  expect(await register("a@b.co", "longenoughpw", "", true, reply(409, { detail: "exists" }))).toMatchObject({ message: "exists" });
   expect(await updateProfile({ new_password: "x" }, reply(400, { detail: "current password is incorrect" }))).toMatchObject({
     message: "current password is incorrect",
   });
@@ -64,4 +64,15 @@ test("providers default to hidden when the API is unreachable", async () => {
   }) as unknown as typeof fetch;
   expect(await getProviders(down)).toEqual({ github: false, google: false });
   expect(await getProviders(reply(200, { github: true, google: false }))).toEqual({ github: true, google: false });
+});
+
+test("register sends the consent; deleting the account answers null or the reason", async () => {
+  let body: unknown;
+  await register("a@b.co", "longenoughpw", "", true, (async (_: string, init: RequestInit) => {
+    body = JSON.parse(String(init.body));
+    return new Response("{}");
+  }) as unknown as typeof fetch);
+  expect(body).toEqual({ email: "a@b.co", password: "longenoughpw", consent: true });
+  expect(await deleteAccount((async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
+  expect(await deleteAccount(reply(409, { detail: "A job is still running." }))).toBe("A job is still running.");
 });

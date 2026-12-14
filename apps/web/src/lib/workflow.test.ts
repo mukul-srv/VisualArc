@@ -85,7 +85,7 @@ beforeAll(async () => {
   }
   if (!(await fetch(`${base}/health`).catch(() => null))?.ok) throw new Error("API did not start");
   const auth = await import("./auth");
-  const reg = await auth.register(`wf-${Date.now()}@example.com`, "workflow test password", "Workflow");
+  const reg = await auth.register(`wf-${Date.now()}@example.com`, "workflow test password", "Workflow", true);
   if (!reg.ok) throw new Error(reg.message);
 }, 60_000);
 

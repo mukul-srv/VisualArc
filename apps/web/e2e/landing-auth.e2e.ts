@@ -27,6 +27,7 @@ test("sign up from the landing pop-up, then the landing offers the dashboard", a
   await dialog.getByRole("tab", { name: "Sign up" }).click();
   await dialog.getByLabel("Email").fill(`popup-${Date.now()}@e2e.test`);
   await dialog.getByLabel("Password", { exact: true }).fill("ten-chars!");
+  await dialog.getByRole("checkbox", { name: /I am 18/ }).check();
   await dialog.getByRole("button", { name: "Create account" }).click();
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.getByRole("heading", { name: "My projects" })).toBeVisible();
