@@ -24,14 +24,14 @@ const shots = [
   { kind: "orbit", keys: [[0, { az: -0.55, el: 0.02, zoom: 1, dusk: 0 }], [4, { az: 0.2, el: -0.06, zoom: 1.18, dusk: 0 }]] },
   { kind: "walk", keys: [  // hall, the living room door opens, walk through
     walk(4, 6900, 5100, -1.25, -0.04), walk(5.4, 8200, 5050, -0.45, -0.06), walk(6, 8500, 5000, 0, -0.06),
-    walk(7.2, 8520, 5200, 0, -0.06, 1), walk(9, 8200, 6500, -0.1, -0.16, 1)] },
+    walk(7.2, 8520, 5200, 0, -0.06, 1), walk(9, 8600, 6350, -0.4, -0.14, 1)] },
   { kind: "walk", keys: [  // evening falls in the living room
-    walk(9, 8200, 6500, -0.1, -0.16, 1, 0), walk(9.6, 8000, 6500, -0.2, -0.16, 1, 0),  // from the corner: the whole room, not the sofa
-    walk(12.4, 6800, 6500, -0.65, -0.17, 1, 1), walk(13, 6700, 6500, -0.7, -0.17, 1, 1)] },
+    walk(9, 8600, 6350, -0.4, -0.14, 1, 0), walk(10, 10700, 7700, 0.5, -0.17, 1, 0),  // round the sofa to its front
+    walk(11.4, 10850, 9300, 1.5, -0.2, 1, 1), walk(12.4, 10500, 10800, 2.45, -0.2, 1, 1), walk(13, 10450, 10850, 2.45, -0.2, 1, 1)] },
 ];
 // the stair shot is written in the stair's own frame (s along the run, t across) and resolved in the page
 const stairKeys = [
-  [13, { s: 100, t: 330, yaw: PI / 2, pitch: 0.05 }], [14.6, { s: 2250, t: 330, yaw: PI / 2, pitch: 0.05 }],
+  [13, { s: 100, t: 375, yaw: PI / 2, pitch: -0.2 }], [14.6, { s: 2250, t: 330, yaw: PI / 2, pitch: 0.05 }],
   [15.2, { s: 2350, t: 750, yaw: PI, pitch: 0.05 }], [15.7, { s: 2250, t: 1170, yaw: 1.5 * PI, pitch: 0.05 }],
   [16.4, { s: 1100, t: 1170, yaw: 1.55 * PI, pitch: -0.05 }], [17.2, { s: -230, t: 1125, yaw: 1.95 * PI, pitch: -0.12 }],
 ];
