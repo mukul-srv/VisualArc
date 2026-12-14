@@ -273,6 +273,7 @@ def test_defaults_match_document_08():
         "raster_min_len_px": 25.0,
         "raster_merge_perp_px": 3.0,
         "raster_merge_gap_px": 8.0,
+        "raster_merge_short_gap_px": 2.0,
         "raster_angle_tol_deg": 3.0,
         "raster_min_cover": 0.8,
         "raster_min_overlap": 0.6,

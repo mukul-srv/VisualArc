@@ -493,6 +493,7 @@ class Settings:
     raster_min_len_px: float = 25.0  # PROVISIONAL
     raster_merge_perp_px: float = 3.0  # PROVISIONAL
     raster_merge_gap_px: float = 8.0  # PROVISIONAL
+    raster_merge_short_gap_px: float = 2.0  # the same for a piece under raster_min_len_px: lettering near a face (PROVISIONAL)
     raster_angle_tol_deg: float = 3.0  # PROVISIONAL
     raster_min_cover: float = 0.8  # share of a merged line that really is drawn (a gapped dotted line is not a wall) (PROVISIONAL)
     raster_min_overlap: float = 0.6  # share of the shorter line of a pair that faces the other (PROVISIONAL)
