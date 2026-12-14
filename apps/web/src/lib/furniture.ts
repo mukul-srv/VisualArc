@@ -393,13 +393,17 @@ function tabletop(g: G, p: Piece, top: number): void {
 }
 
 /** One piece in the viewer's frame: plan mm to metres, plan (x, y) to three (x, -y). `y0` is the finished floor. */
+function place(g: THREE.Object3D, p: Piece, y0: number): void {
+  g.position.set(p.x / 1000, y0, -p.y / 1000);
+  g.rotation.y = p.rot + Math.PI / 2; // local +z (the front) to the plan direction `rot`
+}
+
 export function buildPiece(p: Piece, y0: number): G {
   const g = new THREE.Group();
   cutOwn = p.kind === "art" || p.kind === "curtain"; // wall-hung: cut with the walls
   BUILD[p.kind](g, p.w / 1000, p.d / 1000, p.h / 1000);
   tabletop(g, p, p.h / 1000);
-  g.position.set(p.x / 1000, y0, -p.y / 1000);
-  g.rotation.y = p.rot + Math.PI / 2; // local +z (the front) to the plan direction `rot`
+  place(g, p, y0);
   g.userData = { decor: true, furniture: true, pieceId: p.id, kind: p.kind, source: p.source, room: p.room, piece: p }; // piece: the footprint walk mode collides with
   g.traverse((o) => {
     o.userData.decor = true;
@@ -422,7 +426,7 @@ function clearParts(g: G, keep: Caches): void {
     c.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
-      if (!kg.has(m.geometry)) m.geometry.dispose();
+      if (!kg.has(m.geometry) && !m.userData.sharedGeometry) m.geometry.dispose(); // scanned geometry belongs to the group's Models
       for (const x of [m.material].flat()) if (!km.has(x as THREE.MeshStandardMaterial)) x.dispose();
     });
     g.remove(c);
@@ -460,29 +464,65 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
   );
 }
 
-/** All furniture for a floor as one group; add it to the floor's root so offsets and ghosting follow. Scanned models arrive later and replace the boxes. */
-export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void, ops: readonly FurnitureOp[] = []): { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"]; chosen: ReturnType<typeof furnish>["chosen"]; limited: number; dropped: Dropped[]; ready: Promise<void> } {
+type Staged = { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"]; chosen: ReturnType<typeof furnish>["chosen"]; limited: number; dropped: Dropped[]; ready: Promise<void> };
+
+/** The floor's pieces after the user's edits. */
+function furnished(floor: FloorIn, ops: readonly FurnitureOp[]) {
   const staged = furnish(floor);
-  const { skipped, chosen, limited } = staged;
   const { pieces, dropped } = ops.length ? applyFurnitureOps(staged, ops, floor.rooms, loadedIndex()) : { pieces: staged.pieces, dropped: [] };
-  mats = new Map();
-  geos = new Map();
-  const group = new THREE.Group();
-  group.name = "staged-furniture";
-  group.userData = { decor: true, furniture: true };
-  const caches: Caches = { mats, geos };
-  group.userData.caches = caches;
+  return { pieces, dropped, skipped: staged.skipped, chosen: staged.chosen, limited: staged.limited };
+}
+
+/** Swap in the models for `pairs`; `ready` also waits for the group's earlier batches, then reports the new meshes. */
+function upgrade(group: G, pairs: [Piece, G][], onUpgraded?: () => void): Promise<void> {
+  const before = (group.userData.ready as Promise<void> | undefined) ?? Promise.resolve();
+  if (typeof document === "undefined") return before;
+  const models = (group.userData.models ??= new Models()) as Models;
+  const batch = pairs.length ? loadIndex().then((index) => upgradePieces(pairs, index, models, group.userData.caches as Caches)) : undefined;
+  const ready = Promise.all([before, batch])
+    .then(() => (models.dead ? undefined : onUpgraded?.())) // new meshes need the ghost state and finishes pass
+    .catch(() => {}); // silent: the boxes stay
+  group.userData.ready = ready;
+  return ready;
+}
+
+/** Build the pieces into `group` with its own caches. */
+function fill(group: G, pieces: readonly Piece[], y0: number): [Piece, G][] {
+  ({ mats, geos } = group.userData.caches as Caches);
   const pairs: [Piece, G][] = pieces.map((p) => [p, buildPiece(p, y0)]);
   pairs.forEach(([, g]) => group.add(g));
-  let ready = Promise.resolve(); // resolves when no more models will be swapped in
-  if (pairs.length && typeof document !== "undefined") {
-    const models = new Models();
-    group.userData.models = models;
-    ready = loadIndex().then((index) => upgradePieces(pairs, index, models, caches))
-      .then(() => (models.dead ? undefined : onUpgraded?.())) // new meshes need the ghost state and finishes pass
-      .catch(() => {}); // silent: the boxes stay
-  }
-  return { group, count: pieces.length, skipped, chosen, limited, dropped, ready };
+  return pairs;
+}
+
+/** All furniture for a floor as one group; add it to the floor's root so offsets and ghosting follow. Scanned models arrive later and replace the boxes. */
+export function buildFurniture(floor: FloorIn, y0: number, onUpgraded?: () => void, ops: readonly FurnitureOp[] = []): Staged {
+  const { pieces, ...rest } = furnished(floor, ops);
+  const group = new THREE.Group();
+  group.name = "staged-furniture";
+  group.userData = { decor: true, furniture: true, caches: { mats: new Map(), geos: new Map() } };
+  const pairs = fill(group, pieces, y0);
+  return { group, count: pieces.length, ...rest, ready: pairs.length ? upgrade(group, pairs, onUpgraded) : Promise.resolve() };
+}
+
+/** Apply an edited op list to a built group of the same floor: an unchanged piece keeps its meshes (and its model),
+ *  a moved one only moves, and only new or reshaped ones are built. */
+export function updateFurniture(group: G, floor: FloorIn, y0: number, onUpgraded?: () => void, ops: readonly FurnitureOp[] = []): Staged {
+  const { pieces, ...rest } = furnished(floor, ops);
+  const old = new Map(group.children.map((g) => [g.userData.pieceId as string, g as G]));
+  const fresh = pieces.filter((p) => {
+    const g = old.get(p.id);
+    const was = g?.userData.piece as Piece | undefined;
+    if (!g || !was || was.kind !== p.kind || was.model !== p.model || was.room !== p.room || was.w !== p.w || was.d !== p.d || was.h !== p.h) return true;
+    old.delete(p.id);
+    place(g, p, y0);
+    g.userData = { ...g.userData, source: p.source, piece: p };
+    return false;
+  });
+  old.forEach((g) => {
+    clearParts(g, group.userData.caches as Caches);
+    g.removeFromParent();
+  });
+  return { group, count: pieces.length, ...rest, ready: upgrade(group, fill(group, fresh, y0), onUpgraded) };
 }
 
 /** Free what a furniture group owns (geometries, materials, loaded models); call when its model goes away. */

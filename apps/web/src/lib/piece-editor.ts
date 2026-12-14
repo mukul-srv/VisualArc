@@ -1,10 +1,13 @@
 // Pointer editing of staged furniture in the 3D view: tap a piece to select it, drag it over the floor. The
 // gesture belongs to the editor (the orbit controls are held off) from pointer down on a piece until it lifts; a
-// drag keeps the footprint inside its room and commits one move when it ends. What is selected and every change
+// drag keeps the footprint inside its room and off other pieces (wall-hung kinds slide along the walls) and commits
+// one move when it ends. A piece behind a wall cannot be picked. What is selected and every change
 // are the host's business (callbacks): this file only reads the pieces' groups and moves the live one while dragging.
 import * as THREE from "three";
-import type { Piece, RoomIn } from "./furnish";
+import { SIZES, type FloorIn, type Kind, type Piece, type Pt, type RoomIn } from "./furnish";
 import { keepInRoom } from "./furniture-edits";
+import { HUNG, isClear, placeNear, siteOf, type Spot } from "./furniture-place";
+import { surfaceDistance } from "./pick";
 
 export type Selected = { floor: string; piece: Piece; room?: RoomIn };
 type Opts = {
@@ -15,9 +18,11 @@ type Opts = {
   enabled: () => boolean; // false while walking or measuring, or for someone who may not edit
   walking: () => boolean; // the walker owns the orbit controls then
   room: (floor: string, id: string) => RoomIn | undefined;
+  floor: (floor: string) => FloorIn | undefined; // its openings, stairs and columns
+  occluders: () => THREE.Object3D[]; // the floor models that hide what is behind them
   accent: () => string;
   onSelect: (s: Selected | null) => void;
-  onMove: (s: Selected, x: number, y: number) => void; // a finished drag, plan mm
+  onMove: (s: Selected, x: number, y: number, rot: number) => void; // a finished drag, plan mm
 };
 
 const TAP = 4; // px
@@ -26,7 +31,7 @@ export function createPieceEditor(o: Opts) {
   const ray = new THREE.Raycaster();
   let sel: Selected | null = null;
   let ring: THREE.LineLoop | null = null;
-  let drag: { id: number; grab: [number, number]; at: [number, number]; moved: boolean; x0: number; y0: number; group: THREE.Object3D; plane: THREE.Plane } | null = null;
+  let drag: { id: number; grab: [number, number]; at: [number, number]; rot: number; moved: boolean; x0: number; y0: number; group: THREE.Object3D; plane: THREE.Plane } | null = null;
   let tapOff: { x: number; y: number } | null = null; // pressed on bare space: a tap there clears the selection
   let used = false;
 
@@ -41,7 +46,9 @@ export function createPieceEditor(o: Opts) {
   };
   const pieceHit = (r: THREE.Ray): { group: THREE.Object3D; point: THREE.Vector3 } | null => {
     const caster = new THREE.Raycaster(r.origin, r.direction);
+    const wall = surfaceDistance(o.occluders(), r);
     for (const h of caster.intersectObjects([...o.groups()], true)) {
+      if (h.distance > wall + 0.02) break;
       if (!shown(h.object)) continue;
       let g: THREE.Object3D | null = h.object;
       while (g && !g.userData.piece) g = g.parent;
@@ -81,6 +88,26 @@ export function createPieceEditor(o: Opts) {
     o.onSelect(sel);
   };
 
+  const siteFor = (floor: string, but?: string) => {
+    const others: Piece[] = [];
+    for (const g of o.groups()) if (g.userData.floorId === floor) g.children.forEach((c) => c.userData.pieceId !== but && others.push(c.userData.piece as Piece));
+    return siteOf(o.floor(floor), others);
+  };
+  const stand = (g: THREE.Object3D, x: number, y: number, rot: number) => {
+    g.position.x = x / 1000;
+    g.position.z = -y / 1000;
+    g.rotation.y = rot + Math.PI / 2;
+  };
+  /** Where a dragged piece goes for the pointer at (x, y), or null to stay at the last clear spot. */
+  const dragSpot = (s: Selected, x: number, y: number): Spot | null => {
+    const want = { ...s.piece, x, y };
+    if (!s.room) return want;
+    const site = siteFor(s.floor, s.piece.id);
+    if (HUNG.includes(s.piece.kind)) return placeNear(s.room, want, site, s.piece);
+    const next = { ...want, ...keepInRoom(s.room, want) };
+    return isClear(site, next, s.piece) ? next : null;
+  };
+
   const planAt = (g: THREE.Object3D, r: THREE.Ray, plane: THREE.Plane): [number, number] | null => {
     const w = r.intersectPlane(plane, new THREE.Vector3());
     if (!w || !g.parent) return null;
@@ -110,7 +137,7 @@ export function createPieceEditor(o: Opts) {
     if (!at) return;
     o.controls.enabled = false; // before the orbit controls' own pointerdown (this listener is a capture one)
     o.canvas.setPointerCapture?.(e.pointerId);
-    drag = { id: e.pointerId, grab: [p.x - at[0], p.y - at[1]], at: [p.x, p.y], moved: false, x0: e.clientX, y0: e.clientY, group: hit.group, plane };
+    drag = { id: e.pointerId, grab: [p.x - at[0], p.y - at[1]], at: [p.x, p.y], rot: p.rot, moved: false, x0: e.clientX, y0: e.clientY, group: hit.group, plane };
   };
   const move = (e: PointerEvent) => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -119,12 +146,11 @@ export function createPieceEditor(o: Opts) {
     const s = sel;
     if (!at || !s) return;
     drag.moved = true;
-    const room = o.room(s.floor, s.piece.room);
-    let [x, y] = [at[0] + drag.grab[0], at[1] + drag.grab[1]];
-    if (room) ({ x, y } = keepInRoom(room, { x, y, rot: s.piece.rot, w: s.piece.w, d: s.piece.d }));
-    drag.at = [x, y];
-    drag.group.position.x = x / 1000;
-    drag.group.position.z = -y / 1000;
+    const spot = dragSpot(s, at[0] + drag.grab[0], at[1] + drag.grab[1]);
+    if (!spot) return;
+    drag.at = [spot.x, spot.y];
+    drag.rot = spot.rot;
+    stand(drag.group, spot.x, spot.y, spot.rot);
   };
   const end = (e: PointerEvent) => {
     if (drag && e.pointerId === drag.id) {
@@ -132,11 +158,8 @@ export function createPieceEditor(o: Opts) {
       drag = null;
       release();
       o.canvas.releasePointerCapture?.(e.pointerId);
-      if (d.moved && sel && e.type === "pointerup") o.onMove(sel, Math.round(d.at[0]), Math.round(d.at[1]));
-      else if (d.moved && sel) { // cancelled: back where it was
-        d.group.position.x = sel.piece.x / 1000;
-        d.group.position.z = -sel.piece.y / 1000;
-      }
+      if (d.moved && sel && e.type === "pointerup") o.onMove(sel, Math.round(d.at[0]), Math.round(d.at[1]), d.rot);
+      else if (d.moved && sel) stand(d.group, sel.piece.x, sel.piece.y, sel.piece.rot); // cancelled: back where it was
     }
     if (tapOff && e.type === "pointerup" && Math.hypot(e.clientX - tapOff.x, e.clientY - tapOff.y) <= TAP) set("", null);
     tapOff = null;
@@ -153,6 +176,11 @@ export function createPieceEditor(o: Opts) {
 
   return {
     get selected() { return sel; },
+    /** The free spot nearest `at` for a new piece of `kind` in the room, or null when the room has none. */
+    place(floor: string, room: RoomIn, kind: Kind, at: Pt): Spot | null {
+      const [w, d, h] = SIZES[kind];
+      return placeNear(room, { kind, x: at[0], y: at[1], rot: 0, w, d, h }, siteFor(floor));
+    },
     /** True once after a gesture that edited: the host's own tap handling must skip that pointer up. */
     consumed: () => (used ? ((used = false), true) : false),
     select(floor: string, id: string | null) {

@@ -467,7 +467,7 @@ def resolve_openings(
     issues, unmarked = list(res.issues), list(res.unmarked)
 
     def back(seg: Segment, a: float) -> Segment:
-        return Segment(seg.handle, seg.layer, rotate(seg.start, a), rotate(seg.end, a))
+        return replace(seg, start=rotate(seg.start, a), end=rotate(seg.end, a))
 
     for angle, group in groups:
         lm_list: list[Marker] = []

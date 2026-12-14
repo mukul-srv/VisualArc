@@ -47,7 +47,8 @@ def _where(lab: Label) -> str:
 
 
 def free_ends(
-    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings
+    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings,
+    closing: Sequence[tuple[Point2, Point2]] = (),  # step lines of an edited wall: they close the rest of an end
 ) -> list[tuple[PairedWall, Point2]]:
     """(wall, end point) of every wall end not joined to another wall or junction."""
     tol, free = settings.tolerance_mm, []
@@ -63,17 +64,22 @@ def free_ends(
             others = unary_union(near)
             if diagonal:  # footprints of turned walls meet only to float noise: allow a thousandth of a mm
                 others = others.buffer(tol * 1000, join_style="mitre")
-            if cap.intersection(others).length < w.thickness - tol:
+            joined = cap.intersection(others).length
+            if closing and tol < joined < w.thickness - tol:
+                others = unary_union([others, *(LineString(c).buffer(tol * 1000) for c in closing)])
+                joined = cap.intersection(others).length
+            if joined < w.thickness - (settings.diagonal_tol_mm if diagonal else tol):  # a wedge tip is shaved
                 free.append((w, (x, y)))
     return free
 
 
 def _open_ends(
-    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings
+    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings,
+    closing: Sequence[tuple[Point2, Point2]] = (),
 ) -> list[Issue]:
     """Open wall ends: the outline is open there, so no room closes through them (a room elsewhere may still
     close)."""
-    free = free_ends(walls, pieces, settings)
+    free = free_ends(walls, pieces, settings, closing)
     if not free:
         return []
     cap_n = settings.unmapped_ref_cap
@@ -126,6 +132,7 @@ def find_rooms(
     labels: list[Label],
     settings: Settings = DEFAULTS,
     lines: Sequence[tuple[Point2, Point2]] = (),  # wall-like lines that made no wall: they still bar a seeded room
+    closing: Sequence[tuple[Point2, Point2]] = (),  # see free_ends
 ) -> tuple[list[RoomPiece], list[Issue]]:
     tol = settings.tolerance_mm
     parts = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
@@ -170,7 +177,7 @@ def find_rooms(
             f"{2 * max(r for _, r in seeded):g} mm (inferred, not drawn; a doorway or a broken wall line): "
             + "; ".join(f"{g.bounds[0]:.0f},{g.bounds[1]:.0f}..{g.bounds[2]:.0f},{g.bounds[3]:.0f}" for g, _ in seeded),
         ))
-    issues += _open_ends(walls, pieces, settings)
+    issues += _open_ends(walls, pieces, settings, closing)
     if not regions:
         issues.append(Issue(
             code="no_closed_rooms", severity="warning",
