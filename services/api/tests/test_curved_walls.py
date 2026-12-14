@@ -8,8 +8,10 @@ import ezdxf
 import ifcopenshell
 import numpy as np
 import pytest
+from shapely.geometry import LineString, Polygon
 
 from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.edits import RemoveOpening
 from api.engine.exporters.glb import build_scene, export_glb
 from api.engine.exporters.ifc import build_ifc
 from api.engine.settings import DEFAULTS
@@ -32,10 +34,10 @@ def _ring(msp, r, centre=(0.0, 0.0), layer="A-WALL"):
     msp.add_lwpolyline(pts, format="xyb", close=True, dxfattribs={"layer": layer})
 
 
-def _read(tmp_path, doc, settings=DEFAULTS):
+def _read(tmp_path, doc, settings=DEFAULTS, **kw):
     path = tmp_path / "c.dxf"
     doc.saveas(path)
-    return read_dxf(path, 2700, ceiling_height=2700, settings=settings)
+    return read_dxf(path, 2700, ceiling_height=2700, settings=settings, **kw)
 
 
 def _floor(p):
@@ -187,7 +189,9 @@ def test_several_openings_on_one_ring_each_get_a_chord(tmp_path):
                             for s, t in ((-500, -T / 2), (500, -T / 2), (500, T / 2), (-500, T / 2))],
                            close=True, dxfattribs={"layer": layer})
     p = _read(tmp_path, doc)
-    assert len(_floor(p).openings) == 6
+    openings = _floor(p).openings
+    assert len({o.sources[0].entity_handle for o in openings}) == 6
+    assert len(openings) == 1 + 5 * 3  # the door keeps one leaf; each 1000 mm window is three panes
     assert not [i for i in p.issues if i.severity == "blocking"]
     assert "opening_straddles_chords" not in _codes(p)
 
@@ -352,18 +356,18 @@ def test_3d_polyline_is_reported_not_read(tmp_path):
     assert issue.sources[0].layer == "A-WALL"
 
 
-def _quarter_arc_with_two(tmp_path, window_len=800.0):
+def _quarter_arc_with_two(tmp_path, window_len=800.0, window_layer="A-GLAZ", edits=()):
     doc = _doc()
     msp = doc.modelspace()
     for r in (3000 + T / 2, 3000 - T / 2):
         msp.add_arc((0, 0), r, 0, 90, dxfattribs={"layer": "A-WALL"})
-    for deg, length, layer in ((25, 900.0, "A-DOOR"), (65, window_len, "A-GLAZ")):
+    for deg, length, layer in ((25, 900.0, "A-DOOR"), (65, window_len, window_layer)):
         a = math.radians(deg)
         c, u, n = (3000 * math.cos(a), 3000 * math.sin(a)), (-math.sin(a), math.cos(a)), (math.cos(a), math.sin(a))
         msp.add_lwpolyline([(c[0] + u[0] * s + n[0] * t, c[1] + u[1] * s + n[1] * t)
                             for s, t in ((-length / 2, -T / 2), (length / 2, -T / 2), (length / 2, T / 2), (-length / 2, T / 2))],
                            close=True, dxfattribs={"layer": layer})
-    return _read(tmp_path, doc)
+    return _read(tmp_path, doc, **({"edits": list(edits)} if edits else {}))
 
 
 def test_opening_chord_deviates_from_the_arc_by_the_sagitta_of_the_opening_width_only(tmp_path):
@@ -382,8 +386,76 @@ def test_opening_chord_deviates_from_the_arc_by_the_sagitta_of_the_opening_width
     assert _floor(_quarter_arc_with_two(tmp_path)).model_dump() == f.model_dump()  # deterministic
 
 
-def test_a_wide_window_on_a_curve_reports_its_deviation(tmp_path):
+def _assert_apertures_clear(floor):
+    """No junction fill or other wall stands inside an opening (the 3D cut goes through the whole wall)."""
+    walls = {w.id: w for w in floor.walls}
+    rect = lambda a, b, t: LineString([a, b]).buffer(t / 2, cap_style="flat")
+    solid = [Polygon(j.polygon) for j in floor.junctions]
+    for o in floor.openings:
+        hole = rect(o.span.start, o.span.end, walls[o.wall_id].thickness.value)
+        others = solid + [rect(w.centreline.start, w.centreline.end, w.thickness.value)
+                          for w in walls.values() if w.id != o.wall_id]
+        assert max(hole.intersection(q).area for q in others) < 500.0, o.id  # mm2: under 3 mm along a 200 mm jamb
+
+
+def test_a_wide_window_on_a_curve_is_split_into_panes(tmp_path):
     p = _quarter_arc_with_two(tmp_path, window_len=2000.0)
+    f = _floor(p)
+    panes = [o for o in f.openings if o.kind == "window"]
+    assert len(panes) > 1 and len({o.sources[0].entity_handle for o in panes}) == 1
+    assert len({o.id for o in f.openings}) == len(f.openings)
+    for o in panes:
+        chord = o.width.value + 2 * DEFAULTS.arc_opening_margin_mm
+        assert 3100 - math.sqrt(3100**2 - (chord / 2) ** 2) <= DEFAULTS.arc_chord_sagitta_mm * 1.2
+        assert o.width.value >= DEFAULTS.arc_opening_min_pane_mm
+    (note,) = [i for i in p.issues if i.code == "opening_faceted"]
+    assert note.severity == "warning" and f"{len(panes)} flat panes" in note.message
+    assert not {"opening_chord_deviates", "opening_straddles_chords"} & set(_codes(p))
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    _assert_apertures_clear(f)
+    assert len(export_glb(build_scene(p))) > 1000
+
+
+def test_a_wide_door_on_the_same_curve_keeps_one_leaf_and_warns(tmp_path):
+    p = _quarter_arc_with_two(tmp_path, window_len=2000.0, window_layer="A-DOOR")
+    assert len(_floor(p).openings) == 2 and "opening_faceted" not in _codes(p)
     (issue,) = [i for i in p.issues if i.code == "opening_chord_deviates"]
     assert "2000 mm wide" in issue.message and "limit 40 mm" in issue.message
-    assert "opening_straddles_chords" not in _codes(p)
+
+
+def test_a_window_held_back_by_the_pane_minimum_still_warns(tmp_path):
+    doc_settings = replace(DEFAULTS, arc_opening_min_pane_mm=5000.0)
+    p = _read(tmp_path, _window_on_circle(2000.0), doc_settings)
+    assert len(_floor(p).openings) == 1 and "opening_chord_deviates" in _codes(p)
+
+
+def _window_on_circle(length):  # a window on the seam (angle 0) of a ring of radius 3000
+    doc = _doc()
+    for r in (3100, 2900):
+        doc.modelspace().add_circle((0, 0), r, dxfattribs={"layer": "A-WALL"})
+    doc.modelspace().add_lwpolyline([(2900, -length / 2), (3100, -length / 2), (3100, length / 2), (2900, length / 2)],
+                                    close=True, dxfattribs={"layer": "A-GLAZ"})
+    return doc
+
+
+def test_a_window_on_the_seam_of_a_circle_is_split_into_panes(tmp_path):
+    p = _read(tmp_path, _window_on_circle(1500.0))
+    f = _floor(p)
+    assert len(f.openings) > 1 and len(f.rooms) == 1
+    assert "opening_faceted" in _codes(p) and "opening_chord_deviates" not in _codes(p)
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    _assert_apertures_clear(f)
+
+
+@pytest.mark.parametrize("which", [0, 1, -1])
+def test_removing_one_pane_leaves_the_others(tmp_path, which):
+    before = _floor(_quarter_arc_with_two(tmp_path, window_len=2000.0))
+    panes = [o for o in before.openings if o.kind == "window"]
+    target = panes[which]
+    op = RemoveOpening(op="remove_opening", id="e1", target={
+        "kind": "window", "handles": [s.entity_handle for s in target.sources],
+        "start": target.span.start, "end": target.span.end})
+    p = _quarter_arc_with_two(tmp_path, window_len=2000.0, edits=[op])
+    left = [o for o in _floor(p).openings if o.kind == "window"]
+    assert sorted(o.span.start for o in left) == sorted(o.span.start for o in panes if o is not target)
+    assert not [i for i in p.issues if i.severity == "blocking"]

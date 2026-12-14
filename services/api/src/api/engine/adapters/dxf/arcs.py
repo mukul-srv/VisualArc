@@ -128,10 +128,22 @@ def _cuts(sweep: float, step: float, guard: float, forced: list[list[float]]) ->
     return cuts
 
 
-def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Segment], list[Issue]]:
-    """Chord segments (in input order) and the issues for a list of arcs. An opening marker on a curved wall
-    gets one chord of its own: the cuts of the wall's arcs are put at the marker's ends, so the opening lies on
-    one straight chord (a flat door leaf in a curved wall), only arc_opening_margin_mm longer than it each side."""
+def _pane(m: Marker, centre: Point2, radius: float, angle: float, length: float, width: float) -> Marker:
+    """One pane of a faceted window: a rectangle `length` along the tangent at `angle`, for snap_markers."""
+    n = (math.cos(angle), math.sin(angle))
+    c = (centre[0] + n[0] * radius, centre[1] + n[1] * radius)
+    quad = tuple((c[0] - n[1] * s + n[0] * t, c[1] + n[0] * s + n[1] * t)
+                 for s, t in ((-length / 2, -width / 2), (length / 2, -width / 2), (length / 2, width / 2), (-length / 2, width / 2)))
+    xs, ys = [p[0] for p in quad], [p[1] for p in quad]
+    return Marker(m.kind, m.ref, (min(xs), min(ys), max(xs), max(ys)), m.inferred, quad)
+
+
+def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Segment], list[Issue], list, set[int]]:
+    """Chord segments (in input order), the issues for a list of arcs, the markers, and the id()s of the pane
+    markers among them. An opening marker on a curved wall gets one chord of its own: the cuts of the wall's arcs
+    are put at the marker's ends, so the opening lies on one straight chord (a flat door leaf in a curved wall),
+    only arc_opening_margin_mm longer than it each side. A window whose one chord would stray more than
+    arc_opening_sagitta_warn_mm from the arc is replaced by several pane markers, each on a chord of its own."""
     arcs = merge_runs(arcs, settings)
     groups: list[list[Arc]] = []
     for a in arcs:
@@ -145,6 +157,7 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
     cuts: dict[int, list[float]] = {}  # id(arc) -> its cut angles from its start (0 .. sweep)
     extra: list[Issue] = []  # openings whose flat chord strays far from the arc
     held: dict[str, set[str]] = {}  # entity handle -> why a count is coarser than the sagitta limit
+    panes: dict[int, list] = {}  # marker index -> its pane markers
 
     def hold(g: list[Arc], why: str) -> None:
         for a in g:
@@ -165,22 +178,24 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
                 n = fit
                 hold(g, f"chords kept at least {gap:g} mm (the wall thickness) long")
         spans = []  # (mid, half) of the markers on this arc, radians from its start
-        for m in markers:
+        on_arc = []  # (marker index, marker, length, mid, half, panes wanted)
+        for idx, m in enumerate(markers):
             c, length, _ = marker_span(m)
             dx, dy = c[0] - g[0].centre[0], c[1] - g[0].centre[1]
             if rmin - settings.wall_thickness_max_mm <= math.hypot(dx, dy) <= rmax + settings.wall_thickness_max_mm:
                 # the inner (shorter) face chord runs past the marker by the small margin each side, so the flat
                 # chord is the opening's own span and its gap to the arc is the sagitta of the opening width
                 half = math.asin(min(1.0, (length / 2 + pier) / rmin))
-                spans.append(((math.atan2(dy, dx) - g[0].start) % math.tau, half))
-                if (dev := rmax * (1 - math.cos(half))) > settings.arc_opening_sagitta_warn_mm:
-                    extra.append(Issue(
-                        code="opening_chord_deviates", severity="warning",
-                        message=f"{m.kind} marker {m.ref.entity_handle} is {length:g} mm wide on a curve of radius "
-                        f"{rmax:.0f} mm: a door or window frame is flat, so its wall chord lies up to {dev:.1f} mm "
-                        f"off the true arc (limit {settings.arc_opening_sagitta_warn_mm:g} mm); use a narrower "
-                        "opening or a larger radius",
-                        sources=[m.ref, g[0].ref]))
+                mid = (math.atan2(dy, dx) - g[0].start) % math.tau
+                spans.append((mid, half))
+                k = 1
+                if (m.kind == "window" and len(radii) > 1
+                        and rmax * (1 - math.cos(half)) > settings.arc_opening_sagitta_warn_mm):
+                    k = min(chords_needed(2 * half, rmax, settings), settings.arc_max_chords)
+                    while k > 1 and (2 * rmin * math.sin(half / k) - 2 * pier < settings.arc_opening_min_pane_mm
+                                     or 2 * half / k < guard):
+                        k -= 1
+                on_arc.append((idx, m, length, mid, half, k))
         origin = 0.0
         if sweep >= math.tau and spans:  # a circle has no end: start it in the widest gap between the markers
             spans.sort()
@@ -199,6 +214,36 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
                     forced[-1][1] = max(forced[-1][1], hi)
                 else:
                     forced.append([lo, hi])
+        for idx, m, length, mid, half, k in on_arc:
+            at = None  # start of the marker's own stretch; None = clipped by the arc end or shared with another marker
+            if k > 1 and idx not in panes:
+                at = next((lo for lo, hi in forced for c in (mid - origin, mid - origin + math.tau, mid - origin - math.tau)
+                           if abs(lo - (c - half)) < 1e-9 and abs(hi - (c + half)) < 1e-9), None)
+            if at is None:
+                k = 1
+            dev = rmax * (1 - math.cos(half / k))
+            if k > 1:
+                step = 2 * half / k
+                width = 2 * rmin * math.sin(step / 2) - 2 * pier
+                i = next(i for i, f in enumerate(forced) if f[0] == at)
+                forced[i : i + 1] = [[at + step * j, at + step * (j + 1)] for j in range(k)]
+                panes[idx] = [
+                    _pane(m, g[0].centre, (rmin + rmax) / 2 * math.cos(step / 2), g[0].start + origin + at + step * (j + 0.5),
+                          width, min(rmax - rmin, width / 2))
+                    for j in range(k)]
+                extra.append(Issue(
+                    code="opening_faceted", severity="warning",
+                    message=f"window marker {m.ref.entity_handle} ({length:g} mm) on a curve of radius {rmax:.0f} mm "
+                    f"is built as {k} flat panes of {width:.0f} mm; largest deviation from the arc {dev:.1f} mm",
+                    sources=[m.ref, g[0].ref]))
+            if dev > settings.arc_opening_sagitta_warn_mm:
+                extra.append(Issue(
+                    code="opening_chord_deviates", severity="warning",
+                    message=f"{m.kind} marker {m.ref.entity_handle} is {length:g} mm wide on a curve of radius "
+                    f"{rmax:.0f} mm: a door or window frame is flat, so its wall chord lies up to {dev:.1f} mm "
+                    f"off the true arc (limit {settings.arc_opening_sagitta_warn_mm:g} mm); use a narrower "
+                    "opening or a larger radius",
+                    sources=[m.ref, g[0].ref]))
         for a in g:
             cuts[id(a)] = [origin + x for x in _cuts(sweep, sweep / n, guard, forced)]
 
@@ -236,16 +281,19 @@ def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Se
                 "start and sweep, so its chords cannot pair into a wall; draw both faces of a curved wall "
                 "as arcs about one centre over the same angles",
                 sources=[g[0].ref]))
-    return segs, issues
+    out = [p for i, m in enumerate(markers) for p in panes.get(i, [m])]
+    return segs, issues, out, {id(p) for ps in panes.values() for p in ps}
 
 
-def snap_markers(markers: list, chords: list[Segment], settings: Settings) -> tuple[list, list[Issue]]:
+def snap_markers(markers: list, chords: list[Segment], settings: Settings,
+                 panes: set[int] = frozenset()) -> tuple[list, list[Issue]]:
     """Opening markers drawn on a curved wall, resolved against the chord under them.
 
     A marker whose centre lies on a chord pair (the wall's two faces) and whose long edge is within the turn
     to the neighbouring chord of that chord's direction is replaced by the rectangle it would be on that chord:
     same centre and length, turned onto the chord, its width the wall's thickness. A marker whose length runs
-    past the chord pair's ends straddles two chords: reported, left as drawn. Every snap is reported."""
+    past the chord pair's ends straddles two chords: reported, left as drawn. Every snap is reported, except
+    those of pane markers (`panes`, already reported as `opening_faceted`)."""
     tol, near = settings.diagonal_tol_mm, math.radians(settings.diagonal_angle_tol_deg)
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
     out, issues = [], []
@@ -302,6 +350,8 @@ def snap_markers(markers: list, chords: list[Segment], settings: Settings) -> tu
         xs, ys = [p[0] for p in corners], [p[1] for p in corners]
         axial = min(abs(u[0]), abs(u[1])) <= math.sin(near)
         out.append(Marker(m.kind, m.ref, (min(xs), min(ys), max(xs), max(ys)), m.inferred, None if axial else corners))
+        if id(m) in panes:
+            continue
         issues.append(Issue(
             code="opening_snapped_to_chord", severity="warning",
             message=f"{m.kind} marker {m.ref.entity_handle} lies on curved wall {s0.handle}: turned "

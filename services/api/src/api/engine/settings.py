@@ -410,6 +410,8 @@ class Settings:
     # opening width). Above arc_opening_sagitta_warn_mm that gap is reported (`opening_chord_deviates`). PROVISIONAL.
     arc_opening_margin_mm: float = 5.0
     arc_opening_sagitta_warn_mm: float = 40.0
+    # A window past that limit is split into flat panes, none narrower than this. PROVISIONAL.
+    arc_opening_min_pane_mm: float = 300.0
 
     # Gap healing: a gap up to this wide between two collinear wall lines on the same layer is closed
     # (the lines are joined), ALWAYS reported as `wall_gap_healed` with its size. Never applied at or above

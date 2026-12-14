@@ -731,6 +731,12 @@ def apply_geometry_edits(
         pts = m.quad or ((m.rect[0], m.rect[1]), (m.rect[2], m.rect[3]))
         return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
 
+    def marker_of(t) -> Marker | None:
+        """The marker an opening op targets; the panes of a faceted window share a handle, so the nearest one."""
+        mid = ((t.start[0] + t.end[0]) / 2, (t.start[1] + t.end[1]) / 2)
+        return min((m for m in mks if m.ref.entity_handle in t.handles),
+                   key=lambda m: math.dist(centre(m), mid), default=None)
+
     for op in ops:
         turned = (
             (op.op in ("remove_wall", "set_wall") and (_axis(op.target.start, op.target.end, tol) is None
@@ -790,7 +796,7 @@ def apply_geometry_edits(
                 mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=layer, entity_handle=op.id), fr, a, b, -half, half))
             else:  # remove_opening / set_opening
                 t = op.target
-                m = next((m for m in mks if m.ref.entity_handle in t.handles), None)
+                m = marker_of(t)
                 if m is None:
                     issues.append(_missing(op, "the opening"))
                     continue
@@ -849,7 +855,7 @@ def apply_geometry_edits(
             mks.append(Marker(op.kind, SourceRef(format="edit", layer=layer, entity_handle=op.id), rect))
         elif op.op in ("remove_opening", "set_opening"):
             t = op.target
-            m = next((m for m in mks if m.ref.entity_handle in t.handles), None)
+            m = marker_of(t)
             if m is None:
                 issues.append(_missing(op, "the opening"))
                 continue
