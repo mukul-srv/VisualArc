@@ -41,6 +41,8 @@ def check_secrets() -> None:
     auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
     if os.environ.get("SESSION_SECRET"):
         return
+    if os.environ.get("ENV", "").strip().lower() == "production":
+        raise RuntimeError("SESSION_SECRET must be set (ENV=production)")
     if verification.required() or any(auth.configured_providers().values()):
         raise RuntimeError("SESSION_SECRET must be set (email verification or OAuth is enabled)")
 
