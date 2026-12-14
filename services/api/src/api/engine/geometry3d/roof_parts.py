@@ -106,7 +106,7 @@ def _is_ridge(fa: np.ndarray, fb: np.ndarray) -> bool:
     """Convex edge (ridge or hip): the plane of face b lies above face a, else a valley."""
     zb = _plane_z(fb)
     diffs = [zb(x, y) - z for x, y, z in fa]
-    return max(diffs, key=abs) > 0
+    return max(diffs, key=abs) > _CONTAIN_TOL  # coplanar facets: float noise is not a ridge
 
 
 def _sheet(faces: list[np.ndarray], drop: float) -> tuple[dict[str, trimesh.Trimesh], list]:
