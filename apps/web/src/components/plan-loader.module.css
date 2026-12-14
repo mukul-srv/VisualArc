@@ -1,17 +1,33 @@
 .wrap { display: grid; justify-items: center; gap: 12px; min-height: 60vh; align-content: center; color: var(--ink-2); }
-.plan { width: 72px; height: 72px; fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.plan path { stroke-dasharray: 1; stroke-dashoffset: 0; }
-.dot { fill: var(--accent); stroke: none; transform-origin: 44px 41px; }
+.build { width: 184px; height: 184px; overflow: visible; color: var(--ink); fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.guides { stroke-width: 1.2; opacity: 0; }
+.arcs { stroke-width: 1.2; opacity: 0; }
+.points { fill: currentColor; stroke: none; opacity: 0; }
+.outline { stroke-width: 3; opacity: 0; }
+.faces { fill: currentColor; stroke: none; opacity: 0; }
+/* .final alone shows under reduced motion: the finished logo */
 .label { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
 
+/* one 4.8s clock for every layer, so the stages never drift apart */
 @media (prefers-reduced-motion: no-preference) {
-  .plan path { stroke-dashoffset: 1; opacity: 0; animation: trace 2.4s var(--ease-io) infinite backwards; }
-  .dot { animation: beat 1.2s var(--ease-io) infinite; }
+  .build > * { animation: 4.8s var(--ease-io) infinite both; }
+  .guides { animation-name: guides; }
+  .arcs { animation-name: arcs; }
+  .points { animation-name: points; }
+  .outline { animation-name: outline; }
+  .faces { animation-name: faces; }
+  .final { animation-name: final; }
+  .guides path, .arcs path, .outline path { stroke-dasharray: 1 2; animation: 4.8s var(--ease-io) infinite both; }
+  .guides path { animation-name: draw-guides; }
+  .arcs path { animation-name: draw-arcs; }
+  .outline path { animation-name: draw-outline; }
 }
-@keyframes trace {
-  0% { stroke-dashoffset: 1; opacity: 0; }
-  2% { stroke-dashoffset: 1; opacity: 1; } /* hidden until it starts: round caps would leave dots */
-  50%, 85% { stroke-dashoffset: 0; opacity: 1; }
-  100% { stroke-dashoffset: 0; opacity: 0; }
-}
-@keyframes beat { 50% { scale: 1.5; opacity: .6; } }
+@keyframes draw-guides { 0% { stroke-dashoffset: 1.01; } 20%, 100% { stroke-dashoffset: 0; } }
+@keyframes draw-arcs { 0%, 10% { stroke-dashoffset: 1.01; } 34%, 100% { stroke-dashoffset: 0; } }
+@keyframes draw-outline { 0%, 26% { stroke-dashoffset: 1.01; } 54%, 100% { stroke-dashoffset: 0; } }
+@keyframes guides { 0% { opacity: 0; } 4%, 62% { opacity: .4; } 76%, 100% { opacity: 0; } }
+@keyframes arcs { 0%, 10% { opacity: 0; } 14%, 62% { opacity: .4; } 76%, 100% { opacity: 0; } }
+@keyframes points { 0%, 4% { opacity: 0; } 12%, 56% { opacity: .9; } 68%, 100% { opacity: 0; } }
+@keyframes outline { 0%, 26% { opacity: 0; } 29%, 64% { opacity: 1; } 76%, 100% { opacity: 0; } }
+@keyframes faces { 0%, 52% { opacity: 0; } 62%, 66% { opacity: .22; } 76%, 100% { opacity: 0; } }
+@keyframes final { 0%, 64% { opacity: 0; } 76%, 94% { opacity: 1; } 100% { opacity: 0; } }
