@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
+import { Suspense, type ReactNode } from "react";
 import { Gloock, IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
 import PlanLoader from "@/components/PlanLoader";
 import Effects from "@/components/Effects";
@@ -24,9 +26,19 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: light)", color: THEME_COLORS.light }, { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark }] };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
+  // The script nonce is per request: this boundary above <html> renders every page at request time.
+  return (
+    <Suspense>
+      <Document>{children}</Document>
+    </Suspense>
+  );
+}
+
+async function Document({ children }: { children: ReactNode }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" className={`${gloock.variable} ${schibsted.variable} ${plexMono.variable} type-b theme-graphite cards-glass btn-5`} suppressHydrationWarning>
-      <head><script dangerouslySetInnerHTML={{ __html: themeInitScript }} /></head>
+      <head><script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeInitScript }} /></head>
       <body>
         <Sprite />
         {children}

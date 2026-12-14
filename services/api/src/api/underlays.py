@@ -13,7 +13,6 @@ import math
 from functools import lru_cache
 from typing import Annotated
 
-import pypdfium2 as pdfium
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
@@ -24,6 +23,8 @@ from api.access import owned
 from api.auth import CurrentUser
 from api.db import ProjectRow, UploadRow, session
 from api.engine.adapters.dxf.reader import make_blank_dxf
+from api.engine.adapters.pdf.reader import render_first_page
+from api.engine.isolate import isolated
 from api.engine.perceive.raster import detect
 from api.engine.settings import DEFAULTS
 from api.projects import (
@@ -58,7 +59,7 @@ def normalize(data: bytes) -> tuple[bytes, int, int]:
     if len(data) > s.underlay_max_bytes:
         raise ValueError(f"the file is {len(data) / 2**20:.1f} MB, limit {s.underlay_max_bytes / 2**20:g} MB")
     if data.lstrip()[:5] == b"%PDF-":
-        im = _render_pdf(data)
+        im = isolated(render_first_page, data, s)
     else:
         # no global Image.MAX_IMAGE_PIXELS: the header check below enforces our limit before any decode
         try:
@@ -78,26 +79,6 @@ def normalize(data: bytes) -> tuple[bytes, int, int]:
     out = io.BytesIO()
     im.save(out, "PNG")
     return out.getvalue(), im.width, im.height
-
-
-def _render_pdf(data: bytes) -> Image.Image:
-    """Page 1 of a PDF as a picture (a scan, or any drawing used as a backdrop)."""
-    s = DEFAULTS
-    try:
-        doc = pdfium.PdfDocument(data)
-    except pdfium.PdfiumError as e:
-        raise ValueError("this PDF could not be opened (corrupt or password protected)") from e
-    try:
-        if len(doc) == 0:
-            raise ValueError("the PDF has no pages")
-        page = doc[0]
-        w, h = page.get_size()
-        scale = min(s.underlay_pdf_dpi / 72, s.underlay_max_side_px / max(w, h))
-        if w * scale * h * scale > s.underlay_max_pixels:
-            raise ValueError("the PDF page is too large to render")
-        return page.render(scale=scale).to_pil().convert("RGB")
-    finally:
-        doc.close()
 
 
 async def _body(request: Request, limit: int) -> bytes:

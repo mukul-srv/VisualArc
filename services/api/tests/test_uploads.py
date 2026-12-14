@@ -132,3 +132,13 @@ def test_used_uploads_do_not_count_towards_the_cap(client, monkeypatch):
     gen = {"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000}
     assert client.post("/api/v1/generations", json=gen).status_code == 201  # now used
     assert client.post(URL, content=body).status_code == 201
+
+
+@pytest.mark.parametrize("payload", [
+    b"PK\x03\x04" + b"\0" * 100,  # a zip (ifcZIP, or a zip bomb)
+    b'\xef\xbb\xbf<?xml version="1.0"?><!DOCTYPE a [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><a>&b;</a>',
+])
+def test_zip_and_xml_uploads_are_refused_unread(client, tmp_path, payload):
+    r = client.post(URL, content=payload)
+    assert r.status_code == 422 and "not accepted" in r.json()["detail"]
+    assert _stored(tmp_path) == []
