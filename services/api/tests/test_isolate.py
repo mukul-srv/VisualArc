@@ -80,7 +80,7 @@ def _one_wall_ifc(path: Path) -> Path:
     floor = p.buildings[0].floors[0]
     opening = floor.openings[0]
     wall = next(w for w in floor.walls if w.id == opening.wall_id)
-    floor = floor.model_copy(update={"walls": [wall], "openings": [opening], "rooms": []})
+    floor = floor.model_copy(update={"walls": [wall], "openings": [opening], "rooms": [], "junctions": []})
     one = p.model_copy(update={"buildings": [p.buildings[0].model_copy(update={"floors": [floor]})]})
     path.write_bytes(build_ifc([(one, (0, 0))])[0])
     return path
@@ -88,8 +88,13 @@ def _one_wall_ifc(path: Path) -> Path:
 
 def test_each_parser_call_comes_back_as_it_left(tmp_path):
     ifc = _one_wall_ifc(tmp_path / "x.ifc")
-    assert isolated(read_ifc, ifc, decode=Project.model_validate) == read_ifc(ifc)
-    assert isolated(read_with_storeys, ifc, decode=_ifc_result) == read_with_storeys(ifc)
+    # issue sources are left out: read_ifc lists them in a different order on every read
+    drop = {"issues": {"__all__": {"sources"}}}
+    plain = lambda p: p.model_dump(exclude=drop)
+    assert plain(isolated(read_ifc, ifc, decode=Project.model_validate)) == plain(read_ifc(ifc))
+    project, storeys = isolated(read_with_storeys, ifc, decode=_ifc_result)
+    want, want_storeys = read_with_storeys(ifc)
+    assert (plain(project), storeys) == (plain(want), want_storeys)
     assert isolated(inspect_pdf, PDF, decode=_pdf_info) == json.loads(json.dumps(inspect_pdf(PDF)))
     assert (isolated(convert_pdf, PDF, tmp_path / "a.dxf", 1, 10.0, decode=_issues)
             == convert_pdf(PDF, tmp_path / "b.dxf", 1, 10.0))
@@ -116,3 +121,8 @@ def test_a_parser_over_the_time_limit_is_killed():
 def test_a_parser_over_the_memory_limit_is_stopped():
     with pytest.raises(InputError, match="too much memory"):
         isolated(bytearray, 2 * 1024**3, memory=1024**3)
+
+
+def test_a_result_that_is_not_a_regular_file_is_never_opened(tmp_path):
+    with pytest.raises(ValueError, match="regular file"):  # a FIFO or symlink takes the same path
+        isolate._read_capped(tmp_path, 10)

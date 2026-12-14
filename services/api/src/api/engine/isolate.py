@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import pickle
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,9 @@ _UNREADABLE = "the reader's result could not be used (too large or malformed); u
 
 
 def _read_capped(path: Path, cap: int) -> bytes:
+    # the child could leave a FIFO (blocks the open) or a symlink (reads another file) under this name
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError(f"{path.name} is not a regular file")
     with path.open("rb") as f:
         data = f.read(cap + 1)
     if len(data) > cap:
