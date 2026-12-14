@@ -125,6 +125,7 @@ const CATALOG: Record<string, Entry> = {
   polyline_width_ignored: { title: "Polyline widths ignored", help: "A polyline has vertex widths. They are not wall thickness, so the wall thickness setting is used instead." },
   trace_floor_empty: { title: "Nothing traced yet", help: "This floor was made from a picture and has no walls yet. Draw them over the picture in the plan editor." },
   opening_chord_deviates: { title: "Opening on a curved wall", help: "A door or window marker sits on a curve, and its straight width differs from the curve. Check its width." },
+  opening_faceted: { title: "Curved window in panes", help: "A wide window on a curved wall is built as several flat panes that follow the curve.", info: true },
   wall_gap_healed: { title: "Small wall gaps closed", help: "Gaps up to a few millimetres between two collinear wall lines were closed by joining the lines (size listed). Larger gaps are never closed; fix the drawing if a gap was meant.", info: true },
   elevation_defaulted: { title: "Floor elevation assumed", help: "No elevation was given, so one was derived. Enter the real elevation if you know it.", info: true },
   floor_alignment_mismatch: { title: "Floors do not line up", help: "The outlines of two adjacent floors are clearly offset or differ. Nothing was moved. If a floor is shifted, set its plan offset under Building on the project page." },
