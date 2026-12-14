@@ -890,7 +890,7 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
             before, after = (m["buildings"][0]["floors"][0] for m in (old_model, new_model))
             was, now = (any(i["code"] == "room_closed_over_gaps" for i in m["issues"]) for m in (old_model, new_model))
             missing = {r["entity_handle"] for i in issues if i["code"] == "edit_target_missing" for r in i["sources"]}
-            if found := unbuilt_walls(before, after, f.get("edits", []), edits, missing, closed_over=now and not was):
+            if found := unbuilt_walls(before, after, f.get("edits", []), edits, missing, closed_over=now, had_closed=was):
                 issues = [*(i.model_dump(mode="json") for i in found), *issues]
                 raise _Blocked
             row.data = {**manifest, "floors": [moved if g["id"] == floor_id else g for g in manifest["floors"]]}

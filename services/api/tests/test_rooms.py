@@ -117,3 +117,38 @@ def test_labels_without_walls_are_reported(tmp_path):
     doc.saveas(tmp_path / "t.dxf")
     p = read_dxf(tmp_path / "t.dxf", 3000, ceiling_height=3000)
     assert {"no_walls", "rooms_not_built"} <= _codes(p)
+
+
+def _front(tmp_path, glazing=(), noise=0.0):
+    """A shell with a 4.5 m open front (x 500..5000, y 0..200); `glazing` = y of lines drawn across it on another layer."""
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    mid = 2000
+    for a, b in (((0, 0), (500, 0)), ((200, 200), (500, 200)), ((500, 0), (500, 200)),
+                 ((5000, 0), (5500, 0)), ((5000, 200), (5300, 200)), ((5000, 0), (5000, 200)),
+                 ((0, 0), (0, mid)), ((200, 200), (200, mid)), ((0, mid + noise), (0, 4000)),
+                 ((200, mid + noise), (200, 3800)), ((0, 4000), (5500, 4000)), ((200, 3800), (5300, 3800)),
+                 ((5500, 4000), (5500, 0)), ((5300, 3800), (5300, 200))):
+        msp.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    block = doc.blocks.new("frame")  # a sliding door drawn as a block: its lines count too
+    for y in glazing:
+        block.add_line((500, y), (2500, y))
+        msp.add_line((2500, y), (5000, y), dxfattribs={"layer": "OTHER"})
+    if glazing:
+        msp.add_blockref("frame", (0, 0), dxfattribs={"layer": "OTHER"})
+    path = tmp_path / "front.dxf"
+    doc.saveas(path)
+    return read_dxf(path, 3000, ceiling_height=3000)
+
+
+def test_a_wide_glazed_front_closes_the_room_and_a_bare_gap_does_not(tmp_path):
+    p = _front(tmp_path, glazing=(60, 140))
+    assert len(p.buildings[0].floors[0].rooms) == 1 and "room_closed_over_gaps" in _codes(p)
+    assert not _front(tmp_path).buildings[0].floors[0].rooms
+    assert not _front(tmp_path, glazing=(60,)).buildings[0].floors[0].rooms  # one line: a threshold, not a window
+
+
+def test_rooms_close_between_pieces_that_abut_only_to_float_noise(tmp_path):
+    p = _front(tmp_path, glazing=(60, 140), noise=1e-11)
+    assert len(p.buildings[0].floors[0].rooms) == 1

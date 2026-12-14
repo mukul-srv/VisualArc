@@ -670,6 +670,20 @@ def test_the_removed_walls_own_role_says_whether_rooms_may_open_outside(two):
     assert _room_codes(floor, {**floor, "rooms": []}, remove) == ["edit_room_lost"]
 
 
+def test_a_floor_that_already_had_a_closed_gap_still_refuses_a_new_one(two):
+    floor = _read(two)[1].model_dump(mode="json")
+    w = _partition(_read(two)[1])
+    remove = [{"op": "remove_wall", "id": "e1", "target": _wall_ref(w)}]
+    merged = _read(two, remove)[1].model_dump(mode="json")
+    held = {**merged, "rooms": floor["rooms"]}  # both rooms still closed, though the wall between them is gone
+
+    def codes(after):
+        return [i.code for i in unbuilt_walls(floor, after, [], remove, set(), closed_over=True, had_closed=True)]
+
+    assert codes(held) == ["edit_room_lost"]
+    assert codes(merged) == []  # the gaps closed elsewhere before the save are not this save's
+
+
 def test_a_closed_over_save_is_blocked_even_for_a_removal(two):
     floor = _read(two)[1].model_dump(mode="json")
     w = _partition(_read(two)[1])

@@ -9,7 +9,7 @@ Openings do not split walls, so doors and windows never open a room.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from shapely import STRtree
+from shapely import STRtree, union_all
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
@@ -130,9 +130,10 @@ def find_rooms(
     tol = settings.tolerance_mm
     parts = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
     # turned walls meet their junction fills only to float noise: grow each piece by a thousandth of a mm so they
-    # join, and give the same back to every closed region below (orthogonal drawings are exact: eps = 0)
+    # join, and give the same back to every closed region below. Orthogonal drawings need no buffer (eps = 0), but
+    # rescaled ones (metres x 1000) leave abutting pieces ~1e-11 mm apart: snap to a tol grid so they touch
     eps = tol * 1000 if any(w.start[0] != w.end[0] and w.start[1] != w.end[1] for w in walls) else 0.0
-    union = unary_union([p.buffer(eps, join_style="mitre") for p in parts] if eps else parts)
+    union = union_all([p.buffer(eps, join_style="mitre") for p in parts]) if eps else union_all(parts, grid_size=tol)
     polys = [g for g in getattr(union, "geoms", [union]) if isinstance(g, Polygon)]
     regions: list[Polygon] = []
     issues: list[Issue] = []

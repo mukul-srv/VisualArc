@@ -440,12 +440,31 @@ def _cavity_stacks(axial: list[_Axial], settings: Settings, tol: float) -> tuple
                        for b in axial if b.axis == axis):
                     continue
                 lo, hi = max(a.lo for a in ch), min(a.hi for a in ch)
-                for sub in ([ch[:2], ch[2:]] if two else [ch]):
+                subs = [ch[:2], ch[2:]] if two else [ch]
+                if len(ch) == 3 and _second_face(axial, ch, axis, lo, hi, settings, tol):
+                    # the line past the thin gap has its own other face: two walls, its pair left to the pairing
+                    two, ch = True, ch[:2] if gaps[0] >= gaps[1] else ch[1:]
+                    subs = [ch]
+                for sub in subs:
                     mid = (sub[0].c + sub[-1].c) / 2
                     start, end = ((lo, mid), (hi, mid)) if axis == "h" else ((mid, lo), (mid, hi))
                     (plain if two else out).append((start, end, sub[-1].c - sub[0].c, (sub[0].seg, sub[-1].seg, *(a.seg for a in sub[1:-1]))))
                 used.update(ch)
     return [a for a in axial if a not in used], out, plain
+
+
+def _second_face(axial: list[_Axial], ch: list[_Axial], axis: str, lo: float, hi: float,
+                 settings: Settings, tol: float) -> bool:
+    """Of 3 stacked lines, the one past the thin gap has a second face of its own outside the stack (drawn shorter,
+    longer or in pieces, so not over the same run) over half the run or more: a second wall, not a cavity."""
+    gaps = [b.c - a.c for a, b in pairwise(ch)]
+    near, out = (ch[0], -1) if gaps[0] < gaps[1] else (ch[-1], 1)
+    cover: dict[float, list[tuple[float, float]]] = {}
+    for b in axial:
+        d = (b.c - near.c) * out
+        if b.axis == axis and b not in ch and settings.wall_thickness_min_mm - tol <= d <= max(gaps) + tol:
+            cover.setdefault(b.c, []).append((max(b.lo, lo), min(b.hi, hi)))
+    return any(sum(max(y - x, 0.0) for x, y in spans) >= (hi - lo) / 2 for spans in cover.values())
 
 
 def pair_walls(

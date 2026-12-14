@@ -280,8 +280,9 @@ def test_curved_plans_build_with_every_roof_type_and_the_facade(tmp_path, kind, 
     assert not nan, nan
     names = " ".join(scene.geometry)
     assert "plinth" in names and "lintel" in names  # facade parts follow the chords
-    # never silent: the roof is built, or what stopped it is recorded (a clean hip build has no issue; the ridge-cap note depends on the platform)
+    # never silent: the roof is built, or what stopped it is recorded
     assert "roof-001" in scene.geometry or any(i.code.startswith("roof") for i in p.issues)
+    assert len(p.buildings[0].floors[0].roofs) == 1  # one outline on every platform: no seams between the chords' walls
     assert not [i for i in p.issues if i.severity == "blocking"]
 
 
