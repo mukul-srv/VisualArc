@@ -11,6 +11,7 @@ what an earlier op made (its handle is that op's id). A target that is no longer
 import math
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -322,8 +323,27 @@ def unbuilt_walls(before: dict, after: dict, old: list[dict], ops: list[dict], m
     kept = {o["id"] for o in ops}
     undone = [rect(o["start"], o["end"], o["thickness"]) for o in old if o["op"] in made and o["id"] not in kept]
     allowed = union([*taken(ops), *undone])
+    def trimmed(w, own):
+        """Ground where a wall crossing a moved one may now end early (the joint followed): between the moved
+        wall's old and new place. Only for a wall that is still built along its line."""
+        a, b, by = w["centreline"]["start"], w["centreline"]["end"], w["thickness"]["value"]
+        if not any(_parallel(a, b, n["centreline"]["start"], n["centreline"]["end"]) and r.intersection(own).area > tol
+                   for n, r in now):
+            return []
+
+        def longer(start, end, t):  # past its ends, over the corner
+            (x0, y0), (x1, y1) = start, end
+            ux, uy = (x1 - x0) / math.dist(start, end) * by, (y1 - y0) / math.dist(start, end) * by
+            return rect((x0 - ux, y0 - uy), (x1 + ux, y1 + uy), t)
+
+        return [unary_union([longer(t["start"], t["end"], t["thickness"]),
+                             longer(o["start"], o["end"], o["thickness"])]).convex_hull
+                for o in ops if o["op"] == "set_wall" and o not in old and o["id"] not in missing
+                for t in [o["target"]] if not _parallel(a, b, t["start"], t["end"])]
+
     lost = [w for w, r in walls(before)
-            if unbuilt(r.difference(allowed), r, w["centreline"]["start"], w["centreline"]["end"])]
+            if unbuilt(r.difference(union([allowed, *trimmed(w, r)])), r, w["centreline"]["start"],
+                       w["centreline"]["end"])]
     if lost:
         out.append(Issue(
             code="edit_wall_lost", severity="blocking",
@@ -597,50 +617,75 @@ def _marker_span(m: Marker, fr: _Frame) -> tuple[float, float]:
     return min(ss), max(ss)
 
 
-def _follow(segs: list[Segment], op, layer: str, settings: Settings) -> list[Segment]:
-    """Keep joined lines joined to a moved or re-sized wall: a line ending on one of its old faces is extended or
-    trimmed to the new face, and a corner leg of a face (past the wall's end, up to a crossing line) goes with it.
-    Where a face goes on into the next wall in line, a short step line joins the two.
-    Nothing else moves. A turned wall, or a line that would flip, is left as it is (the save guard reports a loss)."""
+def _follow(segs: list[Segment], op, faces: list[Segment], layer: str, settings: Settings) -> list[Segment]:
+    """Keep joined lines joined to a moved, re-sized or turned wall, and add the wall's new `faces`: a line ending on
+    one of its old faces is extended or trimmed to the new face, and a corner leg of a face (past the wall's end, up
+    to a crossing line) becomes part of the new face. Where a face goes on into the next wall in line, a short step
+    line joins the two; where it goes on past a crossing wall, that wall is never shortened.
+    Nothing else moves. A wall turned by more than 45 degrees, or a line that would flip, is left as it is (the save
+    guard reports a loss)."""
     tol, t = settings.edit_match_tolerance_mm, op.target
     fr = _Frame(t.start, t.end)
-    (s0, v0), (s1, v1) = fr.to(op.start), fr.to(op.end)
-    if abs(v1 - v0) > tol:
-        return segs
-    lo, hi = min(s0, s1), max(s0, s1)
-    out = list(segs)
-    for old, new in ((-t.thickness / 2, v0 - op.thickness / 2), (t.thickness / 2, v0 + op.thickness / 2)):
+    (s0, v0), (s1, v1) = sorted((fr.to(op.start), fr.to(op.end)))  # the new centreline in the old wall's frame
+    if s1 - s0 <= tol or abs(v1 - v0) > s1 - s0:
+        return segs + faces
+    slope = 0.0 if abs(v1 - v0) <= tol else (v1 - v0) / (s1 - s0)
+    offset = op.thickness / 2 * math.hypot(1, slope)
+    reach = settings.wall_thickness_max_mm
+    out, added = list(segs), []
+    for side in (-1, 1):
+        old, base = side * t.thickness / 2, v0 - slope * s0 + side * offset  # the new face: v = base + slope * s
+        face = next(f for f in faces
+                    if side * (fr.to(f.start)[1] + fr.to(f.end)[1] - fr.to(op.start)[1] - fr.to(op.end)[1]) > 0)
+        on_old = [(i, sg, par) for i, sg in enumerate(out)
+                  if (par := _par(sg, fr, tol)) and abs(par[0] - old) <= tol]
         crossing = [fr.to(p) for sg in out if _par(sg, fr, tol) is None for p in (sg.start, sg.end)]
-        a, b = max(0.0, lo), min(fr.length, hi)
-        for i, sg in enumerate(out):
-            par = _par(sg, fr, tol)
-            if not par or abs(par[0] - old) > tol:
+        a, b = max(0.0, s0), min(fr.length, s1)
+        legs, corner, through = set(), {}, []
+        for end, outward, kept in ((0.0, -1, abs(s0) <= tol), (fr.length, 1, abs(s1 - fr.length) <= tol)):
+            if any(tol < outward * ((par[1] if outward > 0 else par[2]) - end) <= reach for _, _, par in on_old):
+                through.append(end)
+            if not kept:
                 continue
-            for end, near, far, kept in ((0.0, par[2], par[1], abs(lo) <= tol),
-                                         (fr.length, par[1], par[2], abs(hi - fr.length) <= tol)):
-                if (kept and abs(near - end) <= tol and tol < abs(far - end) <= settings.wall_thickness_max_mm
-                        and (far < end) == (end == 0.0)
+            for i, sg, par in on_old:
+                near, far = (par[1], par[2]) if outward > 0 else (par[2], par[1])
+                if (abs(near - end) <= tol and tol < outward * (far - end) <= reach
                         and any(abs(s - far) <= tol and abs(v - old) <= tol for s, v in crossing)):
-                    out[i] = Segment(sg.handle, sg.layer, *(fr.at(fr.to(p)[0], new) for p in (sg.start, sg.end)))
+                    legs.add(i)
+                    corner[end] = (far, fr.at(far, base + slope * far))
                     a, b = min(a, far), max(b, far)
-        if abs(new - old) > tol:  # the face goes on past an unmoved end: close the step there
-            for end, side, kept in ((0.0, 1, abs(lo) <= tol), (fr.length, 2, abs(hi - fr.length) <= tol)):
-                if kept and any((par := _par(sg, fr, tol)) and abs(par[0] - old) <= tol
-                                and abs(par[3 - side] - end) <= tol and (par[side] < end) == (side == 1)
-                                for sg in out):
-                    out.append(Segment(op.id, layer, fr.at(end, old), fr.at(end, new)))
+            goes_on = any(i not in legs and abs((par[1] if outward > 0 else par[2]) - end) <= tol
+                          for i, _, par in on_old)
+            if goes_on and abs(base + slope * end - old) > tol:  # close the step to the next wall in line
+                added.append(Segment(op.id, layer, fr.at(end, old), fr.at(end, base + slope * end), step=True))
+        out = [sg for i, sg in enumerate(out) if i not in legs]
         for i, sg in enumerate(out):
             if _par(sg, fr, tol) is not None:
                 continue
             ends = [sg.start, sg.end]
             for k in (0, 1):
                 (s, v), (so, vo) = fr.to(ends[k]), fr.to(ends[1 - k])
-                if abs(v - old) <= tol and a - tol <= s <= b + tol and abs(v - vo) > tol:
-                    f = (new - vo) / (v - vo)
-                    if f * math.dist(ends[0], ends[1]) > tol:
-                        ends[k] = fr.at(so + f * (s - so), new)
-            out[i] = Segment(sg.handle, sg.layer, *ends)
-    return out
+                if not (abs(v - old) <= tol and a - tol <= s <= b + tol and abs(v - vo) > tol):
+                    continue
+                if any(abs(s - end) <= tol for end in through) and (base + slope * s - old) * (vo - old) > 0:
+                    continue  # the crossing wall's face there still has to reach the next wall
+                den = (v - vo) - slope * (s - so)
+                f = (base + slope * so - vo) / den if abs(den) > tol else 0.0
+                if f * math.dist(ends[0], ends[1]) <= tol:
+                    continue
+                x = so + f * (s - so)
+                ends[k] = fr.at(x, base + slope * x)
+                for end in (0.0, fr.length):
+                    if abs(s - corner.get(end, (end,))[0]) <= tol and abs((s0, s1)[end > 0] - end) <= tol:
+                        corner[end] = (s, ends[k])
+            out[i] = replace(sg, start=ends[0], end=ends[1])
+        ends = [face.start, face.end]
+        for end, (_, point) in corner.items():  # the face ends where the joined lines now do
+            k = min((0, 1), key=lambda k: abs(fr.to(ends[k])[0] - (s0, s1)[end > 0]))
+            if math.dist(ends[k], point) > tol:
+                ends[k] = point
+        added.append(Segment(face.handle, face.layer, *ends))
+    return out + added
 
 
 def _rejoin(segs: list[Segment], ref: WallRef, tol: float) -> list[Segment]:
@@ -720,8 +765,8 @@ def apply_geometry_edits(
                     continue
                 new = _Frame(op.start, op.end)
                 h = op.thickness / 2
-                segs = _follow(segs, op, layer, settings)
-                segs += _faces_any(op.id, layer, op.start, op.end, op.thickness)
+                faces = _faces_any(op.id, layer, op.start, op.end, op.thickness)
+                segs = _follow(segs, op, faces, layer, settings)
                 for m in on_wall:  # openings travel with their wall
                     a, b = _marker_span(m, fr)
                     if abs(new.length - fr.length) > tol:  # a length change: the opening keeps its place in the plan
@@ -778,7 +823,7 @@ def apply_geometry_edits(
                 issues += [_gone(op, m, "it was in the removed wall") for m in on_wall]
                 continue
             n_axis, _, n_lo, n_hi, n_rect = _wall(op.start, op.end, op.thickness)
-            segs = _follow(segs, op, layer, settings) + faces_of(op.id, layer, op.start, op.end, op.thickness)
+            segs = _follow(segs, op, faces_of(op.id, layer, op.start, op.end, op.thickness), layer, settings)
             for m in on_wall:  # openings travel with their wall
                 m_lo, m_hi = (m.rect[0], m.rect[2]) if axis == "h" else (m.rect[1], m.rect[3])
                 shift = n_lo - lo if abs((n_hi - n_lo) - (hi - lo)) <= tol else 0.0

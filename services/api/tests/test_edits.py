@@ -743,3 +743,39 @@ def test_removing_either_partition_merges_its_two_rooms():
         assert len(f.rooms) == len(drawn.rooms) - 1, w.id
         assert "room_closed_over_gaps" not in _codes(p), w.id
         assert unbuilt_walls(floor, f.model_dump(mode="json"), [], ops, set()) == [], w.id
+
+
+JOINT_CODES = {"room_outline_open", "unpaired_segment", "room_closed_over_gaps", "edit_target_missing"}
+
+
+def _moved(wall, move=0, thicker=0):
+    across = 1 if wall.centreline.start[1] == wall.centreline.end[1] else 0
+    start, end = (tuple(v + move * (i == across) for i, v in enumerate(p))
+                  for p in (wall.centreline.start, wall.centreline.end))
+    return {"op": "set_wall", "id": "e1", "target": _wall_ref(wall), "start": start, "end": end,
+            "thickness": wall.thickness.value + thicker}
+
+
+@pytest.mark.parametrize("move, thicker", [(0, 20), (0, -20), (50, 0), (-50, 0)])
+def test_a_split_exterior_wall_edits_cleanly_while_its_rooms_close(two, move, thicker):
+    for path in (OPENINGS, two):
+        drawn = _read(path)[1]
+        for w in drawn.walls:
+            p, f = _read(path, [_moved(w, move, thicker)])
+            assert len(f.rooms) == len(drawn.rooms), w.id
+            assert not JOINT_CODES & set(_codes(p)), w.id
+
+
+@pytest.mark.parametrize("ends", [(100, -200), (100, 400), (100, 700), (400, 400)])  # turned; moved inward
+def test_a_turned_wall_keeps_its_joints(two, ends):
+    _, drawn = _read(two)
+    bottom = next(w for w in drawn.walls if w.centreline.start[1] == w.centreline.end[1] == 100)
+    op = {**_moved(bottom), "start": (bottom.centreline.start[0], ends[0]), "end": (bottom.centreline.end[0], ends[1])}
+    p, f = _read(two, [op])
+    assert len(f.rooms) == 2 and not JOINT_CODES & set(_codes(p))
+    before, after = drawn.model_dump(mode="json"), f.model_dump(mode="json")
+    ops = [o.model_dump(mode="json") for o in EditsRequest.model_validate({"edits": [op]}).edits]
+    assert not unbuilt_walls(before, after, [], ops, set())
+    sides = [w for w in after["walls"] if w["centreline"]["start"][0] != w["centreline"]["end"][0]]
+    gone = unbuilt_walls(before, {**after, "walls": sides}, [], ops, set())  # trimmed is fine, vanished is not
+    assert "edit_wall_lost" in [i.code for i in gone]

@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import combinations, pairwise
 
-from shapely import set_precision
+from shapely import set_precision, union_all
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
@@ -28,6 +28,7 @@ class Segment:
     layer: str
     start: Point2
     end: Point2
+    step: bool = False  # a short line an edit added where two wall faces in line part: not a wall face
 
     @property
     def ref(self) -> SourceRef:
@@ -608,13 +609,14 @@ def pair_walls(
         local = replace(settings, tolerance_mm=settings.diagonal_tol_mm, diagonal_walls=False)
         found = []
         for angle, segs in groups:
-            turn = lambda sg, a: Segment(sg.handle, sg.layer, rotate(sg.start, a), rotate(sg.end, a))
+            turn = lambda sg, a: replace(sg, start=rotate(sg.start, a), end=rotate(sg.end, a))
             ws, iss = pair_walls([turn(sg, -angle) for sg in segs], local)
             issues += iss
             found += [PairedWall("", rotate(w.start, angle), rotate(w.end, angle), w.thickness,
                                  tuple(turn(sg, angle) for sg in w.sources), w.cavity) for w in ws]
         walls += found
         walls = [replace(w, id=f"wall-{n:03d}") for n, w in enumerate(walls, 1)]
+    unpaired = [a for a in unpaired if not a.seg.step]  # an edit's step line pairs with nothing by design
     caps = [a for a in unpaired if any(_is_end_cap(a, w, tol) for w in walls)]
     for a in unpaired:
         if a not in caps:
@@ -779,7 +781,7 @@ def find_junctions(
     net = [LineString([s.start, s.end]) for s in lines]
     if diagonal:  # turned lines meet to float noise only: put the nodes on a thousandth-of-a-mm grid
         net = [set_precision(g, tol * 1000) for g in net]
-    faces = polygonize(unary_union(net))
+    faces = polygonize(union_all(net, grid_size=tol * 1000 if diagonal else None))  # also nodes a T on a turned face
     # on the thousandth-mm grid a face next to turned walls overlaps them by strips of that width: not material
     touch = tol * 1000 * sum(math.dist(w.start, w.end) for w in walls) if diagonal else tol
     material = unary_union([f for f in faces if f.intersection(covered).area > touch])

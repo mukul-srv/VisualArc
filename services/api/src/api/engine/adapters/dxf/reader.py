@@ -1446,13 +1446,14 @@ def read_dxf(
     if scope:
         issues += scope.notes
     outline = [*pieces, *virtual]
+    steps = [(s.start, s.end) for s in segments if s.step]
     traced_lines = [(s.start, s.end) for s in segments] if inferred_walls else ()
-    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines) if paired else ([], [])
+    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines, steps) if paired else ([], [])
     if paired and not found and not inferred_walls and settings.close_rooms_when_none:
         # drawn walls that close no room at all: as for traced walls, join the open ends that nearly meet and close
         # the room outline over doorways (inferred, reported); kept only when it makes a room
         fills, virtual, completion_issues = complete(paired, pieces, settings, _drawn_lines(entities, mm, settings))
-        closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines)
+        closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines, steps)
         if closed:
             found, room_issues, outline = closed, closed_issues, [*pieces, *fills, *virtual]
             pieces = [*pieces, *fills]
