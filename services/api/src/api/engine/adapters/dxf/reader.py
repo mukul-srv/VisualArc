@@ -96,7 +96,7 @@ from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
 from api.engine.perceive.complete import complete, doors_from_jambs
-from api.engine.perceive.primitives import _poly, _wcs_xy, floor_prefixes
+from api.engine.perceive.primitives import _poly, _wcs_xy, edges, floor_prefixes
 from api.engine.perceive.reading import Reading, floor_split, read_drawing
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
@@ -189,6 +189,22 @@ def _recognise(doc, e, k: float, cache: dict, settings: Settings):
         block = doc.blocks.get(e.dxf.name)
         cache[key] = None if block is None else classify_block(list(block), e.dxf.name, k * sx, settings)
     return cache[key]
+
+
+def _drawn_lines(entities, mm, settings: Settings) -> list[Segment]:
+    """Every straight line of these entities on any layer, block contents included: evidence only (glazing)."""
+    out: list[Segment] = []
+    for e in entities:
+        if e.dxf.layer.upper() in settings.ignore_layers:
+            continue
+        try:
+            if e.dxftype() == "INSERT":
+                out += _drawn_lines(e.virtual_entities(), mm, settings)
+            elif got := edges(e, mm, settings):
+                out += got[0]
+        except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # a zero-scale block
+            pass
+    return out
 
 
 def _check_blocks(doc, settings: Settings) -> None:
@@ -1435,7 +1451,7 @@ def read_dxf(
     if paired and not found and not inferred_walls and settings.close_rooms_when_none:
         # drawn walls that close no room at all: as for traced walls, join the open ends that nearly meet and close
         # the room outline over doorways (inferred, reported); kept only when it makes a room
-        fills, virtual, completion_issues = complete(paired, pieces, settings)
+        fills, virtual, completion_issues = complete(paired, pieces, settings, _drawn_lines(entities, mm, settings))
         closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines)
         if closed:
             found, room_issues, outline = closed, closed_issues, [*pieces, *fills, *virtual]
@@ -1445,7 +1461,8 @@ def read_dxf(
                 code="room_closed_over_gaps", severity="warning",
                 message=f"the drawn walls close no room, so {len(closed)} room(s) were closed by joining wall ends "
                 f"within {settings.complete_snap_mm:g} mm and outlining openings of up to "
-                f"{settings.complete_virtual_max_mm:g} mm (inferred, not drawn)"))
+                f"{settings.complete_virtual_max_mm:g} mm, or wider where window or door lines span them "
+                "(inferred, not drawn)"))
     if paired and not boundaries and not floor_layer_seen and settings.infer_floor_boundary:
         inferred, note = _infer_boundaries(paired, outline, found, settings)
         boundaries += inferred
