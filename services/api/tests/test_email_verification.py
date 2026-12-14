@@ -35,7 +35,7 @@ def _code(sent) -> str:
 
 
 def _register(c, email="v@verify.example"):
-    return c.post(f"{A}/register", json={"email": email, "password": PW})
+    return c.post(f"{A}/register", json={"email": email, "password": PW, "consent": True})
 
 
 def _expire_code(email):
@@ -98,7 +98,7 @@ def test_live_code_blocks_repointing_the_password(client, sent):
     _register(client, "a@verify.example")
     code1 = _code(sent)
     _expire_cooldown("a@verify.example")
-    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": other}).status_code == 202
+    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": other, "consent": True}).status_code == 202
     assert client.post(f"{A}/verify", json={"email": "a@verify.example", "code": code1}).status_code == 200
     client.post(f"{A}/logout")
     assert client.post(f"{A}/login", json={"email": "a@verify.example", "password": other}).status_code == 401
@@ -108,9 +108,9 @@ def test_live_code_blocks_repointing_the_password(client, sent):
 def test_expired_signup_can_be_retaken_verified_cannot(client, sent):
     _register(client, "e@verify.example")
     _expire_code("e@verify.example")
-    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": "another long password"}).status_code == 202
+    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": "another long password", "consent": True}).status_code == 202
     client.post(f"{A}/verify", json={"email": "e@verify.example", "code": _code(sent)})
-    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": PW}).status_code == 409
+    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": PW, "consent": True}).status_code == 409
     client.post(f"{A}/logout")
     assert client.post(f"{A}/login", json={"email": "e@verify.example", "password": "another long password"}).status_code == 200
 

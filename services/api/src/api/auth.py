@@ -14,7 +14,7 @@ import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlencode, urlsplit
 
 from argon2 import PasswordHasher
@@ -36,6 +36,7 @@ router = APIRouter(prefix="/api/v1/auth")
 COOKIE = "session"
 SESSION_DAYS = 30
 MIN_PASSWORD = 10
+NOTICE_VERSION = "2026-12-14"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _hasher = PasswordHasher()
 # verified against when the email is unknown, so timing does not reveal whether it exists
@@ -192,6 +193,7 @@ class Credentials(BaseModel):
 class RegisterRequest(Credentials):
     password: str = Field(min_length=MIN_PASSWORD, max_length=1024)
     display_name: str | None = Field(None, min_length=1, max_length=100)
+    consent: Literal[True]  # 18+ and agrees to the privacy notice and terms
 
 
 class ProfileRequest(BaseModel):
@@ -229,7 +231,8 @@ def register(req: RegisterRequest):
         user = db.scalar(select(UserRow).where(UserRow.email == req.email))
         if user is None:
             user = UserRow(id=new_id(), email=req.email, password_hash=_hasher.hash(req.password),
-                           display_name=name, email_verified_at=None if need else now)
+                           display_name=name, email_verified_at=None if need else now,
+                           consent_at=now, consent_version=NOTICE_VERSION)
             db.add(user)
         elif need and user.password_hash and user.email_verified_at is None:
             # abandoned sign-up: the newest attempt replaces it, but only once the pending code is
@@ -239,6 +242,7 @@ def register(req: RegisterRequest):
                 if code is not None:
                     db.delete(code)
                 user.password_hash, user.display_name = _hasher.hash(req.password), name
+                user.consent_at, user.consent_version = now, NOTICE_VERSION
             else:
                 send = False  # same 202, nothing changed; /resend covers a lost mail
         else:
@@ -470,6 +474,7 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
                 return "email_exists"
             # unverified sign-up cannot block the real owner: provider-verified login takes it over
             user.password_hash, user.email_verified_at = None, datetime.now(UTC)
+            user.consent_at, user.consent_version = datetime.now(UTC), NOTICE_VERSION
             code = db.get(EmailCodeRow, email)
             if code is not None:
                 db.delete(code)
@@ -479,6 +484,8 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
                 id=new_id(), email=email, password_hash=None,
                 display_name=(p.name or email.split("@")[0]).strip()[:100],
                 email_verified_at=datetime.now(UTC),  # provider-verified
+                # the sign-in buttons carry the same notice as the sign-up checkbox
+                consent_at=datetime.now(UTC), consent_version=NOTICE_VERSION,
             )
             db.add(user)
             db.flush()

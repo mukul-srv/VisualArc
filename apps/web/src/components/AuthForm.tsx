@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { NOT_VERIFIED, credentialErrors, getProviders, login, me, oauthUrl, register, resendCode, safeNext, verifyEmail, type Providers } from "../lib/auth";
 import styles from "./auth.module.css";
+import { LegalLinks } from "./LegalLinks";
 import Wordmark from "./Wordmark";
 
 // OAuth callback error codes (?error=) -> text; anything else is shown as given.
@@ -33,7 +34,7 @@ export function AuthFormView(props: {
   notice?: string;
 }) {
   const { mode, providers, next, errors, busy, onSubmit, embedded, onSwitch, pendingEmail, onVerify, onResend, notice } = props;
-  const [v, setV] = useState({ email: "", password: "", name: "" });
+  const [v, setV] = useState({ email: "", password: "", name: "", consent: false });
   const [code, setCode] = useState("");
   const [showPw, setShowPw] = useState(false);
   const alertRef = useRef<HTMLUListElement>(null);
@@ -109,6 +110,14 @@ export function AuthFormView(props: {
           </span>
         </label>
         {mode === "register" && <small id="password-rule">At least 10 characters.</small>}
+        {mode === "register" && (
+          <label className={styles.consent}>
+            <input name="consent" type="checkbox" required checked={v.consent} onChange={(e) => setV({ ...v, consent: e.target.checked })} />
+            <span>
+              I am 18+ and agree to the <a href="/privacy" target="_blank" rel="noopener">Privacy notice</a> and <a href="/terms" target="_blank" rel="noopener">Terms</a>
+            </span>
+          </label>
+        )}
         <button type="submit" disabled={busy}>
           {busy ? "Please wait…" : title}
         </button>
@@ -120,6 +129,12 @@ export function AuthFormView(props: {
             Continue with {LABEL[p]}
           </a>
         ))}
+      {(providers.github || providers.google) && (
+        <small>
+          Continuing with {(Object.keys(LABEL) as (keyof Providers)[]).filter((p) => providers[p]).map((p) => LABEL[p]).join(" or ")} confirms you are 18+ and agree to the{" "}
+          <a href="/privacy" target="_blank" rel="noopener">Privacy notice</a> and <a href="/terms" target="_blank" rel="noopener">Terms</a>.
+        </small>
+      )}
       </>
       )}
       <p>
@@ -148,12 +163,13 @@ export function AuthFormView(props: {
       </a>
       <h1>{title}</h1>
       {fields}
+      <LegalLinks newTab />
     </main>
     </div>
   );
 }
 
-type Credentials = { email: string; password: string; name: string };
+type Credentials = { email: string; password: string; name: string; consent: boolean };
 
 /** Providers, errors and submit, shared by the /login and /register pages and the landing pop-up. */
 export function useAuthForm(mode: "login" | "register", next: string, onDone: (next: string) => void) {
@@ -167,11 +183,11 @@ export function useAuthForm(mode: "login" | "register", next: string, onDone: (n
     getProviders().then(setProviders);
   }, []);
 
-  async function submit({ email, password, name }: Credentials) {
+  async function submit({ email, password, name, consent }: Credentials) {
     const bad = credentialErrors(email, password, mode);
     if (bad.length) return setErrors(bad);
     setBusy(true);
-    const r = mode === "login" ? await login(email, password) : await register(email, password, name.trim());
+    const r = mode === "login" ? await login(email, password) : await register(email, password, name.trim(), consent);
     setBusy(false);
     if (r.ok && "verify" in r) return askCode(r.email);
     if (r.ok) return onDone(next);

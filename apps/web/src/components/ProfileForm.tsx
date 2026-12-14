@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { logout, me, MIN_PASSWORD, updateProfile, type User } from "../lib/auth";
+import { deleteAccount, EXPORT_URL, logout, me, MIN_PASSWORD, updateProfile, type User } from "../lib/auth";
 import { RetryNotice } from "./RequireAuth";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { Hint } from "./Hint";
 import styles from "./profile.module.css";
 
 export function ProfileForm() {
@@ -14,6 +16,8 @@ export function ProfileForm() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [asking, setAsking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     me().then((r) => {
@@ -30,6 +34,17 @@ export function ProfileForm() {
       setPw({ current: "", next: "" });
     }
     setMsg({ ok: r.ok, text: r.ok ? done : r.message });
+  }
+
+  async function erase(userId: string) {
+    setDeleting(true);
+    const error = await deleteAccount();
+    setDeleting(false);
+    setAsking(false);
+    if (error) return setMsg({ ok: false, text: error });
+    // this browser's copy of the preferences kept under the account (theme stays)
+    Object.keys(localStorage).filter((k) => k.includes(userId)).forEach((k) => localStorage.removeItem(k));
+    window.location.assign(window.location.origin); // a full load: nothing of the signed-out app stays in memory
   }
 
   if (!user && loadError) {
@@ -94,6 +109,14 @@ export function ProfileForm() {
           </label>
           <button type="submit">Change password</button>
         </form>
+        <section>
+          <h2>Your data</h2>
+          <a data-button href={EXPORT_URL} download>Download my data</a>
+          <span>
+            <button type="button" data-variant="danger" onClick={() => setAsking(true)}>Delete account</button>{" "}
+            <Hint text="Also withdraws your consent. Drawings you added to other people's projects stay with those projects." />
+          </span>
+        </section>
         <section className={styles.end}>
           <h2>This session</h2>
           <button
@@ -107,6 +130,11 @@ export function ProfileForm() {
           </button>
         </section>
       </div>
+      {asking && (
+        <ConfirmDialog label="Delete account" confirmLabel="Delete account" busy={deleting} onConfirm={() => erase(user.id)} onCancel={() => setAsking(false)}>
+          Delete your account, projects and uploads for good? This cannot be undone.
+        </ConfirmDialog>
+      )}
     </main>
   );
 }

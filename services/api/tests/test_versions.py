@@ -1,6 +1,5 @@
 """Ownership (404 for everyone else), immutable versions, restore, soft delete."""
 
-import json
 from pathlib import Path
 
 import pytest
@@ -155,18 +154,6 @@ def test_dashboard_and_recent_generations(client, proj):
     for _ in range(11):
         client.post("/api/v1/generations", json={"upload_id": _upload(client), **H})
     assert len(client.get("/api/v1/generations/recent").json()) == 10
-
-
-def test_import_owner_unknown_email(client, tmp_path):
-    from api.importer import import_projects
-
-    pid = "b" * 32
-    d = tmp_path / "projects" / pid
-    d.mkdir(parents=True)
-    (d / "project.json").write_text(json.dumps({"id": pid, "name": "Old", "floors": []}))
-    with pytest.raises(ValueError):
-        import_projects("nobody@test.example")
-    assert import_projects() == (1, 0)  # nothing was imported by the failed call
 
 
 def test_version_cap_prunes_oldest_but_keeps_first_and_newest(client, proj, monkeypatch):

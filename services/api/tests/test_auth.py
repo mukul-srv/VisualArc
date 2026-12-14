@@ -20,7 +20,7 @@ def client():
 
 
 def _register(c, email="Ann@Example.com", pw=PW, **kw):
-    return c.post(f"{A}/register", json={"email": email, "password": pw, **kw})
+    return c.post(f"{A}/register", json={"email": email, "password": pw, "consent": True, **kw})
 
 
 def test_register_logs_in_and_me_works(client):

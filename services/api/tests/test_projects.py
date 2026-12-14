@@ -160,21 +160,3 @@ def test_concurrent_floor_adds_keep_both_floors(client):
     floors = client.get(f"{P}/{pid}").json()["floors"]
     assert sorted(f["id"] for f in floors) == ["floor-0", "floor-1"]
     assert len({f["generation_id"] for f in floors}) == 2
-
-
-def test_import_projects_is_idempotent(client, tmp_path):
-    import json
-
-    from api.importer import import_projects
-
-    pid = "a" * 32
-    d = tmp_path / "projects" / pid
-    d.mkdir(parents=True)
-    (d / "project.json").write_text(json.dumps({"id": pid, "name": "Old", "floors": []}))
-    assert import_projects() == (1, 0)
-    assert import_projects() == (0, 1)
-    assert client.get(f"{P}/{pid}").status_code == 404  # ownerless rows are inaccessible
-    email = client.get("/api/v1/auth/me").json()["email"]
-    assert import_projects(email) == (0, 1)  # --owner claims the ownerless project
-    assert client.get(f"{P}/{pid}").json()["name"] == "Old"
-    assert [v["number"] for v in client.get(f"{P}/{pid}/versions").json()] == [1]

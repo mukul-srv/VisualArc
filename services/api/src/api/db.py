@@ -38,6 +38,9 @@ class UserRow(Base):
     display_name: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # None: code not yet entered
+    # accepted the privacy notice and terms (18+); None: account made before consent was recorded
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consent_version: Mapped[str | None] = mapped_column(String(20))
 
 
 class EmailCodeRow(Base):
@@ -73,7 +76,7 @@ class ProjectRow(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     # the project manifest ({id, name, floors}) as served by GET /projects/{id}
     data: Mapped[dict] = mapped_column(JSONB)
-    # nullable: legacy rows have no owner and stay inaccessible until `import-projects --owner`
+    # nullable: legacy rows have no owner and stay inaccessible
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

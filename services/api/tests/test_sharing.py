@@ -151,7 +151,7 @@ def test_password_register_does_not_claim_invite(proj, owner, tmp_path, monkeypa
     email = "newcomer@example.com"
     _grant(owner, proj, email, "editor")
     c = _anon(tmp_path, monkeypatch)
-    assert c.post("/api/v1/auth/register", json={"email": email, "password": "correct horse 1"}).status_code == 201
+    assert c.post("/api/v1/auth/register", json={"email": email, "password": "correct horse 1", "consent": True}).status_code == 201
     assert c.get(f"{P}/{proj}").status_code == 404  # unverified email: no access
     v = owner.get(f"{P}/{proj}/access").json()
     assert v["invites"] == [{"email": email, "role": "editor", "can_comment": True}] and v["collaborators"] == []
