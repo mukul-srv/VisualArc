@@ -297,6 +297,7 @@ def test_the_upload_route_gives_422_when_the_reader_fails(client, monkeypatch):
     from api.engine.adapters.ifc import reader
 
     monkeypatch.setattr(reader, "_floor", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr("api.uploads.isolated", lambda fn, *args: fn(*args))  # the patch is in this process
     assert client.post("/api/v1/uploads", content=_two_storeys()).status_code == 422
 
 

@@ -386,6 +386,17 @@ def test_a_door_gap_in_both_faces_keeps_the_wall_split():
     assert len(_right_wall_pieces(door)) == 2
 
 
+@pytest.mark.parametrize("off", [2, 3])  # px outside the face line: near enough to count as the face
+def test_short_strokes_along_a_face_across_a_door_gap_keep_the_wall_split(off):
+    def door_with_lettering(img, cv2):
+        cv2.rectangle(img, (480, 250), (520, 280), 255, -1)
+        for x in (494 - off, 506 + off):  # both faces, stroke by stroke across the whole gap
+            for y in range(248, 282, 17):
+                cv2.line(img, (x, y), (x, min(y + 14, 282)), 0, 2)
+
+    assert len(_right_wall_pieces(door_with_lettering)) == 2
+
+
 def test_a_noisy_picture_is_not_quadratic_in_its_pieces():
     import random
     import time

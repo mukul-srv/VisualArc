@@ -174,3 +174,20 @@ def test_two_walls_with_a_gap_narrower_than_any_wall_stay_two_walls():
     walls, issues = pair_walls([_h(f"h{n}", y) for n, y in enumerate((0, 100, 140, 240))])
     assert not any(w.cavity for w in walls) and "cavity_wall_read" not in _codes(issues)
     assert [w.thickness for w in walls] == [100, 100]
+
+
+@pytest.mark.parametrize("flip", [False, True])
+@pytest.mark.parametrize("face", [[(100, 3900)], [(0, 2000), (2000, 4000)]])  # the fourth face shorter, or in pieces
+def test_two_walls_whose_fourth_face_has_its_own_run_stay_two_walls(flip, face):
+    y = (lambda v: 240 - v) if flip else (lambda v: v)
+    lines = [_h(f"h{n}", y(v), 0, 4000) for n, v in enumerate((0, 100, 140))]
+    lines += [_h(f"f{n}", y(240), a, b) for n, (a, b) in enumerate(face)]
+    walls, issues = pair_walls(lines)
+    assert walls and all(w.thickness == 100 and not w.cavity for w in walls)
+    assert {w.start[1] for w in walls} == {50, 190}
+    assert "cavity_wall_read" not in _codes(issues) and "ambiguous_pairing" not in _codes(issues)
+
+
+def test_three_lines_with_nothing_beyond_the_thin_gap_stay_one_cavity_wall():
+    (w,) = pair_walls([_h(f"h{n}", v) for n, v in enumerate((0, 100, 140))])[0]
+    assert w.cavity and w.thickness == 140

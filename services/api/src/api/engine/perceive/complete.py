@@ -4,6 +4,7 @@ reported; nothing here runs for a drawing whose layers are mapped."""
 
 import math
 from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 from dataclasses import replace
 
 from shapely import STRtree
@@ -204,8 +205,29 @@ def _strip(i: int, a: float, b: float, c: float, t: float) -> Polygon:
     return box(a, c - h, b, c + h) if i == 0 else box(c - h, a, c + h, b)
 
 
+def _spanned(lines: Sequence[Segment], i: int, c: float, t: float, a: float, b: float, settings: Settings) -> bool:
+    """Lines inside the wall strip run from one jamb of the gap a..b to the other: drawn glazing (window frames, a
+    sliding door). They must stop at the jambs (a grid line running through is none) and be on two faces or more."""
+    lo, hi = sorted((a, b))
+    slack = settings.role_face_tolerance_mm
+    found = []
+    for s in lines:
+        (p, q), across = sorted((s.start[i], s.end[i])), (s.start[1 - i], s.end[1 - i])
+        if (all(abs(v - c) <= t / 2 + slack for v in across) and lo - t <= p < q <= hi + t
+                and q > lo and p < hi):
+            found.append((p, q, round(across[0])))
+    if len({f[2] for f in found}) < 2:
+        return False
+    reach = lo
+    for p, q, _ in sorted(found):
+        if p > reach + settings.heal_gap_max_mm:
+            break
+        reach = max(reach, q)
+    return reach >= hi - settings.heal_gap_max_mm
+
+
 def complete(
-    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings
+    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings, drawn: Sequence[Segment] = ()
 ) -> tuple[list[JunctionPiece], list[JunctionPiece], list[Issue]]:
     """(solid fills, virtual room edges, issues) for the open wall ends. The walls keep their measured lengths.
     shortcut: axis-aligned walls only, add rotated frames when traced diagonal plans need it."""
@@ -236,6 +258,7 @@ def complete(
             continue
         gap, short, t = min(hits, key=lambda h: (h[0], h[1]))
         j, tc, tlo, thi = _span(t)
+        straight_on = j == i
         ids = [w.id, t.id]
         if gap <= snap:
             far = end + out * (gap + (t.thickness if j != i else 0))
@@ -251,7 +274,8 @@ def complete(
                     fills.append(JunctionPiece(f"junction-gap-{len(fills) + 1:03d}", _ring(part), ids))
                     joined.append((w, t))
                     added.append(part)
-        elif gap <= settings.complete_virtual_max_mm and short <= tol:
+        elif short <= tol and (gap <= settings.complete_virtual_max_mm
+                               or (straight_on and _spanned(drawn, i, c, w.thickness, end, end + out * gap, settings))):
             virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}",
                                          _ring(_strip(i, end, end + out * gap, c, w.thickness)), ids))
             closed.append((w, t))
@@ -263,7 +287,8 @@ def complete(
           f"drawn): {', '.join(f.id for f in fills)}")),
         ("room_closed_virtually", closed,
          (f"opening(s) of up to {settings.complete_virtual_max_mm:g} mm between a wall end and a wall were closed "
-          "for the room outline only; nothing solid was built there")),
+          "for the room outline only (a wider one only where window or door lines span it); nothing solid was "
+          "built there")),
     ):
         if found:
             issues.append(Issue(

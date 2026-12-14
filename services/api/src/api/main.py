@@ -15,11 +15,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from api import auth, verification
+from api import auth, logs, verification
 from api import building as _building  # noqa: F401  (registers its routes on the projects routers)
 from api import exports as _exports  # noqa: F401
 from api import plan_overlay as _plan_overlay  # noqa: F401
 from api import underlays as _underlays  # noqa: F401
+from api.account import router as account_router
 from api.auth import router as auth_router
 from api.bakes import public_router as bakes_public
 from api.db import session
@@ -41,6 +42,8 @@ def check_secrets() -> None:
     auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
     if os.environ.get("SESSION_SECRET"):
         return
+    if os.environ.get("ENV", "").strip().lower() == "production":
+        raise RuntimeError("SESSION_SECRET must be set (ENV=production)")
     if verification.required() or any(auth.configured_providers().values()):
         raise RuntimeError("SESSION_SECRET must be set (email verification or OAuth is enabled)")
 
@@ -51,8 +54,12 @@ log = logging.getLogger(__name__)
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     check_secrets()
-    recover_jobs()  # single runner: jobs left running by a dead process can never finish
-    yield
+    stop_logging = logs.setup()
+    try:
+        recover_jobs()  # single runner: jobs left running by a dead process can never finish
+        yield
+    finally:
+        stop_logging()
 
 
 def _load_dotenv() -> None:
@@ -76,6 +83,8 @@ async def _busy(_: Request, e: Busy) -> JSONResponse:
     return JSONResponse({"detail": str(e)}, status_code=429)
 
 
+app.add_middleware(logs.RequestLog)  # added first = innermost: CORS and session headers still apply
+
 # Browser origins allowed to call the API (local web dev by default).
 _ORIGINS = os.environ.get(
     "API_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
@@ -98,6 +107,7 @@ app.add_middleware(
     https_only=os.environ.get("AUTH_COOKIE_SECURE", "").lower() in ("1", "true", "yes"),
 )
 app.include_router(auth_router)
+app.include_router(account_router)
 app.include_router(uploads_router)
 app.include_router(generations_router)
 app.include_router(projects_router)

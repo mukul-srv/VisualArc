@@ -263,6 +263,8 @@ def test_defaults_match_document_08():
         "extrusion_tolerance": 1e-6,
         "max_dxf_bytes": 5 * 2**20,
         "dwg_convert_timeout_s": 120.0,
+        "parser_timeout_s": 120.0,
+        "parser_memory_bytes": 2 * 1024**3,
         "underlay_max_bytes": 15 * 1024 * 1024,
         "underlay_max_pixels": 40_000_000,
         "underlay_max_side_px": 4096,

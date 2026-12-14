@@ -5,7 +5,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 test("profile display name saves and survives a reload", async ({ page }) => {
   const email = `qa-profile-${Date.now()}@e2e.test`;
-  const reg = await page.request.post("/api/v1/auth/register", { data: { email, password: "ten-chars!!", display_name: "Before Name" } });
+  const reg = await page.request.post("/api/v1/auth/register", { data: { email, password: "ten-chars!!", display_name: "Before Name", consent: true } });
   expect(reg.status()).toBe(201);
   await page.goto("/app/profile");
   await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();

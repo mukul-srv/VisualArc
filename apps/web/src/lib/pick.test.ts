@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { expect, test } from "vitest";
-import { openingFrame, pickElement, rayOpening } from "./pick";
+import { describe, expect, it, test } from "vitest";
+import { openingFrame, pickElement, rayOpening, surfaceDistance } from "./pick";
 import { describeElement, type ElementData, type OpeningData } from "./selection";
 
 const diag = { span: { start: [0, 0], end: [1000, 1000] }, height: { value: 2100 }, sill_height: { value: 0 } } as unknown as OpeningData;
@@ -84,4 +84,23 @@ test("facade panel: no raw id, floors and doors in plain words, a floor's own na
   expect(d.rows.slice(0, 2).map((r) => r.value)).toEqual(["Terrace", "Door 1"]);
   expect(describeElement({ id: "x", type: "facade_part", part: "plinth", floor_id: "floor-2" } as ElementData).rows[0].value).toBe("Floor 2");
   expect(describeElement({ id: "o", type: "facade_part", part: "lintel", host_id: "opening-004" } as ElementData).rows[0].value).toBe("Opening 4");
+});
+
+describe("surfaceDistance", () => {
+  const wall = () => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.2), new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }));
+    m.position.y = 1.5;
+    m.userData = { type: "wall" };
+    m.updateMatrixWorld();
+    return m;
+  };
+  const ray = (y: number) => new THREE.Ray(new THREE.Vector3(0, y, 5), new THREE.Vector3(0, 0, -1));
+
+  it("stops at a wall, and not at what the cutaway removed", () => {
+    const m = wall();
+    expect(surfaceDistance([m], ray(2))).toBeCloseTo(4.9);
+    m.material.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), 1.2)]; // cut at 1.2 m
+    expect(surfaceDistance([m], ray(2))).toBe(Infinity);
+    expect(surfaceDistance([m], ray(1))).toBeCloseTo(4.9);
+  });
 });

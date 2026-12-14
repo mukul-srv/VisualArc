@@ -14,11 +14,12 @@ from pathlib import Path
 import ezdxf
 import pdfplumber
 import pypdfium2 as pdfium
+from PIL import Image
 
 from api.engine.adapters.dxf.reader import InputError
 from api.engine.canonical.model import Issue
 from api.engine.limits import parser_slot
-from api.engine.settings import DEFAULTS
+from api.engine.settings import DEFAULTS, Settings
 
 MAX_PAGES = 50
 MAX_OBJECTS = 50_000  # vector objects per page: a backstop like the DXF entity limit, converted before reading
@@ -216,3 +217,22 @@ def _convert(src: Path, dst: Path, page_number: int, mm_per_pt: float) -> list[I
                              dxfattribs={"layer": "PDF-TEXT", "insert": (t["x"] * mm_per_pt, t["y"] * mm_per_pt)})
     doc.saveas(dst)
     return issues
+
+
+def render_first_page(data: bytes, settings: Settings = DEFAULTS) -> Image.Image:
+    """Page 1 of a PDF as a picture (a scan, or any drawing used as a backdrop). ValueError = rejected."""
+    try:
+        doc = pdfium.PdfDocument(data)
+    except pdfium.PdfiumError as e:
+        raise InputError("this PDF could not be opened (corrupt or password protected)") from e
+    try:
+        if len(doc) == 0:
+            raise InputError("the PDF has no pages")
+        page = doc[0]
+        w, h = page.get_size()
+        scale = min(settings.underlay_pdf_dpi / 72, settings.underlay_max_side_px / max(w, h))
+        if w * scale * h * scale > settings.underlay_max_pixels:
+            raise InputError("the PDF page is too large to render")
+        return page.render(scale=scale).to_pil().convert("RGB")
+    finally:
+        doc.close()

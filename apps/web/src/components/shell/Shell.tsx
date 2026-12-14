@@ -33,6 +33,7 @@ import { Inspector, inspectorTabOf, type InspectorTab } from "./Inspector";
 import { MenuBar } from "./MenuBar";
 import { ShellContext, type ShellSlots } from "./slots";
 import { Splitter } from "./Splitter";
+import { LegalLinks } from "../LegalLinks";
 import styles from "./shell.module.css";
 import Icon from "../Icon";
 import { useExit } from "../../lib/use-exit";
@@ -424,6 +425,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
       />
       <footer className={styles.status}>
         <span role="status">{jobStatus(jobs) ?? notice ?? "Ready"}</span>
+        <LegalLinks newTab className={styles.legal} />
       </footer>
       {paletteOpen && <CommandPalette key={paletteKey} ctx={ctx} search={paletteMode === "search" ? searchIndex : null} onClose={() => setPaletteOpen(false)} />}
       <Mascot ctx={ctx} issues={activeIssues} element={(tabs.active && elementByTab[tabs.active]) || null} />

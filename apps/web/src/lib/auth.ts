@@ -40,8 +40,8 @@ export const login = (email: string, password: string, f: Fetch = fetch) =>
 // With email verification on, register answers 202 `{verify, email}` (no session yet) instead of the user.
 export type Registered = User | { verify: true; email: string };
 
-export const register = (email: string, password: string, display_name: string, f: Fetch = fetch) =>
-  send<Registered>(() => call("/register", "POST", { email, password, ...(display_name ? { display_name } : {}) }, f));
+export const register = (email: string, password: string, display_name: string, consent: boolean, f: Fetch = fetch) =>
+  send<Registered>(() => call("/register", "POST", { email, password, consent, ...(display_name ? { display_name } : {}) }, f));
 
 export const verifyEmail = (email: string, code: string, f: Fetch = fetch) =>
   send<User>(() => call("/verify", "POST", { email, code }, f));
@@ -70,6 +70,20 @@ export const updateProfile = (
   body: { display_name?: string; current_password?: string; new_password?: string },
   f: Fetch = fetch,
 ) => send<User>(() => call("/profile", "PATCH", body, f));
+
+export const EXPORT_URL = "/api/v1/auth/export";
+
+// 204 has no body, so this answers with an error message or null.
+export const deleteAccount = async (f: Fetch = fetch): Promise<string | null> => {
+  try {
+    const res = await call("/account", "DELETE", undefined, f);
+    if (res.ok) return null;
+    const detail = (await res.json().catch(() => null))?.detail;
+    return typeof detail === "string" ? detail : "Could not delete the account. Try again.";
+  } catch {
+    return "Could not delete the account. Try again.";
+  }
+};
 
 export const getProviders = async (f: Fetch = fetch): Promise<Providers> => {
   try {

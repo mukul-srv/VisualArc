@@ -1,7 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
 
 const SLOW = { timeout: 90_000 };
+test.use({ hasTouch: true }); // the walk stick is a touch control
 
 test("job toasts: success goes by itself, a failure stays and leads to the Jobs panel", async ({ page }) => {
   test.setTimeout(180_000);
@@ -29,6 +30,19 @@ test("job toasts: success goes by itself, a failure stays and leads to the Jobs 
     expect(box.x + box.width <= mascot!.x || box.y + box.height <= mascot!.y || box.y >= mascot!.y + mascot!.height).toBe(true);
   }
   await expectNoA11yViolations(page, ["target-size"]);
+  // back on the 3D view: the toast stays above the dock and the walk stick, and out of sight under an open dock menu
+  await page.goBack();
+  const bar = page.getByRole("toolbar", { name: "Viewer tools" });
+  await expect(bar).toBeVisible(SLOW);
+  const above = (el: Locator) => expect.poll(async () => { const t = (await show.boundingBox())!, b = (await el.boundingBox())!; return t.y + t.height <= b.y; }).toBe(true);
+  await above(bar);
+  const view = bar.getByRole("button", { name: "View", exact: true });
+  await view.click();
+  await expect(toasts).toHaveCSS("opacity", "0");
+  await view.click();
+  await expect(toasts).toHaveCSS("opacity", "1");
+  await bar.getByRole("button", { name: "Walk", exact: true }).click(SLOW);
+  await above(page.getByRole("group", { name: "Walk stick" }));
   const toggle = page.getByRole("button", { name: "Explorer", exact: true });
   if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.press("Enter");
   await show.click();

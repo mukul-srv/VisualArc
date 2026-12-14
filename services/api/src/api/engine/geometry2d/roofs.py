@@ -144,9 +144,10 @@ def drawn_outline(
 
 def wall_outlines(shapes: list[Polygon], settings: Settings = DEFAULTS) -> list[Outline]:
     """Exterior ring of each connected part of the union of `shapes` (holes = rooms are roofed)."""
-    from shapely.ops import unary_union
+    from shapely import union_all
 
-    u = unary_union(shapes)
+    # grid snap: abutting pieces differ by float noise, which left seams that split the outline differently per platform
+    u = union_all(shapes, grid_size=settings.tolerance_mm)
     out = []
     for g in getattr(u, "geoms", [u]):
         if isinstance(g, Polygon) and g.area > settings.tolerance_mm:

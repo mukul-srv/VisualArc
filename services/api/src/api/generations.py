@@ -22,6 +22,7 @@ from api.engine.adapters.ifc.reader import is_ifc, read_ifc
 from api.engine.adapters.pdf.reader import is_pdf
 from api.engine.canonical.model import Issue, Project
 from api.engine.conventions import resolve
+from api.engine.isolate import isolated
 from api.engine.parameters import PARAMS
 from api.engine.settings import DEFAULTS
 from api.pipeline import has_blocking, write_artifacts
@@ -133,7 +134,7 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
             raise HTTPException(422, "floors imported from IFC cannot be edited")
         scope = floor.get("scope")
         try:
-            return read_ifc(upload_path(req.upload_id), next(iter(scope.handles)) if scope else None,
+            return isolated(read_ifc, upload_path(req.upload_id), next(iter(scope.handles)) if scope else None,
                             floor.get("floor_id"), floor.get("floor_name"), floor.get("floor_elevation"),
                             floor.get("elevation_assumed"))
         except InputError as e:

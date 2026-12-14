@@ -26,6 +26,7 @@ class _Line:
     u: np.ndarray  # unit direction, angle in [0, pi)
     spans: list[tuple[float, float]] = field(default_factory=list)  # drawn intervals along u from o
     longest: float = 0.0  # longest single piece merged in: lettering is only short pieces
+    parts: list[tuple[float, float]] = field(default_factory=list)  # the pieces themselves, like `spans` but not united
 
     @property
     def n(self) -> np.ndarray:
@@ -51,7 +52,7 @@ def _from_piece(x1: float, y1: float, x2: float, y2: float) -> _Line:
         u = -u
     o = np.array([x1, y1], float)
     a, b = sorted((0.0, float(d @ u)))
-    return _Line(o, u, [(a, b)], b - a)
+    return _Line(o, u, [(a, b)], b - a, [(a, b)])
 
 
 def _union(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -62,6 +63,12 @@ def _union(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
         else:
             out.append([a, b])
     return [(a, b) for a, b in out]
+
+
+def _onto(k: _Line, l: _Line, spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Intervals along line `l` as intervals along line `k`."""
+    ends = [(float((l.o + l.u * a - k.o) @ k.u), float((l.o + l.u * b - k.o) @ k.u)) for a, b in spans]
+    return [(min(a, b), max(a, b)) for a, b in ends]
 
 
 def merge_collinear(lines: list[_Line], s: Settings = DEFAULTS) -> list[_Line]:
@@ -85,9 +92,8 @@ def merge_collinear(lines: list[_Line], s: Settings = DEFAULTS) -> list[_Line]:
         if len(hit):
             ki = int(hit[0])
             k = out[ki]
-            k.spans = _union(k.spans + [(float((l.o + l.u * a - k.o) @ k.u), float((l.o + l.u * b - k.o) @ k.u))
-                                        for a, b in l.spans])
-            k.spans = [(min(a, b), max(a, b)) for a, b in k.spans]
+            k.spans = _union(k.spans + _onto(k, l, l.spans))
+            k.parts += _onto(k, l, l.parts)
             k.longest = max(k.longest, l.longest)
             E[ki] = k.extent
         else:
@@ -215,16 +221,18 @@ def _dir(w: dict) -> np.ndarray:
     return d / np.linalg.norm(d)
 
 
-def _face_runs(lines: list[_Line], A: _Arr, a: dict, u: np.ndarray, t: float, lo: float, hi: float, s: Settings) -> bool:
+def _face_runs(lines: list[_Line], A: _Arr, a: dict, u: np.ndarray, t: float, lo: float, hi: float, min_len: float,
+               s: Settings) -> bool:
     """At every point of lo..hi along wall `a` (t px thick, direction `u`) some face line is drawn: lettering breaks one
-    face, an opening breaks both at the same place, so holes in different faces at different places still join."""
+    face, an opening breaks both at the same place, so holes in different faces at different places still join. Only
+    pieces of at least `min_len` px count: lettering drawn on a face across an opening is not the face."""
     n = np.array([-u[1], u[0]])
     on = np.flatnonzero((np.abs(A.u @ u) >= math.cos(math.radians(s.raster_angle_tol_deg)))
                         & (np.abs(np.abs((A.o - a["p"][0]) @ n) - t / 2) <= s.raster_merge_perp_px))
     spans = []
     for k in on:
         l, base, sign = lines[k], float((lines[k].o - a["p"][0]) @ u), float(lines[k].u @ u)
-        spans += [tuple(sorted((base + sign * x, base + sign * y))) for x, y in l.spans]
+        spans += [tuple(sorted((base + sign * x, base + sign * y))) for x, y in l.parts if y - x >= min_len]
     reach = lo
     for x, y in sorted(spans):  # drawn spans in order, holes up to the merge gap count as drawn
         if x > reach + s.raster_merge_gap_px:
@@ -239,6 +247,7 @@ def _join_split(walls: list[dict], m: float, s: Settings, lines: list[_Line] | N
     face but not the other (an opening breaks both): with `lines`, join when a face line runs across the gap."""
     cos = math.cos(math.radians(s.raster_angle_tol_deg))
     A = _Arr(lines) if lines else None
+    min_len = max(s.raster_min_len_px, s.raster_min_len_mm / m)
     walls = list(walls)
     again = True
     while again:  # a merged wall may now meet an earlier one, so repeat whole passes (few) instead of restarting per merge
@@ -269,7 +278,7 @@ def _join_split(walls: list[dict], m: float, s: Settings, lines: list[_Line] | N
                 mid = a["p"][0] + u * (lo + hi) / 2
                 if gap > 0 and not any(k not in (i, j - 1) and any(np.linalg.norm(q - mid) <= max(gap, t) for q in c["p"])
                                        for k, c in enumerate(walls)) \
-                        and not (A is not None and a["kind"] == "double" and _face_runs(lines, A, a, u, t, lo, hi, s)):
+                        and not (A is not None and a["kind"] == "double" and _face_runs(lines, A, a, u, t, lo, hi, min_len, s)):
                     continue
                 s0, s1 = min(ia[0], ib[0]), max(ia[1], ib[1])
                 walls[i] = {**a, "p": (a["p"][0] + u * s0, a["p"][0] + u * s1), "t": max(a["t"], b["t"])}

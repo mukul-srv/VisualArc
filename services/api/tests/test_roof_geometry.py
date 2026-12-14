@@ -15,7 +15,7 @@ from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.canonical.model import Measured, Param, Roof
 from api.engine.exporters.ifc import build_ifc
 from api.engine.geometry2d import roofs as roofs_mod
-from api.engine.geometry2d.roofs import Outline, eave_ring, plan_roofs
+from api.engine.geometry2d.roofs import Outline, eave_ring, plan_roofs, wall_outlines
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
 from api.engine.geometry3d.roof_parts import _is_ridge, build_roof_parts
 from api.engine.settings import DEFAULTS
@@ -405,3 +405,11 @@ def test_the_node_merge_keeps_its_loud_error_for_coincident_ring_vertices():
     ring = [(0.0, 0.0), (4000.0, 0.0), (2000.0, 2000.0), (4000.0, 4000.0), (0.0, 4000.0), (2000.0, 2000.0)]
     with pytest.raises(SkeletonError, match="merged"):
         _faces(ring, [(x, y, 0.0) for x, y in ring], [], 1e-6)  # vertices 2 and 5 are one point, not neighbours
+
+
+def test_wall_pieces_abutting_to_float_noise_give_one_roof_outline_and_coplanar_facets_no_ridge():
+    pieces = [Polygon([(0, 0), (1000, 0), (1000, 200), (0, 200)]),
+              Polygon([(1000 + 1e-10, 0), (2000, 0), (2000, 200), (1000 + 1e-10, 200)])]
+    assert len(wall_outlines(pieces)) == 1
+    face = np.array([(0, 0, 0), (1000, 0, 0), (1000, 1000, 500), (0, 1000, 500)], dtype=float)
+    assert not _is_ridge(face, face + [0, 0, 1e-10])

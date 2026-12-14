@@ -74,6 +74,7 @@ test("a phone user uploads a plan, furnishes, bakes and walks it", async ({ page
   await page.goto("/register");
   await page.getByLabel("Email").fill(e2eEmail("gate"));
   await page.getByLabel("Password", { exact: true }).fill("e2e-password-1234");
+  await page.getByRole("checkbox", { name: /I am 18/ }).check();
   await page.getByRole("button", { name: "Create account" }).tap();
   await expect(page).toHaveURL(/\/app/, { timeout: 30_000 });
 

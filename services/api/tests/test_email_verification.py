@@ -35,7 +35,7 @@ def _code(sent) -> str:
 
 
 def _register(c, email="v@verify.example"):
-    return c.post(f"{A}/register", json={"email": email, "password": PW})
+    return c.post(f"{A}/register", json={"email": email, "password": PW, "consent": True})
 
 
 def _expire_code(email):
@@ -98,7 +98,7 @@ def test_live_code_blocks_repointing_the_password(client, sent):
     _register(client, "a@verify.example")
     code1 = _code(sent)
     _expire_cooldown("a@verify.example")
-    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": other}).status_code == 202
+    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": other, "consent": True}).status_code == 202
     assert client.post(f"{A}/verify", json={"email": "a@verify.example", "code": code1}).status_code == 200
     client.post(f"{A}/logout")
     assert client.post(f"{A}/login", json={"email": "a@verify.example", "password": other}).status_code == 401
@@ -108,9 +108,9 @@ def test_live_code_blocks_repointing_the_password(client, sent):
 def test_expired_signup_can_be_retaken_verified_cannot(client, sent):
     _register(client, "e@verify.example")
     _expire_code("e@verify.example")
-    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": "another long password"}).status_code == 202
+    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": "another long password", "consent": True}).status_code == 202
     client.post(f"{A}/verify", json={"email": "e@verify.example", "code": _code(sent)})
-    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": PW}).status_code == 409
+    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": PW, "consent": True}).status_code == 409
     client.post(f"{A}/logout")
     assert client.post(f"{A}/login", json={"email": "e@verify.example", "password": "another long password"}).status_code == 200
 
@@ -221,3 +221,12 @@ def test_oauth_still_refuses_verified_password_account(client, sent, monkeypatch
     _oauth_profile(monkeypatch, "ok@verify.example", "ok-1")
     r = TestClient(app).get(f"{A}/oauth/google/callback", follow_redirects=False)
     assert r.headers["location"] == "/login?error=email_exists"
+
+
+def test_code_sending_and_checking_share_the_per_ip_limit(sent, client, monkeypatch):
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "3")
+    assert _register(client, "lim@verify.example").status_code == 202
+    assert client.post(f"{A}/resend", json={"email": "lim@verify.example"}).status_code == 204
+    assert client.post(f"{A}/verify", json={"email": "lim@verify.example", "code": "000000"}).status_code == 400
+    for path, body in (("resend", {"email": "other@verify.example"}), ("register", {"email": "o@verify.example", "password": PW})):
+        assert client.post(f"{A}/{path}", json=body).status_code == 429

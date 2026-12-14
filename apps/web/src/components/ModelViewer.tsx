@@ -11,8 +11,8 @@ import { buildFloorFinishes, defaultMaterials, paintRoof, paintStaged, STYLES, u
 import { buildTrim } from "@/lib/trim";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
-import { buildFurniture, disposeFurniture, floorTop } from "@/lib/furniture";
-import { arriving, type Piece, type Pt, type RoomIn, type RoomType } from "@/lib/furnish";
+import { buildFurniture, disposeFurniture, floorTop, updateFurniture } from "@/lib/furniture";
+import { arriving, type FloorIn, type Piece, type Pt, type RoomIn, type RoomType } from "@/lib/furnish";
 import { createChoices, putFurnishAs, withChoices, type FurnishMap } from "@/lib/furnish-as";
 import { FurnishAs, type EmptyRoom } from "@/components/FurnishAs";
 import { createFurnitureEdits, inRoom, innerPoint, newPieceId, pushOp, putFurniture, resetRoom, swapOptions, undoOp, type FurnitureOp } from "@/lib/furniture-edits";
@@ -25,6 +25,7 @@ import { floorAtHeight, floorState, GAP, manifestBuilding, placements, type View
 import { setGhost } from "@/lib/ghost";
 import { BuildingControls, BuildingStats } from "@/components/BuildingControls";
 import { emitOpenInspector, onProjectsChanged } from "@/lib/shell-events";
+import { useCompact } from "./viewer/Pop";
 import { hrefs } from "@/lib/tabs";
 import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manifest } from "@/lib/project";
 import { resolveStem } from "@/lib/model-stem";
@@ -73,6 +74,7 @@ import { CEILING_LAYER, layerCeilings, modelBox, spawnPoint } from "@/lib/walk";
 import { measure, snapPoint, type Measurement, type SnapKind } from "@/lib/measure";
 import { describeElement, describeOpening, describeRoom, m2, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
 import { themeColor } from "@/lib/theme-color";
+import { downloadGlb } from "@/lib/export-glb";
 import { downloadClip, MAX_MS, recordCanvas } from "@/lib/record-clip";
 import "@/styles/viewer.css";
 
@@ -91,6 +93,7 @@ export type ModelViewerParams = {
 export function ModelViewer({ params, active = true, focused = true, embedded = false, onClose }: { params: ModelViewerParams; active?: boolean; focused?: boolean; embedded?: boolean; onClose?: () => void }) {
   const [retry, setRetry] = useState(0); // "Retry" after a failed load resolves the model again
   const saveModel = useSaveModel();
+  const compact = useCompact(); // a phone has no inspector on screen: the measurement shows over the scene
   const inShell = useInShell(); // in the shell the side panels render into its inspector, not over the scene
   const glCanvas = useRef<HTMLCanvasElement | null>(null);
   const embeddedRef = useRef(embedded);
@@ -195,7 +198,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const pieceEditor = useRef<ReturnType<typeof createPieceEditor> | null>(null);
   const planRooms = useRef(new Map<string | null, RoomIn[]>());
   const allowEdit = useRef(false);
-  const moveSelected = useRef<(sel: Selected, x: number, y: number) => void>(() => {});
+  const moveSelected = useRef<(sel: Selected, x: number, y: number, rot: number) => void>(() => {});
   const selectAfter = useRef<{ floor: string; id: string } | null>(null); // a piece just added: selected once its floor is rebuilt
   const [catalogue, setCatalogue] = useState<Entry[] | null>(null);
   useEffect(() => {
@@ -666,6 +669,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       enabled: () => allowEdit.current && !walker.pos && !measureOn,
       walking: () => !!walker.pos,
       room: (floor, id) => planned.get(floor)?.find((r) => r.id === id),
+      floor: (floor) => floorData.get(floor),
+      occluders: pickable,
       accent: () => accent,
       onSelect: (sel) => {
         setSelPiece(sel);
@@ -675,7 +680,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           setPanel(null);
         }
       },
-      onMove: (sel, x, y) => moveSelected.current(sel, x, y),
+      onMove: (sel, x, y, rot) => moveSelected.current(sel, x, y, rot),
     });
 
     // --- walk mode (T23): WASD/arrows move, drag looks around, Esc or the button exits
@@ -732,7 +737,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     toggleWalk.current = () => (walker.pos ? exitWalk() : enterWalk());
     // shortcut: the tour covers the active floor only, plan stair legs when a whole-building tour is wanted
-    const floorData = new Map<string | null, TourFloor>(); // each floor's canonical, once loaded
+    const floorData = new Map<string | null, TourFloor & FloorIn>(); // each floor's canonical, once loaded
     let touring: WorldTour | null = null;
     const jump = (stop: number) => {
       if (!touring) return;
@@ -1177,21 +1182,32 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               let drawn: string | null = null; // the choices this floor was last built with
               let round = 0;
               let group: THREE.Group | null = null;
+              let builtAs = ""; // the room types the group and its finishes were built for
+              let untrimmed = 0;
               const stage = () => {
                 const floor = withChoices({ ...fl, stairs }, l.id ?? "", choicesRef.current);
                 const ops = furnitureRef.current[l.id ?? ""] ?? [];
-                const sig = floor.rooms.map((r: RoomIn) => r.as ?? "").join() + "|" + JSON.stringify(ops) + (loadedIndex() === undefined ? "" : "|c");
+                const types = floor.rooms.map((r: RoomIn) => r.as ?? "").join();
+                const sig = types + "|" + JSON.stringify(ops) + (loadedIndex() === undefined ? "" : "|c");
                 if (sig === drawn) return;
                 drawn = sig;
                 const mine = ++round; // an older build's models landing late must not settle this one
                 unstaged.add(l.id);
                 bk.stale(); // the baked copies come off before their meshes are freed
-                if (group) {
+                let kept = types === builtAs ? group : null; // edits only: the group is updated in place
+                if (group && !kept) {
                   staging.delete(group);
                   disposeFurniture(group);
                   group = null;
                 }
-                const f = buildFurniture(floor, y0, () => !disposed && mine === round && refresh(), ops);
+                builtAs = types;
+                const upgraded = () => !disposed && mine === round && refresh();
+                const f = kept ? updateFurniture(kept, floor, y0, upgraded, ops) : buildFurniture(floor, y0, upgraded, ops);
+                if (kept && !f.count) {
+                  staging.delete(kept);
+                  disposeFurniture(kept);
+                  kept = group = null;
+                }
                 const dress = () => {
                   const old = finishes.get(root);
                   if (old) disposeFurniture(old); // the textures stay in the shared cache
@@ -1205,8 +1221,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   trims.set(root, trim.group);
                   return trim.skipped;
                 };
-                let untrimmed = 0;
-                if (f.count) {
+                if (kept) {
+                  // same rooms: the finishes and trim stand
+                } else if (f.count) {
                   group = f.group;
                   group.userData.floorId = l.id;
                   root.add(group);
@@ -1219,6 +1236,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                     setCutOn(true);
                   }
                 } else {
+                  untrimmed = 0;
                   [finishes, trims].forEach((m) => {
                     const old = m.get(root);
                     if (old) disposeFurniture(old);
@@ -1527,10 +1545,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     }
   }, [canEdit, walking]);
   useEffect(() => {
-    moveSelected.current = (sel, x, y) => {
+    moveSelected.current = (sel, x, y, rot) => {
       if (!sel.room) return;
       const at = innerPoint(sel.room);
-      saveOps(sel.floor, (ops) => pushOp(ops, { op: "move", piece: sel.piece.id, at, x, y, rot: nowOf(sel.floor, sel.piece).rot }));
+      saveOps(sel.floor, (ops) => pushOp(ops, { op: "move", piece: sel.piece.id, at, x, y, rot }));
     };
   });
   const editBar =
@@ -1551,9 +1569,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         onAdd={(kind) => {
           if (!barFloor || !barRoom) return;
           const at = innerPoint(barRoom);
+          const spot = pieceEditor.current?.place(barFloor, barRoom, kind, at);
+          if (!spot) return setHint("No free spot for it in this room.");
           const id = newPieceId(editsFor(barFloor).ops, []);
           selectAfter.current = { floor: barFloor, id };
-          saveOps(barFloor, (ops) => pushOp(ops, { op: "add", id, room_at: at, kind, x: at[0], y: at[1], rot: 0 }));
+          saveOps(barFloor, (ops) => pushOp(ops, { op: "add", id, room_at: at, kind, x: Math.round(spot.x), y: Math.round(spot.y), rot: spot.rot }));
         }}
         onReset={() => barFloor && barRoom && saveOps(barFloor, (ops) => resetRoom(ops, barRoom))}
         onUndo={() => barFloor && saveOps(barFloor, undoOp)}
@@ -1600,6 +1620,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       .then((clip) => { if (recDiscard.current) return; downloadClip(clip, manifest?.name ?? "model"); setRecNote("Clip saved to your downloads."); })
       .catch((e: Error) => setRecNote(e.message))
       .finally(() => { clearInterval(tick); recCtl.current = null; setRecLeft(null); });
+  };
+  const exportGlb = () => {
+    const floors = (target?.loads ?? []).map((l) => ({ url: l.url, offset: buildingRef.current?.floors.find((f) => f.id === l.id)?.offset }));
+    setRecNote("Preparing GLB…");
+    downloadGlb(floors, manifest?.name ?? "model")
+      .then(() => setRecNote("GLB saved to your downloads."))
+      .catch((e: Error) => setRecNote(`GLB export failed: ${e.message}`));
   };
   useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : null);
   useTabCrumbs(
@@ -1702,6 +1729,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const live = !failed && !noGl;
   const transient = !(dims !== null && status.endsWith(dims)) && !status.startsWith("loading") && !status.startsWith("error") ? status : null;
   const notes = [
+    compact && measuring ? (result ? `Measured ${(result.m.total_mm / 1000).toFixed(2)} m` : "Tap point A, then point B") : null,
     transient,
     hint,
     bake.busy ?? bake.note,
@@ -1722,7 +1750,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       </div>
     ) : null;
   return (
-    <div className="viewer-root" data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
+    <div className={bake.available && bake.light === "eve" ? "viewer-root eve" : "viewer-root"} data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
       <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
       {live && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">
@@ -1876,7 +1904,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           recording={recLeft}
           onRecord={record}
           onRender={target ? () => setRenderOpen(true) : undefined}
-          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken) }}
+          exports={exportTarget && { obj: exportUrl(exportTarget, "obj", shareToken), ifc: exportUrl(exportTarget, "ifc", shareToken), glb: exportGlb }}
         />
       )}
       {noGl ? (

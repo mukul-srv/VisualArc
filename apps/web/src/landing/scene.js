@@ -36,6 +36,9 @@ const END_LOOK = V3(8.75, 0.6, -9);
 const END_POS = V3(5, 9, -14).sub(END_LOOK).multiplyScalar(1.12).add(END_LOOK);
 
 // Staged lamp starts: R1 living, Y1 majlis, Y2 kitchen, then the table and floor lamps.
+const TABLE_LAMPS = 14;
+// demo walk starts that the clear-corner rule gets wrong: [plan mm, yaw, pitch]; the living room is seen from the sofa's front
+const WALK_STARTS = { 'room-008': [[10500, 10800], 2.45, -0.2] };
 const LAMPS = [
   ...[6687.5, 8062.5, 9437.5, 10812.5].flatMap((x) => [7375, 10125].map((y) => [x, y, 3.4])),
   ...[1000, 3000, 5000].flatMap((x) => [7375, 10125].map((y) => [x, y, 3.55])),
@@ -161,7 +164,7 @@ const LINE_FRAG = `uniform vec3 uColor; uniform float uAlpha; varying float vA;
 void main(){ gl_FragColor = vec4(uColor, vA * uAlpha);
   #include <colorspace_fragment>
 }`;
-const FRAG = `uniform sampler2D uDay, uEve, uBare; uniform float uStaged, uDusk, uIntro, uTime, uOpacity, uPlain; uniform vec3 uLamps[${LAMPS.length}];
+const FRAG = `uniform sampler2D uDay, uEve, uBare; uniform float uStaged, uDusk, uIntro, uTime, uOpacity, uPlain, uGlow; uniform vec3 uLamps[${LAMPS.length}];
 varying vec2 vUv; varying vec3 vW;
 #ifdef FURN
 varying float vCls; uniform vec4 uCls[3];
@@ -187,6 +190,9 @@ void main(){
   vec4 t = texture2D(uTint, (vec2(vW.x, -vW.z) - uBox.xy) / uBox.zw);
 #endif
   c = mix(c, t.rgb * (L / .55), t.a);  // finish: the swatch, lit by the bake
+  float pool = 0.;  // demo evening: warm pools around the table and floor lamps (the bake alone reads flat)
+  if (uGlow * uDusk > 0.) for (int i = ${LAMPS.length - TABLE_LAMPS}; i < ${LAMPS.length}; i++) { vec2 d = vW.xz - uLamps[i].xy; pool += exp(-dot(d, d) * 1.6); }
+  c += uGlow * uDusk * min(pool, 1.) * (c * vec3(.9, .55, .2) + vec3(.07, .035, .008));
   gl_FragColor = vec4(c, uOpacity);
   #include <colorspace_fragment>
 }`;
@@ -368,6 +374,32 @@ async function createViewer(canvas, opts = {}) {
   }
 }
 
+// The bakes cut the walls at 1.35 m, below a 1.6 m eye, and carry their own open door leaves. The walking copy raises the
+// cut to door height and drops those leaves and their knobs: every loose part lying wholly within a door's swing.
+const WALK_WALL = 2.1;
+function walkWalls(source, doors) {
+  const geo = source.clone(), pos = geo.getAttribute('position'), index = [...geo.index.array];
+  geo.computeBoundingBox();
+  const cut = geo.boundingBox.max.y;
+  const key = (v) => `${pos.getX(v).toFixed(3)},${pos.getY(v).toFixed(3)},${pos.getZ(v).toFixed(3)}`;
+  const up = new Map(), find = (k) => { while (up.has(k)) k = up.get(k); return k; };
+  for (let i = 0; i < index.length; i += 3) for (const j of [1, 2]) {
+    const a = find(key(index[i])), b = find(key(index[i + j]));
+    if (a !== b) up.set(a, b);
+  }
+  const parts = Map.groupBy(Array.from({ length: index.length / 3 }, (_, i) => i * 3), (i) => find(key(index[i])));
+  const shell = Math.max(...[...parts.values()].map((t) => t.length));
+  const leaf = (tris) => tris.length < shell && doors.some((d) => tris.every((i) => [0, 1, 2].every((j) => {
+    const v = index[i + j];
+    return Math.hypot(pos.getX(v) * 1000 - d.h[0], -pos.getZ(v) * 1000 - d.h[1]) <= d.w + 60;
+  })));
+  geo.setIndex([...parts.values()].filter((t) => !leaf(t)).flatMap((t) => t.flatMap((i) => index.slice(i, i + 3))));
+  for (let v = 0; v < pos.count; v++) if (pos.getY(v) > cut - 0.005) pos.setY(v, WALK_WALL);
+  geo.computeBoundingSphere();
+  geo.computeBoundingBox();
+  return geo;
+}
+
 async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgress, doors: withDoors = false } = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(20, 1, 1, 300);
@@ -399,7 +431,7 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
 
   const bare = { floor: await tex('floor_bare_day.webp'), walls: await tex('walls_bare_day.webp') };
   if (SET) bare.ground = await tex('ground_bare_day.webp');
-  const shared = { uPlain: { value: 0 }, uDusk: { value: 0 }, uIntro: { value: 0 }, uTime: { value: 0 }, uLamps: { value: LAMPS } };
+  const shared = { uPlain: { value: 0 }, uDusk: { value: 0 }, uIntro: { value: 0 }, uTime: { value: 0 }, uLamps: { value: LAMPS }, uGlow: { value: withDoors ? 1 : 0 } };
   const parts = {};
   const pieceData = new Float32Array(PIECES.length * 12);  // rows: start, finish + delay, class
   PIECES.forEach(([id, cls]) => { pieceData[(2 * PIECES.length + id) * 4] = cls; });
@@ -455,14 +487,11 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
   });
 
   // Openable door leaves (demo walk only, not in the bakes): hinged at the hinge end, closed until toggled. Plan mm; t = swing 0..1.
-  // the bakes cut the walls below head height: leaves stop at the wall tops instead of standing out of them
-  geometry.walls.computeBoundingBox();
-  const leafHeight = Math.min(2.1, geometry.walls.boundingBox.max.y);
   const doors = withDoors ? PLAN.openings.filter((o) => o.hinge && o.toward).map((o) => {
     const [h, far] = o.hinge === 'start' ? [o.start, o.end] : [o.end, o.start];
     const w = Math.hypot(far[0] - h[0], far[1] - h[1]), u = [(far[0] - h[0]) / w, (far[1] - h[1]) / w];
     const v = o.toward.endsWith('x') ? [o.toward[0] === '-' ? -1 : 1, 0] : [0, o.toward[0] === '-' ? -1 : 1];
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w / 1000, leafHeight, 0.04).translate(w / 2000, leafHeight / 2, 0), new THREE.MeshBasicMaterial({ color: 0xc9b08c }));
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w / 1000, WALK_WALL, 0.04).translate(w / 2000, WALK_WALL / 2, 0), new THREE.MeshBasicMaterial({ color: 0xc9b08c }));
     const pivot = new THREE.Group();
     pivot.add(leaf);
     pivot.position.copy(at(h[0], h[1]));
@@ -473,6 +502,7 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
     leaf.userData.door = o;
     return { o, h, u, v, w, leaf, open: false, t: 0, set(t) { this.t = t; pivot.rotation.y = a0 + swing * t; } };
   }) : [];
+  const walls = withDoors ? { orbit: geometry.walls, walk: walkWalls(geometry.walls, doors) } : null;
 
   // Service stair to a roof deck (demo walk only, not in the bakes). U-turn in STAIR_ROOM: flight 1 on the door side, landing at the far end,
   // flight 2 back to the foot end, where it meets the deck at RISE. Local frame (s along the room's long axis from the foot end, t across from the door wall).
@@ -493,13 +523,19 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
     const rect = ([s0, s1, t0, t1]) => [[s0, t0], [s1, t0], [s1, t1], [s0, t1]].map(([s, t]) => [O[0] + s * r[0] + t * l[0], O[1] + s * r[1] + t * l[1]]);
     // eye base height (mm) on the stair at local (s, t)
     const height = (s, t) => (s >= FL ? half : t < TW ? half * s / FL : half + half * (FL - s) / FL);
-    const col = (day, eve) => ({ m: new THREE.MeshBasicMaterial({ color: day, side: THREE.DoubleSide }), day: new THREE.Color(day), eve: new THREE.Color(eve) });
-    const tones = { deck: col(0xd9d4ca, 0x55526a), rail: col(0xc4beb2, 0x8d7378), step: col(0xcdc6b8, 0x6f6874) };
+    const col = (day, eve) => ({ m: new THREE.MeshBasicMaterial({ color: day, side: THREE.DoubleSide, vertexColors: true }), day: new THREE.Color(day), eve: new THREE.Color(eve) });
+    const tones = { deck: col(0xd9d4ca, 0x55526a), rail: col(0xc4beb2, 0x8d7378), step: col(0xcdc6b8, 0x6f6874), tread: col(0xa98a66, 0x6e5650) };
+    // unlit materials: each face gets its own brightness by the way it looks, so solids read as solids
+    const shade = (geo) => {
+      const n = geo.getAttribute('normal');
+      const c = Array.from({ length: n.count }, (_, i) => (n.getY(i) > 0.5 ? 1 : n.getY(i) < -0.5 ? 0.55 : Math.abs(n.getX(i)) > 0.5 ? 0.82 : 0.68));
+      return geo.setAttribute('color', new THREE.Float32BufferAttribute(c.flatMap((k) => [k, k, k]), 3));
+    };
     const ink = new THREE.LineBasicMaterial({ color: 0x4a443c });  // unlit boxes read as one blob without their edges
     const outline = (m) => m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), ink));
     const group = new THREE.Group();
     const box = (s0, s1, t0, t1, top, tone, y0 = 0) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry((s1 - s0) / 1000, (top - y0) / 1000, (t1 - t0) / 1000), tones[tone].m);
+      const m = new THREE.Mesh(shade(new THREE.BoxGeometry((s1 - s0) / 1000, (top - y0) / 1000, (t1 - t0) / 1000)), tones[tone].m);
       const c = at(O[0] + (s0 + s1) / 2 * r[0] + (t0 + t1) / 2 * l[0], O[1] + (s0 + s1) / 2 * r[1] + (t0 + t1) / 2 * l[1], (y0 + top) / 2000);
       m.position.copy(c);
       m.rotation.y = Math.atan2(r[1], r[0]);
@@ -508,27 +544,58 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
     };
     for (let i = 0; i < N; i++) {
       box(i * TREAD, (i + 1) * TREAD, 0, TW, (i + 1) * riser, 'step');  // flight 1 climbs away from the foot end
-      box(FL - (i + 1) * TREAD, FL - i * TREAD, TW, 2 * TW, half + (i + 1) * riser, 'step');  // flight 2 climbs back toward it
+      box(FL - (i + 1) * TREAD, FL - i * TREAD, TW, 2 * TW, half + (i + 1) * riser, 'step', half + (i - 1) * riser);  // flight 2 climbs back toward it, open underneath
+      box(i * TREAD, (i + 1) * TREAD, TW - 20, TW + 20, (i + 1) * riser + 250, 'rail');  // low stringer wall between the flights
+      const y1 = (i + 1) * riser, y2 = half + y1;  // timber treads with a nosing over each riser
+      box(i * TREAD - 30, (i + 1) * TREAD, 0, TW, y1 + 8, 'tread', y1 - 40);
+      box(FL - (i + 1) * TREAD, FL - i * TREAD + 30, TW, 2 * TW, y2 + 8, 'tread', y2 - 40);
     }
     box(FL, SL, 0, 2 * TW, half, 'step');  // landing
-    box(0, FL, TW - 20, TW + 20, RISE, 'rail');  // wall between the flights
     const ring = PLAN.boundaries.flat(), D = [0, 1].map((k) => [Math.min(...ring.map((p) => p[k])) - 100, Math.max(...ring.map((p) => p[k])) + 100]);
     const shape = new THREE.Shape([[D[0][0], D[1][0]], [D[0][1], D[1][0]], [D[0][1], D[1][1]], [D[0][0], D[1][1]]].map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000)));
     shape.holes.push(new THREE.Path(rect([0, SL, 0, 2 * TW]).map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000))));
-    const slab = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), tones.deck.m);  // opening over the whole stair footprint
-    slab.position.y = RISE / 1000;
+    // opening over the whole stair footprint; the slab has a visible thickness, its top at RISE
+    const slab = new THREE.Mesh(shade(new THREE.ExtrudeGeometry(shape, { depth: 0.2, bevelEnabled: false }).rotateX(-Math.PI / 2)), tones.deck.m);
+    slab.position.y = RISE / 1000 - 0.2;
+    outline(slab);
     group.add(slab);
+    const hole = rect([0, SL, 0, 2 * TW]), span = [0, 1].map((k) => [Math.min(...hole.map((p) => p[k])), Math.max(...hole.map((p) => p[k]))]);
+    const joints = [];  // paving joints every 1.2 m, broken at the opening
+    for (const k of [0, 1]) for (let v = D[k][0] + 1200; v < D[k][1]; v += 1200) {
+      const o = 1 - k, cuts = v > span[k][0] && v < span[k][1] ? [[D[o][0], span[o][0]], [span[o][1], D[o][1]]] : [D[o]];
+      for (const ends of cuts) for (const e of ends) { const q = []; q[k] = v; q[o] = e; joints.push(at(q[0], q[1], RISE / 1000 + 0.003)); }
+    }
+    group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(joints), new THREE.LineBasicMaterial({ color: 0x4a443c, transparent: true, opacity: 0.35 })));
+    // guard rail round the opening, open where flight 2 arrives
+    const post = (s, t) => box(s - 20, s + 20, t - 20, t + 20, RISE + 1000, 'tread', RISE);
+    for (const [s0, s1, t0, t1] of [[0, SL, 0, 0], [0, SL, 2 * TW, 2 * TW], [SL, SL, 0, 2 * TW], [0, 0, 0, TW]]) {
+      const n = Math.ceil(Math.max(s1 - s0, t1 - t0) / 500);
+      for (let i = 0; i <= n; i++) post(s0 + (s1 - s0) * i / n, t0 + (t1 - t0) * i / n);
+      box(s0 - 30, s1 + 30, t0 - 30, t1 + 30, RISE + 1050, 'tread', RISE + 990);
+    }
     for (const [x0, x1, y0, y1] of [[D[0][0], D[0][1], D[1][0], D[1][0] + 100], [D[0][0], D[0][1], D[1][1] - 100, D[1][1]], [D[0][0], D[0][0] + 100, D[1][0], D[1][1]], [D[0][1] - 100, D[0][1], D[1][0], D[1][1]]]) {  // parapet, 1 m
-      const m = new THREE.Mesh(new THREE.BoxGeometry((x1 - x0) / 1000, 1, (y1 - y0) / 1000), tones.rail.m);
+      const m = new THREE.Mesh(shade(new THREE.BoxGeometry((x1 - x0) / 1000, 1, (y1 - y0) / 1000)), tones.rail.m);
       m.position.copy(at((x0 + x1) / 2, (y0 + y1) / 2, RISE / 1000 + 0.5));
       outline(m);
-      group.add(m);
+      const coping = new THREE.Mesh(shade(new THREE.BoxGeometry((x1 - x0) / 1000 + 0.08, 0.06, (y1 - y0) / 1000 + 0.08)), tones.deck.m);
+      coping.position.copy(at((x0 + x1) / 2, (y0 + y1) / 2, RISE / 1000 + 1.03));
+      outline(coping);
+      group.add(m, coping);
     }
+    // the pieces drawn in the stair's room stand where the stair is: the walking copy drops them while the stair shows
+    const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+    const under = new Set(PIECES.filter(([, , , x0, , z0, x1, , z1]) => {
+      const x = (x0 + x1) * 500, y = -(z0 + z1) * 500;
+      return x > Math.min(...xs) && x < Math.max(...xs) && y > Math.min(...ys) && y < Math.max(...ys);
+    }).map(([id]) => id));
+    const full = geometry.furn, piece = full.getAttribute('_piece'), index = full.index.array, cleared = full.clone();
+    cleared.setIndex(Array.from(index).filter((_, i) => !under.has(Math.round(piece.getX(index[i - i % 3])))));
+    const foot = [rect([60, 60, TW / 2, TW / 2])[0], Math.atan2(-r[0], r[1]), -0.2];  // walk start: bottom of flight 1, looking up it
     group.visible = false;  // shown while the walker is on the stair or deck: the ground storey keeps its open sky
     scene.add(group);
     const bounds = [D[0][0] + EDGE, D[1][0] + EDGE, D[0][1] - EDGE, D[1][1] - EDGE];
     const plan = (s, t) => [O[0] + s * r[0] + t * l[0], O[1] + s * r[1] + t * l[1]];
-    return { TW, FL, SL, RISE, loc, plan, height, group, tones, bounds };
+    return { TW, FL, SL, RISE, loc, plan, height, group, tones, bounds, foot, furn: { full, cleared } };
   })();
 
   // az/el are offsets from the approved view (radians), zoom scales the framing, dolly blends to the LIVING close view
@@ -543,7 +610,11 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
   }
 
   function frame() {
-    if (stair) stair.group.visible = !!view.walk?.up;
+    if (stair) {
+      stair.group.visible = !!view.walk?.up;
+      parts.furn.node.geometry = stair.group.visible ? stair.furn.cleared : stair.furn.full;
+    }
+    if (walls) parts.walls.node.geometry = view.walk ? walls.walk : walls.orbit;
     for (const d of doors) d.leaf.visible = !!view.walk;  // from above the bakes' own open leaves are enough
     camera.near = view.walk ? 0.05 : 1;
     camera.far = view.walk ? 100 : 300;
@@ -763,7 +834,7 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
     const on = o.id === id;
     o.mesh.material.opacity = on ? alpha : 0;
     o.mesh.visible = on && (alpha > 0.001 || outline);
-    o.edge.visible = on && outline;
+    o.edge.visible = on && outline && !view.walk;  // drawn without depth test: in first person it cuts across walls and furniture
   });
 
   resize();
@@ -946,9 +1017,24 @@ function walk(canvas, viewer, redraw, onHint = () => {}) {
           if (d < best && free([x, y])) { best = d; at = [x, y]; }
         }
       }
+      // a furnished room is entered from the clear corner farthest from its biggest piece, looking at the middle: the
+      // middle itself is often the sofa
+      const mid = [(x0 + x1) / 2, (y0 + y1) / 2], boxes = PIECES.map(([, , , bx0, , bz0, bx1, by1, bz1]) => ({ x0: bx0 * 1000, x1: bx1 * 1000, y0: -bz1 * 1000, y1: -bz0 * 1000, h: by1 }))
+        .filter((b) => b.h > 0.3 && b.x1 > x0 && b.x0 < x1 && b.y1 > y0 && b.y0 < y1);
+      const area = (b) => (b.x1 - b.x0) * (b.y1 - b.y0), big = boxes.sort((a, b) => area(b) - area(a))[0];
+      let yaw = 0, pitch = 0;
+      if (big) {
+        const far = ([x, y]) => Math.hypot(x - (big.x0 + big.x1) / 2, y - (big.y0 + big.y1) / 2);
+        const corner = [x0 + 500, x1 - 500].flatMap((x) => [y0 + 500, y1 - 500].map((y) => [x, y]))
+          .filter((q) => free(q) && !(st && inFp(q)) && !boxes.some((b) => q[0] > b.x0 - 300 && q[0] < b.x1 + 300 && q[1] > b.y0 - 300 && q[1] < b.y1 + 300))
+          .sort((a, b) => far(b) - far(a))[0];
+        if (corner) { at = corner; yaw = Math.atan2(corner[0] - mid[0], mid[1] - corner[1]); pitch = -0.15; }
+      }
       joy[0] = joy[1] = 0;
+      const pose = !SET && (roomId === STAIR_ROOM && st ? st.foot : WALK_STARTS[roomId]);
+      if (pose) [at, yaw, pitch] = pose;
       level = st && inFp(at) ? 'stair' : 'ground';  // the box centre can lie on the stair: stand on it
-      v.walk = { x: 0, z: 0, y: 0, up: false, yaw: 0, pitch: 0 };
+      v.walk = { x: 0, z: 0, y: 0, up: false, yaw, pitch };
       eye = target();
       place();
       last = performance.now();

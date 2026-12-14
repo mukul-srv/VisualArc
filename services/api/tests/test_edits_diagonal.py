@@ -4,6 +4,7 @@ import importlib.util
 import math
 from pathlib import Path
 
+import ezdxf
 import pytest
 from pydantic import ValidationError
 
@@ -131,3 +132,54 @@ def test_swing_edit_on_a_diagonal_door_carries_a_side(tmp_path):
     _, g = _run(tmp_path, [add], window=False)
     s = g.openings[0].swing
     assert (s.hinge, s.side, s.opens_toward, s.provenance) == ("end", "right", None, "user_provided")
+
+
+def _chamfered(path):
+    """A 6000 x 4000 room with its top right corner cut at 45 degrees, 200 mm walls with mitred faces."""
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    k = 200 * (S2 - 1)  # how far a mitred corner of 45 degrees moves along a face, per 200 mm
+    for pts in (((0, 0), (6000, 0), (6000, 2500), (4500, 4000), (0, 4000)),
+                ((200, 200), (5800, 200), (5800, 2500 - k), (4500 - k, 3800), (200, 3800))):
+        for a, b in zip(pts, pts[1:] + pts[:1], strict=True):
+            doc.modelspace().add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    doc.saveas(path)
+    return path
+
+
+@pytest.mark.parametrize("move, thicker", [(100, 0), (-100, 0), (0, 40), (0, -40)])
+def test_walls_meeting_at_diagonal_joints_follow_each_other(tmp_path, move, thicker):
+    path = _chamfered(tmp_path / "c.dxf")
+
+    def read(ops=()):
+        p = read_dxf(path, 2700, ceiling_height=2700, edits=EditsRequest.model_validate({"edits": list(ops)}).edits)
+        return p, p.buildings[0].floors[0]
+
+    _, drawn = read()
+    assert len(drawn.rooms) == 1 and len(drawn.walls) == 5
+    for w in drawn.walls:  # the diagonal wall and the two it joins, among all five
+        (x0, y0), (x1, y1) = w.centreline.start, w.centreline.end
+        length = math.dist((x0, y0), (x1, y1))
+        dx, dy = -(y1 - y0) / length * move, (x1 - x0) / length * move
+        op = {"op": "set_wall", "id": "e1", "target": _ref(w), "start": [x0 + dx, y0 + dy], "end": [x1 + dx, y1 + dy],
+              "thickness": w.thickness.value + thicker}
+        p, f = read([op])
+        assert len(f.rooms) == 1 and len(f.walls) == 5, w.id
+        assert not {"room_outline_open", "unpaired_segment", "room_closed_over_gaps"} & set(_codes(p)), w.id
+
+
+def test_a_partition_meets_a_slightly_turned_wall_face(tmp_path):
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+    slope = 300 / 7800
+    y = lambda x, side: 100 + slope * (x - 200) + side * 100 * math.hypot(1, slope)  # the bottom wall's faces
+    lines = [((x, y(x, 1)), (x, 5000)) for x in (4000, 4200)]
+    for x0, x1, side, top in ((0, 8200, -1, 5200), (200, 8000, 1, 5000)):
+        pts = [(x0, y(x0, side)), (x1, y(x1, side)), (x1, top), (x0, top)]
+        lines += zip(pts, pts[1:] + pts[:1], strict=True)
+    for a, b in lines:
+        doc.modelspace().add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    doc.saveas(tmp_path / "t.dxf")
+    p = read_dxf(tmp_path / "t.dxf", 2700, ceiling_height=2700)
+    assert len(p.buildings[0].floors[0].rooms) == 2
+    assert not {"room_outline_open", "unexplained_region"} & set(_codes(p))

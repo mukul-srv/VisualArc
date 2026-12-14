@@ -70,7 +70,7 @@ const cross = (a: Pt, b: Pt, c: Pt, d: Pt) => {
 const edgesCross = (c: Pt[], ring: Pt[]) =>
   c.some((p, i) => ring.some((q, j) => cross(p, c[(i + 1) % c.length], q, ring[(j + 1) % ring.length])));
 /** Drop duplicate and straight-through vertices: a wall split at junctions is still one wall. */
-function simplify(poly: Pt[]): Pt[] {
+export function simplify(poly: Pt[]): Pt[] {
   const out = [...poly];
   for (let i = 0; i < out.length && out.length > 3; ) {
     const a = out[(i + out.length - 1) % out.length], b = out[(i + 1) % out.length];
@@ -86,7 +86,7 @@ export const corners = (b: Box, grow = 0): Pt[] => {
   const c = Math.cos(b.rot), s = Math.sin(b.rot), hw = b.w / 2 + grow, hd = b.d / 2 + grow;
   return ([[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]] as Pt[]).map(([u, v]) => [b.x - s * u + c * v, b.y + c * u + s * v]);
 };
-function overlap(a: Pt[], b: Pt[]): boolean {
+export function overlap(a: Pt[], b: Pt[]): boolean {
   for (const poly of [a, b]) {
     for (let i = 0; i < poly.length; i++) {
       const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length];
@@ -349,7 +349,7 @@ function centre(ctx: Ctx, kind: Kind, size?: [number, number, number], grow = 10
 }
 
 /** Footprints nothing may overlap. All are convex (the engine's rectangles), which `overlap` needs. */
-function keepOuts(floor: FloorIn): Pt[][] {
+export function keepOuts(floor: FloorIn): Pt[][] {
   const columns = (floor.columns ?? []).flatMap((c) => {
     if (c.polygon) return [c.polygon];
     // shortcut: a round column keeps out its bounding square, use a finer outline if that loses a piece

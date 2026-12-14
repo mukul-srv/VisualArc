@@ -9,7 +9,7 @@ Openings do not split walls, so doors and windows never open a room.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from shapely import STRtree
+from shapely import STRtree, union_all
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
@@ -47,7 +47,8 @@ def _where(lab: Label) -> str:
 
 
 def free_ends(
-    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings
+    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings,
+    closing: Sequence[tuple[Point2, Point2]] = (),  # step lines of an edited wall: they close the rest of an end
 ) -> list[tuple[PairedWall, Point2]]:
     """(wall, end point) of every wall end not joined to another wall or junction."""
     tol, free = settings.tolerance_mm, []
@@ -63,17 +64,22 @@ def free_ends(
             others = unary_union(near)
             if diagonal:  # footprints of turned walls meet only to float noise: allow a thousandth of a mm
                 others = others.buffer(tol * 1000, join_style="mitre")
-            if cap.intersection(others).length < w.thickness - tol:
+            joined = cap.intersection(others).length
+            if closing and tol < joined < w.thickness - tol:
+                others = unary_union([others, *(LineString(c).buffer(tol * 1000) for c in closing)])
+                joined = cap.intersection(others).length
+            if joined < w.thickness - (settings.diagonal_tol_mm if diagonal else tol):  # a wedge tip is shaved
                 free.append((w, (x, y)))
     return free
 
 
 def _open_ends(
-    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings
+    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings,
+    closing: Sequence[tuple[Point2, Point2]] = (),
 ) -> list[Issue]:
     """Open wall ends: the outline is open there, so no room closes through them (a room elsewhere may still
     close)."""
-    free = free_ends(walls, pieces, settings)
+    free = free_ends(walls, pieces, settings, closing)
     if not free:
         return []
     cap_n = settings.unmapped_ref_cap
@@ -126,13 +132,15 @@ def find_rooms(
     labels: list[Label],
     settings: Settings = DEFAULTS,
     lines: Sequence[tuple[Point2, Point2]] = (),  # wall-like lines that made no wall: they still bar a seeded room
+    closing: Sequence[tuple[Point2, Point2]] = (),  # see free_ends
 ) -> tuple[list[RoomPiece], list[Issue]]:
     tol = settings.tolerance_mm
     parts = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
     # turned walls meet their junction fills only to float noise: grow each piece by a thousandth of a mm so they
-    # join, and give the same back to every closed region below (orthogonal drawings are exact: eps = 0)
+    # join, and give the same back to every closed region below. Orthogonal drawings need no buffer (eps = 0), but
+    # rescaled ones (metres x 1000) leave abutting pieces ~1e-11 mm apart: snap to a tol grid so they touch
     eps = tol * 1000 if any(w.start[0] != w.end[0] and w.start[1] != w.end[1] for w in walls) else 0.0
-    union = unary_union([p.buffer(eps, join_style="mitre") for p in parts] if eps else parts)
+    union = union_all([p.buffer(eps, join_style="mitre") for p in parts]) if eps else union_all(parts, grid_size=tol)
     polys = [g for g in getattr(union, "geoms", [union]) if isinstance(g, Polygon)]
     regions: list[Polygon] = []
     issues: list[Issue] = []
@@ -169,7 +177,7 @@ def find_rooms(
             f"{2 * max(r for _, r in seeded):g} mm (inferred, not drawn; a doorway or a broken wall line): "
             + "; ".join(f"{g.bounds[0]:.0f},{g.bounds[1]:.0f}..{g.bounds[2]:.0f},{g.bounds[3]:.0f}" for g, _ in seeded),
         ))
-    issues += _open_ends(walls, pieces, settings)
+    issues += _open_ends(walls, pieces, settings, closing)
     if not regions:
         issues.append(Issue(
             code="no_closed_rooms", severity="warning",

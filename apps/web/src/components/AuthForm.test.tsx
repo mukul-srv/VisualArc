@@ -43,3 +43,14 @@ test("a pending email shows the code step instead of the credentials", () => {
   expect(html).not.toContain('type="password"');
   expect(html).not.toContain("Continue with");
 });
+
+test("sign-up asks for consent with an unticked required box; provider buttons carry the same notice", () => {
+  const register = renderToStaticMarkup(<AuthFormView mode="register" providers={{ github: false, google: true }} {...base} />);
+  expect(register).toMatch(/<input type="checkbox" required="" name="consent"\/>/);
+  expect(register).toContain("I am 18+ and agree to the");
+  expect(register).toContain("Continuing with Google confirms you are 18+");
+  const login = renderToStaticMarkup(<AuthFormView mode="login" providers={{ github: false, google: false }} {...base} />);
+  expect(login).not.toContain('type="checkbox"');
+  expect(login).toContain('href="/privacy"');
+  expect(login).toContain('href="/terms"');
+});

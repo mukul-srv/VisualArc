@@ -20,7 +20,7 @@ def client():
 
 
 def _register(c, email="Ann@Example.com", pw=PW, **kw):
-    return c.post(f"{A}/register", json={"email": email, "password": pw, **kw})
+    return c.post(f"{A}/register", json={"email": email, "password": pw, "consent": True, **kw})
 
 
 def test_register_logs_in_and_me_works(client):
@@ -375,3 +375,16 @@ def test_client_ip_ignores_empty_entries_and_bad_hops_text(monkeypatch):
         monkeypatch.setenv("TRUSTED_PROXY_HOPS", bad)
         with pytest.raises(RuntimeError, match="TRUSTED_PROXY_HOPS"):
             proxy_hops()
+
+
+def test_production_refuses_to_start_without_a_secret(monkeypatch):
+    from api.main import check_secrets
+
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "0")
+    for var in ("GITHUB_CLIENT_ID", "GOOGLE_CLIENT_ID"):
+        monkeypatch.delenv(var, raising=False)
+    check_secrets()  # development: a per-process secret is fine
+    monkeypatch.setenv("ENV", "production")
+    with pytest.raises(RuntimeError, match="SESSION_SECRET"):
+        check_secrets()
