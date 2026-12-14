@@ -73,6 +73,7 @@ import { CEILING_LAYER, layerCeilings, modelBox, spawnPoint } from "@/lib/walk";
 import { measure, snapPoint, type Measurement, type SnapKind } from "@/lib/measure";
 import { describeElement, describeOpening, describeRoom, m2, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
 import { themeColor } from "@/lib/theme-color";
+import { downloadGlb } from "@/lib/export-glb";
 import { downloadClip, MAX_MS, recordCanvas } from "@/lib/record-clip";
 import "@/styles/viewer.css";
 
@@ -1601,6 +1602,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       .catch((e: Error) => setRecNote(e.message))
       .finally(() => { clearInterval(tick); recCtl.current = null; setRecLeft(null); });
   };
+  const exportGlb = () => {
+    const floors = (target?.loads ?? []).map((l) => ({ url: l.url, offset: buildingRef.current?.floors.find((f) => f.id === l.id)?.offset }));
+    setRecNote("Preparing GLB…");
+    downloadGlb(floors, manifest?.name ?? "model")
+      .then(() => setRecNote("GLB saved to your downloads."))
+      .catch((e: Error) => setRecNote(`GLB export failed: ${e.message}`));
+  };
   useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : null);
   useTabCrumbs(
     manifest
@@ -1722,7 +1730,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       </div>
     ) : null;
   return (
-    <div className="viewer-root" data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
+    <div className={bake.available && bake.light === "eve" ? "viewer-root eve" : "viewer-root"} data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
       <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
       {live && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">

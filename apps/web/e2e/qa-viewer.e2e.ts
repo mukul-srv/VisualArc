@@ -25,9 +25,8 @@ test.describe("exports", () => {
   }
 
   test("Export GLB is offered next to OBJ and IFC and downloads a glTF file", async ({ page }) => {
-    test.fail(); // BUG: the viewer menus offer Export OBJ and IFC only; no GLB download anywhere in the UI
     const tools = await openDock(page, "Tools");
-    const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 5000 }), tools.getByRole("link", { name: "Export GLB" }).click({ timeout: 5000 })]);
+    const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 5000 }), tools.getByRole("button", { name: "Export GLB" }).click({ timeout: 5000 })]);
     expect(dl.suggestedFilename().toLowerCase()).toMatch(/\.glb$/);
     expect(readFileSync((await dl.path())!).toString("latin1", 0, 4)).toBe("glTF");
   });
