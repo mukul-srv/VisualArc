@@ -20,7 +20,7 @@ export const LIMITS = [
   "Some drawings ask for the scale before they build.",
 ];
 
-// corpus rerun on 2026-12-14 (18 local drawings, full = built with every labelled room closed). Update when the corpus is rerun.
+// Corpus rerun on 2026-12-14 (18 local drawings, full = built with every labelled room closed). Update when the corpus is rerun.
 export const MEASURED = {
   files: 18,
   mix: "8 DXF, 4 DWG, 3 PDF, 3 pictures",
