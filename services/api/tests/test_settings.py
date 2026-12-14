@@ -158,6 +158,7 @@ def test_defaults_match_document_08():
         "roof_offset_area_tol": 0.01,
         "roof_cap_fit_steps": 16,
         "roof_cap_step_ratio": 0.25,
+        "roof_cap_min_dihedral_deg": 5.0,
         "terrace_parapet_mm": 300.0,
         "terrace_railing_mm": 1100.0,
         "terrace_post_mm": 60.0,

@@ -8,10 +8,12 @@ import ezdxf
 import ifcopenshell
 import numpy as np
 import pytest
+from roofkit import sheet, volume_of_overlap, z_at
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.exporters.glb import build_scene, export_glb
 from api.engine.exporters.ifc import build_ifc
+from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.settings import DEFAULTS
 
 T = 200.0  # wall thickness
@@ -268,6 +270,20 @@ def _room_with_openings(tmp_path, kind, roof_type):
     path = tmp_path / "r.dxf"
     doc.saveas(path)
     return read_dxf(path, 2700, ceiling_height=2700, params={"roof_type": roof_type, "roof_pitch": 30})
+
+
+@pytest.mark.parametrize("kind", ["round", "d"])
+def test_hip_on_a_curved_plan_caps_every_visible_hip_and_the_caps_sit_on_the_roof(tmp_path, kind):
+    (roof,) = _room_with_openings(tmp_path, kind, "hip").buildings[0].floors[0].roofs
+    notes = []
+    parts = build_roof_parts(roof, notes=notes)
+    assert roof.kind == "hip" and "roof_ridge_cap_omitted" not in [c for c, _ in notes]
+    cap, surf, h = parts["ridge"], parts["surface"], DEFAULTS.roof_ridge_cap_h_mm
+    assert cap.is_watertight and cap.volume > 0
+    for x, y, z in {tuple(np.round(v, 6)) for v in cap.vertices}:
+        lift = z - z_at(surf, x, y, up=True)
+        assert min(abs(lift), abs(lift - h)) < 1e-3, (x, y, lift)  # on the roof plane, or the crest above it
+    assert volume_of_overlap(cap, sheet(parts), n=1500) == 0.0
 
 
 @pytest.mark.parametrize("kind", ["round", "d"])

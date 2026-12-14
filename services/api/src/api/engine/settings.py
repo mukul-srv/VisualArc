@@ -163,6 +163,7 @@ class Settings:
     roof_offset_area_tol: float = 0.01  # an overhang that changes the outline's area by more closed a notch
     roof_cap_fit_steps: int = 16  # a ridge cap end is pulled in at most this many steps to fit on the roof
     roof_cap_step_ratio: float = 0.25  # of the cap width per step
+    roof_cap_min_dihedral_deg: float = 5.0  # flatter ridges and hips (facets of a round roof) get no cap
     # Terrace roof (a flat deck with a low parapet kerb, a railing on every open edge, a stair up).
     terrace_parapet_mm: float = 300.0  # kerb: top (coping included) above the deck; the railing stands on it
     terrace_railing_mm: float = 1100.0  # railing top above the deck (1000-1100 typical); a user's railing_height wins
