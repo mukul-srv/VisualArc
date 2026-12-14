@@ -25,10 +25,11 @@ from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
 from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, read_scale
 from api.engine.adapters.dxf.split import FloorScope, excluded_issue
-from api.engine.adapters.ifc.reader import is_ifc, open_ifc, read_ifc, storeys
+from api.engine.adapters.ifc.reader import is_ifc, read_with_storeys
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1, ratio_from_two_points
 from api.engine.canonical.model import Issue
+from api.engine.isolate import isolated
 from api.engine.perceive.reading import floor_split
 from api.engine.settings import DEFAULTS
 from api.generations import (
@@ -68,12 +69,6 @@ def get_presets() -> dict:
     return {k: asdict(v) for k, v in DEFAULTS.building_presets}
 
 
-def _ifc_read(path):
-    model = open_ifc(path)  # parsed once for both reads
-    project = read_ifc(path, model=model)
-    return project, [] if has_blocking(project) else storeys(path, model)
-
-
 def _dxf_preflight(path) -> tuple[dict, dict]:
     """Inventory + read + preflight of a stored DXF, parsing the file once. Sync: CPU-bound, run in a thread."""
     doc = load_doc(path)
@@ -100,7 +95,7 @@ def _record_upload(upload_id: str, user_id: str, filename: str | None) -> None:
 
 async def _ifc_upload(path, upload_id: str, user, filename: str | None) -> dict:
     """An IFC body: read once for the issues and the storeys; the project is made by POST /uploads/{id}/ifc."""
-    project, floors = await run_in_threadpool(_ifc_read, path)
+    project, floors = await run_in_threadpool(isolated, read_with_storeys, path)
     await run_in_threadpool(_record_upload, upload_id, user.id, filename)
     return {"upload_id": upload_id, "kind": "ifc", "storeys": floors,
             "inventory": {"layers": [], "entity_counts": {}},  # DXF-only parts of the contract: empty
@@ -110,7 +105,7 @@ async def _ifc_upload(path, upload_id: str, user, filename: str | None) -> dict:
 
 async def _pdf_upload(path, upload_id: str, user, filename: str | None) -> dict:
     """A PDF body: describe its pages (vector groups, scale suggestions); POST /uploads/{id}/pdf converts it."""
-    info = await run_in_threadpool(inspect_pdf, path)
+    info = await run_in_threadpool(isolated, inspect_pdf, path)
     if all(p["raster_only"] for p in info["pages"]):
         raise InputError("this PDF is a scanned image with no vector drawing. A scan can be traced by hand "
                          "instead (trace-assist: on the project Floors tab, Trace a floor from an image); a PDF exported from CAD converts directly.")
@@ -292,13 +287,14 @@ def import_ifc(upload_id: str, req: IfcImport, user: CurrentUser):
     path = upload_path(upload_id)
     if not path.is_file() or not is_ifc(path):
         raise HTTPException(422, "this upload is not an IFC file")
-    model = open_ifc(path)
-    whole = read_ifc(path, model=model)
+    try:
+        whole, levels = isolated(read_with_storeys, path)
+    except InputError as e:
+        raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
     issues = [i.model_dump(mode="json") for i in whole.issues]
     if has_blocking(whole):
         return JSONResponse(status_code=409, content={"detail": "blocking issues; no project generated",
                                                       "issues": issues})
-    levels = storeys(path, model)
     elevs = [s["elevation"] for s in levels if s["elevation"] is not None]
     if len(set(elevs)) < len(elevs):
         raise HTTPException(422, "two storeys share an elevation; floors need unique elevations")
@@ -372,7 +368,7 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
         tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # unique: two conversions never share a file
         side = path.with_name(path.name + ".pdfscale.json")
         try:
-            notes = convert_pdf(src, tmp, req.page, ratio * MM_PER_PT_AT_1)
+            notes = isolated(convert_pdf, src, tmp, req.page, ratio * MM_PER_PT_AT_1)
             side.unlink(missing_ok=True)  # the earlier conversion's scale note goes before its plan; rewritten on success
             tmp.replace(path)
         finally:

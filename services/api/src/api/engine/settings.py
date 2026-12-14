@@ -473,6 +473,9 @@ class Settings:
     # File size is a backstop (~170 B/entity in the fixtures); CLI --max-mb overrides.
     max_dxf_bytes: int = 5 * 1024 * 1024
     dwg_convert_timeout_s: float = 120.0  # ODA File Converter run; PROVISIONAL, a round value
+    # IFC/PDF parser child process (engine/isolate.py); PROVISIONAL, round values
+    parser_timeout_s: float = 120.0
+    parser_memory_bytes: int = 2 * 1024**3  # virtual address space on Linux, committed memory on Windows
     # Trace-assist underlay images (PROVISIONAL, round values): input bytes and pixels (the decompression-bomb
     # guard), the longest side kept after downscaling, and the render resolution of a PDF page.
     underlay_max_bytes: int = 15 * 1024 * 1024

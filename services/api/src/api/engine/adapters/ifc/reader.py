@@ -189,6 +189,14 @@ def open_ifc(path: Path):
         raise InputError(f"not a readable IFC file: {e}") from e
 
 
+def read_with_storeys(path: Path):
+    """(Project, storeys) from one parse of the file; no storeys when the read is blocked."""
+    model = open_ifc(path)
+    project = read_ifc(path, model=model)
+    blocked = any(i.severity == "blocking" for i in project.issues)
+    return project, [] if blocked else storeys(path, model)
+
+
 @parser_slot
 @_guarded
 def storeys(path: Path, model=None) -> list[dict]:
