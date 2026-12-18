@@ -172,3 +172,29 @@ def test_busy_server_gives_429_for_dxf_upload_and_layers(client, monkeypatch):
     full.acquire()
     r = client.post(f"{URL}/{uid}/layers", json={"preset": "aia", "mapping": {}})
     assert r.status_code == 429
+
+
+PDF = FIXTURE_A.with_name("fixture_plan.pdf")
+
+
+def test_pdf_over_the_dxf_cap_is_accepted(client):
+    body = PDF.read_bytes()
+    body += b"\n%" + b"0" * (int(8.4 * 2**20) - len(body))  # an 8.4 MB PDF: over the DXF cap, under its own
+    assert len(body) > DEFAULTS.max_dxf_bytes
+    assert client.post(URL, content=body).status_code == 201
+
+
+def test_oversized_pdf_error_names_its_cap(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("api.uploads.DEFAULTS", DEFAULTS.__class__(max_pdf_bytes=2000))
+    r = client.post(URL, content=PDF.read_bytes() + b"\n%" + b"0" * 3000)
+    assert r.status_code == 413 and "PDF" in r.json()["detail"] and "MB" in r.json()["detail"]
+    assert _stored(tmp_path) == []
+
+
+def test_large_page_is_rendered_smaller_not_refused():
+    from dataclasses import replace
+
+    from api.engine.adapters.pdf.reader import render_first_page
+
+    im = render_first_page(PDF.read_bytes(), replace(DEFAULTS, underlay_max_pixels=10_000))
+    assert 0 < im.width * im.height <= 10_000 * 1.05

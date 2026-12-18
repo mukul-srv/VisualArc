@@ -173,9 +173,17 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
     upload_id = new_id()
     path = request.state.path = upload_path(upload_id)
     try:
-        if not await _save(request, DEFAULTS.max_dxf_bytes):
+        # kind is known only from the content: stream to the largest cap, then hold the file to its own kind's cap
+        caps = {"dxf": DEFAULTS.max_dxf_bytes, "dwg": DEFAULTS.max_dwg_bytes,
+                "pdf": DEFAULTS.max_pdf_bytes, "ifc": DEFAULTS.max_ifc_bytes}
+        size = await _save(request, max(caps.values()))
+        if not size:
             raise HTTPException(422, "empty upload: send the file as the request body")
         _refuse_containers(path)
+        kind = "pdf" if is_pdf(path) else "dwg" if is_dwg(path) else "ifc" if is_ifc(path) else "dxf"
+        if size > caps[kind]:
+            raise HTTPException(413, f"a {kind.upper()} file is limited to {caps[kind] / 2**20:g} MB; "
+                                     f"this one is {size / 2**20:.1f} MB")
         if is_pdf(path):  # the scale is the user's to confirm: nothing is converted yet
             return await _pdf_upload(path, upload_id, user, filename)
         if converted := is_dwg(path):  # converted to DXF in place; everything after is the DXF pipeline

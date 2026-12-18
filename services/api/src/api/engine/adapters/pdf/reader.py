@@ -231,8 +231,9 @@ def render_first_page(data: bytes, settings: Settings = DEFAULTS) -> Image.Image
         page = doc[0]
         w, h = page.get_size()
         scale = min(settings.underlay_pdf_dpi / 72, settings.underlay_max_side_px / max(w, h))
-        if w * scale * h * scale > settings.underlay_max_pixels:
-            raise InputError("the PDF page is too large to render")
+        px = w * scale * h * scale
+        if px > settings.underlay_max_pixels:  # a big sheet: render smaller, never refuse
+            scale *= (settings.underlay_max_pixels / px) ** 0.5
         return page.render(scale=scale).to_pil().convert("RGB")
     finally:
         doc.close()
