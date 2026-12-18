@@ -758,9 +758,8 @@ def read_dxf(
                     Issue(
                         code="floor_split_unconfirmed",
                         severity="blocking",
-                        message=f"drawing holds {len(split.candidates)} floor candidates "
-                        f"({keys}); confirm each floor's name, elevation and offset "
-                        "(POST /api/v1/uploads/{id}/split) before generating",
+                        message=f"This drawing holds {len(split.candidates)} floors ({keys}). "
+                        "Confirm which to build, with a name and elevation for each, before generating.",
                     ),
                     *split.issues,
                     *dimension_check(doc.modelspace(), k, settings),  # wrong units often show as a split
