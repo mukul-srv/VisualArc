@@ -65,6 +65,10 @@ def create_session(user_id: str) -> str:
     return token
 
 
+def cookie_secure() -> bool:
+    return os.environ.get("AUTH_COOKIE_SECURE", "").lower() in ("1", "true", "yes")
+
+
 def _set_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         COOKIE,
@@ -72,7 +76,7 @@ def _set_cookie(response: Response, token: str) -> None:
         max_age=SESSION_DAYS * 86400,
         httponly=True,
         samesite="lax",
-        secure=os.environ.get("AUTH_COOKIE_SECURE", "").lower() in ("1", "true", "yes"),
+        secure=cookie_secure(),
         path="/",
     )
 

@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from api import auth, logs, verification
+from api import auth, logs, mail, verification
 from api import building as _building  # noqa: F401  (registers its routes on the projects routers)
 from api import exports as _exports  # noqa: F401
 from api import plan_overlay as _plan_overlay  # noqa: F401
@@ -38,12 +38,21 @@ from api.storage import data_dir
 from api.uploads import router as uploads_router
 
 
+def is_production() -> bool:
+    return os.environ.get("ENV", "").strip().lower() == "production"
+
+
 def check_secrets() -> None:
     auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
+    if is_production():
+        if not os.environ.get("SESSION_SECRET"):
+            raise RuntimeError("SESSION_SECRET must be set (ENV=production)")
+        if not auth.cookie_secure():
+            raise RuntimeError("AUTH_COOKIE_SECURE must be true (ENV=production)")
+        if verification.required() and not mail.configured():
+            raise RuntimeError("SMTP_HOST must be set while email verification is required (ENV=production)")
     if os.environ.get("SESSION_SECRET"):
         return
-    if os.environ.get("ENV", "").strip().lower() == "production":
-        raise RuntimeError("SESSION_SECRET must be set (ENV=production)")
     if verification.required() or any(auth.configured_providers().values()):
         raise RuntimeError("SESSION_SECRET must be set (email verification or OAuth is enabled)")
 
@@ -75,7 +84,17 @@ def _load_dotenv() -> None:
 
 
 _load_dotenv()
-app = FastAPI(title="Edifeye API", lifespan=_lifespan)
+_docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if is_production() else {}
+app = FastAPI(title="Edifeye API", lifespan=_lifespan, **_docs)
+
+
+@app.middleware("http")
+async def _auth_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/v1/auth"):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.exception_handler(Busy)
@@ -104,7 +123,7 @@ app.add_middleware(
     secret_key=os.environ.get("SESSION_SECRET") or secrets.token_hex(32),
     max_age=600,
     same_site="lax",
-    https_only=os.environ.get("AUTH_COOKIE_SECURE", "").lower() in ("1", "true", "yes"),
+    https_only=auth.cookie_secure(),
 )
 app.include_router(auth_router)
 app.include_router(account_router)
