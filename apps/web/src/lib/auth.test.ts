@@ -76,3 +76,13 @@ test("register sends the consent; deleting the account answers null or the reaso
   expect(await deleteAccount((async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
   expect(await deleteAccount(reply(409, { detail: "A job is still running." }))).toBe("A job is still running.");
 });
+
+test("password reset helpers: request is ok on 204, confirm returns null or the API message", async () => {
+  const { requestReset, confirmReset } = await import("./auth");
+  const noBody = (async () => new Response(null, { status: 204 })) as unknown as typeof fetch;
+  expect(await requestReset("a@b.co", noBody)).toBe(true);
+  expect(await confirmReset("a@b.co", "123456", "a long new password", noBody)).toBeNull();
+  expect(await confirmReset("a@b.co", "123456", "a long new password", reply(400, { detail: "that code is wrong or has expired" }))).toBe("that code is wrong or has expired");
+  const down = (async () => { throw new Error("x"); }) as unknown as typeof fetch;
+  expect(await requestReset("a@b.co", down)).toBe(false);
+});

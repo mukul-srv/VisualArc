@@ -54,6 +54,27 @@ export const resendCode = async (email: string, f: Fetch = fetch) => {
   }
 };
 
+// Reset answers 204 either way; the request step never reveals whether the address exists.
+export const requestReset = async (email: string, f: Fetch = fetch) => {
+  try {
+    return (await call("/reset/request", "POST", { email }, f)).ok;
+  } catch {
+    return false;
+  }
+};
+
+// Error message, or null when the password was changed.
+export const confirmReset = async (email: string, code: string, new_password: string, f: Fetch = fetch): Promise<string | null> => {
+  try {
+    const res = await call("/reset", "POST", { email, code, new_password }, f);
+    if (res.ok) return null;
+    const detail = (await res.json().catch(() => null))?.detail;
+    return typeof detail === "string" ? detail : "Could not reset the password. Check the code and try again.";
+  } catch {
+    return "Cannot reach the API. Is the backend running?";
+  }
+};
+
 export const NOT_VERIFIED = "email_not_verified"; // login's 403 detail
 
 export const me = (f: Fetch = fetch) => send<User>(() => f("/api/v1/auth/me", { credentials: "include" }));
