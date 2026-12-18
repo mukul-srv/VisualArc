@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { buildPdfBody, EMPTY_PDF_FORM, type PdfBody, type PdfPage, type PdfScaleForm } from "@/lib/pdf-scale";
+import { Hint } from "./Hint";
 import { RatioRow } from "./ScaleFields";
 
 type Props = { pages: PdfPage[]; busy: boolean; onConvert: (body: PdfBody) => void };
@@ -22,9 +23,7 @@ export function PdfScalePanel({ pages, busy, onConvert }: Props) {
   };
   return (
     <section aria-label="PDF scale">
-      <h2>PDF scale</h2>
-      <p>Printed plans show a scale like 1:100. Choose the one printed on your drawing; if unsure, use the suggested one.</p>
-      <p>A PDF has no real-world units. Choose the page and confirm the scale of the drawing; the model is only as accurate as this scale.</p>
+      <h2>PDF scale <Hint text="A PDF has no real-world units. Choose the page and the scale printed on your drawing (like 1:100), or use the suggested one. The model is only as accurate as this scale." /></h2>
       {pages.length > 1 && (
         <label>
           Page{" "}
@@ -41,7 +40,7 @@ export function PdfScalePanel({ pages, busy, onConvert }: Props) {
         <p><small>Line groups on this page (by colour and width; you map them to walls, floors and so on next): {page.groups.map((g) => `${g.layer} (${g.objects})`).join(", ")}</small></p>
       )}
       {page && page.images > 0 && <p role="note"><small>{page.images} image(s) on this page are not reconstructed.</small></p>}
-      {page && page.scale_candidates.length === 0 && <p>No scale was found in this page. Enter the scale, or two points a known distance apart.</p>}
+      {page && page.scale_candidates.length === 0 && <p>No scale was found in this page. Enter the scale printed on the drawing.</p>}
       {page?.scale_candidates.map((c) => (
         <p key={`${c.source}-${c.ratio}`}>
           Suggested 1:{Number(c.ratio.toFixed(2))} (
@@ -52,16 +51,6 @@ export function PdfScalePanel({ pages, busy, onConvert }: Props) {
       <fieldset disabled={busy}>
         <legend>Scale</legend>
         <RatioRow checked={f.mode === "ratio"} value={f.ratio} onPick={() => set({ mode: "ratio" })} onChange={(ratio) => set({ mode: "ratio", ratio })} />
-        <br />
-        <label><input type="radio" checked={f.mode === "two_points"} onChange={() => set({ mode: "two_points" })} /> Two points a known distance apart (PDF points, origin bottom-left)</label>
-        {f.mode === "two_points" && (
-          <div>
-            {(["x1", "y1", "x2", "y2"] as const).map((n, i) => (
-              <input key={n} aria-label={n} placeholder={n} size={6} value={f.points[i]} onChange={(e) => set({ points: f.points.map((v, j) => (j === i ? e.target.value : v)) as PdfScaleForm["points"] })} />
-            ))}{" "}
-            <input aria-label="Real distance in mm" placeholder="distance, mm" size={10} value={f.distance} onChange={(e) => set({ distance: e.target.value })} />
-          </div>
-        )}
       </fieldset>
       <label>
         <input type="checkbox" checked={f.confirmed} onChange={(e) => set({ confirmed: e.target.checked })} /> I confirm this scale is correct
