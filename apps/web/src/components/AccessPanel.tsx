@@ -6,10 +6,19 @@ import { viewerUrl } from "../lib/project";
 import { HELP } from "../lib/help";
 import { emitCommentsChanged } from "../lib/shell-events";
 import { Hint } from "./Hint";
+import { ConfirmDialog } from "./ConfirmDialog";
 import styles from "./dashboard.module.css";
 import CopyLink from "./CopyLink";
 
 type Role = "viewer" | "editor";
+type Pending = { kind: "remove"; email: string } | { kind: "revoke" };
+
+/** Copy for the confirm dialog that guards Remove and Revoke link. */
+export function pendingCopy(p: Pending): { label: string; text: string; confirmLabel: string } {
+  return p.kind === "remove"
+    ? { label: "Remove access", text: `Remove ${p.email} from this project? They lose access at once.`, confirmLabel: "Remove" }
+    : { label: "Revoke link", text: "Revoke link? People with the old link lose access. A new link gets a new token.", confirmLabel: "Revoke link" };
+}
 
 /** A new email needs a free slot; changing an existing collaborator's role does not. */
 export function addBlocked(info: AccessInfo, email: string): string | null {
@@ -30,6 +39,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   const [canComment, setCanComment] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
 
   const apply = useCallback((r: Awaited<ReturnType<typeof getAccess>>) => {
     if (r.ok) {
@@ -69,6 +79,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
       <p>Invite people by email, or create a link that lets anyone look at the model.<Hint text={HELP.roles} /></p>
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {notice && <p role="status">{notice}</p>}
+      {!info && !error && <p role="status">Loading…</p>}
       {info && (
         <>
           <p>{used} of {info.max_collaborators} collaborator slots used (people with access plus pending invites).</p>
@@ -94,7 +105,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
                       onChange={(e) => act(() => grantAccess(projectId, r.email, "viewer", undefined, e.target.checked))} /> Can comment
                   </label>
                 )}
-                <button type="button" disabled={busy} onClick={() => act(() => removeAccess(projectId, r.email), () => setNotice(`Removed access for ${r.email}.`))}>Remove</button>
+                <button type="button" disabled={busy} onClick={() => setPending({ kind: "remove", email: r.email })}>Remove</button>
               </li>
             ))}
           </ul>
@@ -120,13 +131,28 @@ export function AccessPanel({ projectId }: { projectId: string }) {
             <div className={styles.row}>
               <input readOnly aria-label="Share link" value={link} size={50} onFocus={(e) => e.currentTarget.select()} />
               <CopyLink link={link} />
-              <button type="button" disabled={busy} onClick={() => act(() => revokeLink(projectId))}>Revoke link</button>
+              <button type="button" disabled={busy} onClick={() => setPending({ kind: "revoke" })}>Revoke link</button>
             </div>
           ) : (
             <button type="button" disabled={busy} onClick={() => act(() => createLink(projectId))}>Create read-only link</button>
           )}
         </>
       )}
+      {pending && (() => {
+        const c = pendingCopy(pending);
+        return (
+          <ConfirmDialog label={c.label} confirmLabel={c.confirmLabel} busy={busy}
+            onCancel={() => setPending(null)}
+            onConfirm={() => {
+              const p = pending;
+              setPending(null);
+              if (p.kind === "remove") act(() => removeAccess(projectId, p.email), () => setNotice(`Removed access for ${p.email}.`));
+              else act(() => revokeLink(projectId));
+            }}>
+            {c.text}
+          </ConfirmDialog>
+        );
+      })()}
     </section>
   );
 }
