@@ -68,8 +68,8 @@ def test_overlay_parses_source_and_model_once_across_gets(monkeypatch):
     import api.plan_overlay as po
 
     calls = []
-    real = po.load_doc
-    monkeypatch.setattr(po, "load_doc", lambda *a, **k: calls.append(1) or real(*a, **k))
+    real = po.isolated  # the parse runs in a child process: count the calls into it
+    monkeypatch.setattr(po, "isolated", lambda *a, **k: calls.append(1) or real(*a, **k))
     c = TestClient(app)
     pid, fid = _project(c)
     a = c.get(f"{P}/{pid}/floors/{fid}/plan").json()

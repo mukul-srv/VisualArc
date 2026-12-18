@@ -20,6 +20,7 @@ from api.db import GenerationRow, ProjectConventionsRow, ProjectRow, session
 from api.engine.adapters.dxf.reader import InputError, load_doc, resolve_scale
 from api.engine.canonical.model import load_canonical_dict
 from api.engine.conventions import resolve
+from api.engine.isolate import isolated
 from api.engine.settings import DEFAULTS
 from api.projects import _floor, public_router
 from api.sharing import Principal
@@ -32,6 +33,11 @@ from api.storage import blob_path, upload_path
 def _segments(path: str, mtime: float, units, override: bool, handles, offset, ratio: float):
     """Source segments of one floor of an upload (immutable input; mtime in the key so a replaced file is
     never served stale), or None when its units cannot be resolved. Errors are not cached."""
+    return isolated(_segments_child, path, units, override, handles, offset, ratio,
+                    decode=lambda v: None if v is None else tuple(tuple(s) for s in v))
+
+
+def _segments_child(path: str, units, override: bool, handles, offset, ratio: float):
     return segments_in_doc(load_doc(Path(path)), units, override, handles, offset, ratio)
 
 
