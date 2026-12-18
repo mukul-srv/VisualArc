@@ -65,7 +65,7 @@ import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
 import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabMissing, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
-import { DEFAULT_QUALITY, QUALITY, startQuality, type QualityId } from "@/lib/quality";
+import { createFrameBudget, DEFAULT_QUALITY, QUALITY, startQuality, stepDown, type QualityId } from "@/lib/quality";
 import { applyWarmPalette } from "@/lib/warm-palette";
 import { addRelief, setReliefVisible } from "@/lib/relief";
 import { getPlanOverlay } from "@/lib/overlay";
@@ -236,7 +236,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const materialsRef = useRef<MaterialMap>({});
   const applyMats = useRef<(m: MaterialMap) => void>(() => {});
   const [quality, setQuality] = useState<QualityId>(DEFAULT_QUALITY);
-  useEffect(() => queueMicrotask(() => setQuality(startQuality(window.matchMedia("(pointer: coarse)").matches))), []);
+  useEffect(() => queueMicrotask(() => setQuality(startQuality(window.matchMedia("(pointer: coarse)").matches, window.devicePixelRatio))), []);
   const [site, setSiteState] = useState<SiteLighting>(NO_LIGHTING); // edited copy; `savedSite` is what the project holds
   const [savedSite, setSavedState] = useState<SiteLighting>(NO_LIGHTING);
   const [nowMs, setNowMs] = useState(() => Date.now()); // the sun follows the clock (refreshed every minute)
@@ -386,7 +386,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     // transparent: the stage gradient and grid behind the canvas are CSS (viewer.css)
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
     } catch {
       queueMicrotask(() => setNoGl(true));
       return;
@@ -1324,6 +1324,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
     };
     const fps = createFpsMeter();
+    const slowStart = createFrameBudget(); // a sustained slow start steps the preset down once
     const wakeEvents = ["pointerdown", "pointermove", "wheel", "keydown"] as const;
     wakeEvents.forEach((n) => window.addEventListener(n, wake, { passive: true }));
     controls.addEventListener("change", wake);
@@ -1336,6 +1337,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       if (!needsFrame({ now: t, lastInput, walking: !!walker.pos, rendering: view3d.rendering, doorsMoving: doors.some((d) => d.angle !== (d.open ? DOOR.open : 0)) })) return;
       const rate = fps(t);
       if (rate !== null && fpsEl.current) fpsEl.current.textContent = `${rate} fps`;
+      if (slowStart(gap)) queueMicrotask(() => !disposed && setQuality(stepDown));
       lastFrame = t;
       animateDoors(doors, dt);
       walker.step(dt);
