@@ -233,11 +233,14 @@ def _explode_plan_inserts(entities, plan_layers: frozenset[str], settings: Setti
             pieces = _flatten(e, settings.max_block_depth)
         except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):
             pieces = []
-        if not pieces:  # nothing to read: keep the INSERT, which the reader reports as unsupported
-            out.append(e)
+        for v in pieces:  # CAD rule: only layer-0 contents take the INSERT's layer; others keep their own
+            if v.dxf.layer == "0":
+                v.dxf.layer = e.dxf.layer
+        if not any(strip_floor_prefix(v.dxf.layer, settings).upper() in plan_layers for v in pieces):
+            out.append(e)  # nothing on a plan layer (furniture block on a wall layer): reported as unsupported
             continue
         for n, v in enumerate(pieces):
-            v.dxf.layer, v.dxf.handle = e.dxf.layer, f"{e.dxf.handle}/{n}"
+            v.dxf.handle = f"{e.dxf.handle}/{n}"
             out.append(v)
         done.setdefault(e.dxf.name, []).append((e, len(pieces)))
     for name, ins in done.items():

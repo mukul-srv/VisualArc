@@ -38,3 +38,18 @@ def test_walls_inside_an_insert_are_read_with_provenance(tmp_path, xscale, neste
     assert all(r.entity_handle.startswith(f"{handle}/") for w in walls for r in w.sources)
     assert "block_exploded" in {i.code for i in p.issues}
     assert "unsupported_entity" not in {i.code for i in p.issues}
+
+
+@pytest.mark.parametrize("inner,read", [("0", True), ("MUEBLES", False)])
+def test_only_layer_zero_contents_take_the_insert_layer(tmp_path, inner, read):
+    d = ezdxf.new("R2010", setup=False)
+    d.header["$INSUNITS"] = 4
+    box = d.blocks.new("BOX")
+    for a, b in SIDES:
+        box.add_line(a, b, dxfattribs={"layer": inner})
+    d.modelspace().add_blockref("BOX", (0, 0), dxfattribs={"layer": "A-WALL"})
+    path = tmp_path / "b.dxf"
+    d.saveas(path)
+    codes = {i.code for i in read_dxf(path, building_type="residential").issues}
+    assert ("block_exploded" in codes) is read  # a furniture block on a wall layer is not read as walls
+    assert ("unsupported_entity" in codes) is not read
