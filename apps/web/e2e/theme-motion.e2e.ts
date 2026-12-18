@@ -19,7 +19,7 @@ test("theme motion: a circular reveal grows from the toggle", async ({ page }) =
       return orig.apply(this, a);
     };
   });
-  await page.getByRole("button", { name: "Theme: light" }).click();
+  await page.getByRole("button", { name: "Dark theme" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __a: { pseudoElement?: string; duration?: number }[] }).__a.find((o) => o?.pseudoElement === "::view-transition-new(root)")?.duration)).toBeGreaterThanOrEqual(350);
   await expect(page.locator("html")).not.toHaveAttribute("data-theming", /.*/, { timeout: 5_000 });
@@ -41,7 +41,7 @@ test("theme motion: without the View Transitions API the page cross-fades", asyn
     };
     tick();
   });
-  await page.getByRole("button", { name: "Theme: light" }).click();
+  await page.getByRole("button", { name: "Dark theme" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __done: boolean }).__done), { timeout: 5_000 }).toBe(true);
   const seen = await page.evaluate(() => [...(window as unknown as { __c: Set<string> }).__c]);
@@ -53,7 +53,7 @@ test("theme motion: without the View Transitions API the page cross-fades", asyn
 
 test("theme motion: reduced motion switches at once", async ({ page }) => {
   await open(page, true);
-  await page.getByRole("button", { name: "Theme: light" }).click();
+  await page.getByRole("button", { name: "Dark theme" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).not.toHaveAttribute("data-theming", /.*/);
   expect(await bg(page)).toBe("rgb(23, 24, 26)");

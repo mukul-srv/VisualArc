@@ -138,6 +138,8 @@ jobs:
           key: next-${{ hashFiles('apps/web/package-lock.json') }}-${{ github.sha }}
           restore-keys: next-${{ hashFiles('apps/web/package-lock.json') }}-
       - working-directory: apps/web
+        env:
+          NEXT_PUBLIC_CONTACT_EMAIL: ci@example.invalid # the production build fails without a contact address
         run: |
           npx playwright install --with-deps chromium
           npm run build

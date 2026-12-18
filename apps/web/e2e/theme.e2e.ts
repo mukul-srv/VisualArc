@@ -29,9 +29,9 @@ test("theme: View menu flips light and dark; the choice survives a reload withou
 test("theme: the top bar button is a two-state toggle and names the current look", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/app");
-  await page.getByRole("button", { name: "Theme: light" }).click(); // -> dark
+  await page.getByRole("button", { name: "Dark theme" }).click(); // -> dark
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark", EXPECT);
-  await page.getByRole("button", { name: "Theme: dark" }).click(); // -> light
+  await page.getByRole("button", { name: "Dark theme" }).click(); // -> light
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light", EXPECT);
   await expect(page.getByRole("button", { name: /^Theme: system/ })).toHaveCount(0);
 });

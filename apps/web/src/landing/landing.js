@@ -1,6 +1,6 @@
 // Scroll drives everything: progress -> beats -> scene state, captions, rail. Every beat is a pure function of ps, so it reverses.
 import { makeScene } from './scene.js';
-import { lightToggle, setLight } from './toggle.js';
+import { lightToggle, setLight, startsDark } from './toggle.js';
 import { CAMERA } from './data/hero/camera.js';
 import { PLAN } from './data/hero/plan.js';
 import { PIECES } from './data/hero/pieces.js';
@@ -62,7 +62,7 @@ try {
   $('.status').textContent = 'The 3D view could not start in this browser, so here is a still picture instead.';
 }
 try {
-  if (viewer) start();
+  if (viewer) { start(); root.classList.add('viewed'); }
 } finally {
   // the loader lifts even if the sequence fails, but not before its drawing has finished once (1.2 s)
   setTimeout(() => root.classList.add('booted'), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(0, 1200 - performance.now()));
@@ -364,7 +364,7 @@ function start() {
     if (eve && !(await viewer.loadEvening())) return false;
     const from = evening;
     tween(600, (k) => { evening = from + (Number(eve) - from) * k; if (!visible) shade(evening); redraw(); });
-  });
+  }, startsDark());
   orbit(canvas, viewer, redraw);
   document.addEventListener('theme', () => { redraw(); if (!visible) shade(evening); });
 

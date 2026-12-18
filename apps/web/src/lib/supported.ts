@@ -14,8 +14,12 @@ export const READS_WELL = [
   "A known unit or a confirmed scale",
 ];
 
+// Mirrors services/api/src/api/engine/settings.py (max_entities, max_wall_segments, max_ifc_elements).
+// supported.test.ts fails if they drift apart.
+export const ENGINE_LIMITS = { maxEntities: 20000, maxWallSegments: 600, maxIfcElements: 2000 };
+
 export const LIMITS = [
-  "Drawings with more than 5000 lines and shapes are refused, which dense vector PDFs can exceed.",
+  `Drawings with more than ${ENGINE_LIMITS.maxEntities.toLocaleString("en-US")} lines and shapes, or ${ENGINE_LIMITS.maxWallSegments} wall lines, are refused.`,
   "Open outlines leave rooms out.",
   "Some drawings ask for the scale before they build.",
 ];

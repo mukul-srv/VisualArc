@@ -12,6 +12,11 @@ type Mode = (typeof MODES)[number][0];
 // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- deliberate full load, see above
 const toApp = () => window.location.assign("/app");
 
+export const otherMode = (m: Mode): Mode => (m === "login" ? "register" : "login");
+/** Keys that would scroll the page behind the open pop-up. Controls keep their own arrows, space and Home/End. */
+export const blocksScrollKey = (key: string, ownControl: boolean) =>
+  key === "PageUp" || key === "PageDown" || (!ownControl && ["Home", "End", " ", "ArrowUp", "ArrowDown"].includes(key));
+
 function Panel({ mode, onSwitch }: { mode: Mode; onSwitch: () => void }) {
   const f = useAuthForm(mode, "/app", toApp);
   return <AuthFormView embedded mode={mode} providers={f.providers} next="/app" errors={f.errors} busy={f.busy} onSubmit={f.submit} onSwitch={onSwitch} pendingEmail={f.pendingEmail} onVerify={f.verify} onResend={f.resend} notice={f.notice} resetStage={f.resetStage} onForgot={f.forgot} onResetRequest={f.resetRequest} onResetConfirm={f.resetConfirm} onResetCancel={f.resetCancel} />;
@@ -68,7 +73,7 @@ export default function LandingAuth() {
     const block = (e: globalThis.KeyboardEvent) => {
       const t = e.target as HTMLElement;
       const own = t.closest("input, textarea, select, button, a, [role=tab]");
-      if (e.key === "PageUp" || e.key === "PageDown" || (!own && ["Home", "End", " ", "ArrowUp", "ArrowDown"].includes(e.key))) e.preventDefault();
+      if (blocksScrollKey(e.key, !!own)) e.preventDefault();
     };
     document.addEventListener("keydown", block);
     return () => {
@@ -83,7 +88,7 @@ export default function LandingAuth() {
     document.getElementById(`account-tab-${m}`)?.focus();
   };
   const keys = (e: KeyboardEvent) => {
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") pick(mode === "login" ? "register" : "login");
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") pick(otherMode(mode));
   };
   if (!open) return null; // nothing on the server or before the first click
   return createPortal(
@@ -111,7 +116,7 @@ export default function LandingAuth() {
           ))}
         </div>
         <div role="tabpanel" id="account-panel" aria-labelledby={`account-tab-${mode}`}>
-          <Panel key={mode} mode={mode} onSwitch={() => pick(mode === "login" ? "register" : "login")} />
+          <Panel key={mode} mode={mode} onSwitch={() => pick(otherMode(mode))} />
         </div>
       </div>
     </dialog>,

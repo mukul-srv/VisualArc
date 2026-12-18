@@ -7,6 +7,10 @@ const API_TARGET = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 // Static demo host (no API): only the landing page and the sample viewer work.
 const DEMO_ONLY = process.env.NEXT_PUBLIC_DEMO_ONLY === "1";
 
+// DPDP needs a working grievance contact. A production build without one fails (the demo host is exempt).
+if (process.env.NODE_ENV === "production" && !DEMO_ONLY && !process.env.NEXT_PUBLIC_CONTACT_EMAIL)
+  throw new Error("NEXT_PUBLIC_CONTACT_EMAIL is required for a production build. Set it, or NEXT_PUBLIC_DEMO_ONLY=1 for the demo host.");
+
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
