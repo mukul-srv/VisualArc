@@ -58,7 +58,9 @@ _ARITY = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "M
 
 
 def blender() -> str | None:
-    return os.environ.get("BAKE_BLENDER") or None
+    """The Blender to run, or None when unset or not on this machine (the Dock then hides Bake lighting)."""
+    path = os.environ.get("BAKE_BLENDER")
+    return path if path and shutil.which(path) else None
 
 
 def setting(name: str, default: int) -> int:

@@ -298,7 +298,7 @@ export function groupIssues(issues: Issue[]): IssueGroup[] {
         help: e?.help ?? "See the details below.",
         level,
         issues: [],
-        ...(i.code.endsWith("_defaulted") ? { tag: "assumed default" } : {}),
+        ...(i.code.endsWith("_defaulted") ? { tag: "default" } : {}),
         ...(Object.hasOwn(ACTIONS, i.code) ? { action: ACTIONS[i.code] } : {}),
       };
       by.set(key, g);

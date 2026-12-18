@@ -47,6 +47,7 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   let q: Quality | null = null;
   let size = { w: 1, h: 1 };
   let built: THREE.Object3D[] = [];
+  let lightKey = "";
   let ssaoFailed = false;
 
   const place = () => {
@@ -69,6 +70,7 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       });
     });
     built = [];
+    lightKey = ""; // the lights are gone: the next update must rebuild them
   };
 
   const setComposer = (on: boolean) => {
@@ -186,8 +188,11 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       }
       scene.environment = next.env && !input.baked ? env : null;
       scene.environmentIntensity = 0.35;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, next.pixelRatioMax));
-      resize(size.w, size.h); // the drawing buffer follows the pixel ratio
+      const pr = Math.min(window.devicePixelRatio || 1, next.pixelRatioMax);
+      if (pr !== renderer.getPixelRatio()) {
+        renderer.setPixelRatio(pr);
+        resize(size.w, size.h); // the drawing buffer follows the pixel ratio
+      }
       q = input.baked ? { ...next, ssao: false } : next; // the bake has its own contact shading
       if (!q.ssao) setComposer(false);
 
@@ -198,6 +203,10 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       hemi.intensity = input.baked ? 0 : SKY_LIGHT.intensity * input.skyStrength;
       hemi.groundColor.setHex(next.textures ? WARM_GROUND : SKY_LIGHT.ground);
 
+      // a time-only update (the minute tick) leaves the lights alone: rebuilding them reallocates shadow maps
+      const key = JSON.stringify([next.artificial, next.shadowMap >= 2048, input.selectedLight, input.lights, input.lights.map((l) => [roots.rootOf(l.floor_id)?.uuid, roots.elevationMm(l.floor_id)])]);
+      if (key === lightKey) return;
+      lightKey = key;
       dropLights();
       if (!next.artificial) return;
       input.lights.forEach((l, i) => {

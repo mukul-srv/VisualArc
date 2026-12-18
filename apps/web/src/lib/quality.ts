@@ -19,8 +19,29 @@ export const QUALITY: Record<QualityId, Quality> = {
 };
 export const QUALITY_IDS = Object.keys(QUALITY) as QualityId[];
 export const DEFAULT_QUALITY: QualityId = "medium";
-/** Phones and tablets start lower; the user can still pick another preset. */
-export const startQuality = (coarsePointer: boolean): QualityId => (coarsePointer ? "low" : DEFAULT_QUALITY);
+/** Phones and tablets start Low; desktops (pixel ratio up to 2) start High with SSAO, others Medium. */
+export const startQuality = (coarsePointer: boolean, pixelRatio = 1): QualityId =>
+  coarsePointer ? "low" : pixelRatio <= 2 ? "high" : DEFAULT_QUALITY;
+
+/** One preset down the ladder; Accuracy and Low stay (a chosen measuring look is never auto-changed). */
+export const stepDown = (id: QualityId): QualityId => (id === "high" ? "medium" : id === "medium" ? "low" : id);
+
+/** Judges the first `windowMs` of drawn frames: true once, when their smoothed frame time stays above `limitMs`.
+ *  Gaps over `idleMs` are idle time on the on-demand loop, not slow frames, and are skipped. */
+export function createFrameBudget(limitMs = 33, windowMs = 3000, idleMs = 250) {
+  let ema = 0;
+  let seen = 0;
+  let elapsed = 0;
+  let done = false;
+  return (gapMs: number): boolean => {
+    if (done || gapMs > idleMs) return false;
+    ema = seen++ ? ema * 0.9 + gapMs * 0.1 : gapMs;
+    elapsed += gapMs;
+    if (elapsed < windowMs) return false;
+    done = true;
+    return ema > limitMs;
+  };
+}
 
 /** Half-extent (m) and centre of a square shadow frustum that covers a building's bounds from any sun angle. */
 export function shadowFrustum(min: [number, number, number], max: [number, number, number]) {
