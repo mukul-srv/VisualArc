@@ -78,17 +78,17 @@ def test_oauth_only_account_cannot_password_login(client):
         db.add(UserRow(id="f" * 32, email="oauth-only@example.com", password_hash=None, display_name="o"))
         db.commit()
     r = client.post(f"{A}/login", json={"email": "oauth-only@example.com", "password": PW})
-    assert r.status_code == 401 and r.json() == {"detail": "invalid email or password"}
+    assert r.status_code == 401 and r.json() == {"detail": "Wrong email or password."}
 
 
 def test_logout_revokes_session(client):
     _register(client, "x@example.com")
     token = client.cookies.get(auth.COOKIE)
     assert client.post(f"{A}/logout").status_code == 204
-    assert client.get(f"{A}/me").status_code == 401
+    assert client.get(f"{A}/me").json() is None
     stale = TestClient(app)  # replaying the old cookie must fail server-side
     stale.cookies.set(auth.COOKIE, token)
-    assert stale.get(f"{A}/me").status_code == 401
+    assert stale.get(f"{A}/me").json() is None
 
 
 def test_expired_session_rejected(client):
@@ -96,7 +96,7 @@ def test_expired_session_rejected(client):
     with session() as db:
         db.execute(update(SessionRow).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
         db.commit()
-    assert client.get(f"{A}/me").status_code == 401
+    assert client.get(f"{A}/me").json() is None
 
 
 def test_session_idles_out_after_14_days_and_slides_on_use(client):
@@ -118,7 +118,7 @@ def test_delete_sessions_keeps_the_current_one(client):
     r = client.delete(f"{A}/sessions")
     assert r.status_code == 204, r.text
     assert client.delete(f"{A}/sessions").status_code == 204
-    assert other.get(f"{A}/me").status_code == 401
+    assert other.get(f"{A}/me").json() is None
     assert client.get(f"{A}/me").status_code == 200
 
 
@@ -156,7 +156,7 @@ def test_profile_name_and_password_change(client):
     assert client.patch(f"{A}/profile", json={**new, "current_password": "nope nope nope"}).status_code == 400
     assert client.patch(f"{A}/profile", json={**new, "current_password": PW}).status_code == 200
     assert client.patch(f"{A}/profile", json={"new_password": "tiny", "current_password": "another long one"}).status_code == 422
-    assert other.get(f"{A}/me").status_code == 401  # other devices signed out
+    assert other.get(f"{A}/me").json() is None  # other devices signed out
     assert client.get(f"{A}/me").status_code == 200
     fresh = TestClient(app)
     assert fresh.post(f"{A}/login", json={"email": "p@example.com", "password": PW}).status_code == 401
@@ -297,7 +297,7 @@ def test_oauth_never_links_to_password_account(client, providers, monkeypatch):
     c2 = TestClient(app)
     r = c2.get(f"{A}/oauth/github/callback", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/login?error=email_exists"
-    assert c2.get(f"{A}/me").status_code == 401
+    assert c2.get(f"{A}/me").json() is None
     with session() as db:
         assert db.scalar(select(OAuthAccountRow).where(OAuthAccountRow.user_id == uid)) is None
         assert len(db.scalars(select(UserRow).where(UserRow.email == "pw@example.com")).all()) == 1
@@ -310,7 +310,7 @@ def test_oauth_callback_with_bad_state_is_rejected(client, providers):
     for qs in ("code=x&state=forged", "code=x"):
         r = client.get(f"{A}/oauth/github/callback?{qs}", follow_redirects=False)
         assert r.status_code == 302 and r.headers["location"].startswith("/login?error=")
-    assert client.get(f"{A}/me").status_code == 401
+    assert client.get(f"{A}/me").json() is None
     with session() as db:
         assert len(db.scalars(select(UserRow)).all()) == before
 
@@ -327,7 +327,7 @@ def test_oauth_unverified_email_never_links(client, providers, monkeypatch):
     c2 = TestClient(app)
     r = c2.get(f"{A}/oauth/github/callback", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"].startswith("/login?error=")
-    assert c2.get(f"{A}/me").status_code == 401
+    assert c2.get(f"{A}/me").json() is None
 
 
 def test_oauth_provider_failure_redirects_to_login(client, providers, monkeypatch):

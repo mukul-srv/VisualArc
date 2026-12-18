@@ -1,4 +1,4 @@
-import { send } from "./api";
+import { send, type Result } from "./api";
 
 type Fetch = typeof fetch;
 export type User = { id: string; email: string; display_name: string; has_password: boolean };
@@ -77,7 +77,11 @@ export const confirmReset = async (email: string, code: string, new_password: st
 
 export const NOT_VERIFIED = "email_not_verified"; // login's 403 detail
 
-export const me = (f: Fetch = fetch) => send<User>(() => f("/api/v1/auth/me", { credentials: "include" }));
+// The API answers 200 `null` to anonymous visitors (no console 401), so map it back to "unauthorized" for callers.
+export const me = async (f: Fetch = fetch): Promise<Result<User>> => {
+  const r = await send<User>(() => f("/api/v1/auth/me", { credentials: "include" }));
+  return r.ok && !r.id ? { ok: false, kind: "unauthorized", message: "not authenticated", issues: [] } : r;
+};
 
 export const logout = async (f: Fetch = fetch) => {
   try {

@@ -43,11 +43,15 @@ test("login posts credentials with cookies and returns the user", async () => {
 });
 
 test("bad login surfaces the server's generic message", async () => {
-  expect(await login("a@b.co", "x", reply(401, { detail: "invalid email or password" }))).toMatchObject({
+  expect(await login("a@b.co", "x", reply(401, { detail: "Wrong email or password." }))).toMatchObject({
     ok: false,
     kind: "unauthorized",
-    message: "invalid email or password",
+    message: "Wrong email or password.",
   });
+});
+
+test("me: an anonymous 200 null is unauthorized too", async () => {
+  expect(await me(reply(200, null))).toMatchObject({ ok: false, kind: "unauthorized" });
 });
 
 test("me is unauthorized without a session; register/profile errors pass through", async () => {

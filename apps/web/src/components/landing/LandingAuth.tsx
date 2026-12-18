@@ -6,7 +6,7 @@ import { me } from "@/lib/auth";
 import { AuthFormView, useAuthForm } from "../AuthForm";
 import styles from "./landing-auth.module.css";
 
-const MODES = [["login", "Log in"], ["register", "Sign up"]] as const;
+const MODES = [["login", "Log in"], ["register", "Create account"]] as const;
 type Mode = (typeof MODES)[number][0];
 // a full load: the landing stylesheet is global and must not follow into the app
 // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- deliberate full load, see above

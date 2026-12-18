@@ -43,7 +43,7 @@ def test_reset_sets_password_and_ends_sessions(client, sent):
     code = _code(sent)
     r = client.post(f"{A}/reset", json={"email": "r1@reset.example", "code": code, "new_password": NEW})
     assert r.status_code == 204
-    assert client.get(f"{A}/me").status_code == 401
+    assert client.get(f"{A}/me").json() is None
     assert TestClient(app).post(f"{A}/login", json={"email": "r1@reset.example", "password": PW}).status_code == 401
     assert TestClient(app).post(f"{A}/login", json={"email": "r1@reset.example", "password": NEW}).status_code == 200
     with session() as db:

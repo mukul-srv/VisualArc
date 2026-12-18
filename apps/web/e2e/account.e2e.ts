@@ -24,7 +24,7 @@ test("sign-up needs consent; the data downloads and the account deletes from the
   const dialog = page.getByRole("alertdialog", { name: "Delete account" });
   await dialog.getByRole("button", { name: "Delete account" }).click();
   await expect(page).toHaveURL("/", { timeout: 30_000 });
-  expect((await page.request.get("/api/v1/auth/me")).status()).toBe(401);
+  expect(await (await page.request.get("/api/v1/auth/me")).json()).toBeNull();
 });
 
 test("the notice and terms are public and linked from login and the landing footer", async ({ page }) => {

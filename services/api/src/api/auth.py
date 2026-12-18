@@ -406,7 +406,7 @@ def login(req: Credentials):
     if not ok or user is None:
         _recent_fails(req.email)
         _fails[req.email].append(time.monotonic())
-        raise HTTPException(401, "invalid email or password")
+        raise HTTPException(401, "Wrong email or password.")
     _fails.pop(req.email, None)
     if _hasher.check_needs_rehash(stored):  # parameters changed since the hash was made
         with session() as db:
@@ -431,8 +431,10 @@ def logout(request: Request):
 
 
 @router.get("/me")
-def me(user: CurrentUser):
-    return _user_out(user)
+def me(request: Request):
+    """Anonymous visitors get 200 null (no console 401 on public pages)."""
+    user = optional_user(request)
+    return _user_out(user) if user else None
 
 
 @router.post("/reauth/code", status_code=204,
@@ -577,8 +579,8 @@ async def oauth_login(provider: str, request: Request, next: str | None = None):
     return await client.authorize_redirect(request, redirect_uri)
 
 
-def _fail(message: str) -> RedirectResponse:
-    return RedirectResponse(f"/login?{urlencode({'error': message})}", status_code=302)
+def _fail(code: str) -> RedirectResponse:
+    return RedirectResponse(f"/login?{urlencode({'error': code})}", status_code=302)
 
 
 def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
@@ -636,7 +638,7 @@ async def oauth_callback(provider: str, request: Request):
         profile = await fetch_profile(provider, request)
     except Exception:
         logging.getLogger("uvicorn.error").exception("%s oauth callback failed", provider)
-        return _fail(f"{provider} sign-in failed")
+        return _fail("oauth_failed")
     user = await run_in_threadpool(user_for_profile, provider, profile)
     if isinstance(user, str):
         return _fail(user)

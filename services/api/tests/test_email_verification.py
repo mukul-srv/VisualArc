@@ -53,7 +53,7 @@ def _expire_cooldown(email):
 def test_register_waits_for_code_then_verify_logs_in(client, sent):
     r = _register(client)
     assert r.status_code == 202 and r.json()["verify"] is True and r.json()["email"] == "v@verify.example"
-    assert client.get(f"{A}/me").status_code == 401  # no session before the code
+    assert client.get(f"{A}/me").json() is None  # no session before the code
     v = client.post(f"{A}/verify", json={"email": "v@verify.example", "code": _code(sent)})
     assert v.status_code == 200 and client.get(f"{A}/me").status_code == 200
     with session() as db:

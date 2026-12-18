@@ -7,11 +7,14 @@ import styles from "./auth.module.css";
 import { LegalLinks } from "./LegalLinks";
 import Wordmark from "./Wordmark";
 
-// OAuth callback error codes (?error=) -> text; anything else is shown as given.
+// OAuth callback error codes (?error=) -> text; unknown codes get OAUTH_GENERIC (never echo the URL).
 export const OAUTH_ERRORS: Record<string, string> = {
   email_exists: "An account with this email exists. Sign in with your password.",
   no_verified_email: "The provider did not share a verified email address.",
+  oauth_failed: "Sign-in with that provider failed. Try again.",
 };
+
+export const OAUTH_GENERIC = "Sign-in with that provider did not finish. Try again.";
 
 const LABEL = { github: "GitHub", google: "Google" } as const;
 
@@ -302,7 +305,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from the URL
     setNext(afterLogin(q.get("next")));
     const oauthError = q.get("error");
-    if (oauthError) setErrors([OAUTH_ERRORS[oauthError] ?? oauthError]);
+    if (oauthError) setErrors([Object.hasOwn(OAUTH_ERRORS, oauthError) ? OAUTH_ERRORS[oauthError] : OAUTH_GENERIC]);
     // already signed in: nothing to do here
     me().then((r) => r.ok && router.replace(afterLogin(q.get("next")))).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
