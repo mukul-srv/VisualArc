@@ -103,8 +103,8 @@ export function matchesKey(binding: string, e: KeyLike): boolean {
   const key = parts[parts.length - 1];
   const mods = new Set(parts.slice(0, -1));
   return (
-    // letters match the physical key (layout- and Option-proof); other keys match e.key
-    (/^[a-z]$/.test(key) && e.code?.startsWith("Key") ? e.code === `Key${key.toUpperCase()}` : e.key.toLowerCase() === key) &&
+    // letters match e.key (AZERTY/Dvorak-proof); e.code only when e.key is no ASCII letter (Mac Option+letter)
+    (/^[a-z]$/.test(key) && !/^[a-z]$/i.test(e.key) && e.code?.startsWith("Key") ? e.code === `Key${key.toUpperCase()}` : e.key.toLowerCase() === key) &&
     (e.ctrlKey || e.metaKey) === mods.has("mod") &&
     e.shiftKey === mods.has("shift") &&
     e.altKey === mods.has("alt")

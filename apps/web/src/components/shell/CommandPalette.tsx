@@ -76,7 +76,7 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
       const next = items[(active + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length];
       setPicked(next.id);
       document.getElementById(`palette-${next.id}`)?.scrollIntoView({ block: "nearest" });
-    } else if (e.key === "Enter" && items[active]) {
+    } else if (e.key === "Enter" && items[active] && (typed || picked)) {
       e.preventDefault();
       run(items[active]);
     }

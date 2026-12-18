@@ -2,6 +2,7 @@
 
 import { useTabMissing } from "./shell/slots";
 import { useEffect, useRef, useState } from "react";
+import { finishJob, startJob } from "@/lib/job-store";
 import { addFloorJob, draftJob, generateJob, STAGE_LABEL, type DraftResult, type JobProgress } from "@/lib/jobs";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -39,6 +40,11 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     emitProjectsChanged(); // Explorer, Welcome and open project tabs list the new project, floor or model
     if (shell) return shell.openModel(m);
     router.push("generation" in m ? `/viewer?generation=${m.generation}` : viewerUrl(m.project, m.floor));
+  };
+  // the project exists even when the user navigated away mid-call: list it and announce it
+  const announceLeft = (label: string) => {
+    emitProjectsChanged();
+    finishJob(startJob(`${label} imported`), null);
   };
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState<JobProgress | null>(null);
@@ -213,7 +219,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setBusy(true);
     const r = await splitUpload(pre.upload_id, { ...req.body, conventions: conv });
     setBusy(false);
-    if (r.ok && abort.current?.signal.aborted) return; // the user left: the Done toast opens it
+    if (r.ok && abort.current?.signal.aborted) return announceLeft(projectName.trim() || "Project"); // the user left
     if (r.ok) done({ project: r.project_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
@@ -242,7 +248,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setBusy(true);
     const r = await importIfc(pre.upload_id, projectName.trim());
     setBusy(false);
-    if (r.ok && abort.current?.signal.aborted) return; // the user left: the Done toast opens it
+    if (r.ok && abort.current?.signal.aborted) return announceLeft(projectName.trim() || "Project"); // the user left
     if (r.ok) done({ project: r.project_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);

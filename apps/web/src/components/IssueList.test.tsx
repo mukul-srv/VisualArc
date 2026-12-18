@@ -63,7 +63,7 @@ test("known codes get plain-language text; unknown codes fall back without losin
   expect(html).toContain("No paired wall lines were recognised");
   expect(html).toContain("Brand new code");
   expect(html).toContain("raw words");
-  expect(html).toContain('title="brand_new_code"'); // raw code only in a tooltip
+  expect(html).toContain('<span class="sr-only">code brand_new_code</span>'); // raw code reachable by screen readers, not only a tooltip
   expect(levelOf(mk("anything_defaulted", "warning"))).toBe("info");
   expect(levelOf(mk("anything_defaulted", "blocking"))).toBe("error"); // blocking is never downgraded
 });
