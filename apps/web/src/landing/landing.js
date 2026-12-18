@@ -1,6 +1,6 @@
 // Scroll drives everything: progress -> beats -> scene state, captions, rail. Every beat is a pure function of ps, so it reverses.
 import { makeScene } from './scene.js';
-import { lightToggle, setLight } from './toggle.js';
+import { lightToggle, setLight, startsDark } from './toggle.js';
 import { CAMERA } from './data/hero/camera.js';
 import { PLAN } from './data/hero/plan.js';
 import { PIECES } from './data/hero/pieces.js';
@@ -364,7 +364,7 @@ function start() {
     if (eve && !(await viewer.loadEvening())) return false;
     const from = evening;
     tween(600, (k) => { evening = from + (Number(eve) - from) * k; if (!visible) shade(evening); redraw(); });
-  });
+  }, startsDark());
   orbit(canvas, viewer, redraw);
   document.addEventListener('theme', () => { redraw(); if (!visible) shade(evening); });
 
