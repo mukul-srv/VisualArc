@@ -8,7 +8,12 @@ import "@/landing/base.css";
 import "@/landing/landing-page.css";
 import "@/landing/controls.css";
 
-export const metadata: Metadata = { title: { absolute: "Edifeye: floor plans to 3D models" } };
+export const metadata: Metadata = {
+  title: { absolute: "Edifeye: floor plans to 3D models" },
+  description: "See your home before it's built.",
+  alternates: { canonical: "/" },
+  openGraph: { title: "Edifeye: floor plans to 3D models", description: "See your home before it's built." },
+};
 
 // Set on the static demo host, which has no API: no accounts there.
 const DEMO_ONLY = process.env.NEXT_PUBLIC_DEMO_ONLY === "1";

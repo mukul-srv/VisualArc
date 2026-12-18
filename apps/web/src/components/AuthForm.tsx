@@ -87,7 +87,7 @@ export function AuthFormView(props: {
                 </label>
               </>
             )}
-            <button type="submit" disabled={busy}>{busy ? "Please wait…" : resetStage === "ask" ? "Send code" : "Reset password"}</button>
+            <button type="submit" disabled={busy}>{busy ? "Please waitâ€¦" : resetStage === "ask" ? "Send code" : "Reset password"}</button>
           </form>
           <button type="button" data-variant="ghost" onClick={onResetCancel}>Back to log in</button>
         </>
