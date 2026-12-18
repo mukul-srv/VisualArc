@@ -149,18 +149,22 @@ drawings are rejected rather than left to run for minutes. Evidence, method and 
 performance debt: `benchmarks/t21-benchmark-report.md`. Re-run with
 `cd services/api && uv run python ../../scripts/benchmark.py` (runs above the limits on purpose).
 
+Operator limits (env, per user unless noted; defaults in `.env.example`): 3 queued or running
+jobs, 100 stored uploads, 200 project versions kept, 60 edits, 30 uploads and 20 exports per
+minute, 10 sign-in attempts per minute per client. Bake uploads are capped at 32 MiB.
+
 ## Known limitations
-- Orthogonal walls only; arcs, blocks, non-Z extrusion and sloped lines are reported and
-  skipped (a model can generate with such walls missing: check the warnings).
+- Unsupported entities (see the drawing convention above) are reported and skipped; a model
+  can generate with such walls missing, so check the warnings.
 - No drafting tolerance: lines that are off by a fraction of a millimetre are not paired.
 - Floor detection in one DXF is heuristic (layer prefix, else spatial gap). Files without a
   `$INSUNITS` header show no split table until units are given; generation then blocks.
-- API storage is local disk with no expiry; the API processes requests synchronously (no
-  job timeout or worker process), so it is for local use, not public hosting.
+- API storage is local disk with no expiry. Jobs and bakes run in in-process thread pools, so
+  run one uvicorn worker (`--workers 1`; the Docker CMD does this). Not built for public hosting.
 - Walk mode probes at fixed heights: a window with a sill below 0.3 m and a head above 1.6 m
   behaves like a door; no stairs or multi-floor navigation.
-- The viewer is validated by manual inspection and by loading the served GLB in tests; there
-  is no automated browser/WebGL test.
+- The viewer has Playwright e2e tests in CI (smoke subset on PRs; full suite on the `e2e`
+  label and weekly), but rendering quality is still checked by eye.
 
 ## Fixtures
 Self-generated, see `fixtures/LICENCES.md`. `fixture_a` (two rooms), `fixture_b` (L-shaped
