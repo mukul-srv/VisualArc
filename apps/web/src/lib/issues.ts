@@ -266,6 +266,10 @@ const CATALOG: Record<string, Entry> = {
   wall_height_missing: { title: "Wall height needed", help: "Enter the wall height in the form before generating." },
   wall_role_conflict: { title: "Wall on conflicting role layers", help: "A wall is drawn on both the exterior and interior layers. Fix it in the drawing." },
   wall_role_inferred: { title: "Wall roles inferred", help: "No role layer was found, so exterior/interior was worked out from the geometry. Use role layers to be exact.", info: true },
+  block_exploded: { title: "Block read through its parts", help: "A block on a wall or floor layer was read by its contents, not as one object. Each source is listed by its insert handle and entity number. Check the walls and floors it made." },
+  line_not_planar: { title: "Sloped wall line flattened", help: "A wall line slopes in height. It was read flat onto the plan, so its slope is not built. Redraw it level if it should be flat." },
+  edit_value_out_of_range: { title: "Edit value outside usual range", help: "A saved edit sets a thickness or height outside the usual range. It was applied as saved. Check the value and change it if it is a typo." },
+  room_label_opening_skipped: { title: "Opening label not used as room name", help: "A text label names a door or window, not a room, so it was not used as a room name. Rename the label if it is a room." },
 };
 
 export const catalogEntry = (code: string): Entry | undefined => (Object.hasOwn(CATALOG, code) ? CATALOG[code] : undefined);

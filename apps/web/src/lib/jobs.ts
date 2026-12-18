@@ -9,6 +9,7 @@ export type JobStatus = {
   status: "queued" | "running" | "succeeded" | "failed";
   stage: string;
   progress: number;
+  ahead?: number | null; // jobs queued or running before this one, while it waits
   error: string | null;
   result: ({ issues?: Issue[] } & Record<string, unknown>) | null;
 };
@@ -25,6 +26,10 @@ export const STAGE_LABEL: Record<string, string> = {
   "baking-day": "Baking day light",
   "baking-evening": "Baking evening light",
 };
+
+/** "Queued (2 ahead)" while waiting, else the stage label with its percent. */
+export const stageText = (j: { stage: string; progress: number; ahead?: number | null }) =>
+  j.stage === "queued" && j.ahead ? `${STAGE_LABEL.queued} (${j.ahead} ahead)` : `${STAGE_LABEL[j.stage] ?? j.stage} (${j.progress}%)`;
 
 const POLL_RETRIES = 4;
 const POLL_TIMEOUT_MS = 10 * 60 * 1000;
@@ -55,7 +60,7 @@ async function poll<T>(
       if ((code !== 0 && code < 500) || ++errors > POLL_RETRIES) return polled;
     } else {
       errors = 0;
-      progressJob(jobId, polled.stage, polled.progress);
+      progressJob(jobId, polled.stage, polled.progress, polled.ahead);
       if (!signal?.aborted) onProgress?.({ stage: polled.stage, progress: polled.progress });
       if (polled.status === "succeeded") return { ok: true, ...(polled.result as object) } as Result<T>;
       if (polled.status === "failed") {

@@ -304,7 +304,9 @@ def get_job(job_id: str, user: CurrentUser):
             and project_role(db, p, user.id) is not None))
         if not ok:
             raise HTTPException(404, "unknown job")
-        return {"id": job.id, "kind": job.kind, "project_id": job.project_id, "status": job.status,
+        ahead = db.scalar(select(func.count()).select_from(JobRow).where(
+            JobRow.status.in_(("queued", "running")), JobRow.created_at < job.created_at)) if job.status == "queued" else None
+        return {"id": job.id, "kind": job.kind, "project_id": job.project_id, "status": job.status, "ahead": ahead,
                 "stage": job.stage, "progress": job.progress, "error": job.error,
                 "result": job.result, "created_at": job.created_at.isoformat(),
                 "updated_at": job.updated_at.isoformat()}
