@@ -93,7 +93,7 @@ test("project elevation placeholder: first floor of a new project says default 0
 
 test("adding to a project offers a picker with New project, not a raw id field", () => {
   const h = render(pre(), form, { target: "" });
-  expect(h).toContain("New project…");
+  expect(h).toContain("New projectâ€¦");
   expect(h).toContain("New project name");
   expect(h).not.toContain("Project id");
 });
