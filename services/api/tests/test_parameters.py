@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api import jobs
 from api.engine.adapters.dxf.reader import read_dxf
@@ -64,7 +65,7 @@ def _canon(c, gid):
 def _project(c):
     pid = c.post(P, json={"name": "H"}).json()["project_id"]
     up = c.post("/api/v1/uploads", content=A.read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "Ground", "elevation": 0})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": "Ground", "elevation": 0})
     assert r.status_code == 201
     return pid
 
@@ -102,7 +103,7 @@ def test_parameter_job_flow(client):
 
     # a floor added later inherits the project's parameters
     up = c.post("/api/v1/uploads", content=A.read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "Up", "elevation": 3000})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": "Up", "elevation": 3000})
     assert _canon(c, r.json()["generation_id"])["slabs"][0]["thickness"]["value"] == 300.0
 
     # restoring version 3 restores that parameter set

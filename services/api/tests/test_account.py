@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 from sqlalchemy import func, select
 
 from api import auth
@@ -49,7 +50,7 @@ def _upload(c) -> str:
 
 def _floor(c, pid: str, name: str, elevation: int) -> dict:
     body = {"upload_id": _upload(c), "floor_name": name, "elevation": elevation, **H}
-    r = c.post(f"{P}/{pid}/floors", json=body)
+    r = add_floor(c, pid, json=body)
     assert r.status_code == 201, r.text
     return r.json()
 

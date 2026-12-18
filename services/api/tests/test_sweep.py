@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api import projects
 from api.db import EmailCodeRow, SessionRow, UploadRow, session
@@ -37,7 +38,7 @@ def test_sweep_dry_run_lists_only_unreferenced_and_apply_removes_them(_data):
     c = TestClient(app)
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
     pid = c.post("/api/v1/projects", json={"name": "P"}).json()["project_id"]
-    assert c.post(f"/api/v1/projects/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H}).status_code == 201
+    assert add_floor(c, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H}).status_code == 201
     kept = _files(_data)
     orphan_gen, orphan_up = _data / "generations" / new_id(), _data / f"{new_id()}.dxf"
     orphan_gen.mkdir(parents=True)
@@ -108,6 +109,6 @@ def test_failed_floor_write_leaves_the_data_dir_unchanged(_data, monkeypatch):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(projects, "_version", boom)
-    r = c.post(f"/api/v1/projects/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
-    assert r.status_code == 500
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    assert r.job["status"] == "failed"
     assert _files(_data) == before

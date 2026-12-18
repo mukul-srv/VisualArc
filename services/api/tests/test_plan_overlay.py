@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api.engine.settings import DEFAULTS
 from api.main import app
@@ -21,7 +22,7 @@ def _data(tmp_path, monkeypatch):
 def _project(c):
     pid = c.post(P, json={"name": "O"}).json()["project_id"]
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_openings.dxf").read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.status_code == 201, r.text
     return pid, r.json()["floor"]["id"]
 

@@ -5,6 +5,7 @@ from pathlib import Path
 import ezdxf
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 from pydantic import ValidationError
 from shapely.geometry import LineString
 from shapely.ops import unary_union
@@ -259,7 +260,7 @@ def client(tmp_path, monkeypatch):
 def _project(c, tmp_path):
     pid = c.post(P, json={"name": "E"}).json()["project_id"]
     up = c.post("/api/v1/uploads", content=_two_rooms(tmp_path / "two.dxf").read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.status_code == 201, r.text
     return pid, r.json()["floor"]["id"]
 
@@ -412,7 +413,7 @@ def test_undoing_a_wall_added_onto_a_drawn_one_saves(client, tmp_path):
     doc.saveas(path)
     pid = client.post(P, json={"name": "S"}).json()["project_id"]
     up = client.post("/api/v1/uploads", content=path.read_bytes()).json()["upload_id"]
-    r = client.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    r = add_floor(client, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.status_code == 201, r.text
     fid = r.json()["floor"]["id"]
 
@@ -455,7 +456,7 @@ def test_reading_keeps_a_partial_build_and_it_can_still_be_edited(client, tmp_pa
     doc.saveas(path)
     pid = client.post(P, json={"name": "U"}).json()["project_id"]
     up = client.post("/api/v1/uploads", content=path.read_bytes()).json()["upload_id"]
-    r = client.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    r = add_floor(client, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.status_code == 201, r.text  # built in part, the unclear lines reported
     assert "ambiguous_pairing" in {i["code"] for i in r.json()["issues"]}
     op = {"op": "add_wall", "id": "e1", "start": [200, 2500], "end": [4000, 2500], "thickness": 200}

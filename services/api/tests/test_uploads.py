@@ -4,6 +4,7 @@ from pathlib import Path
 import ezdxf
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.settings import DEFAULTS
 from api.main import app
@@ -130,7 +131,7 @@ def test_used_uploads_do_not_count_towards_the_cap(client, monkeypatch):
     uid = client.post(URL, content=body).json()["upload_id"]
     assert client.post(URL, content=body).status_code == 429  # one unused upload fills the cap
     gen = {"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000}
-    assert client.post("/api/v1/generations", json=gen).status_code == 201  # now used
+    assert generate(client, json=gen).status_code == 201  # now used
     assert client.post(URL, content=body).status_code == 201
 
 

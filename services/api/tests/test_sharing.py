@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api.access import MAX_COLLABORATORS, claim_invites
 from api.db import ProjectGrantRow, UserRow, session
@@ -38,7 +39,7 @@ def _anon(tmp_path, monkeypatch):
 
 def _floor(c, pid, name, elev):
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
-    return c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
+    return add_floor(c, pid, json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
 
 
 @pytest.fixture

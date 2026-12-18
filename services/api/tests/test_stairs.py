@@ -6,6 +6,7 @@ from pathlib import Path
 import ezdxf
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api import jobs
 from api.engine.adapters.dxf.reader import read_dxf
@@ -180,7 +181,7 @@ def test_editor_changes_stair_rise_and_the_steps_follow(client):
     pid = owner.post(P, json={"name": "H"}).json()["project_id"]
     up = owner.post("/api/v1/uploads", content=STAIRS.read_bytes()).json()["upload_id"]
     body = {"upload_id": up, "floor_name": "G", "elevation": 0, "ceiling_height": 3000}
-    assert owner.post(f"{P}/{pid}/floors", json=body).status_code == 201
+    assert add_floor(owner, pid, json=body).status_code == 201
     editor = TestClient(app)
     email = editor.get("/api/v1/auth/me").json()["email"]
     assert owner.put(f"{P}/{pid}/access", json={"email": email, "role": "editor"}).status_code in (200, 201)

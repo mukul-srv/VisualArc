@@ -7,6 +7,7 @@ import ezdxf
 import pytest
 from ezdxf import bbox
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.adapters.dxf.reader import InputError
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
@@ -117,7 +118,7 @@ def test_the_scale_is_confirmed_by_the_user_before_anything_is_read(client):
     up = r.json()
     assert up["kind"] == "pdf" and up["needs"] == ["scale"] and len(up["pages"]) == 2
     uid = up["upload_id"]
-    assert client.post("/api/v1/generations", json={"upload_id": uid, "wall_height": 3000}).status_code == 422
+    assert generate(client, json={"upload_id": uid, "wall_height": 3000}).status_code == 422
     url = f"/api/v1/uploads/{uid}/pdf"
     scale = {"kind": "ratio", "ratio": 100}
     assert client.post(url, json={"page": 1, "scale": scale, "confirmed": False}).status_code == 422
@@ -129,12 +130,12 @@ def test_the_scale_is_confirmed_by_the_user_before_anything_is_read(client):
     pre = r.json()
     assert WALLS in pre["inventory"]["layers"] and pre["scale_ratio"] == 100
     pdf_uid, uid = uid, pre["upload_id"]  # the PDF upload stays a PDF; the conversion is a new upload
-    assert client.post("/api/v1/generations", json={"upload_id": pdf_uid, "wall_height": 3000}).status_code == 422
+    assert generate(client, json={"upload_id": pdf_uid, "wall_height": 3000}).status_code == 422
     # the layer-mapping step then makes it a model like any DXF
     conv = {"preset": "aia", "mapping": {WALLS: "wall", "PDF-0000FF-W25": "floor"}}
     lay = client.post(f"/api/v1/uploads/{uid}/layers", json=conv).json()
     assert {x["layer"]: x["role"] for x in lay["layers"]}[WALLS] == "wall"
-    g = client.post("/api/v1/generations", json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000,
+    g = generate(client, json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000,
                                                  "conventions": conv})
     assert g.status_code == 201, g.text
     canon = client.get(g.json()["artifacts"]["canonical"]).json()

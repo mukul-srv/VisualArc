@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api.building import FloorData, check_alignment, check_stairs, effective_pairings
 from api.main import app
@@ -78,7 +79,7 @@ def test_alignment_warns_for_offset_and_not_for_aligned_or_smaller_floor():
 
 def _floor(c, pid, name, elev):
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_stairs.dxf").read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
     assert r.status_code == 201, r.text
     return r.json()["floor"]
 

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { generate, importIfc, uploadDxf } from "./api";
+import { createProject, importIfc, uploadDxf } from "./api";
 
 const reply = (status: number, body: unknown) =>
   (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
@@ -38,7 +38,7 @@ test("413 is a rejection", async () => {
 
 test("409 carries structured blocking issues", async () => {
   const issues = [{ code: "wall_height_missing", severity: "blocking", message: "m", sources: [] }];
-  const r = await generate({ upload_id: "x" }, reply(409, { detail: "blocked", issues }));
+  const r = await createProject("x", reply(409, { detail: "blocked", issues }));
   expect(r).toMatchObject({ ok: false, kind: "blocked", issues });
 });
 
@@ -46,7 +46,7 @@ test("network failure is an actionable error, not a throw", async () => {
   const f = (async () => {
     throw new TypeError("fail");
   }) as unknown as typeof fetch;
-  const r = await generate({ upload_id: "x" }, f);
+  const r = await createProject("x", f);
   expect(r).toMatchObject({ ok: false, kind: "error" });
   expect(!r.ok && r.message).toMatch(/backend running/);
 });

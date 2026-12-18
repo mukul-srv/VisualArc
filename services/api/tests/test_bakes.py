@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 from PIL import Image
 
 from api import bakes, jobs
@@ -75,7 +76,7 @@ def glb(change=None, image: bytes | None = None) -> bytes:
 
 def _generation(c) -> str:
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
-    return c.post("/api/v1/generations", json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
+    return generate(c, json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
 
 
 def _start(c, gid, body=None, key=KEY):

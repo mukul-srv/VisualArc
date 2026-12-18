@@ -141,10 +141,10 @@ def test_rate_limit_login_and_register(client, monkeypatch):
     [
         ("post", "/api/v1/uploads"),
         ("post", "/api/v1/uploads/" + "a" * 32 + "/split"),
-        ("post", "/api/v1/generations"),
+        ("post", "/api/v1/jobs/generations"),
         ("get", "/api/v1/generations/" + "a" * 32 + "/artifacts/glb"),
         ("post", "/api/v1/projects"),
-        ("post", "/api/v1/projects/" + "a" * 32 + "/floors"),
+        ("post", "/api/v1/jobs/projects/" + "a" * 32 + "/floors"),
         ("get", "/api/v1/projects/" + "a" * 32),
     ],
 )

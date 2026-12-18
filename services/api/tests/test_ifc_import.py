@@ -10,6 +10,7 @@ import ifcopenshell.api.spatial
 import ifcopenshell.api.unit
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.adapters.ifc.reader import is_ifc, read_ifc
 from api.engine.canonical.model import Measured, Project
@@ -166,7 +167,7 @@ def test_upload_and_import_flow(client):
     # IFC floors are not DXF floors: no edits, and the export round-trips
     assert client.get(f"/api/v1/projects/{pid}/export/ifc").status_code == 200
     # the whole file as one standalone model also works through the normal generation call
-    g = client.post("/api/v1/generations", json={"upload_id": body["upload_id"]})
+    g = generate(client, json={"upload_id": body["upload_id"]})
     assert g.status_code == 201 and len(client.get(g.json()["artifacts"]["canonical"]).json()["buildings"][0]["floors"]) == 2
 
 

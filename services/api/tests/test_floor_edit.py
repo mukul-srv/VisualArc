@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor, generate
 
 from api.main import app
 
@@ -19,7 +20,7 @@ def _data(tmp_path, monkeypatch):
 
 def _floor(c, pid, name, elev):
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
     assert r.status_code == 201, r.text
     return r.json()["floor"]
 
@@ -86,7 +87,7 @@ def test_floor_edits_need_editor():
 def test_standalone_model_becomes_a_project():
     c = TestClient(app)
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
-    gid = c.post("/api/v1/generations", json={"upload_id": up, **H}).json()["generation_id"]
+    gid = generate(c, json={"upload_id": up, **H}).json()["generation_id"]
     r = c.post(f"{P}/from-generation", json={"generation_id": gid, "name": "Saved"})
     assert r.status_code == 201
     pid = r.json()["project_id"]

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 import trimesh
 from fastapi.testclient import TestClient
+from jobhelp import add_floor, generate
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.main import app
@@ -24,7 +25,7 @@ def _upload(client, name):
 
 def _add(client, pid, name="fixture_a.dxf", floor="Ground", elev=0, **kw):
     body = {"upload_id": _upload(client, name), "floor_name": floor, "elevation": elev, **H, **kw}
-    return client.post(f"{P}/{pid}/floors", json=body)
+    return add_floor(client, pid, json=body)
 
 
 def _pid(client):
@@ -70,7 +71,7 @@ def test_non_finite_elevation_rejected_nothing_appended(client, token):
     uid = _upload(client, "fixture_a.dxf")
     # raw body: the test client's json= cannot encode NaN/inf
     body = f'{{"upload_id": "{uid}", "floor_name": "G", "elevation": {token}, "wall_height": 3000, "ceiling_height": 3000}}'
-    r = client.post(f"{P}/{pid}/floors", content=body, headers={"content-type": "application/json"})
+    r = add_floor(client, pid, content=body, headers={"content-type": "application/json"})
     assert r.status_code == 422
     assert client.get(f"{P}/{pid}").json()["floors"] == []
 
@@ -78,16 +79,14 @@ def test_non_finite_elevation_rejected_nothing_appended(client, token):
 def test_non_finite_bounded_height_rejected_on_generations(client):
     uid = _upload(client, "fixture_a.dxf")
     body = f'{{"upload_id": "{uid}", "wall_height": Infinity}}'
-    r = client.post("/api/v1/generations", content=body, headers={"content-type": "application/json"})
+    r = generate(client, content=body, headers={"content-type": "application/json"})
     assert r.status_code == 422
     assert r.json()["detail"][0]["input"] == "inf"
 
 
 def test_blocking_issue_is_409_and_nothing_appended(client):
     pid = _pid(client)
-    r = client.post(  # a user value that cannot fit: door taller than the preset wall
-        f"{P}/{pid}/floors",
-        json={"upload_id": _upload(client, "fixture_openings.dxf"), "floor_name": "G",
+    r = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_openings.dxf"), "floor_name": "G",
               "elevation": 0, "door_height": 9000},
     )
     assert r.status_code == 409 and r.json()["issues"]
@@ -96,13 +95,11 @@ def test_blocking_issue_is_409_and_nothing_appended(client):
 
 def test_empty_elevation_is_highest_floor_plus_preset_step_tagged_defaulted(client):
     pid = _pid(client)
-    first = client.post(f"{P}/{pid}/floors", json={"upload_id": _upload(client, "fixture_a.dxf"), "floor_name": "G"})
+    first = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_a.dxf"), "floor_name": "G"})
     assert first.status_code == 201
     assert first.json()["floor"]["elevation"] == {"value": 0.0, "unit": "mm", "source": "defaulted"}
     _add(client, pid, "fixture_openings.dxf", "Top", 7000)  # user floor above
-    r = client.post(
-        f"{P}/{pid}/floors",
-        json={"upload_id": _upload(client, "fixture_a.dxf"), "floor_name": "Next", "building_type": "commercial"},
+    r = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_a.dxf"), "floor_name": "Next", "building_type": "commercial"},
     )
     assert r.status_code == 201
     assert r.json()["floor"]["elevation"] == {"value": 10600.0, "unit": "mm", "source": "defaulted"}
@@ -117,20 +114,18 @@ def test_invalid_and_unknown_ids(client):
     assert client.get(f"{P}/../x").status_code in (404, 422)
     assert client.get(f"{P}/nothex").status_code == 404
     assert client.get(f"{P}/{'0' * 32}").status_code == 404
-    r = client.post(
-        f"{P}/{'0' * 32}/floors",
-        json={"upload_id": "0" * 32, "floor_name": "G", "elevation": 0, **H},
+    r = add_floor(client, '00000000000000000000000000000000', json={"upload_id": "0" * 32, "floor_name": "G", "elevation": 0, **H},
     )
     assert r.status_code == 404
     pid = _pid(client)
     assert _add(client, pid).status_code == 201
-    bad = client.post(f"{P}/{pid}/floors", json={"upload_id": "0" * 32, "floor_name": "X", "elevation": 5, **H})
+    bad = add_floor(client, pid, json={"upload_id": "0" * 32, "floor_name": "X", "elevation": 5, **H})
     assert bad.status_code == 404
     assert client.post(P, json={"name": ""}).status_code == 422
 
 
 def test_standalone_generation_unchanged(client):
-    r = client.post("/api/v1/generations", json={"upload_id": _upload(client, "fixture_a.dxf"), **H})
+    r = generate(client, json={"upload_id": _upload(client, "fixture_a.dxf"), **H})
     assert r.status_code == 201
     assert "elevation_defaulted" in {i["code"] for i in r.json()["issues"]}
     f = client.get(r.json()["artifacts"]["canonical"]).json()["buildings"][0]["floors"][0]
@@ -153,7 +148,7 @@ def test_concurrent_floor_adds_keep_both_floors(client):
 
     def add(i):
         body = {"upload_id": ups[i], "floor_name": f"F{i}", "elevation": i * 3000, **H}
-        return client.post(f"{P}/{pid}/floors", json=body).status_code
+        return add_floor(client, pid, json=body).status_code
 
     with ThreadPoolExecutor(2) as ex:
         assert list(ex.map(add, range(2))) == [201, 201]

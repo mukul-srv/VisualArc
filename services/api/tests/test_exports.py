@@ -6,6 +6,7 @@ import ifcopenshell
 import ifcopenshell.geom
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.canonical.model import Project
 from api.engine.exporters.glb import build_scene
@@ -77,7 +78,7 @@ def client(monkeypatch, tmp_path):
 def test_download_endpoints(client):
     up = client.post("/api/v1/uploads", params={"filename": "a.dxf"},
                      content=(FIXTURES / "input" / "fixture_openings.dxf").read_bytes()).json()["upload_id"]
-    gid = client.post("/api/v1/generations", json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
+    gid = generate(client, json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
     pid = client.post("/api/v1/projects/from-generation", json={"generation_id": gid, "name": "My House"}).json()["project_id"]
     for url in (f"/api/v1/generations/{gid}/export", f"/api/v1/projects/{pid}/export"):
         obj, ifc = client.get(f"{url}/obj"), client.get(f"{url}/ifc")
@@ -94,7 +95,7 @@ def test_download_endpoints(client):
 def _project_id(client, name="My House"):
     up = client.post("/api/v1/uploads", params={"filename": "a.dxf"},
                      content=(FIXTURES / "input" / "fixture_a.dxf").read_bytes()).json()["upload_id"]
-    gid = client.post("/api/v1/generations", json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
+    gid = generate(client, json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
     return client.post("/api/v1/projects/from-generation", json={"generation_id": gid, "name": name}).json()["project_id"]
 
 

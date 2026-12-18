@@ -213,12 +213,6 @@ def result(gid: str, issues: list[dict]) -> dict:
     }
 
 
-@router.post("/generations", status_code=201)
-def create_generation(req: GenerationRequest, user: CurrentUser):
-    gid, issues = run_generation(req, user.id)
-    return blocked_response(issues) if gid is None else result(gid, issues)
-
-
 @router.get("/generations/recent")
 def recent_generations(user: CurrentUser):
     """My last 10 generations with their project and floor names (none for standalone ones).

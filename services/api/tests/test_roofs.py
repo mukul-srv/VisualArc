@@ -8,6 +8,7 @@ import ezdxf
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 from roofkit import sheet, z_at
 
 from api import jobs
@@ -229,7 +230,7 @@ def _canon(c, gid):
 
 def _add(c, pid, name, elevation):
     up = c.post("/api/v1/uploads", content=ROOFS.read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": name, "elevation": elevation,
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": name, "elevation": elevation,
                                           "wall_height": 3000, "ceiling_height": 3000})
     assert r.status_code == 201, r.text
 

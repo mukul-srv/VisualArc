@@ -128,8 +128,8 @@ Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_OR
 | `GET /health`, `GET /health/live` | readiness (DB and data dir; 503 on failure), liveness |
 | `POST /api/v1/uploads` | body = raw DXF (`application/octet-stream`); returns `upload_id`, inventory, issues, `needs` (`wall_height`, `units`). 413 over size, 422 invalid or over a limit |
 | `POST /api/v1/uploads/{id}/split` | confirm floors of a consolidated DXF; 201 with one project and one generation per floor, 409 if any floor blocks |
-| `POST /api/v1/projects`, `POST /api/v1/projects/{pid}/floors`, `GET /api/v1/projects/{pid}` | multi-floor projects |
-| `POST /api/v1/generations` | JSON `{upload_id, wall_height, units?, door_height?, window_height?, window_sill?}`; 201 with artifact URLs, 409 with structured issues if blocked |
+| `POST /api/v1/projects`, `POST /api/v1/jobs/projects/{pid}/floors`, `GET /api/v1/projects/{pid}` | multi-floor projects |
+| `POST /api/v1/jobs/generations` | JSON `{upload_id, wall_height, units?, door_height?, window_height?, window_sill?}`; 202 with a job id, poll `GET /api/v1/jobs/{id}`; the job result has artifact URLs, a blocked job carries structured issues |
 | `GET /api/v1/generations/{id}/artifacts/{glb,meta,canonical,report}` | download artifacts |
 | `GET /api/v1/projects/{pid}/export/{obj,ifc}`, `GET /api/v1/generations/{id}/export/{obj,ifc}` | OBJ (metres, Y up, as the GLB) or IFC4 (mm; typed elements per storey, provenance property sets; unmappable elements become proxies with a recorded issue); viewer role or share link |
 | `POST /api/v1/uploads` (IFC body), `POST /api/v1/uploads/{id}/ifc` | an IFC upload is detected by its header; the second call makes a project with a floor per storey (unsupported entities are reported as issues) |

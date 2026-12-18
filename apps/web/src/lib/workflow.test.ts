@@ -12,6 +12,7 @@ import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { generateJob } from "./jobs";
 
 /** Box of the building itself: the facade parts (plinth, sills, canopy) stand outside it. */
 const buildingBox = (root: THREE.Object3D) => {
@@ -107,16 +108,16 @@ test("success path: openings fixture -> viewer-loadable GLB with metadata", asyn
   expect(up.needs).toEqual([]); // heights are defaulted (tagged), never asked
 
   // blocked first: structured issues reach the web client intact (units still cannot be defaulted)
-  const blocked = await api.generate({ upload_id: up.upload_id, units: "cm" });
+  const blocked = await generateJob({ upload_id: up.upload_id, units: "cm" }, undefined, fetch, 50);
   expect(blocked).toMatchObject({ ok: false, kind: "blocked" });
   expect(!blocked.ok && blocked.issues.map((i) => i.code)).toContain("units_conflict");
 
   const presets = await api.getPresets();
   expect(presets.ok && presets.presets.commercial.wall_height).toBe(3000);
-  const assumed = await api.generate({ upload_id: up.upload_id, building_type: "commercial" });
+  const assumed = await generateJob({ upload_id: up.upload_id, building_type: "commercial" }, undefined, fetch, 50);
   expect(assumed.ok && assumed.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["wall_height_defaulted", "ceiling_height_defaulted"]));
 
-  const gen = await api.generate({ upload_id: up.upload_id, wall_height: 3000, ceiling_height: 3000 });
+  const gen = await generateJob({ upload_id: up.upload_id, wall_height: 3000, ceiling_height: 3000 }, undefined, fetch, 50);
   if (!gen.ok) throw new Error(gen.message);
   expect(api.isGenerationId(gen.generation_id)).toBe(true);
 
@@ -228,7 +229,7 @@ test("2-floor project: create, add floors, manifest, each floor GLB sits at its 
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3); // the elevation is the base: slab and walls start there
   }
-});
+}, 60_000);
 
 test("consolidated DXF: preflight lists floors, generation blocks, confirm creates a 2-floor project", async () => {
   const { parseManifest, sortFloors } = await import("./project");
@@ -238,7 +239,7 @@ test("consolidated DXF: preflight lists floors, generation blocks, confirm creat
   const cands = up.floor_candidates ?? [];
   expect(cands).toHaveLength(2);
   expect(up.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["floor_split_unconfirmed", "content_not_reconstructed"]));
-  expect(await api.generate({ upload_id: up.upload_id, wall_height: 3000, ceiling_height: 3000 })).toMatchObject({ ok: false, kind: "blocked" });
+  expect(await generateJob({ upload_id: up.upload_id, wall_height: 3000, ceiling_height: 3000 }, undefined, fetch, 50)).toMatchObject({ ok: false, kind: "blocked" });
 
   const form = { buildingType: "residential" as const, wallHeight: "3000", ceilingHeight: "3000", units: "", doorHeight: "", windowHeight: "", windowSill: "", scaleRatio: "" };
   const rows = initialRows(cands).map((r, i) => ({ ...r, name: ["Ground", "First"][i], elevation: ["0", "3200"][i] }));
@@ -261,7 +262,7 @@ test("failure paths: non-DXF rejected cleanly; unknown upload and generation are
   expect(bad).toMatchObject({ ok: false, kind: "rejected" });
   expect(!bad.ok && bad.message).not.toMatch(/Traceback|[A-Za-z]:\\|\/tmp\//);
 
-  const unknown = await api.generate({ upload_id: "0".repeat(32), wall_height: 3000, ceiling_height: 3000 });
+  const unknown = await generateJob({ upload_id: "0".repeat(32), wall_height: 3000, ceiling_height: 3000 }, undefined, fetch, 50);
   expect(unknown).toMatchObject({ ok: false, kind: "not_found" });
   expect((await fetch(api.glbUrl("0".repeat(32)))).status).toBe(404);
 });
@@ -310,7 +311,7 @@ test("changing a parameter regenerates the floor and the served GLB changes (rea
 async function generated(name: string, extra: Record<string, unknown> = {}) {
   const up = await api.uploadDxf(fixture(name));
   if (!up.ok) throw new Error(up.message);
-  const gen = await api.generate({ upload_id: up.upload_id, ceiling_height: 2700, wall_height: 2700, ...extra } as never);
+  const gen = await generateJob({ upload_id: up.upload_id, ceiling_height: 2700, wall_height: 2700, ...extra } as never, undefined, fetch, 50);
   if (!gen.ok) throw new Error(gen.message);
   const scene = (await loadGlb(api.glbUrl(gen.generation_id))).scene;
   scene.updateMatrixWorld(true);

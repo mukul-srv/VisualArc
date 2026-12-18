@@ -403,11 +403,6 @@ def list_projects(user: CurrentUser):
     return sorted(out, key=lambda p: p["updated_at"], reverse=True)
 
 
-@router.post("/projects/{pid}/floors", status_code=201)
-def post_floor(pid: str, req: FloorRequest, user: CurrentUser):
-    return add_floor(pid, req, None, user.id)
-
-
 @public_router.get("/projects/{pid}")
 def get_project(pid: str, who: Principal, version: int | None = None):
     """Current manifest, or the snapshot of `?version=N` (read-only history)."""
@@ -573,7 +568,7 @@ def diff_versions(pid: str, a: int, b: int, user: CurrentUser):
         owned(db, ProjectRow, pid, user.id, "unknown project", need="viewer")
         old, new = _version_row(db, pid, a), _version_row(db, pid, b)
         return {"from": _info(old), "to": _info(new), "changes": _diff(
-            {**_SNAPSHOT_DEFAULTS, **old.snapshot}, {**_SNAPSHOT_DEFAULTS, **new.snapshot})}
+            *({**_SNAPSHOT_DEFAULTS, **{k: v for k, v in s.snapshot.items() if k != "pinned"}} for s in (old, new)))}
 
 
 @router.post("/projects/{pid}/versions/{number}/restore", status_code=201)

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor, generate
 
 from api.main import app
 
@@ -29,7 +30,7 @@ def _upload(c, name="fixture_a.dxf"):
 
 def _floor(c, pid, name, elev, up=None, **kw):
     body = {"upload_id": up or _upload(c), "floor_name": name, "elevation": elev, **H, **kw}
-    return c.post(f"{P}/{pid}/floors", json=body)
+    return add_floor(c, pid, json=body)
 
 
 @pytest.fixture
@@ -56,7 +57,7 @@ def test_other_user_gets_404_everywhere(client, other, proj):
         other.post(f"{P}/{pid}/versions/1/restore"),
         _floor(other, pid, "Hack", 5000, up=_upload(other)),  # foreign project
         _floor(other, pid, "Hack", 5000, up=up),  # foreign upload on foreign project
-        other.post("/api/v1/generations", json={"upload_id": up, **H}),  # foreign upload
+        generate(other, json={"upload_id": up, **H}),  # foreign upload
         other.post(f"/api/v1/uploads/{up}/split", json={
             "project_name": "x", "floors": [{"key": "a", "exclude": True}]}),
         other.get(art),
@@ -84,7 +85,7 @@ def test_ownerless_rows_are_inaccessible(client, proj):
         db.commit()
     assert client.get(f"{P}/{pid}").status_code == 404
     assert client.get(floor["artifacts"]["glb"]).status_code == 404
-    assert client.post("/api/v1/generations", json={"upload_id": up, **H}).status_code == 404
+    assert generate(client, json={"upload_id": up, **H}).status_code == 404
 
 
 def test_every_mutation_writes_a_version(client, proj):
@@ -144,7 +145,7 @@ def test_rename_and_soft_delete(client, other, proj, tmp_path):
 
 def test_dashboard_and_recent_generations(client, proj):
     pid, floor = proj
-    standalone = client.post("/api/v1/generations", json={"upload_id": _upload(client), **H}).json()
+    standalone = generate(client, json={"upload_id": _upload(client), **H}).json()
     rec = client.get("/api/v1/generations/recent").json()
     assert [g["generation_id"] for g in rec] == [standalone["generation_id"], floor["generation_id"]]
     assert (rec[1]["project_name"], rec[1]["floor_name"], rec[1]["project_id"]) == ("House", "Ground", pid)
@@ -152,7 +153,7 @@ def test_dashboard_and_recent_generations(client, proj):
     lst = client.get(P).json()
     assert [(p["name"], p["floor_count"], p["version"]) for p in lst] == [("House", 1, 2)]
     for _ in range(11):
-        client.post("/api/v1/generations", json={"upload_id": _upload(client), **H})
+        generate(client, json={"upload_id": _upload(client), **H})
     assert len(client.get("/api/v1/generations/recent").json()) == 10
 
 

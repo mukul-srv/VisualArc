@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api import jobs
 from api.main import app
@@ -32,7 +33,7 @@ def _via_create(c, upload, name):
 
 
 def _via_convert(c, upload, name):
-    gid = c.post("/api/v1/generations", json={"upload_id": upload}).json()["generation_id"]
+    gid = generate(c, json={"upload_id": upload}).json()["generation_id"]
     return c.post(f"{P}/from-generation", json={"generation_id": gid, "name": name}).json()["project_id"]
 
 
@@ -73,7 +74,7 @@ def test_two_projects_from_one_upload_do_not_affect_each_other(client, make):
 
 def test_a_model_cannot_be_attached_to_two_projects(client):
     upload = _upload(client)
-    gid = client.post("/api/v1/generations", json={"upload_id": upload}).json()["generation_id"]
+    gid = generate(client, json={"upload_id": upload}).json()["generation_id"]
     assert client.post(f"{P}/from-generation", json={"generation_id": gid, "name": "A"}).status_code == 201
     assert client.post(f"{P}/from-generation", json={"generation_id": gid, "name": "B"}).status_code == 409
     # even after the first project regenerated away from it (the old generation stays in its history)
@@ -85,7 +86,7 @@ def test_a_model_cannot_be_attached_to_two_projects(client):
 def test_concurrent_saves_of_one_model_make_one_project(client):
     from concurrent.futures import ThreadPoolExecutor
 
-    gid = client.post("/api/v1/generations", json={"upload_id": _upload(client)}).json()["generation_id"]
+    gid = generate(client, json={"upload_id": _upload(client)}).json()["generation_id"]
     with ThreadPoolExecutor(4) as ex:
         codes = list(ex.map(lambda i: client.post(f"{P}/from-generation", json={"generation_id": gid, "name": f"N{i}"}).status_code, range(4)))
     assert sorted(codes) == [201, 409, 409, 409]
