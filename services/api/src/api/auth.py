@@ -40,7 +40,7 @@ COOKIE = "session"
 SESSION_DAYS = 30  # cookie lifetime; the server cuts a session idle for IDLE_DAYS
 IDLE_DAYS = 14
 MIN_PASSWORD = 10
-NOTICE_VERSION = "2026-12-14"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
+NOTICE_VERSION = "2026-12-18"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _hasher = PasswordHasher()
 # verified against when the email is unknown, so timing does not reveal whether it exists
