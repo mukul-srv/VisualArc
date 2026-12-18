@@ -89,3 +89,8 @@ def test_download_endpoints(client):
     other = TestClient(app)  # another user
     assert other.get(f"/api/v1/projects/{pid}/export/ifc").status_code == 404
     assert other.get(f"/api/v1/generations/{gid}/export/obj").status_code == 404
+
+
+def test_obj_has_no_dangling_mtllib():
+    text, _ = build_obj([(_project(NAMES[0]), (0, 0))])
+    assert "mtllib" not in text

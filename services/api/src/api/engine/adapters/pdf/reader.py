@@ -60,7 +60,7 @@ def _open(path: Path):
     try:
         doc = pdfium.PdfDocument(str(path))
     except pdfium.PdfiumError as e:
-        raise InputError(f"not a readable PDF (corrupt, or password protected): {e}") from e
+        raise InputError(f"not a readable PDF (damaged or password protected): {e}") from e
     n = len(doc)
     if n == 0 or n > MAX_PAGES:
         doc.close()
@@ -166,14 +166,15 @@ def _convert(src: Path, dst: Path, page_number: int, mm_per_pt: float) -> list[I
         objs = _objects(page)
         if not objs:
             raise InputError(
-                "this page has no vector drawing" + (" (it is a scanned image)" if page.images else "")
+                f"no vector drawing on page {page_number}" + (" (scanned PDF? upload it as a picture)" if page.images else " (the page is blank)")
                 + ". A scan can be traced by hand instead (trace-assist: on the project Floors tab, Trace a floor from an image); a PDF exported from CAD converts directly.")
         if len(objs) > MAX_OBJECTS:
             raise InputError(f"the page has {len(objs)} vector objects, limit {MAX_OBJECTS}")
         if _points(objs) > MAX_POINTS:
             raise InputError(f"the page has {_points(objs)} path points, limit {MAX_POINTS}")
-        if len(objs) > DEFAULTS.max_entities:  # the DXF it becomes would be refused on the next step
-            raise InputError(f"drawing has {len(objs)} entities, limit is {DEFAULTS.max_entities} "
+        texts = [t for t in text_lines(page) if re.search(r"\S", t["text"])]
+        if len(objs) + len(texts) > DEFAULTS.max_entities:  # the DXF it becomes (texts too) would be refused next
+            raise InputError(f"drawing has {len(objs) + len(texts)} entities, limit is {DEFAULTS.max_entities} "
                              "(provisional; see the T21 benchmark report)")
         doc = ezdxf.new("R2018", setup=False)
         doc.units = ezdxf.units.MM
@@ -211,10 +212,9 @@ def _convert(src: Path, dst: Path, page_number: int, mm_per_pt: float) -> list[I
             issues.append(Issue(code="pdf_page_rotated", severity="warning",
                                 message=f"the page is rotated {rotation} degrees; coordinates are used as drawn, unrotated"))
         doc.layers.add("PDF-TEXT")
-        for t in text_lines(page):
-            if re.search(r"\S", t["text"]):
-                msp.add_text(t["text"], height=max(t["size"] * mm_per_pt, 1.0),
-                             dxfattribs={"layer": "PDF-TEXT", "insert": (t["x"] * mm_per_pt, t["y"] * mm_per_pt)})
+        for t in texts:
+            msp.add_text(t["text"], height=max(t["size"] * mm_per_pt, 1.0),
+                         dxfattribs={"layer": "PDF-TEXT", "insert": (t["x"] * mm_per_pt, t["y"] * mm_per_pt)})
     doc.saveas(dst)
     return issues
 
@@ -224,7 +224,7 @@ def render_first_page(data: bytes, settings: Settings = DEFAULTS) -> Image.Image
     try:
         doc = pdfium.PdfDocument(data)
     except pdfium.PdfiumError as e:
-        raise InputError("this PDF could not be opened (corrupt or password protected)") from e
+        raise InputError("this PDF could not be opened (damaged or password protected)") from e
     try:
         if len(doc) == 0:
             raise InputError("the PDF has no pages")

@@ -30,7 +30,7 @@ from api.engine.adapters.dxf.arcs import (
     snap_markers,
     tessellate,
 )
-from api.engine.adapters.dxf.interpret import classify_block, dimension_check
+from api.engine.adapters.dxf.interpret import UNIT_MM, classify_block, dimension_check
 from api.engine.adapters.dxf.split import FloorScope, strip_floor_prefix
 from api.engine.canonical.model import (
     FLAT_ROOFS,
@@ -59,6 +59,7 @@ from api.engine.canonical.model import (
 )
 from api.engine.conventions import layer_hint, layer_hint_role
 from api.engine.edits import (
+    COORD_MAX,
     apply_geometry_edits,
     apply_room_edits,
     auto_read_issue,
@@ -91,7 +92,7 @@ from api.engine.geometry2d.singles import single_line_walls
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.stairwell import stairwell_holes
 from api.engine.geometry2d.terrace import infer_inside, plan_terrace
-from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
+from api.engine.geometry2d.walls import Segment, find_junctions, heal_gaps, pair_walls
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
@@ -205,6 +206,48 @@ def _drawn_lines(entities, mm, settings: Settings) -> list[Segment]:
         except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # a zero-scale block
             pass
     return out
+
+
+def _flatten(insert, depth: int) -> list:
+    """The virtual entities of an INSERT with nested INSERTs expanded too (depth bounded by `_check_blocks`)."""
+    out = []
+    for v in insert.virtual_entities():
+        if v.dxftype() == "INSERT" and depth > 1:
+            out += _flatten(v, depth - 1)
+        else:
+            out.append(v)
+    return out
+
+
+def _explode_plan_inserts(entities, plan_layers: frozenset[str], settings: Settings):
+    """INSERTs drawn on a wall or floor layer are read through their virtual entities (nested and mirrored
+    blocks included; the expansion is bounded by `_check_blocks`). Each piece sits on the INSERT's layer
+    with handle "<insert>/<n>", so its source points back at the INSERT. Pieces that cannot be made
+    (zero scale, a bad block) are reported, never dropped."""
+    out, issues, done = [], [], {}
+    for e in entities:
+        if e.dxftype() != "INSERT" or strip_floor_prefix(e.dxf.layer, settings).upper() not in plan_layers:
+            out.append(e)
+            continue
+        try:
+            pieces = _flatten(e, settings.max_block_depth)
+        except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):
+            pieces = []
+        if not pieces:  # nothing to read: keep the INSERT, which the reader reports as unsupported
+            out.append(e)
+            continue
+        for n, v in enumerate(pieces):
+            v.dxf.layer, v.dxf.handle = e.dxf.layer, f"{e.dxf.handle}/{n}"
+            out.append(v)
+        done.setdefault(e.dxf.name, []).append((e, len(pieces)))
+    for name, ins in done.items():
+        issues.append(Issue(
+            code="block_exploded", severity="warning",
+            message=f"block {name}: {len(ins)} INSERT(s) on a wall or floor layer were read through their "
+            f"contents ({sum(n for _, n in ins)} entities, first INSERT handle {ins[0][0].dxf.handle}); "
+            "each source is <insert handle>/<entity number>",
+            sources=[_ref(e) for e, _ in ins[:settings.unmapped_ref_cap]]))
+    return out, issues
 
 
 def _check_blocks(doc, settings: Settings) -> None:
@@ -459,6 +502,24 @@ def read_scale(doc, settings: Settings = DEFAULTS, user_units: str | None = None
     return k * reading.factor, reading
 
 
+def _thickness_from_radii(walls: list, curves: list[Arc], settings: Settings) -> list:
+    """A wall paired from the chords of two concentric arcs is as thick as the radii differ, not as its chords
+    are apart (`dr * cos(theta / 2)`, a little less). Only a pair that already reads as that wall is corrected."""
+    radii: dict[str, set[float]] = {}
+    for a in curves:
+        radii.setdefault(a.ref.entity_handle, set()).add(a.radius)
+    out = []
+    for w in walls:
+        r = [radii.get(s.handle) for s in w.sources]
+        if len(w.sources) == 2 and w.sources[0].handle != w.sources[1].handle and all(r) and all(max(x) - min(x) <= settings.diagonal_tol_mm for x in r):
+            t = abs(sum(r[0]) / len(r[0]) - sum(r[1]) / len(r[1]))
+            if (settings.wall_thickness_min_mm <= t <= settings.wall_thickness_max_mm
+                    and abs(t - w.thickness) <= settings.diagonal_tol_mm):
+                w = replace(w, thickness=t)
+        out.append(w)
+    return out
+
+
 def _ref(e) -> SourceRef:
     return SourceRef(layer=e.dxf.layer, entity_handle=e.dxf.handle)
 
@@ -604,6 +665,29 @@ def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
     ]
 
 
+def _units_where(insunits, user_units) -> str:
+    return f"header $INSUNITS={insunits} ({_unit_label(insunits)})" if insunits else f"--units {user_units}"
+
+
+def _units_implausible(longest: float, k: float, where: str, settings: Settings, severity: str) -> Issue:
+    """The longest extent (mm, read with factor `k`) is no building. Suggest the one other unit that makes it
+    plausible; nothing is rescaled."""
+    lo, hi = settings.plausible_footprint_mm
+    fits = [u for u, mm in UNIT_MM.items() if mm != k and lo <= longest / k * mm <= hi]
+    # several fit: offer the one nearest the middle of the plausible range (log scale); the user confirms it
+    best = min(fits, key=lambda u: abs(math.log(longest / k * UNIT_MM[u] / math.sqrt(lo * hi))), default=None)
+    tips = [Suggestion(kind="units", value=best, label=f"choose units {best} (scale factor x{UNIT_MM[best] / k:g})")] if best else []
+    return Issue(
+        code="units_implausible",
+        severity=severity,
+        message=f"the wall lines span {longest:g} mm at their longest, outside the plausible "
+        f"{lo:g}-{hi:g} mm for a building plan, using {where}. The drawing may be in other "
+        "units; nothing was changed. If so, choose the real units (override the header) "
+        "and generate again",
+        suggestions=tips,
+    )
+
+
 def _units_unsupported(value) -> Issue:
     return Issue(
         code="units_unsupported",
@@ -704,6 +788,9 @@ def read_dxf(
     from_user = from_user or scale_from_user
     if k is None:
         return Project(**project, issues=blocked)
+    ext = ezbbox.extents(doc.modelspace())
+    if ext.has_data and max(abs(v) for v in (*ext.extmin, *ext.extmax)) * k > COORD_MAX:
+        raise InputError(f"coordinates beyond {COORD_MAX:g} mm are not supported: check the units and the drawing origin")
 
     # A drawing at a sheet scale or in the wrong units (engine/perceive/reading.py; `read_scale` for other callers).
     # A converted PDF already has the user's scale.
@@ -748,6 +835,16 @@ def read_dxf(
     from_user = from_user or reading.source == "user_provided"  # after the units notes: they are about the units
     if scope is None:  # a consolidated file must be split and confirmed first
         split = floor_split(doc, k, settings, reading)
+        lo, hi = settings.plausible_footprint_mm
+        spans = [max(c.bbox[2] - c.bbox[0], c.bbox[3] - c.bbox[1]) for c in split.candidates]
+        if len(split.candidates) > 1 and not any(lo <= s <= hi for s in spans):
+            # every candidate is the wrong size for a building: the units are the likely cause, not several floors
+            return Project(
+                **project,
+                parameters=reading.params(),
+                issues=[*issues, _units_implausible(max(spans), k, _units_where(insunits, user_units), settings, "blocking"),
+                        *dimension_check(doc.modelspace(), k, settings)],  # the dimensions name the real unit
+            )
         if len(split.candidates) > 1:
             keys = ", ".join(c.key for c in split.candidates)
             return Project(
@@ -770,6 +867,8 @@ def read_dxf(
     # Not for several floor prefixes in one read: their floors may lie on top of each other.
     only = scope.handles if scope else reading.plans[0].handles if reading.plans else None
     entities = [e for e in doc.modelspace() if only is None or e.dxf.handle in only]
+    entities, exploded = _explode_plan_inserts(entities, wall_layers | floor_layers, settings)
+    issues += exploded
     if not scope:
         issues += reading.leftover
     zero_scaled: dict[str, list] = {}  # block name -> its INSERTs with a zero scale (no geometry: skipped, reported)
@@ -907,6 +1006,12 @@ def read_dxf(
             unmapped.setdefault(e.dxf.layer, []).append(e)
             continue
         if layer in wall_layers and kind == "LINE":
+            if abs(e.dxf.end.z - e.dxf.start.z) * k > settings.diagonal_tol_mm:
+                issues.append(Issue(
+                    code="line_not_planar", severity="warning",
+                    message=f"wall LINE {e.dxf.handle} slopes in Z (from {e.dxf.start.z * k:g} to {e.dxf.end.z * k:g} mm); "
+                    "it is read flattened onto the plan, its slope is not built",
+                    sources=[_ref(e)]))
             segments.append(
                 Segment(e.dxf.handle, e.dxf.layer, mm(e.dxf.start), mm(e.dxf.end))
             )
@@ -1199,7 +1304,9 @@ def read_dxf(
         issues += edit_issues
     segments, res, more_issues = resolve(segments, markers)
     issues += more_issues
-    paired, pieces = res.walls, res.junctions
+    paired, pieces = _thickness_from_radii(res.walls, curves, settings), res.junctions
+    if any(a is not b for a, b in zip(paired, res.walls, strict=True)):  # the joints fill what the corrected walls leave
+        pieces = find_junctions([*res.segments, *res.closures], paired, settings)[0]
     virtual = []  # edges that close a room outline and are not built
     extra, trial = fallback_gain(res, segments)
     if extra and (trial is not None or keep_singles):
@@ -1272,17 +1379,7 @@ def read_dxf(
         ys = [v for s in segments for v in (s.start[1], s.end[1])]
         longest, lo, hi = max(max(xs) - min(xs), max(ys) - min(ys)), *settings.plausible_footprint_mm
         if not lo <= longest <= hi:
-            where = f"header $INSUNITS={insunits} ({_unit_label(insunits)})" if insunits else f"--units {user_units}"
-            issues.append(
-                Issue(
-                    code="units_implausible",
-                    severity="warning",
-                    message=f"the wall lines span {longest:g} mm at their longest, outside the plausible "
-                    f"{lo:g}-{hi:g} mm for a building plan, using {where}. The drawing may be in other "
-                    "units; nothing was changed. If so, choose the real units (override the header) "
-                    "and generate again",
-                )
-            )
+            issues.append(_units_implausible(longest, k, _units_where(insunits, user_units), settings, "warning"))
     if not paired and blank:  # a floor made from an image to trace over: empty until the user draws walls
         issues.append(Issue(code="trace_floor_empty", severity="warning",
                             message="nothing is traced on this floor yet: draw the walls over the underlay in the plan editor"))
@@ -1928,7 +2025,7 @@ def read_dxf(
         plan_offset=PlanOffset(x=ox, y=oy, source="user_provided") if scope else None,
     )
     if walls and all(w.height is not None for w in walls):  # the facade's choices and skips are recorded, not silent
-        issues += build_facade(floor, floor.elevation.value <= 0, settings).issues
+        issues += build_facade(floor, True, settings).issues  # a floor read alone is its building's lowest, as the GLB export sees it
     if inferred_walls or reading.source:  # a drawing read as drawn keeps one issue per finding
         issues = _aggregate(issues, settings)
     return Project(

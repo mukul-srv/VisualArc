@@ -63,7 +63,7 @@ def isolated(fn, *args, decode=None, image: bool = False, timeout: float | None 
         Path(tmp, "in").write_bytes(pickle.dumps((fn, args)))  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
         # an untrusted file is being read: the child sees no server secrets
         env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "SystemDrive") if k in os.environ}
-        env.update(PYTHONPATH=_SRC, TMP=tmp, TEMP=tmp, TMPDIR=tmp, HOME=tmp, USERPROFILE=tmp, OPENBLAS_NUM_THREADS="1")
+        env.update(PYTHONPATH=_SRC, TMP=tmp, TEMP=tmp, TMPDIR=tmp, HOME=tmp, USERPROFILE=tmp, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
         try:
             r = _run([sys.executable, "-P", "-m", "api.engine.isolate", tmp, str(memory)], timeout=timeout, env=env)
         except subprocess.TimeoutExpired as e:

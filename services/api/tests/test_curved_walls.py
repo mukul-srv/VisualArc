@@ -517,3 +517,20 @@ def test_editing_one_pane_leaves_the_others(tmp_path, which):
     assert changed.sources[0].entity_handle == "e1"
     assert math.dist(changed.span.start, target.span.start) < 1.0
     assert not [i for i in p.issues if i.severity == "blocking"]
+
+
+def test_curved_wall_thickness_is_the_radii_difference(tmp_path):
+    f = _floor(_round_room(tmp_path))
+    assert f.walls and all(abs(w.thickness.value - T) < 1e-6 for w in f.walls)
+    assert all(w.thickness.source == "source_extracted" for w in f.walls)
+
+
+def test_sloped_wall_line_is_reported_and_still_built(tmp_path):
+    doc = _doc()
+    msp = doc.modelspace()
+    msp.add_line((0, 0, 0), (4000, 0, 0), dxfattribs={"layer": "A-WALL"})
+    msp.add_line((0, 200, 0), (4000, 200, 3000), dxfattribs={"layer": "A-WALL"})
+    p = _read(tmp_path, doc)
+    (i,) = [i for i in p.issues if i.code == "line_not_planar"]
+    assert i.severity == "warning" and i.sources and "flattened" in i.message
+    assert _floor(p).walls  # the sloped line is still a wall face

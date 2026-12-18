@@ -20,4 +20,4 @@ def build_obj(floors: list[tuple[Project, tuple[float, float]]]) -> tuple[str, t
             mesh = scene.geometry[scene.graph[node][1]].copy()
             mesh.apply_transform(shift)
             merged.add_geometry(mesh, node_name=f"{prefix}_{node}", geom_name=f"{prefix}_{node}")
-    return merged.export(file_type="obj", include_normals=False), merged
+    return merged.export(file_type="obj", include_normals=False, include_texture=False), merged

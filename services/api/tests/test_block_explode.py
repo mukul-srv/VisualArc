@@ -1,0 +1,40 @@
+"""EC-06: INSERTs on a wall layer are read through their contents, with provenance back to the INSERT."""
+import ezdxf
+import pytest
+
+from api.engine.adapters.dxf.reader import read_dxf
+
+
+def _ring(x0, y0, x1, y1):
+    c = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    return list(zip(c, c[1:] + c[:1]))
+
+
+SIDES = _ring(0, 0, 4000, 3000) + _ring(200, 200, 3800, 2800)  # a wall is two parallel faces
+
+
+def _read(tmp_path, xscale=1, nested=False):
+    d = ezdxf.new("R2010", setup=False)
+    d.header["$INSUNITS"] = 4  # millimetres
+    d.layers.add("A-WALL")
+    box = d.blocks.new("BOX")
+    for a, b in SIDES:
+        box.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    name = "BOX"
+    if nested:
+        d.blocks.new("OUT").add_blockref("BOX", (0, 0))
+        name = "OUT"
+    ins = d.modelspace().add_blockref(name, (1000, 1000), dxfattribs={"layer": "A-WALL", "xscale": xscale})
+    path = tmp_path / "b.dxf"
+    d.saveas(path)
+    return read_dxf(path, building_type="residential"), ins.dxf.handle
+
+
+@pytest.mark.parametrize("xscale,nested", [(1, False), (-1, False), (1, True)])
+def test_walls_inside_an_insert_are_read_with_provenance(tmp_path, xscale, nested):
+    p, handle = _read(tmp_path, xscale, nested)
+    walls = p.buildings[0].floors[0].walls
+    assert len(walls) == 4, [(i.code, i.message) for i in p.issues]
+    assert all(r.entity_handle.startswith(f"{handle}/") for w in walls for r in w.sources)
+    assert "block_exploded" in {i.code for i in p.issues}
+    assert "unsupported_entity" not in {i.code for i in p.issues}

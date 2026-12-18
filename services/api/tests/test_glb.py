@@ -226,3 +226,18 @@ def test_every_kind_in_the_fixtures_has_a_palette_material():
         scene = build_scene(Project.model_validate_json(f.read_text("utf-8")))
         for g in scene.geometry.values():
             assert g.visual.material.name in palette, f"{f.name}: {g.metadata.get('type')}"
+
+
+def test_a_mesh_without_faces_makes_no_node(monkeypatch):
+    from api.engine.exporters import glb
+
+    project = read_dxf(FIXTURE_A, wall_height=3000, ceiling_height=3000)
+    full = set(build_scene(project).graph.nodes_geometry)
+    real = glb.build_meshes
+    wall = project.buildings[0].floors[0].walls[0].id
+
+    def emptied(floor):
+        return {**real(floor), wall: trimesh.Trimesh()}
+
+    monkeypatch.setattr(glb, "build_meshes", emptied)
+    assert set(build_scene(project).graph.nodes_geometry) == full - {wall}

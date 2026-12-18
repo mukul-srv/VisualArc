@@ -12,6 +12,8 @@ from dataclasses import asdict, dataclass
 MM_PER_PT_AT_1 = 25.4 / 72
 COMMON_RATIOS = {1, 2, 5, 10, 20, 25, 50, 75, 100, 125, 150, 200, 250, 500, 1000}
 MIN_DIM_AGREE = 3
+MIN_TWO_POINT_PT = 10.0  # two calibration clicks closer than this are a slip, not a measurement
+MAX_RATIO = 100000
 DIM_AGREE_TOL = 0.02  # implied scales within 2 % agree
 DIM_NEAR_PT = 40.0  # a dimension text belongs to a segment whose midpoint is this close
 DIM_MIN_SEGMENT_PT = 20.0
@@ -19,7 +21,8 @@ MAX_DIM_TEXTS = 500  # bounds the text x segment matching to MAX_DIM_TEXTS * MAX
 MAX_DIM_SEGMENTS = 2000  # the longest segments are kept
 
 _RATIO = re.compile(r"(?<![\d.])1\s*[:/]\s*(\d{1,5})(?![\d.])")
-_IMPERIAL = re.compile(r"""(\d+)\s*/\s*(\d+)\s*(?:"|in)\s*=\s*1\s*(?:'|ft)""", re.IGNORECASE)
+# 1/4" = 1'-0" (architectural) and 1" = 20'-0" (engineering): inches on paper = feet drawn
+_IMPERIAL = re.compile(r"""(?:(\d+)\s*/\s*(\d+)|(\d+))\s*(?:"|in)\s*=\s*(\d+)\s*(?:'|ft)""", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -42,13 +45,17 @@ def _notes(texts: list[dict]) -> list[ScaleCandidate]:
     for t in texts:
         s = t["text"]
         if m := _IMPERIAL.search(s):
-            num, den = int(m[1]), int(m[2])
-            if num and den:
-                out.append(ScaleCandidate(12 * den / num, "note", s))  # 1/4" = 1'-0": 48
+            inches = int(m[1]) / int(m[2]) if m[2] and int(m[2]) else float(m[3] or 0)
+            if inches and int(m[4]):
+                out.append(ScaleCandidate(12 * int(m[4]) / inches, "note", s))  # 1/4" = 1'-0": 48
             continue
         keyword = re.search(r"scale|sc\.|maßstab|echelle|escala", s, re.IGNORECASE) is not None
         for m in _RATIO.finditer(s):
             n = int(m[1])
+            if s[m.end():m.end() + 1] == '"' or re.search(r"\d\s$", s[:m.start()]):
+                continue  # the fraction of a dimension (6 1/2")
+            if "/" in m[0] and not keyword and "=" not in s:
+                continue  # a sheet number (A-101 1/10, Sheet 1/5) is not a scale
             if n > 0 and (keyword or n in COMMON_RATIOS):
                 out.append(ScaleCandidate(float(n), "note", s))
     return out
@@ -96,7 +103,16 @@ def detect_scale_candidates(texts: list[dict], segments) -> list[ScaleCandidate]
 
 def ratio_from_two_points(p1, p2, distance_mm: float) -> float:
     """Real size / paper size from two points (PDF points) a known real distance apart."""
+    from api.engine.adapters.dxf.reader import (
+        InputError,  # dxf.reader imports this module
+    )
+
     paper = math.dist(p1, p2) * MM_PER_PT_AT_1
     if paper <= 0 or not distance_mm > 0:
-        raise ValueError("two different points and a positive distance are needed")
-    return distance_mm / paper
+        raise InputError("two different points and a positive distance are needed")
+    if math.dist(p1, p2) < MIN_TWO_POINT_PT:
+        raise InputError("pick two points further apart")
+    ratio = distance_mm / paper
+    if not 1 <= ratio <= MAX_RATIO:
+        raise InputError(f"those two points give a scale of 1:{ratio:g}, outside 1:1 to 1:{MAX_RATIO}")
+    return ratio

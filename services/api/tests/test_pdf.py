@@ -247,3 +247,31 @@ def test_the_scale_note_is_replaced_per_conversion_and_gone_when_a_conversion_fa
     assert client.post(url, json=body).status_code == 201 and "1:50" in side.read_text("utf-8")
     monkeypatch.setattr(uploads, "_dxf_preflight", lambda p: (_ for _ in ()).throw(InputError("boom")))
     assert client.post(url, json=body).status_code == 422 and not side.exists()
+
+
+def test_two_points_too_close_or_out_of_range_are_refused():
+    with pytest.raises(InputError, match="further apart"):
+        ratio_from_two_points((0, 0), (0.01, 0), 3000)
+    with pytest.raises(InputError, match="outside"):
+        ratio_from_two_points((0, 0), (10, 0), 10**9)
+
+
+@pytest.mark.parametrize(("note", "ratio"), [('1" = 20\'-0"', 240), ('1" = 10\'', 120)])
+def test_engineering_scales_are_recognised(note, ratio):
+    assert [c.ratio for c in detect_scale_candidates([_text(note)], [])] == [ratio]
+
+
+@pytest.mark.parametrize("note", ["12'-6 1/2\"", "A-101 1/10", "Sheet 1/5"])
+def test_dimensions_and_sheet_numbers_are_not_scales(note):
+    assert detect_scale_candidates([_text(note)], []) == []
+
+
+def test_a_blank_pdf_page_says_so(tmp_path):
+    import pypdfium2 as pdfium
+
+    doc = pdfium.PdfDocument.new()
+    doc.new_page(200, 200)
+    blank = tmp_path / "blank.pdf"
+    doc.save(str(blank))
+    with pytest.raises(InputError, match="no vector drawing on page 1"):
+        convert_pdf(blank, tmp_path / "x.dxf", 1, 1.0)
