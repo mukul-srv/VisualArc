@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api.access import MAX_COLLABORATORS, claim_invites
 from api.db import ProjectGrantRow, UserRow, session
@@ -39,7 +40,7 @@ def _anon(tmp_path, monkeypatch):
 
 def _floor(c, pid, name, elev):
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
-    return c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
+    return add_floor(c, pid, json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
 
 
 @pytest.fixture
@@ -247,7 +248,7 @@ def test_members_comment_and_authors_have_no_email(proj, owner, tmp_path, monkey
     assert got["comments"][0]["author"] == "t" and ve not in str(got)
     assert got["blocked_reason"] is None and got["can_manage"] is False and _list(owner, proj)["can_manage"]
 
-    assert owner.delete(f"{P}/{proj}/floors/{floor['id']}").status_code == 204
+    assert owner.delete(f"{P}/{proj}/floors/{floor['id']}").status_code == 200
     assert [c["anchor_state"] for c in _list(owner, proj)["comments"]] == ["current", "floor_removed", "floor_removed"]
     assert _floor(owner, proj, "New", 0).status_code == 201  # may reuse the id: never reported as current
     assert _list(owner, proj)["comments"][2]["anchor_state"] != "current"
@@ -330,7 +331,7 @@ def test_link_sees_only_the_latest_version(proj, owner, tmp_path, monkeypatch):
     old_gid = _gid(owner, proj)
     assert _floor(owner, proj, "Upper", 3000).status_code == 201
     first = owner.get(f"{P}/{proj}").json()["floors"][0]["id"]
-    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 204  # Ground now only in old versions
+    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 200  # Ground now only in old versions
     tok = owner.post(f"{P}/{proj}/link").json()["token"]
     latest = owner.get(f"{P}/{proj}").json()
     assert [f["name"] for f in latest["floors"]] == ["Upper"]
@@ -351,7 +352,7 @@ def test_member_with_a_link_is_not_downgraded_and_link_only_is_denied_old_models
     old_gid = _gid(owner, proj)
     first = owner.get(f"{P}/{proj}").json()["floors"][0]["id"]
     assert _floor(owner, proj, "Upper", 3000).status_code == 201
-    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 204
+    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 200
     tok = owner.post(f"{P}/{proj}/link").json()["token"]
     assert editor.get(f"{P}/{proj}", params={"share": tok}).json()["role"] == "editor"  # the grant wins over the link
     assert editor.get(f"/api/v1/generations/{old_gid}/artifacts/glb", params={"share": tok}).status_code == 200

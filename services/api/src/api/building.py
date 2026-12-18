@@ -17,6 +17,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from shapely.geometry import Polygon, box
+from sqlalchemy import select
 
 from api.access import owned, project_role
 from api.auth import CurrentUser
@@ -76,13 +77,13 @@ def _canon(path: str) -> Project:
     return load_project(Path(path).read_text("utf-8"))
 
 
-def _load(db, mf: dict) -> FloorData:
+def _load(gens: dict, mf: dict) -> FloorData:
     o = mf.get("offset") or {}
     off = (o.get("x", 0.0), o.get("y", 0.0))
     base = {"id": mf["id"], "name": mf["name"], "elevation": mf["elevation"]["value"],
                 "generation_id": mf["generation_id"], "roof": bool(mf.get("roof")), "offset": off,
                 "offset_source": o.get("source", "defaulted")}
-    g = db.get(GenerationRow, mf["generation_id"])
+    g = gens.get(mf["generation_id"])
     try:
         canon = _canon(str(blob_path(f"{g.blob_prefix}/model.canonical.json")))
         f = canon.buildings[0].floors[0]
@@ -216,7 +217,9 @@ def check_stairs(floors: list[FloorData], pairs: list[dict]) -> list[dict]:
 
 def assemble(db, row: ProjectRow) -> dict:
     mf = sorted(row.data["floors"], key=lambda f: f["elevation"]["value"])
-    floors = [_load(db, f) for f in mf]
+    ids = {f["generation_id"] for f in mf}  # one query, not one per floor
+    gens = {g.id: g for g in db.scalars(select(GenerationRow).where(GenerationRow.id.in_(ids)))}
+    floors = [_load(gens, f) for f in mf]
     pairs, stale = effective_pairings(floors, row.data.get("pairings", []))
     issues = [*check_alignment(floors), *check_stairs(floors, pairs), *stale]
     ok = [f for f in floors if not f.unreadable]

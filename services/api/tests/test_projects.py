@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 import trimesh
 from fastapi.testclient import TestClient
+from jobhelp import add_floor, generate
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.main import app
@@ -24,7 +25,7 @@ def _upload(client, name):
 
 def _add(client, pid, name="fixture_a.dxf", floor="Ground", elev=0, **kw):
     body = {"upload_id": _upload(client, name), "floor_name": floor, "elevation": elev, **H, **kw}
-    return client.post(f"{P}/{pid}/floors", json=body)
+    return add_floor(client, pid, json=body)
 
 
 def _pid(client):
@@ -70,7 +71,7 @@ def test_non_finite_elevation_rejected_nothing_appended(client, token):
     uid = _upload(client, "fixture_a.dxf")
     # raw body: the test client's json= cannot encode NaN/inf
     body = f'{{"upload_id": "{uid}", "floor_name": "G", "elevation": {token}, "wall_height": 3000, "ceiling_height": 3000}}'
-    r = client.post(f"{P}/{pid}/floors", content=body, headers={"content-type": "application/json"})
+    r = add_floor(client, pid, content=body, headers={"content-type": "application/json"})
     assert r.status_code == 422
     assert client.get(f"{P}/{pid}").json()["floors"] == []
 
@@ -78,16 +79,14 @@ def test_non_finite_elevation_rejected_nothing_appended(client, token):
 def test_non_finite_bounded_height_rejected_on_generations(client):
     uid = _upload(client, "fixture_a.dxf")
     body = f'{{"upload_id": "{uid}", "wall_height": Infinity}}'
-    r = client.post("/api/v1/generations", content=body, headers={"content-type": "application/json"})
+    r = generate(client, content=body, headers={"content-type": "application/json"})
     assert r.status_code == 422
     assert r.json()["detail"][0]["input"] == "inf"
 
 
 def test_blocking_issue_is_409_and_nothing_appended(client):
     pid = _pid(client)
-    r = client.post(  # a user value that cannot fit: door taller than the preset wall
-        f"{P}/{pid}/floors",
-        json={"upload_id": _upload(client, "fixture_openings.dxf"), "floor_name": "G",
+    r = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_openings.dxf"), "floor_name": "G",
               "elevation": 0, "door_height": 9000},
     )
     assert r.status_code == 409 and r.json()["issues"]
@@ -96,13 +95,11 @@ def test_blocking_issue_is_409_and_nothing_appended(client):
 
 def test_empty_elevation_is_highest_floor_plus_preset_step_tagged_defaulted(client):
     pid = _pid(client)
-    first = client.post(f"{P}/{pid}/floors", json={"upload_id": _upload(client, "fixture_a.dxf"), "floor_name": "G"})
+    first = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_a.dxf"), "floor_name": "G"})
     assert first.status_code == 201
     assert first.json()["floor"]["elevation"] == {"value": 0.0, "unit": "mm", "source": "defaulted"}
     _add(client, pid, "fixture_openings.dxf", "Top", 7000)  # user floor above
-    r = client.post(
-        f"{P}/{pid}/floors",
-        json={"upload_id": _upload(client, "fixture_a.dxf"), "floor_name": "Next", "building_type": "commercial"},
+    r = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_a.dxf"), "floor_name": "Next", "building_type": "commercial"},
     )
     assert r.status_code == 201
     assert r.json()["floor"]["elevation"] == {"value": 10600.0, "unit": "mm", "source": "defaulted"}
@@ -117,20 +114,18 @@ def test_invalid_and_unknown_ids(client):
     assert client.get(f"{P}/../x").status_code in (404, 422)
     assert client.get(f"{P}/nothex").status_code == 404
     assert client.get(f"{P}/{'0' * 32}").status_code == 404
-    r = client.post(
-        f"{P}/{'0' * 32}/floors",
-        json={"upload_id": "0" * 32, "floor_name": "G", "elevation": 0, **H},
+    r = add_floor(client, '00000000000000000000000000000000', json={"upload_id": "0" * 32, "floor_name": "G", "elevation": 0, **H},
     )
     assert r.status_code == 404
     pid = _pid(client)
     assert _add(client, pid).status_code == 201
-    bad = client.post(f"{P}/{pid}/floors", json={"upload_id": "0" * 32, "floor_name": "X", "elevation": 5, **H})
+    bad = add_floor(client, pid, json={"upload_id": "0" * 32, "floor_name": "X", "elevation": 5, **H})
     assert bad.status_code == 404
     assert client.post(P, json={"name": ""}).status_code == 422
 
 
 def test_standalone_generation_unchanged(client):
-    r = client.post("/api/v1/generations", json={"upload_id": _upload(client, "fixture_a.dxf"), **H})
+    r = generate(client, json={"upload_id": _upload(client, "fixture_a.dxf"), **H})
     assert r.status_code == 201
     assert "elevation_defaulted" in {i["code"] for i in r.json()["issues"]}
     f = client.get(r.json()["artifacts"]["canonical"]).json()["buildings"][0]["floors"][0]
@@ -145,18 +140,121 @@ def test_reader_floor_params():
     assert "elevation_defaulted" not in {i.code for i in p.issues}
 
 
-def test_concurrent_floor_adds_keep_both_floors(client):
+def test_concurrent_floor_adds_keep_both_floors(client, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+
+    from api import jobs
+
+    # the helper swaps jobs.submit per call; two threads doing that race, so fix it once (jobs run inline)
+    monkeypatch.setattr(jobs, "submit", lambda job_id: None)
 
     pid = _pid(client)
     ups = [_upload(client, "fixture_a.dxf") for _ in range(2)]
 
     def add(i):
         body = {"upload_id": ups[i], "floor_name": f"F{i}", "elevation": i * 3000, **H}
-        return client.post(f"{P}/{pid}/floors", json=body).status_code
+        return add_floor(client, pid, json=body).status_code
 
     with ThreadPoolExecutor(2) as ex:
         assert list(ex.map(add, range(2))) == [201, 201]
     floors = client.get(f"{P}/{pid}").json()["floors"]
     assert sorted(f["id"] for f in floors) == ["floor-0", "floor-1"]
     assert len({f["generation_id"] for f in floors}) == 2
+
+
+def _spy_generation(monkeypatch, during):
+    """Run `during()` once, inside the first generation of a project floor (the pipeline has no row lock then)."""
+    from api import projects
+
+    real, calls = projects.run_generation, []
+
+    def wrapped(*a, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            during()
+        return real(*a, **kw)
+
+    monkeypatch.setattr(projects, "run_generation", wrapped)
+    return calls
+
+
+def test_generation_does_not_hold_the_project_row_lock(client, monkeypatch):
+    from sqlalchemy import text
+
+    from api.db import session
+
+    pid = _pid(client)
+    seen = []
+
+    def probe():
+        with session() as s:  # NOWAIT fails at once if the generation still held FOR UPDATE
+            s.execute(text("SET LOCAL lock_timeout = '500ms'"))
+            s.execute(text("SELECT id FROM projects WHERE id = :p FOR UPDATE NOWAIT"), {"p": pid})
+            seen.append(True)
+
+    _spy_generation(monkeypatch, probe)
+    assert _add(client, pid).status_code == 201
+    assert seen == [True]
+
+
+def test_edit_during_generation_rebuilds_instead_of_losing_it(client, monkeypatch):
+    pid = _pid(client)
+    assert _add(client, pid, floor="Ground", elev=0).status_code == 201
+    uid = _upload(client, "fixture_a.dxf")
+    calls = _spy_generation(
+        monkeypatch, lambda: client.patch(f"{P}/{pid}/floors/floor-0", json={"name": "Renamed"}))
+    body = {"upload_id": uid, "floor_name": "Upper", "elevation": 3000, **H}
+    assert add_floor(client, pid, json=body).status_code == 201
+    assert len(calls) > 2  # the first attempt (floor + old roof replay) was stale, so both were built again
+    floors = client.get(f"{P}/{pid}").json()["floors"]
+    assert sorted(f["name"] for f in floors) == ["Renamed", "Upper"]  # both writes survive
+
+
+def test_edit_during_generation_every_time_gives_409(client, monkeypatch):
+    from api import projects
+
+    pid = _pid(client)
+    assert _add(client, pid, floor="Ground", elev=0).status_code == 201
+    uid = _upload(client, "fixture_a.dxf")
+    real, n = projects.run_generation, []
+
+    def always_edit(*a, **kw):
+        n.append(1)
+        client.patch(f"{P}/{pid}/floors/floor-0", json={"name": f"R{len(n)}"})
+        return real(*a, **kw)
+
+    monkeypatch.setattr(projects, "run_generation", always_edit)
+    r = add_floor(client, pid, json={"upload_id": uid, "floor_name": "Upper", "elevation": 3000, **H})
+    assert r.job["status"] == "failed" and "changed" in r.job["error"]
+    names = [f["name"] for f in client.get(f"{P}/{pid}").json()["floors"]]
+    assert len(names) == 1 and names[0].startswith("R")  # the new floor was not half-written
+
+
+def test_version_bounds_names_elevation_and_remove_floor_shape(client):
+    pid = _pid(client)
+    up = _upload(client, "fixture_a.dxf")
+    assert client.get(f"{P}/{pid}?version=99999999999999999999").status_code == 422
+    assert client.get(f"{P}/{pid}?version=0").status_code == 422
+    assert client.get(f"{P}/{pid}/versions/99999999999999999999").status_code == 422
+    assert client.get(f"{P}/{pid}/versions/1/diff/99999999999999999999").status_code == 422
+    assert client.post(f"{P}/{pid}/versions/99999999999999999999/restore").status_code == 422
+    assert client.post(P, json={"name": "   "}).status_code == 422
+    assert client.post(P, json={"name": "  Padded  "}).status_code == 201
+    r = add_floor(client, pid, json={"upload_id": up, "floor_name": "G", "elevation": 1e300, **H})
+    assert r.status_code == 422
+    ok = add_floor(client, pid, json={"upload_id": up, "floor_name": "  G  ", "elevation": 0, **H})
+    assert ok.status_code == 201 and ok.json()["floor"]["name"] == "G"
+    r = client.delete(f"{P}/{pid}/floors/{ok.json()['floor']['id']}")
+    assert r.status_code == 200 and r.json() == {"issues": []}
+
+
+def test_project_list_is_paged_in_sql_newest_first(client):
+    ids = [client.post(P, json={"name": f"L{i}"}).json()["project_id"] for i in range(3)]
+    full = client.get(P).json()
+    mine = [p["id"] for p in full if p["id"] in ids]
+    assert mine == ids[::-1]  # newest first
+    assert all({"id", "role", "name", "floor_count", "version", "updated_at", "thumbnail"} == set(p) for p in full)
+    first = client.get(f"{P}?limit=1").json()
+    assert [p["id"] for p in first] == [full[0]["id"]]
+    assert [p["id"] for p in client.get(f"{P}?limit=1&offset=1").json()] == [full[1]["id"]]
+    assert client.get(f"{P}?limit=0").status_code == 422 and client.get(f"{P}?limit=501").status_code == 422

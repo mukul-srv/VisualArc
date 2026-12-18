@@ -6,6 +6,7 @@ import ifcopenshell
 import ifcopenshell.geom
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.canonical.model import Project
 from api.engine.exporters.glb import build_scene
@@ -77,7 +78,7 @@ def client(monkeypatch, tmp_path):
 def test_download_endpoints(client):
     up = client.post("/api/v1/uploads", params={"filename": "a.dxf"},
                      content=(FIXTURES / "input" / "fixture_openings.dxf").read_bytes()).json()["upload_id"]
-    gid = client.post("/api/v1/generations", json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
+    gid = generate(client, json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
     pid = client.post("/api/v1/projects/from-generation", json={"generation_id": gid, "name": "My House"}).json()["project_id"]
     for url in (f"/api/v1/generations/{gid}/export", f"/api/v1/projects/{pid}/export"):
         obj, ifc = client.get(f"{url}/obj"), client.get(f"{url}/ifc")
@@ -94,3 +95,36 @@ def test_download_endpoints(client):
 def test_obj_has_no_dangling_mtllib():
     text, _ = build_obj([(_project(NAMES[0]), (0, 0))])
     assert "mtllib" not in text
+
+
+def _project_id(client, name="My House"):
+    up = client.post("/api/v1/uploads", params={"filename": "a.dxf"},
+                     content=(FIXTURES / "input" / "fixture_a.dxf").read_bytes()).json()["upload_id"]
+    gid = generate(client, json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000}).json()["generation_id"]
+    return client.post("/api/v1/projects/from-generation", json={"generation_id": gid, "name": name}).json()["project_id"]
+
+
+def test_export_cached_etag_utf8_name(client, monkeypatch):
+    import api.exports as ex
+    pid = _project_id(client, "Café Zürich")
+    calls = []
+    real = ex.build_obj
+    monkeypatch.setattr(ex, "build_obj", lambda f: calls.append(1) or real(f))
+    a = client.get(f"/api/v1/projects/{pid}/export/obj")
+    b = client.get(f"/api/v1/projects/{pid}/export/obj")
+    assert a.status_code == b.status_code == 200 and a.content == b.content
+    assert len(calls) == 1  # second export served from the cache
+    assert "filename*=UTF-8''Caf%C3%A9%20Z%C3%BCrich.obj" in a.headers["content-disposition"]
+    c = client.get(f"/api/v1/projects/{pid}/export/obj", headers={"If-None-Match": a.headers["etag"]})
+    assert c.status_code == 304 and len(calls) == 1
+
+
+def test_anonymous_export_rate_limited(client, monkeypatch):
+    monkeypatch.setenv("EXPORT_RATE_LIMIT_PER_MIN", "2")
+    pid = _project_id(client)
+    tok = client.post(f"/api/v1/projects/{pid}/link").json()["token"]
+    anon = TestClient(app)
+    anon.cookies.clear()
+    codes = [anon.get(f"/api/v1/projects/{pid}/export/obj", params={"share": tok}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    assert client.get(f"/api/v1/projects/{pid}/export/obj").status_code == 200  # signed-in not limited

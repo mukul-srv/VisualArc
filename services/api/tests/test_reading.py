@@ -5,6 +5,7 @@ from pathlib import Path
 import ezdxf
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api import jobs
 from api.engine.adapters.dxf.reader import load_doc, read_dxf, read_scale
@@ -160,7 +161,7 @@ def test_the_scale_is_a_versioned_floor_parameter_that_keeps_edits(tmp_path, mon
     up = c.post("/api/v1/uploads", content=_sheet(tmp_path, plans=1).read_bytes()).json()
     assert up["scale"]["source"] == "inferred" and up["needs"] == []
     pid = c.post("/api/v1/projects", json={"name": "s"}).json()["project_id"]
-    r = c.post(f"/api/v1/projects/{pid}/floors", json={"upload_id": up["upload_id"], "floor_name": "G"})
+    r = add_floor(c, pid, json={"upload_id": up["upload_id"], "floor_name": "G"})
     assert r.status_code == 201, r.text
     floor = r.json()["floor"]
     assert floor["scale"]["ratio"] == pytest.approx(N, rel=0.05)

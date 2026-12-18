@@ -4,6 +4,7 @@ from pathlib import Path
 import ezdxf
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.settings import DEFAULTS
 from api.main import app
@@ -130,7 +131,7 @@ def test_used_uploads_do_not_count_towards_the_cap(client, monkeypatch):
     uid = client.post(URL, content=body).json()["upload_id"]
     assert client.post(URL, content=body).status_code == 429  # one unused upload fills the cap
     gen = {"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000}
-    assert client.post("/api/v1/generations", json=gen).status_code == 201  # now used
+    assert generate(client, json=gen).status_code == 201  # now used
     assert client.post(URL, content=body).status_code == 201
 
 
@@ -142,3 +143,32 @@ def test_zip_and_xml_uploads_are_refused_unread(client, tmp_path, payload):
     r = client.post(URL, content=payload)
     assert r.status_code == 422 and "not accepted" in r.json()["detail"]
     assert _stored(tmp_path) == []
+
+
+def test_dxf_parse_honours_the_parser_timeout(client, monkeypatch):
+    from dataclasses import replace
+
+    from api.engine import isolate
+
+    monkeypatch.setattr(isolate, "DEFAULTS", replace(DEFAULTS, parser_timeout_s=0.01))  # child start-up alone overruns
+    r = client.post(URL, content=FIXTURE_A.read_bytes())
+    assert r.status_code == 422 and "took longer" in r.json()["detail"]
+
+
+def test_busy_server_gives_429_for_dxf_upload_and_layers(client, monkeypatch):
+    import threading
+    from dataclasses import replace
+
+    from api.engine import limits
+
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(limits, "_SLOTS", full)
+    monkeypatch.setattr(limits, "DEFAULTS", replace(DEFAULTS, parser_wait_s=0.01))
+    r = client.post(URL, content=FIXTURE_A.read_bytes())
+    assert r.status_code == 429 and "busy" in r.json()["detail"]
+    full.release()
+    uid = client.post(URL, content=FIXTURE_A.read_bytes()).json()["upload_id"]
+    full.acquire()
+    r = client.post(f"{URL}/{uid}/layers", json={"preset": "aia", "mapping": {}})
+    assert r.status_code == 429

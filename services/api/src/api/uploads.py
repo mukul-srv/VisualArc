@@ -7,7 +7,6 @@ used; the file is stored under a server-generated id.
 
 
 import os
-import shutil
 import uuid
 from dataclasses import asdict
 from typing import Literal, TypedDict
@@ -24,11 +23,11 @@ from api.db import GenerationRow, UploadRow, session
 from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
 from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, read_scale
-from api.engine.adapters.dxf.split import FloorScope, excluded_issue
+from api.engine.adapters.dxf.split import Candidate, FloorScope, Split, excluded_issue
 from api.engine.adapters.ifc.reader import is_ifc, read_with_storeys
 from api.engine.adapters.pdf.reader import convert_pdf, inspect_pdf, is_pdf
 from api.engine.adapters.pdf.scale import MM_PER_PT_AT_1, ratio_from_two_points
-from api.engine.canonical.model import Issue, Project
+from api.engine.canonical.model import Issue, Project, SourceRef
 from api.engine.isolate import isolated
 from api.engine.perceive.reading import floor_split
 from api.engine.settings import DEFAULTS
@@ -77,11 +76,40 @@ def get_presets() -> dict:
     return {k: asdict(v) for k, v in DEFAULTS.building_presets}
 
 
-def _dxf_preflight(path) -> tuple[dict, dict]:
-    """Inventory + read + preflight of a stored DXF, parsing the file once. Sync: CPU-bound, run in a thread."""
+def _dxf_preflight_child(path) -> tuple[dict, dict]:
     doc = load_doc(path)
     project = read_dxf(path, building_type="residential", doc=doc)
     return build_inventory(path, doc=doc), preflight(path, project, DEFAULTS, doc=doc)
+
+
+def _dxf_preflight(path) -> tuple[dict, dict]:
+    """Inventory + read + preflight of a stored DXF, parsing the file once, in a parser child (time and
+    memory limit, parser slot). Sync: run in a thread."""
+    return isolated(_dxf_preflight_child, path, decode=tuple)
+
+
+def _split_read(path, req, scale_from_user: bool) -> dict:
+    """Child side of `split_plan`: the floor split of a DXF as plain data (`error` = a refusal to show)."""
+    doc = load_doc(path)
+    settings = request_settings(req)
+    k, reading = read_scale(doc, settings, req.units, req.units_override, req.scale_ratio, scale_from_user=scale_from_user)
+    if k is None:
+        return {"error": "units missing, conflicting or unsupported; supply units"}
+    if reading.blocked:
+        return {"error": reading.blocked.message}
+    split = floor_split(doc, k, settings, reading)
+    return {"issues": split.issues, "cands": [
+        {"key": c.key, "bbox": list(c.bbox), "entity_counts": c.entity_counts, "sources": c.sources,
+         "handles": sorted(c.handles), "title": c.title} for c in split.candidates]}
+
+
+def _split_result(v: dict) -> dict:
+    if "error" in v:
+        return v
+    cands = [Candidate(key=c["key"], bbox=tuple(c["bbox"]), entity_counts=c["entity_counts"],
+                       sources=[SourceRef.model_validate(s) for s in c["sources"]],
+                       handles=frozenset(c["handles"]), title=c["title"]) for c in v["cands"]]
+    return {"split": Split(cands, [Issue.model_validate(i) for i in v["issues"]])}
 
 
 def _check_quota(user_id: str) -> None:
@@ -193,6 +221,7 @@ class FloorConfirm(BaseModel):
 
 
 class SplitRequest(GenerationRequest):
+    model_config = ConfigDict(str_strip_whitespace=True)
     upload_id: str = ""  # unused: the path names the upload
     project_name: str = Field(min_length=1, max_length=100)
     floors: list[FloorConfirm]
@@ -207,17 +236,12 @@ def split_plan(upload_id: str, req: GenerationRequest, rows: list[FloorConfirm],
     if not path.is_file():
         raise HTTPException(404, "unknown upload_id")
     try:
-        doc = load_doc(path)
+        got = isolated(_split_read, path, req, pdf_scale_note(path) is not None, decode=_split_result)
     except InputError as e:
         raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
-    settings = request_settings(req)
-    k, reading = read_scale(doc, settings, req.units, req.units_override, req.scale_ratio,
-                            scale_from_user=pdf_scale_note(path) is not None)
-    if k is None:
-        raise HTTPException(422, "units missing, conflicting or unsupported; supply units")
-    if reading.blocked:
-        raise HTTPException(422, reading.blocked.message)
-    split = floor_split(doc, k, settings, reading)
+    if "error" in got:
+        raise HTTPException(422, got["error"])
+    split = got["split"]
     cands = {c.key: c for c in split.candidates}
     if len(cands) < 2:
         raise HTTPException(422, "this upload has no floor split to confirm")
@@ -301,7 +325,7 @@ def split_upload(upload_id: str, req: SplitRequest, user: CurrentUser):
 
 
 class IfcImport(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     project_name: str = Field(min_length=1, max_length=100)
 
 
@@ -377,39 +401,44 @@ class PdfConvert(BaseModel):
 @router.post("/uploads/{upload_id}/pdf", status_code=201)
 def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> dict:
     """Turn one page of an uploaded PDF into the upload's DXF at the confirmed scale, then answer like the DXF
-    upload (inventory, issues, needs, floors) so the layer-mapping step follows. Can be repeated (other page or scale)."""
+    upload (inventory, issues, needs, floors) so the layer-mapping step follows. Each call makes a NEW upload (id in the answer); the PDF and floors built from earlier conversions stay as they were."""
     with session() as db:
         owned(db, UploadRow, upload_id, user.id, "unknown upload_id")
-    path = upload_path(upload_id)
-    src = path.with_name(path.name + ".pdf")  # the original PDF, kept once the upload holds the DXF
-    if not path.is_file():
+    src = upload_path(upload_id)  # the PDF upload stays as uploaded; every conversion is a new upload
+    if not src.is_file():
         raise HTTPException(404, "unknown upload_id")
     try:
-        if is_pdf(path):
-            shutil.copyfile(path, src)
-        elif not src.is_file():
+        if not is_pdf(src):
             raise HTTPException(422, "this upload is not a PDF")
         s = req.scale
         ratio = s.ratio if s.kind == "ratio" else ratio_from_two_points(s.p1, s.p2, s.distance_mm)
-        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # unique: two conversions never share a file
+        new_uid = new_id()
+        path = upload_path(new_uid)
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
         side = path.with_name(path.name + ".pdfscale.json")
+        side_tmp = side.with_name(f"{side.name}.tmp")
         try:
             notes = isolated(convert_pdf, src, tmp, req.page, ratio * MM_PER_PT_AT_1,
                              decode=_issues)
-            side.unlink(missing_ok=True)  # the earlier conversion's scale note goes before its plan; rewritten on success
+            scale = Issue(code="pdf_scale_applied", severity="warning", message=(
+                f"PDF converted at your scale 1:{ratio:g} ({ratio * MM_PER_PT_AT_1:.4f} mm per PDF point, "
+                f"{'the ratio you entered' if s.kind == 'ratio' else 'two points a known distance apart'}); "
+                "every length of this plan depends on it, so wall thickness and openings are marked user provided"))
+            notes = [*notes, scale]
+            try:
+                inventory, pre = _dxf_preflight(tmp)  # before anything is stored: a refusal leaves no upload behind
+            except InputError as e:
+                raise InputError(f"page {req.page} of the PDF is too complex to use: {e}") from e
+            side_tmp.write_text(scale.model_dump_json(), "utf-8")
+            side_tmp.replace(side)
             tmp.replace(path)
         finally:
             tmp.unlink(missing_ok=True)
-        scale = Issue(code="pdf_scale_applied", severity="warning", message=(
-            f"PDF converted at your scale 1:{ratio:g} ({ratio * MM_PER_PT_AT_1:.4f} mm per PDF point, "
-            f"{'the ratio you entered' if s.kind == 'ratio' else 'two points a known distance apart'}); "
-            "every length of this plan depends on it, so wall thickness and openings are marked user provided"))
-        notes = [*notes, scale]
-        inventory, pre = _dxf_preflight(path)
-        side_tmp = side.with_name(f"{side.name}.{uuid.uuid4().hex}.tmp")
-        side_tmp.write_text(scale.model_dump_json(), "utf-8")  # only a conversion that read cleanly keeps its note
-        side_tmp.replace(side)  # atomic: a reader never sees half a note
+            side_tmp.unlink(missing_ok=True)
+        with session() as db:
+            name = db.get(UploadRow, upload_id).filename
+        _record_upload(new_uid, user.id, name)
     except ValueError as e:  # InputError is one; so is a bad two-point scale
-        raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
-    return {"upload_id": upload_id, "kind": "dxf", "inventory": inventory, "scale_ratio": ratio,
+        raise HTTPException(422, str(e).replace(str(src), "the uploaded file")) from e
+    return {"upload_id": new_uid, "kind": "dxf", "inventory": inventory, "scale_ratio": ratio,
             **pre, "issues": [*(i.model_dump(mode="json") for i in notes), *pre["issues"]]}
