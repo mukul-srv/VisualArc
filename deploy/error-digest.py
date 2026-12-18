@@ -77,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit("LOG_FILE must be set")
     counts = collect(Path(os.environ["LOG_FILE"]), datetime.now(UTC) - timedelta(hours=args.hours))
     if not counts:
-        print("no errors")
+        if args.dry_run:
+            print("no errors")
         return 0
     body = render(counts, args.hours)
     print(body) if args.dry_run else send(body)
