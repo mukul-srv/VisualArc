@@ -210,7 +210,7 @@ def test_oauth_takes_over_unverified_password_account(client, sent, monkeypatch)
     with session() as db:
         u = db.scalar(select(UserRow).where(UserRow.email == "sq@verify.example"))
         assert u.password_hash is None and u.email_verified_at is not None
-        assert db.get(EmailCodeRow, "sq@verify.example") is None
+        assert db.get(EmailCodeRow, ("sq@verify.example", "verify")) is None
     # squatter's password no longer works
     assert TestClient(app).post(f"{A}/login", json={"email": "sq@verify.example", "password": PW}).status_code == 401
 

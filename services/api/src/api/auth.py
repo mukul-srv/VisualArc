@@ -237,7 +237,7 @@ def register(req: RegisterRequest):
         elif need and user.password_hash and user.email_verified_at is None:
             # abandoned sign-up: the newest attempt replaces it, but only once the pending code is
             # dead; while it lives, a stranger must not re-point the account to their password
-            code = db.get(EmailCodeRow, user.email, with_for_update=True)
+            code = db.get(EmailCodeRow, (user.email, "verify"), with_for_update=True)
             if code is None or code.expires_at <= now:
                 if code is not None:
                     db.delete(code)
@@ -475,7 +475,7 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
             # unverified sign-up cannot block the real owner: provider-verified login takes it over
             user.password_hash, user.email_verified_at = None, datetime.now(UTC)
             user.consent_at, user.consent_version = datetime.now(UTC), NOTICE_VERSION
-            code = db.get(EmailCodeRow, email)
+            code = db.get(EmailCodeRow, (email, "verify"))
             if code is not None:
                 db.delete(code)
             db.execute(delete(SessionRow).where(SessionRow.user_id == user.id))  # the squatter's logins end

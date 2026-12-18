@@ -42,7 +42,7 @@ def send_code(email: str) -> bool:
     """Issue and email a fresh code; False while the resend cooldown is running."""
     now = datetime.now(UTC)
     with session() as db:
-        row = db.get(EmailCodeRow, email, with_for_update=True)
+        row = db.get(EmailCodeRow, (email, "verify"), with_for_update=True)
         if row and now - row.sent_at < COOLDOWN:
             return False
         live = row is not None and row.expires_at > now
@@ -64,7 +64,7 @@ def check_code(email: str, code: str) -> UserRow | None:
     """Mark the account verified when the code matches; None for any failure (no detail leaked)."""
     now = datetime.now(UTC)
     with session() as db:
-        row = db.get(EmailCodeRow, email, with_for_update=True)
+        row = db.get(EmailCodeRow, (email, "verify"), with_for_update=True)
         user = db.query(UserRow).filter(UserRow.email == email).one_or_none()
         if row is None or user is None or row.expires_at < now or row.attempts >= MAX_ATTEMPTS:
             return None
