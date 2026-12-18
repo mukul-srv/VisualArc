@@ -24,7 +24,7 @@ function Items({ issues }: { issues: Issue[] }) {
                 <small>{locs.join(", ")}</small>
               </details>
             ) : (
-              <small>(no source entity)</small>
+              <small>(not tied to one drawing element)</small>
             )}
           </li>
         );
@@ -38,7 +38,7 @@ function Group({ g, open, onFix }: { g: IssueGroup; open?: boolean; onFix?: (a: 
     <details open={open} className="issue-group">
       <summary style={{ cursor: "pointer", color: COLOR[g.level] }}>
         <Icon name={ICON[g.level]} />{" "}
-        <code>{g.code}</code> <strong>{LEVEL_LABEL[g.level]}{g.level === "info" ? " (engine warning)" : ""}:</strong> {g.title} ({g.issues.length})
+        <strong>{LEVEL_LABEL[g.level]}:</strong> {g.title} ({g.issues.length}) <span className="sr-only">code {g.code}</span>
         {g.tag && <> <em>[{g.tag}]</em></>}
       </summary>
       <p style={{ margin: "4px 0" }}>{g.help}</p>

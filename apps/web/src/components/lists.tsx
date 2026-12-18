@@ -7,6 +7,7 @@ import { count, type Role } from "../lib/project";
 import { hrefs } from "../lib/tabs";
 import { can } from "./ProjectParts";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { AddFloorDialog } from "./AddFloorDialog";
 import { MoreMenu } from "./MoreMenu";
 import { HELP } from "../lib/help";
 import styles from "./dashboard.module.css";
@@ -15,8 +16,9 @@ import { PlanPreview } from "./PlanPreview";
 
 /** My projects (and those shared with me), newest first, each sheet with its actions by role:
  *  Open (all), Add floor (editor+), Share and Delete (owner). */
-export function ProjectList({ projects, onDelete, busy }: { projects: ProjectSummary[]; onDelete?: (p: ProjectSummary) => void; busy?: boolean }) {
+export function ProjectList({ projects, onDelete, onAdded, busy }: { projects: ProjectSummary[]; onDelete?: (p: ProjectSummary) => void; onAdded?: (projectId: string, floorId?: string) => void; busy?: boolean }) {
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
   if (projects.length === 0)
     return (
       <div className={styles.empty}>
@@ -47,10 +49,10 @@ export function ProjectList({ projects, onDelete, busy }: { projects: ProjectSum
               </p>
               <span className={styles.actions}>
                 {p.floor_count > 0 ? <Link href={hrefs.model(p.id)}>Open</Link> : <span title="Add a floor first" aria-disabled="true">Open (no floors)</span>}
-                {edit && !manage && <Link href={hrefs.newFloor(p.id)}>Add floor</Link>}
+                {edit && !manage && <button type="button" onClick={() => setAdding(p.id)}>Add floor</button>}
                 {manage && (
                   <MoreMenu title={HELP.more}>
-                    {edit && <Link href={hrefs.newFloor(p.id)}>Add floor</Link>}
+                    {edit && <button type="button" onClick={() => setAdding(p.id)}>Add floor</button>}
                     {manage && <Link href={hrefs.project(p.id, "sharing")}>Share</Link>}
                     {manage && onDelete && (
                       <button type="button" disabled={busy} aria-label={`Delete ${p.name}`} onClick={() => setConfirming(p.id)}>Delete</button>
@@ -65,6 +67,7 @@ export function ProjectList({ projects, onDelete, busy }: { projects: ProjectSum
                 )}
               </span>
             </div>
+            {adding === p.id && <AddFloorDialog projectId={p.id} onClose={() => setAdding(null)} onAdded={(f) => { setAdding(null); onAdded?.(p.id, f); }} />}
           </li>
         );
       })}

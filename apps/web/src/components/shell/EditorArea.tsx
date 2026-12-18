@@ -98,7 +98,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
   const shown = [state.active, split?.other].filter((k): k is string => !!k); // the focused tab, then the other group's
   if (shown.some((k) => !seen.has(k))) setSeen(new Set([...seen, ...shown]));
   const [width, setWidth] = useState(0); // of the whole editor, for the splitter
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLElement>(null);
   useEffect(() => {
     const el = root.current!;
     const ro = new ResizeObserver(() => setWidth(el.clientWidth));
@@ -189,7 +189,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
     );
   };
   return (
-    <div ref={root} className={styles.editor} style={split ? { gridTemplateColumns: `minmax(0, ${left}px) 6px minmax(0, 1fr)` } : undefined}>
+    <main ref={root} className={styles.editor} style={split ? { gridTemplateColumns: `minmax(0, ${left}px) 6px minmax(0, 1fr)` } : undefined}>
       {strip(0)}
       {split && strip(1)}
       {split && (
@@ -225,6 +225,6 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
           </div>
         );
       })}
-    </div>
+    </main>
   );
 }

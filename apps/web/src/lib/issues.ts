@@ -41,7 +41,7 @@ export function focusSelector(a: FixAction): string {
     case "param": return `#f-${a.field}`;
     case "units": return "#f-units";
     case "scale": return '[aria-label="Change scale"]';
-    case "split": return 'input[aria-label^="Name "]';
+    case "split": return 'input[aria-label^="Name "]:not(:disabled)';
   }
 }
 

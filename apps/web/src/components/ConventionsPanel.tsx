@@ -1,6 +1,7 @@
 "use client";
 
 import { type ConventionsSpec, type LayerRole, type PresetInfo } from "../lib/conventions";
+import { Hint } from "./Hint";
 
 const ROLE_LABEL: Record<string, string> = {
   wall: "wall",
@@ -55,10 +56,10 @@ export function ConventionsPanel(p: {
       </label>
       {preset && <p><small>{preset.source}</small></p>}
       {names.length === 0 ? (
-        <p>Every layer in this drawing is mapped by the preset.</p>
+        layers.length > 0 && <p>Every layer in this drawing is mapped by the preset.</p>
       ) : (
         <>
-          <p>Layers the preset does not know. Unmapped layers are not read and are reported as issues.</p>
+          <p>{layers.length === 0 ? "Layer roles saved for this project:" : <>Layers the preset does not know.<Hint text="Unmapped layers are not read and are reported as issues." /></>}</p>
           <ul>
             {names.map((n) => (
               <li key={n}>

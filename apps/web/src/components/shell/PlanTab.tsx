@@ -40,23 +40,23 @@ export function PlanTab({ projectId, floorId, onDirtyChange, onClose }: { projec
   useEffect(() => onProjectsChanged(refresh), [refresh]);
   if (error)
     return (
-      <main>
+      <section aria-label="Plan editor">
         <h1>Plan editor</h1>
         <p role="alert">Could not open this plan. {error}</p>
         <button type="button" onClick={load}>Try again</button>
-      </main>
+      </section>
     );
   if (!floor)
     return (
-      <main>
+      <section aria-label="Plan editor">
         <h1>Plan editor</h1>
         <p role="status">Loading…</p>
-      </main>
+      </section>
     );
   return (
-    <main style={{ padding: "16px 24px 32px" }}>
+    <section aria-label="Plan editor" style={{ padding: "16px 24px 32px" }}>
       <h1>Edit plan: {floor.name}{owner && <button type="button" data-size="s" style={{ marginLeft: 12, verticalAlign: "middle" }} onClick={() => emitShare(projectId)}>Share</button>}</h1>
       <PlanEditor projectId={projectId} floor={floor} onDirtyChange={onDirtyChange} onClose={onClose} onSaved={emitProjectsChanged} onRoomChange={setRoom} />
-    </main>
+    </section>
   );
 }

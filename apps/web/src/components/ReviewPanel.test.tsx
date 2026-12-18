@@ -38,3 +38,9 @@ test("the review is a named dialog with a way back to the settings", () => {
   expect(html).toContain('id="review-heading"');
   expect(html).toMatch(/<button type="button"[^>]*>Back to settings/);
 });
+
+test("counts use singular forms", () => {
+  const d = draft([], false);
+  d.floors[0].stats = { walls: 1, openings: 1, rooms: 1, area: 1_000_000 };
+  expect(render(d)).toContain("1 wall, 1 door or window, 1 room, ");
+});

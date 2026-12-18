@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Hint } from "./Hint";
 import { useRouter } from "next/navigation";
 import { deleteGeneration, deleteProject, listProjects, recentGenerations, renameGeneration, saveAsProject, shortDate, type ProjectSummary, type RecentGeneration } from "../lib/projects";
 import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
@@ -20,11 +21,13 @@ export function Dashboard({ onSaved }: { onSaved?: (generationId: string, projec
 
   const router = useRouter();
   const unsaved = recent.filter((g) => !g.project_id); // models already in a project are found under My projects
+  const seq = useRef(0); // a stale response (an older reload) must not overwrite a newer one
   const reload = () => {
+    const mine = ++seq.current;
     setListFailed(false);
     setRecentFailed(false);
-    listProjects().then((r) => (r.ok ? setProjects(r.items) : (setListFailed(true), setProjects(null))));
-    recentGenerations().then((r) => (r.ok ? setRecent(r.items) : setRecentFailed(true)));
+    listProjects().then((r) => mine === seq.current && (r.ok ? setProjects(r.items) : (setListFailed(true), setProjects(null))));
+    recentGenerations().then((r) => mine === seq.current && (r.ok ? setRecent(r.items) : setRecentFailed(true)));
   };
   useEffect(() => {
     queueMicrotask(reload);
@@ -41,7 +44,7 @@ export function Dashboard({ onSaved }: { onSaved?: (generationId: string, projec
       emitProjectsChanged(); // the Explorer lists the same projects
       then();
     }
-    else setError(r.message ?? "failed");
+    else setError(r.message ?? "Something went wrong. Try again.");
   }
   return (
     <main className={styles.page}>
@@ -56,7 +59,7 @@ export function Dashboard({ onSaved }: { onSaved?: (generationId: string, projec
         )}
       </header>
       {deleted && <p role="status">Project deleted.</p>}
-      {error && <p role="alert" className={styles.error}>Error: {error}</p>}
+      {error && <p role="alert" className={styles.error}>{error}</p>}
       {projects === null && !listFailed && <p role="status">Loading…</p>}
       {listFailed && (
         <div role="alert" className={styles.error}>
@@ -64,11 +67,11 @@ export function Dashboard({ onSaved }: { onSaved?: (generationId: string, projec
           <button type="button" onClick={reload}>Try again</button>
         </div>
       )}
-      {projects && <ProjectList projects={projects} busy={busy} onDelete={(p) => act(() => deleteProject(p.id), reload)} />}
-      {(unsaved.length > 0 || recentFailed) && (
+      {projects && <ProjectList projects={projects} busy={busy} onAdded={(pid, f) => { emitProjectsChanged(); router.push(f ? hrefs.model(pid, f) : hrefs.project(pid)); }} onDelete={(p) => act(() => deleteProject(p.id), reload)} />}
+      {unsaved.length > 0 && (
         <section id="unsaved" aria-labelledby="unsaved-h">
           <h2 id="unsaved-h">Unsaved models</h2>
-          <p><small>Save one to keep it and share it.</small></p>
+          <Hint text="Save one to keep it and share it." />
         </section>
       )}
       {recentFailed && (

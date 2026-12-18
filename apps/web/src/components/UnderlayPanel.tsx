@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "./Hint";
 import { MIN_CALIBRATION_PX, mmPerPx, type Underlay } from "../lib/underlay";
 
 export type Calibrating = { pts: [number, number][]; distance: string };
@@ -34,11 +35,11 @@ export function UnderlayPanel(p: Props) {
         <p>
           Scale: 1 px = {Number(mmPerPx(u).toPrecision(4))} mm (you entered {u.calibration!.distance_mm} mm between two points).{" "}
           <button type="button" disabled={p.locked || p.busy || calib !== null} onClick={() => p.setCalib({ pts: [], distance: "" })}>Recalibrate</button>
-          {p.locked && <small> Unlock to change the scale. Walls already traced keep their size.</small>}
+          {p.locked && <Hint text="Unlock to change the scale. Walls already traced keep their size." />}
         </p>
       ) : (
         <p role="status">
-          <strong>Set the scale first.</strong> Click two points on the picture whose real distance you know, then enter that distance.{" "}
+          <strong>Set the scale first.</strong> <Hint text="Click two points on the picture whose real distance you know, then enter that distance." />{" "}
           {calib === null && <button type="button" disabled={p.busy} onClick={() => p.setCalib({ pts: [], distance: "" })}>Set scale</button>}
         </p>
       )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "./Hint";
 import { useState } from "react";
 import {
   ANGLE_MODES, EDIT, angleDeg, frameOf, inspectorRows, nextId, openingFromFields, flippedSwing, removeOpeningOp, removeWallOp, renameRoomOp, setOpeningOp, setWallOp, toS, wallFromFields, wallFromPolar,
@@ -39,10 +40,10 @@ export function EditorToolbar(p: {
         <>
           <label>{p.tool === "door" ? "Door" : "Window"} height (mm) <input aria-label="New opening height" inputMode="decimal" value={p.height} placeholder="project default" onChange={(e) => p.setHeight(e.target.value)} size={8} /></label>{" "}
           {p.tool === "window" && <label>Sill above floor (mm) <input aria-label="New window sill" inputMode="decimal" value={p.sill} placeholder="project default" onChange={(e) => p.setSill(e.target.value)} size={8} /></label>}{" "}
-          <small>A click is not enough: press on a wall and drag along it to draw the {p.tool}. Empty fields use the project default; values you enter are marked as yours.</small>
+          <Hint text={`A click is not enough: press on a wall and drag along it to draw the ${p.tool}. Empty fields use the project default; values you enter are marked as yours.`} />
         </>
       )}
-      <p><small>{hint}</small></p>
+      <Hint text={hint} />{" "}
       <button type="button" disabled={!p.canUndo || p.busy} onClick={p.onUndo}>Undo</button>{" "}
       <button type="button" disabled={!p.canRedo || p.busy} onClick={p.onRedo}>Redo</button>{" "}
       <button type="button" disabled={p.pending === 0 || p.busy} onClick={p.onSave}>Save {p.pending > 0 ? `(${p.pending} change${p.pending === 1 ? "" : "s"})` : ""}</button>{" "}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { can, sortFloors, viewerUrl, type Floor, type Role } from "../lib/project";
 import { HELP } from "../lib/help";
+import { menuTarget } from "../lib/menu-keys";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MoreMenu } from "./MoreMenu";
 import { PlanPreview } from "./PlanPreview";
@@ -27,6 +28,7 @@ export function ProjectToolbar(p: {
   role: Role;
   floors: Floor[];
   busy?: boolean;
+  onAddFloor: () => void;
   onShare: () => void;
   onDelete: () => void;
   onOpenModel?: () => void; // in the shell: opens a model tab instead of leaving for the viewer page
@@ -40,7 +42,7 @@ export function ProjectToolbar(p: {
       ) : p.floors.length === 1 ? null : ( // one floor: its row already has "View in 3D"
         <span title="Add a floor first" aria-disabled="true">Open in viewer (no floors yet)</span>
       )}
-      {edit && <Link data-button href={`/app/new?project=${p.id}`}>Add floor</Link>}
+      {edit && <button type="button" data-variant="primary" onClick={p.onAddFloor}>Add floor</button>}
       {manage && <button type="button" onClick={p.onShare}>Share</button>}
       {manage && <button type="button" disabled={p.busy} onClick={p.onDelete}>Delete</button>}
     </div>
@@ -49,11 +51,19 @@ export function ProjectToolbar(p: {
 
 export function ProjectTabs({ role, tab, onSelect }: { role: Role; tab: TabId; onSelect: (t: TabId) => void }) {
   const { help, about } = useHelp();
+  const list = tabsFor(role);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const i = menuTarget(list.findIndex((t) => t.id === tab), list.length, e.key);
+    if (i === null || e.altKey) return;
+    e.preventDefault();
+    onSelect(list[i].id);
+    document.getElementById(`tab-${list[i].id}`)?.focus();
+  };
   return (
     <>
-      <div role="tablist" aria-label="Project sections" data-segmented className={styles.row}>
+      <div role="tablist" aria-label="Project sections" data-segmented className={styles.row} onKeyDown={onKeyDown}>
         {tabsFor(role).map((t) => (
-          <button key={t.id} role="tab" type="button" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`panel-${t.id}`}
+          <button key={t.id} role="tab" type="button" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1}
             style={{ fontWeight: tab === t.id ? 700 : 400 }} onClick={() => onSelect(t.id)} {...about(t.help)}>
             {t.label}
           </button>
@@ -72,6 +82,7 @@ export function FloorList(p: {
   busy?: boolean;
   onRename: (floorId: string, name: string) => void;
   onRemove: (floorId: string) => void;
+  onAddFloor?: () => void; // opens the Add floor dialog in place
   onEditPlan?: (floorId: string) => void; // editors and the owner: opens the 2D plan editor
   onOpenModel?: (floorId: string) => void; // in the shell: opens a model tab instead of leaving for the viewer page
 }) {
@@ -79,7 +90,7 @@ export function FloorList(p: {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   if (p.floors.length === 0)
-    return <p>No floors yet.{edit && <> <Link href={`/app/new?project=${p.projectId}`}>Add the first floor</Link>.</>}</p>;
+    return <p>No floors yet.{edit && <> {p.onAddFloor ? <button type="button" data-variant="link" onClick={p.onAddFloor}>Add the first floor</button> : <Link href={`/app/new?project=${p.projectId}`}>Add the first floor</Link>}.</>}</p>;
   return (
     <ul aria-label="Floors" className={styles.floorSheets}>
       {sortFloors(p.floors).map((f) => (

@@ -88,7 +88,7 @@ export function ProfileForm() {
   }
   if (!user) return <p role="status">Loading…</p>;
   return (
-    <main className={styles.page}>
+    <section aria-label="Profile" className={styles.page}>
       <h1>Profile</h1>
       <div className={styles.identity}>
         <span className={styles.face} aria-hidden="true">{(user.display_name || user.email).charAt(0).toUpperCase()}</span>
@@ -173,6 +173,6 @@ export function ProfileForm() {
           <Note m={msgs.delete} />
         </ConfirmDialog>
       )}
-    </main>
+    </section>
   );
 }

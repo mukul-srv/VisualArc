@@ -24,7 +24,7 @@ export function KeysSettings({ overrides, onChange }: { overrides: Overrides; on
   };
 
   return (
-    <main style={{ padding: 16, maxWidth: 640 }}>
+    <section aria-label="Keyboard shortcuts" style={{ padding: 16, maxWidth: 640 }}>
       <h1>Keyboard shortcuts</h1>
       <p>Saved in this browser for your account. Press Change, then the new combination; Esc cancels.</p>
       <button type="button" disabled={Object.keys(overrides).length === 0} onClick={() => { onChange({}); setProblem(null); }}>Reset all shortcuts</button>
@@ -51,6 +51,6 @@ export function KeysSettings({ overrides, onChange }: { overrides: Overrides; on
           </li>
         ))}
       </ul>
-    </main>
+    </section>
   );
 }

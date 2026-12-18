@@ -17,3 +17,9 @@ test("a picture-only page says so and cannot be converted", () => {
   expect(html).toContain("No page of this PDF can be converted");
   expect(html).toMatch(/disabled=""[^>]*>Convert page 1/);
 });
+
+test("only the printed-ratio scale is offered", () => {
+  const html = render([page()]);
+  expect(html).not.toMatch(/Two points|PDF points|aria-label="x1"/);
+  expect(html).toContain("I confirm this scale is correct");
+});

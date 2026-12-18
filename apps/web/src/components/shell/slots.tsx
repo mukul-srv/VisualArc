@@ -9,7 +9,7 @@ import { crumbTrail, type Crumb, type CrumbInfo } from "../../lib/crumbs";
 
 // What the shell offers to the tab bodies: the inspector element, plus ways to report issues and a title. A tab body outside
 // the shell (standalone /viewer, tests) finds no context and renders its panels inline instead.
-export type ShellSlots = { inspector: HTMLElement | null; provenance: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void; setCrumbs: (key: string, crumbs: Crumb[] | null) => void; setAnchor: (key: string, anchor: Anchor | null) => void; setElement: (key: string, element: Panel | null) => void; saveModel: (generationId: string) => void };
+export type ShellSlots = { inspector: HTMLElement | null; provenance: HTMLElement | null; setIssues: (key: string, issues: Issue[] | null) => void; setTitle: (key: string, title: string) => void; setCrumbs: (key: string, crumbs: Crumb[] | null) => void; setAnchor: (key: string, anchor: Anchor | null) => void; setElement: (key: string, element: Panel | null) => void; saveModel: (generationId: string) => void; markMissing: (key: string, missing: boolean) => void };
 export const ShellContext = createContext<ShellSlots | null>(null);
 // `active`: on screen (two tabs can be when the editor is split). `focused`: the one in the focused group, which owns the
 // inspector, issues, breadcrumbs, undo and window keys.
@@ -68,6 +68,19 @@ export function useTabTitle(title: string | null | undefined) {
   useEffect(() => {
     if (set && key && title) set(key, title);
   }, [set, key, title]);
+}
+
+/** Flags this tab's content as gone (404): the shell stops saving the tab, so it is not restored on reload. */
+export function useTabMissing(missing: boolean) {
+  const shell = useContext(ShellContext);
+  const tab = useContext(TabContext);
+  const mark = shell?.markMissing;
+  const key = tab?.key;
+  useEffect(() => {
+    if (!mark || !key || !missing) return;
+    mark(key, true);
+    return () => mark(key, false);
+  }, [mark, key, missing]);
 }
 
 /** Publishes this tab's breadcrumb trail (shown above the editor while the tab is active). */

@@ -63,7 +63,7 @@ test("known codes get plain-language text; unknown codes fall back without losin
   expect(html).toContain("No paired wall lines were recognised");
   expect(html).toContain("Brand new code");
   expect(html).toContain("raw words");
-  expect(html).toContain("<code>brand_new_code</code>"); // raw code only inside the group body
+  expect(html).toContain('<span class="sr-only">code brand_new_code</span>'); // raw code reachable by screen readers, not only a tooltip
   expect(levelOf(mk("anything_defaulted", "warning"))).toBe("info");
   expect(levelOf(mk("anything_defaulted", "blocking"))).toBe("error"); // blocking is never downgraded
 });
@@ -77,7 +77,7 @@ test("issue sources render as layer:entity_handle inside a collapsed locations l
 });
 
 test("issue without sources shows a fallback", () => {
-  expect(renderToStaticMarkup(<IssueList issues={[mk("unmapped_layer", "warning")]} />)).toContain("no source entity");
+  expect(renderToStaticMarkup(<IssueList issues={[mk("unmapped_layer", "warning")]} />)).toContain("not tied to one drawing element");
 });
 
 test("empty list says so", () => {
@@ -86,7 +86,7 @@ test("empty list says so", () => {
 
 test("assumed-default groups are labelled as engine warnings and listed, never hidden", () => {
   const html = renderToStaticMarkup(<IssueList issues={[mk("wall_height_defaulted", "warning", "wall height assumed 2700")]} />);
-  expect(html).toContain("Info (engine warning):");
+  expect(html).toContain("Info:");
   expect(html).toContain("[assumed default]");
   expect(html).toContain("none are hidden");
   expect(html).toContain("wall height assumed 2700");
@@ -106,7 +106,7 @@ test("info sits in a nested collapsed group; the help mark is outside its summar
   expect(html).toContain('<details class="issue-info"');
   expect(html).toContain("1 info");
   expect(html).toContain("Wall roles inferred"); // info group title is listed, not hidden
-  expect(html).toContain("Info (engine warning):");
+  expect(html).toContain("Info:");
   expect(html).toContain('aria-label="Help"');
   const summary = html.slice(html.indexOf("<summary", html.indexOf('class="issue-info"')), html.indexOf("</summary>", html.indexOf('class="issue-info"')));
   expect(summary).not.toContain('aria-label="Help"'); // no focusable control inside summary

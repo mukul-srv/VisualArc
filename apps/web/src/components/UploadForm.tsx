@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { listProjects, type ProjectSummary } from "../lib/projects";
+import { existingProjectId } from "../lib/upload-intake";
 import { isGenerationId, type Preflight, type Presets } from "../lib/api";
 import { BUILDING_TYPES, UNITS, unitsDoubtful, type FormValues } from "../lib/params";
 import { bboxSize, type SplitRow } from "../lib/split";
@@ -27,6 +29,32 @@ type Props = {
   disabled: boolean;
   onSubmit: () => void;
 };
+
+/** Pick one of your projects, or "New project…" and type its name. The target keeps its old meaning: an id, or a new name. */
+function ProjectPicker({ proj, setProj }: { proj: ProjectTarget; setProj: (p: ProjectTarget) => void }) {
+  const [items, setItems] = useState<ProjectSummary[]>([]);
+  useEffect(() => {
+    listProjects().then((r) => r.ok && setItems(r.items.filter((i) => (i.role ?? "owner") !== "viewer")));
+  }, []);
+  const id = existingProjectId(proj.target);
+  return (
+    <>
+      <label style={block}>
+        Project{" "}
+        <select value={id} onChange={(e) => setProj({ ...proj, target: e.target.value })}>
+          <option value="">New project…</option>
+          {id && !items.some((i) => i.id === id) && <option value={id}>This project</option>}
+          {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+        </select>
+      </label>
+      {!id && (
+        <label style={block}>
+          New project name <input value={proj.target} maxLength={100} onChange={(e) => setProj({ ...proj, target: e.target.value })} />
+        </label>
+      )}
+    </>
+  );
+}
 
 const block = { display: "block", margin: "6px 0" } as const;
 
@@ -85,8 +113,7 @@ export function UploadForm(p: Props) {
       )}
       {splitting && (
         <>
-          <h2>Floors found in this drawing</h2>
-          <p>Choose the floors to build and name them. Excluded floors are reported as not reconstructed.</p>
+          <h2>Floors found in this drawing<Hint text="Choose the floors to build and name them. Excluded floors are reported as not reconstructed." /></h2>
           <label style={block}>
             Project name <input value={p.projectName} onChange={(e) => p.setProjectName(e.target.value)} />
           </label>
@@ -115,7 +142,6 @@ export function UploadForm(p: Props) {
       {p.addingTo && !splitting && floorFields}
       <details style={{ margin: "12px 0" }}>
         <summary title={HELP.advancedUpload}>More options</summary>
-        <p><small>Building type: sets the typical heights, roof and stairs wherever your drawing says nothing.</small></p>
         <fieldset style={{ border: "none", padding: 0, margin: "8px 0" }}>
           <legend>Building type<Hint text={HELP.buildingType} /></legend>
           {BUILDING_TYPES.map((t) => (
@@ -125,7 +151,7 @@ export function UploadForm(p: Props) {
           ))}
         </fieldset>
         {p.extra}
-        <p><small>Sizes and project: leave a size empty to use the typical value shown; every typical value is reported as assumed in the result.</small></p>
+        <p><Hint text="Leave a size empty to use the typical value shown; every typical value is reported as assumed in the result." /></p>
         {field("wallHeight", "Wall height (mm)", "wall_height")}
         {field("ceilingHeight", "Ceiling height (mm)", "ceiling_height")}
         {field("doorHeight", "Door height (mm)", "door_height")}
@@ -133,8 +159,7 @@ export function UploadForm(p: Props) {
         {field("windowSill", "Window sill (mm)", "window_sill")}
         {splitting && (
           <>
-            <h3>Per-floor placement</h3>
-            <p>Offsets (mm) start from the floor&apos;s lower-left corner and are <em>proposed</em> until you confirm them.</p>
+            <h3>Per-floor placement<Hint text="Offsets (mm) start from the floor&apos;s lower-left corner and are proposed until you confirm them." /></h3>
             <table>
               <thead>
                 <tr>
@@ -157,15 +182,12 @@ export function UploadForm(p: Props) {
         {!splitting && !p.addingTo && (
           <>
             <label style={block}>
-              <input type="checkbox" checked={p.proj.on} onChange={(e) => p.setProj({ ...p.proj, on: e.target.checked })} /> Add to a project (multi-floor){" "}
-              <small>Needed to share, keep versions or edit floors later; without it the model stays standalone.</small>
+              <input type="checkbox" checked={p.proj.on} onChange={(e) => p.setProj({ ...p.proj, on: e.target.checked })} /> Add to a project (multi-floor)
             </label>
+            <Hint text="Needed to share, keep versions or edit floors later; without it the model stays standalone." />
             {p.proj.on && (
               <>
-                <label style={block}>
-                  Project id (existing) or name (new){" "}
-                  <input value={p.proj.target} onChange={(e) => p.setProj({ ...p.proj, target: e.target.value })} />
-                </label>
+                <ProjectPicker proj={p.proj} setProj={p.setProj} />
                 {floorFields}
               </>
             )}

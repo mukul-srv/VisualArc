@@ -85,3 +85,9 @@ test("File > Share… needs an active project", () => {
   expect(filterCommands(COMMANDS, ctx({ projectId: "p" }), "share")).toEqual([]);
   expect(filterCommands(COMMANDS, ctx({ projectId: "p", canShare: true }), "share").map((x) => x.id)).toEqual(["file.share"]);
 });
+
+test("letter bindings follow the typed key on other layouts, and the physical key when Option changes it", () => {
+  expect(matchesKey("Mod+Z", { ...key("z", { ctrlKey: true }), code: "KeyW" })).toBe(true); // AZERTY: Z sits on the W position
+  expect(matchesKey("Mod+Z", { ...key("w", { ctrlKey: true }), code: "KeyZ" })).toBe(false);
+  expect(matchesKey("Mod+Z", { ...key("Ω", { metaKey: true }), code: "KeyZ" })).toBe(true); // Mac Option+Z
+});
