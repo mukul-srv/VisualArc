@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 from api.engine.canonical.model import (
     Issue,
@@ -550,18 +551,27 @@ def _frames(s: Segment, g: _Gap, segments: list[Segment], tol: float) -> bool:
     return all(ends.values())
 
 
+def _on_edges(segments: list[Segment], markers: list[Marker], tol: float) -> set[int]:
+    """Indices of the segments that run on an edge of some marker (an STRtree over the markers, not all pairs)."""
+    if not segments or not markers:
+        return set()
+    tree = STRtree([box(m.rect[0] - tol, m.rect[1] - tol, m.rect[2] + tol, m.rect[3] + tol) for m in markers])
+    out = set()
+    for i, s in enumerate(segments):
+        for k in tree.query(LineString([s.start, s.end])):
+            if any(_coincide(s, e, tol) for e in markers[int(k)].edges()):
+                out.add(i)
+                break
+    return out
+
+
 def _resolve(
     segments: list[Segment], markers: list[Marker], settings: Settings = DEFAULTS, id_start: int = 1
 ) -> Resolution:
     tol = settings.tolerance_mm
     # §3: consume segments on any marker edge, then keep only the jambs of markers
     # that exactly fill a gap (edges perpendicular to the host). Shrinks to a fixpoint.
-    consumed = {
-        i
-        for i, s in enumerate(segments)
-        for m in markers
-        if any(_coincide(s, e, tol) for e in m.edges())
-    }
+    consumed = _on_edges(segments, markers, tol)
     while True:
         pair_in, walls, issues, gaps, assoc, confirmed = _analyse(
             segments, markers, consumed, settings
