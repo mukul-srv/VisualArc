@@ -12,31 +12,43 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import scorecard  # noqa: E402 - needs the scripts dir on the path
-from api.engine.perceive.raster import detect  # noqa: E402
+import scorecard
+
+from api.engine.perceive.raster import detect
 
 FIX = scorecard.ROOT
 LOCAL = FIX / "local"
 PICTURE_MM_PER_PX = 20.0  # fixed guess: it measures speed and sameness, not accuracy
 
 WORKLOADS = {
-    "plans": [*sorted((FIX / "input").glob("*.dxf")), *sorted(p for p in LOCAL.glob("*.dxf"))],
+    "plans": [
+        *sorted((FIX / "input").glob("*.dxf")),
+        *sorted(p for p in LOCAL.glob("*.dxf")),
+    ],
     "pdf": [FIX / "input/fixture_plan.pdf", *sorted(LOCAL.glob("*.pdf"))],
-    "picture": [FIX / "input/fixture_raster.pdf", *sorted(p for p in LOCAL.iterdir() if p.suffix in (".jpg", ".png"))]
-    if LOCAL.is_dir() else [],
+    "picture": [
+        FIX / "input/fixture_raster.pdf",
+        *sorted(p for p in LOCAL.iterdir() if p.suffix in (".jpg", ".png")),
+    ]
+    if LOCAL.is_dir()
+    else [],
 }
 
 
 def digest(obj) -> str:
-    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True, default=str).encode()
+    ).hexdigest()[:16]
 
 
 def run_one(kind: str, path: Path) -> str:
     if kind == "picture":
         data = path.read_bytes()
         if path.suffix == ".pdf":
-            from api.engine.adapters.pdf.reader import render_first_page
             import io
+
+            from api.engine.adapters.pdf.reader import render_first_page
+
             buf = io.BytesIO()
             render_first_page(data).save(buf, "PNG")
             data = buf.getvalue()
