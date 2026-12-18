@@ -2,7 +2,7 @@
 
 import type { Issue } from "../../lib/api";
 import { clearFinishedJobs, useJobs, type JobEntry } from "../../lib/job-store";
-import { STAGE_LABEL } from "../../lib/jobs";
+import { stageText } from "../../lib/jobs";
 import { problemCount } from "../../lib/issues";
 import { menuTarget } from "../../lib/menu-keys";
 import { IssueList } from "../IssueList";
@@ -10,7 +10,7 @@ import { IssueList } from "../IssueList";
 /** Status text for the job in flight (the newest running one), or null. */
 export const jobStatus = (jobs: readonly JobEntry[]): string | null => {
   const j = jobs.find((x) => x.state === "running");
-  return j ? `${j.label}: ${STAGE_LABEL[j.stage] ?? j.stage} (${j.progress}%)` : null;
+  return j ? `${j.label}: ${stageText(j)}` : null;
 };
 
 const TABS = ["Issues", "Jobs"] as const;
@@ -46,7 +46,7 @@ export function BottomPanel({ issues, tab, onTab: setTab }: { issues: Issue[]; t
               {jobs.map((j) => (
                 <li key={j.id}>
                   {j.label}:{" "}
-                  {j.state === "running" ? `${STAGE_LABEL[j.stage] ?? j.stage} (${j.progress}%)` : j.state === "succeeded" ? "Done" : `Failed${j.error ? `: ${j.error}` : ""}`}
+                  {j.state === "running" ? `${stageText(j)}` : j.state === "succeeded" ? "Done" : `Failed${j.error ? `: ${j.error}` : ""}`}
                 </li>
               ))}
             </ul>
