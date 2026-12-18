@@ -6,6 +6,7 @@ import { orbitKey } from "../lib/orbit-keys";
 import { fetchCanonical } from "../lib/canonical";
 import { BuildMark } from "./PlanLoader";
 import { disposeModel } from "../lib/dispose-model";
+import { disposeCopy, highlightCopy } from "../lib/highlight-material";
 import { loadFloors } from "../lib/load-floors";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
@@ -143,6 +144,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [status, setStatus] = useState("loading…");
   const [dims, setDims] = useState<string | null>(null); // "w x d, h tall" once the model has loaded (the status line adds the name)
   const [noGl, setNoGl] = useState(false);
+  const [gpuReset, setGpuReset] = useState(false); // noGl because the context kept dying, not because WebGL is missing
   const [attempt, setAttempt] = useState(0); // "Try again" after a WebGL failure rebuilds the scene
   const [progress, setProgress] = useState<number | null>(null);
   const [walkable, setWalkable] = useState<boolean | null>(null); // null: model still loading (Walk calmly disabled, no text); false: no floor outline, disabled with a reason
@@ -402,7 +404,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       lost.current = false;
       const now = Date.now();
       rebuilds.current = rebuilds.current.filter((x) => now - x < 30_000).concat(now);
-      if (rebuilds.current.length > 3) return setNoGl(true); // a context that keeps dying: "Try again" is the user's call
+      if (rebuilds.current.length > 3) return (setGpuReset(true), setNoGl(true)); // a context that keeps dying: "Try again" is the user's call
       setAttempt((a) => a + 1);
     };
     const onLost = (e: Event) => {
@@ -504,11 +506,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     });
     baker.current = bk;
     const highlight = (mesh: THREE.Mesh) => {
-      const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
-      mat.emissive.set(accent);
-      mat.emissiveIntensity = 0.6;
       selected = { mesh, original: mesh.material };
-      mesh.material = mat;
+      mesh.material = highlightCopy(mesh.material, accent);
     };
     applyMats.current = (map) => {
       wake();
@@ -538,7 +537,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       bk.changed();
     };
     const clearSelection = () => {
-      if (selected) selected.mesh.material = selected.original;
+      if (selected) {
+        disposeCopy(selected.mesh.material); // the highlight copy; the original goes back
+        selected.mesh.material = selected.original;
+      }
       if (overlay) {
         scene.remove(overlay);
         overlay.geometry.dispose();
@@ -1958,8 +1960,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       )}
       {noGl ? (
         <main role="alert" className="glass viewer-card">
-          <h1>3D could not start in this browser (WebGL is unavailable). Try another browser or turn on hardware acceleration.</h1>
-          <button type="button" data-variant="primary" onClick={() => { setNoGl(false); setAttempt((n) => n + 1); }}>Try again</button>{" "}
+          <h1>{gpuReset ? "The graphics driver reset several times in a row. Try again, or close other tabs and apps that use the GPU." : "3D could not start in this browser (WebGL is unavailable). Try another browser or turn on hardware acceleration."}</h1>
+          <button type="button" data-variant="primary" onClick={() => { setNoGl(false); setGpuReset(false); setAttempt((n) => n + 1); }}>Try again</button>{" "}
           <Link href="/app">Back to projects</Link>
         </main>
       ) : failed ? (
