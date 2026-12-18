@@ -253,6 +253,20 @@ def _explode_plan_inserts(entities, plan_layers: frozenset[str], settings: Setti
     return out, issues
 
 
+def _coord_max(entities) -> float:
+    """The largest absolute coordinate, entity by entity: one that cannot be expanded (a zero-scale INSERT,
+    a DIMENSION without its text point) is skipped here and reported by the reader."""
+    most = 0.0
+    for e in entities:
+        try:
+            ext = ezbbox.extents([e], fast=True)
+        except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):
+            continue
+        if ext.has_data:
+            most = max(most, *(abs(v) for v in (*ext.extmin, *ext.extmax)))
+    return most
+
+
 def _check_blocks(doc, settings: Settings) -> None:
     """Bound what the modelspace INSERTs expand to, before anything walks them (inventory, floor split, read):
     the nesting depth, and the virtual entities in total. A self-referencing block is nesting without end."""
@@ -791,8 +805,7 @@ def read_dxf(
     from_user = from_user or scale_from_user
     if k is None:
         return Project(**project, issues=blocked)
-    ext = ezbbox.extents(doc.modelspace())
-    if ext.has_data and max(abs(v) for v in (*ext.extmin, *ext.extmax)) * k > COORD_MAX:
+    if _coord_max(doc.modelspace()) * k > COORD_MAX:
         raise InputError(f"coordinates beyond {COORD_MAX:g} mm are not supported: check the units and the drawing origin")
 
     # A drawing at a sheet scale or in the wrong units (engine/perceive/reading.py; `read_scale` for other callers).

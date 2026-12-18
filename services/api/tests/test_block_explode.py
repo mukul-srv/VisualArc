@@ -53,3 +53,18 @@ def test_only_layer_zero_contents_take_the_insert_layer(tmp_path, inner, read):
     codes = {i.code for i in read_dxf(path, building_type="residential").issues}
     assert ("block_exploded" in codes) is read  # a furniture block on a wall layer is not read as walls
     assert ("unsupported_entity" in codes) is not read
+
+
+def test_an_entity_that_cannot_be_expanded_does_not_stop_the_coordinate_check(tmp_path, monkeypatch):
+    from api.engine.adapters.dxf import reader
+
+    real = reader.ezbbox.extents
+
+    def extents(entities, **kw):  # a zero-scale nested INSERT or a broken DIMENSION raises inside ezdxf
+        if any(e.dxftype() == "INSERT" for e in entities):
+            raise ZeroDivisionError("float division")
+        return real(entities, **kw)
+
+    monkeypatch.setattr(reader.ezbbox, "extents", extents)
+    p, _ = _read(tmp_path)
+    assert len(p.buildings[0].floors[0].walls) == 4
