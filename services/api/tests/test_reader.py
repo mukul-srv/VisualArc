@@ -536,3 +536,15 @@ def test_wrong_units_on_a_two_floor_file_say_units_not_floors(tmp_path: Path):
     assert "units_implausible" in codes and "floor_split_unconfirmed" not in codes
     (i,) = [i for i in p.issues if i.code == "units_implausible"]
     assert i.severity == "blocking" and [s.kind for s in i.suggestions] == ["units"]
+
+
+@pytest.mark.parametrize("offset", [1e11, 1e14])
+def test_absurd_coordinates_are_refused_not_built(tmp_path: Path, offset: float):
+    walls = [((offset, 0), (offset + 8000, 0)), ((offset, 150), (offset + 8000, 150))]
+    with pytest.raises(InputError, match="not supported"):
+        read_dxf(_dxf(tmp_path, 4, walls), 3000, ceiling_height=3000)
+
+
+def test_a_survey_sized_offset_is_still_read(tmp_path: Path):
+    walls = [((5e9, 0), (5e9 + 8000, 0)), ((5e9, 150), (5e9 + 8000, 150))]
+    read_dxf(_dxf(tmp_path, 4, walls), 3000, ceiling_height=3000)

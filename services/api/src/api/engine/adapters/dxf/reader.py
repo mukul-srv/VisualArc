@@ -59,6 +59,7 @@ from api.engine.canonical.model import (
 )
 from api.engine.conventions import layer_hint, layer_hint_role
 from api.engine.edits import (
+    COORD_MAX,
     apply_geometry_edits,
     apply_room_edits,
     auto_read_issue,
@@ -727,6 +728,9 @@ def read_dxf(
     from_user = from_user or scale_from_user
     if k is None:
         return Project(**project, issues=blocked)
+    ext = ezbbox.extents(doc.modelspace())
+    if ext.has_data and max(abs(v) for v in (*ext.extmin, *ext.extmax)) * k > COORD_MAX:
+        raise InputError(f"coordinates beyond {COORD_MAX:g} mm are not supported: check the units and the drawing origin")
 
     # A drawing at a sheet scale or in the wrong units (engine/perceive/reading.py; `read_scale` for other callers).
     # A converted PDF already has the user's scale.

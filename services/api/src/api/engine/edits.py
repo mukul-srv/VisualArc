@@ -32,6 +32,8 @@ from api.engine.geometry2d.openings import Marker, Rect
 from api.engine.geometry2d.walls import PairedWall, Segment
 from api.engine.settings import DEFAULTS, Settings
 
+HEIGHT_MAX = 20_000.0  # mm: above any storey; a height or sill past it is a typo
+_T_MIN, _T_MAX = DEFAULTS.wall_thickness_min_mm, DEFAULTS.wall_thickness_max_mm  # a thinner or thicker wall is not built
 COORD_MAX = 1e10  # mm: far beyond survey/UTM origins (~5e8); only an absurd value is refused
 
 
@@ -89,7 +91,7 @@ class WallRef(_M):
 
     start: Pt
     end: Pt
-    thickness: float = Field(gt=0, allow_inf_nan=False)
+    thickness: float = Field(ge=_T_MIN, le=_T_MAX, allow_inf_nan=False)
     handles: list[str] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
@@ -131,8 +133,8 @@ class OpSwing(_M):
 
 
 class _Dims(_M):
-    height: float | None = Field(None, gt=0, allow_inf_nan=False)
-    sill_height: float | None = Field(None, ge=0, allow_inf_nan=False)
+    height: float | None = Field(None, gt=0, le=HEIGHT_MAX, allow_inf_nan=False)
+    sill_height: float | None = Field(None, ge=0, le=HEIGHT_MAX, allow_inf_nan=False)
     swing: OpSwing | None = None  # doors only; None = keep the swing read from the drawing
 
 
@@ -141,7 +143,7 @@ class SetWall(_Op):
     target: WallRef
     start: Pt
     end: Pt
-    thickness: float = Field(gt=0, allow_inf_nan=False)
+    thickness: float = Field(ge=_T_MIN, le=_T_MAX, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _line(self) -> "SetWall":
@@ -153,7 +155,7 @@ class AddWall(_Op):
     op: Literal["add_wall"]
     start: Pt
     end: Pt
-    thickness: float = Field(gt=0, allow_inf_nan=False)
+    thickness: float = Field(ge=_T_MIN, le=_T_MAX, allow_inf_nan=False)
     note: str | None = Field(None, max_length=200)  # set = the user confirmed a suggestion: measured from a picture, not typed
 
     @model_validator(mode="after")

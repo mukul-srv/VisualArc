@@ -92,6 +92,8 @@ def build_scene(project: Project) -> trimesh.Scene:
 
     def place(mesh, material: str, meta: dict, el_id: str) -> None:
         """mm -> m, metadata, box-projected UVs with the shared material, then the node."""
+        if not len(mesh.faces):  # nothing to draw (e.g. a coordinate too large to keep): no empty node
+            return
         mesh.apply_transform(PLAN_MM_TO_GLTF_M)  # baked: viewer gets metres
         mesh.metadata = meta
         box_uv(mesh, materials[material])

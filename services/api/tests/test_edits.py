@@ -779,3 +779,13 @@ def test_a_turned_wall_keeps_its_joints(two, ends):
     sides = [w for w in after["walls"] if w["centreline"]["start"][0] != w["centreline"]["end"][0]]
     gone = unbuilt_walls(before, {**after, "walls": sides}, [], ops, set())  # trimmed is fine, vanished is not
     assert "edit_wall_lost" in [i.code for i in gone]
+
+
+@pytest.mark.parametrize("t", [5, 49, 601, 1e9])
+def test_a_wall_thickness_outside_the_build_window_is_refused(t):
+    from api.engine.edits import AddWall
+
+    with pytest.raises(ValidationError):
+        AddWall(op="add_wall", id="e1", start=(0, 0), end=(1000, 0), thickness=t)
+    assert AddWall(op="add_wall", id="e1", start=(0, 0), end=(1000, 0), thickness=50)
+    assert AddWall(op="add_wall", id="e1", start=(0, 0), end=(1000, 0), thickness=600)
