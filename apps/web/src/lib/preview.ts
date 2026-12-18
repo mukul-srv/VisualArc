@@ -1,4 +1,5 @@
-import { getProject } from "./api";
+import { canonicalUrl, getProject, glbUrl } from "./api";
+import { fetchCanonical } from "./canonical";
 import { overlayBounds, getPlanOverlay, wallCorners, type OverlayData } from "./overlay";
 import { parseManifest, sortFloors } from "./project";
 
@@ -52,12 +53,13 @@ export function planPreview(projectId: string, version: number | string, floorId
   let got = cache.get(key);
   if (!got) {
     got = run(async () => {
-      let id = floorId;
-      if (!id) {
-        const r = await getProject(projectId);
-        id = r.ok ? sortFloors(parseManifest(r.manifest)?.floors ?? [])[0]?.id : undefined;
-      }
-      const o = id ? await getPlanOverlay(projectId, id) : null;
+      const r = await getProject(projectId);
+      const floors = r.ok ? sortFloors(parseManifest(r.manifest)?.floors ?? []) : [];
+      const floor = floorId ? floors.find((f) => f.id === floorId) : floors[0];
+      // an IFC floor has no source drawing to overlay: do not ask for its plan
+      const walls = floor ? (await fetchCanonical(canonicalUrl(glbUrl(floor.generation_id))))?.buildings?.[0]?.floors?.[0]?.walls as { sources?: { format: string }[] }[] | undefined : undefined;
+      const ifc = !!walls?.some((w) => w.sources?.[0]?.format === "ifc");
+      const o = floor && !ifc ? await getPlanOverlay(projectId, floor.id) : null;
       const preview = o?.ok ? previewOf(o.overlay) : null;
       if (!preview) cache.delete(key);
       return preview;
