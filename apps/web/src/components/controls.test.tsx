@@ -46,8 +46,6 @@ test("first-glance control counts stay low", () => {
     viewerToolbar: visibleControls(dock({ staged: 3, stagedOn: true })),
     floorList: visibleControls(renderToStaticMarkup(<FloorList projectId={id} floors={floors} role="owner" onRename={() => {}} onRemove={() => {}} />)),
   };
-  process.stdout.write(`CONTROLS ${JSON.stringify(counts)}
-`);
   for (const [k, v] of Object.entries(counts)) expect(v, k).toBeLessThanOrEqual(MAX[k as keyof typeof MAX]);
 });
 

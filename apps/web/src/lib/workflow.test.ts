@@ -5,7 +5,7 @@
 // shortcut: no browser/WebGL rendering (needs an unapproved dependency such as
 // Playwright); the viewer step is GLTFLoader on the served bytes. Rendering is MC-6.
 import { execSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -28,6 +28,7 @@ let server: ChildProcess;
 let base: string;
 let api: typeof import("./api");
 let afterAllRestore = () => {};
+let dataDir = "";
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -70,9 +71,10 @@ beforeAll(async () => {
     return res;
   }) as typeof fetch;
   afterAllRestore = () => (globalThis.fetch = realFetch);
+  dataDir = mkdtempSync(path.join(tmpdir(), "wf-"));
   server = spawn("uv", ["run", "uvicorn", "api.main:app", "--port", String(port)], {
     cwd: path.join(root, "services/api"),
-    env: { ...process.env, API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0", API_DATA_DIR: mkdtempSync(path.join(tmpdir(), "wf-")) },
+    env: { ...process.env, API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0", API_DATA_DIR: dataDir },
     stdio: "ignore",
   });
   for (let i = 0; i < 100; i++) {
@@ -91,10 +93,12 @@ beforeAll(async () => {
 
 afterAll(() => {
   afterAllRestore();
-  if (!server?.pid) return;
   // uv spawns the real server as a child; on Windows kill the whole tree
-  if (process.platform === "win32") execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
-  else server.kill();
+  if (server?.pid) {
+    if (process.platform === "win32") execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
+    else server.kill();
+  }
+  if (dataDir) rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 test("success path: openings fixture -> viewer-loadable GLB with metadata", async () => {
