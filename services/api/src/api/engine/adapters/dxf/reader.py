@@ -1955,7 +1955,7 @@ def read_dxf(
         plan_offset=PlanOffset(x=ox, y=oy, source="user_provided") if scope else None,
     )
     if walls and all(w.height is not None for w in walls):  # the facade's choices and skips are recorded, not silent
-        issues += build_facade(floor, floor.elevation.value <= 0, settings).issues
+        issues += build_facade(floor, True, settings).issues  # a floor read alone is its building's lowest, as the GLB export sees it
     if inferred_walls or reading.source:  # a drawing read as drawn keeps one issue per finding
         issues = _aggregate(issues, settings)
     return Project(

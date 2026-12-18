@@ -15,6 +15,7 @@ Parts (id -> `FacadePart`):
 What is skipped or chosen by rule goes to `Facade.issues`; nothing is dropped silently.
 """
 
+import copy
 import math
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -156,8 +157,21 @@ def _plan_of(f: Floor):
     return unary_union([*rect, *(Polygon(j.polygon) for j in f.junctions), *(Polygon(b.polygon) for b in f.boundaries)])
 
 
+_MEMO: dict = {}  # last few builds: the reader records the facade issues, the GLB export asks again for the same floor
+
+
 def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS, above: tuple[Floor, ...] = ()) -> Facade:
-    """`above`: the floors over this one; a canopy is not built where one of them reaches over the entrance."""
+    """`above`: the floors over this one; a canopy is not built where one of them reaches over the entrance.
+    Keyed on the floors' content, so an edited floor is never served a stale build."""
+    key = (floor.model_dump_json(), ground, repr(s), tuple(u.model_dump_json() for u in above))
+    if key not in _MEMO:
+        if len(_MEMO) >= 4:
+            _MEMO.pop(next(iter(_MEMO)))
+        _MEMO[key] = _build_facade(floor, ground, s, above)
+    return copy.deepcopy(_MEMO[key])  # the exporters transform the meshes in place
+
+
+def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, ...]) -> Facade:
     out = Facade()
     if not floor.walls or any(w.height is None for w in floor.walls):
         return out
