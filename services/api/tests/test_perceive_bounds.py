@@ -1,5 +1,6 @@
 """The inferred-wall steps stay near-linear on dense input, and aggregated notes lose nothing."""
 
+import sys
 import time
 
 from api.engine.adapters.dxf.reader import _aggregate
@@ -20,7 +21,8 @@ def test_dense_lines_are_handled_in_time():
     kept, out = short_strokes(long + short, DEFAULTS)
     windows(long + [_seg(f"w{n}", (100, 400.0 * n + 100), (1100, 400.0 * n + 100)) for n in range(4000)], DEFAULTS)
     assert len(kept) + len(out) == len(long) + len(short)
-    assert time.perf_counter() - start < 10
+    if sys.gettrace() is None:  # tracers (coverage) slow the run ~5x; the wall-clock bound is for plain runs
+        assert time.perf_counter() - start < 10
 
 
 def test_many_open_ends_are_completed_in_time():

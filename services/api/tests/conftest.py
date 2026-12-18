@@ -3,6 +3,8 @@ database is created per session from DATABASE_URL (default: compose credentials)
 migrated with alembic, and dropped afterwards."""
 
 import os
+import re
+import time
 import uuid
 from pathlib import Path
 
@@ -10,7 +12,7 @@ import pytest
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from alembic import command
 from api.db import database_url
@@ -21,14 +23,35 @@ os.environ["REQUIRE_EMAIL_VERIFICATION"] = "0"
 os.environ.setdefault("SESSION_SECRET", "test-secret")
 
 
+_STALE_SECONDS = 3600
+# new names carry their creation epoch; legacy `test_<12 hex>` names (pre-audit) have no age
+_TEST_DB = re.compile(r"^test_(?:(\d{10})_[0-9a-f]{8}|[0-9a-f]{12})$")
+
+
+def _drop_stale_test_dbs(conn):
+    """Killed runs skip the session-end drop. Drop test_* databases older than 1 h that have no live connections."""
+    busy = {r[0] for r in conn.execute(text("SELECT datname FROM pg_stat_activity WHERE datname IS NOT NULL"))}
+    for (name,) in conn.execute(text("SELECT datname FROM pg_database WHERE datname LIKE 'test\\_%'")).all():
+        m = _TEST_DB.match(name)
+        if not m or name in busy:
+            continue
+        if m.group(1) and time.time() - int(m.group(1)) < _STALE_SECONDS:
+            continue
+        try:
+            conn.execute(text(f'DROP DATABASE "{name}"'))
+        except DBAPIError:
+            pass  # raced with another run; leave it
+
+
 @pytest.fixture(scope="session")
 def _db_url():
     base = make_url(database_url())
-    name = f"test_{uuid.uuid4().hex[:12]}"
+    name = f"test_{int(time.time())}_{uuid.uuid4().hex[:8]}"
     admin = create_engine(base.set(database="postgres"), isolation_level="AUTOCOMMIT",
                           connect_args={"connect_timeout": 5})
     try:
         with admin.connect() as c:
+            _drop_stale_test_dbs(c)
             c.execute(text(f'CREATE DATABASE "{name}"'))
     except OperationalError as e:
         pytest.fail(
