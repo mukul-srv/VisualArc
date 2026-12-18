@@ -6,8 +6,8 @@ import { createTraceFloor } from "../lib/underlay";
 import DropZone from "./DropZone";
 
 /** Add an empty floor with a picture (PNG, JPEG or a PDF scan) to trace over. Walls found in it are only suggested. */
-export function TraceFloorForm({ projectId, onCreated }: { projectId: string; onCreated: (floorId: string) => void }) {
-  const [file, setFile] = useState<File | null>(null);
+export function TraceFloorForm({ projectId, initialFile, onCreated }: { projectId: string; initialFile?: File; onCreated: (floorId: string) => void }) {
+  const [file, setFile] = useState<File | null>(initialFile ?? null);
   const [name, setName] = useState("");
   const [elevation, setElevation] = useState("");
   const [busy, setBusy] = useState(false);

@@ -49,10 +49,10 @@ test("the upload page is keyed by its query string, and a bfcache restore starts
 import { uploadStep } from "./upload-state";
 
 test("the step line says reading while the upload is checked, building only while generating", () => {
-  expect(uploadStep(false, false, false)).toMatch(/^Step 1 of 3: choose/);
-  expect(uploadStep(false, true, false)).toMatch(/^Step 1 of 3: reading/); // uploading and preflight
-  expect(uploadStep(true, false, false)).toMatch(/^Step 2 of 3/);
-  expect(uploadStep(true, true, false)).toMatch(/^Step 3 of 3: building/);
+  expect(uploadStep(false, false, false)).toMatch(/^Choose/);
+  expect(uploadStep(false, true, false)).toMatch(/^Reading/); // uploading and preflight
+  expect(uploadStep(true, false, false)).toMatch(/^Check what we found/);
+  expect(uploadStep(true, true, false)).toMatch(/^Building/);
   expect(uploadStep(false, false, true)).toContain("for the new floor");
 });
 
@@ -86,4 +86,21 @@ test("a review of one upload is stale for another page of the same form", () => 
   const f = { form: EMPTY_FORM };
   expect(reviewStale(reviewKey({ upload: "a", ...f }), { upload: "b", ...f })).toBe(true);
   expect(reviewStale(reviewKey({ upload: "a", ...f }), { upload: "a", ...f })).toBe(false);
+});
+
+import { dropNotice, existingProjectId, isImageFile, needsTrace } from "./upload-intake";
+
+test("the step line carries no count that disagrees with the stepper", () => {
+  for (const s of [uploadStep(false, false, false), uploadStep(true, false, false, true), uploadStep(true, true, false)]) expect(s).not.toMatch(/Step \d of/);
+});
+
+test("pictures and scanned PDFs are handed to tracing; several dropped files name the one used", () => {
+  expect(isImageFile("plan.JPG")).toBe(true);
+  expect(isImageFile("plan.dxf")).toBe(false);
+  expect(needsTrace("A scan can be traced by hand instead (trace-assist: on the project Floors tab, Trace a floor from an image)")).toBe(true);
+  expect(needsTrace("not a PDF")).toBe(false);
+  expect(dropNotice([{ name: "a.dxf" }, { name: "b.dxf" }])).toBe("One file at a time: using a.dxf");
+  expect(dropNotice([{ name: "a.dxf" }])).toBeNull();
+  expect(existingProjectId(" " + "a".repeat(32))).toBe("a".repeat(32));
+  expect(existingProjectId("My house")).toBe("");
 });

@@ -6,6 +6,7 @@ import type { DraftResult } from "../lib/jobs";
 import type { FixAction } from "../lib/issues";
 import { IssueList } from "./IssueList";
 import { PlanOverlay } from "./PlanOverlay";
+import { count } from "../lib/project";
 import { m2 } from "../lib/building-view";
 import { commonScale } from "../lib/scale";
 import { DetectedChip } from "./DetectedChip";
@@ -39,9 +40,9 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
           {f.name && <h3>{f.name}</h3>}
           {f.stats && (
             <p>
-              {f.stats.walls} walls,{" "}
-              {f.stats.openings > 0 ? `${f.stats.openings} doors and windows` : "No doors or windows found"},{" "}
-              {f.stats.rooms > 0 ? `${f.stats.rooms} rooms, ${m2(f.stats.area)} total room area` : "No rooms found yet"}
+              {count(f.stats.walls, "wall")},{" "}
+              {f.stats.openings === 1 ? "1 door or window" : f.stats.openings > 0 ? `${f.stats.openings} doors and windows` : "No doors or windows found"},{" "}
+              {f.stats.rooms > 0 ? `${count(f.stats.rooms, "room")}, ${m2(f.stats.area)} total room area` : "No rooms found yet"}
             </p>
           )}
           <div className="review-cols">

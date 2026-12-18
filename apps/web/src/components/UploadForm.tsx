@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { listProjects, type ProjectSummary } from "../lib/projects";
+import { existingProjectId } from "../lib/upload-intake";
 import { isGenerationId, type Preflight, type Presets } from "../lib/api";
 import { BUILDING_TYPES, UNITS, unitsDoubtful, type FormValues } from "../lib/params";
 import { bboxSize, type SplitRow } from "../lib/split";
@@ -27,6 +29,32 @@ type Props = {
   disabled: boolean;
   onSubmit: () => void;
 };
+
+/** Pick one of your projects, or "New project…" and type its name. The target keeps its old meaning: an id, or a new name. */
+function ProjectPicker({ proj, setProj }: { proj: ProjectTarget; setProj: (p: ProjectTarget) => void }) {
+  const [items, setItems] = useState<ProjectSummary[]>([]);
+  useEffect(() => {
+    listProjects().then((r) => r.ok && setItems(r.items.filter((i) => (i.role ?? "owner") !== "viewer")));
+  }, []);
+  const id = existingProjectId(proj.target);
+  return (
+    <>
+      <label style={block}>
+        Project{" "}
+        <select value={id} onChange={(e) => setProj({ ...proj, target: e.target.value })}>
+          <option value="">New project…</option>
+          {id && !items.some((i) => i.id === id) && <option value={id}>This project</option>}
+          {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+        </select>
+      </label>
+      {!id && (
+        <label style={block}>
+          New project name <input value={proj.target} maxLength={100} onChange={(e) => setProj({ ...proj, target: e.target.value })} />
+        </label>
+      )}
+    </>
+  );
+}
 
 const block = { display: "block", margin: "6px 0" } as const;
 
@@ -162,10 +190,7 @@ export function UploadForm(p: Props) {
             </label>
             {p.proj.on && (
               <>
-                <label style={block}>
-                  Project id (existing) or name (new){" "}
-                  <input value={p.proj.target} onChange={(e) => p.setProj({ ...p.proj, target: e.target.value })} />
-                </label>
+                <ProjectPicker proj={p.proj} setProj={p.setProj} />
                 {floorFields}
               </>
             )}

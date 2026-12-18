@@ -25,6 +25,8 @@ import { ReviewPanel } from "./ReviewPanel";
 import { UploadForm } from "./UploadForm";
 import DropZone, { DwgNotice } from "./DropZone";
 import { FORMATS } from "@/lib/supported";
+import { isImageFile, needsTrace } from "@/lib/upload-intake";
+import { TraceDialog } from "./TraceDialog";
 
 /** What the shell supplies: the project a tab adds floors to (instead of reading the URL) and what to do with the finished model
  *  (open it as a tab instead of navigating to the viewer page). Without it the flow behaves as a standalone page. */
@@ -155,8 +157,12 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   }
 
   // a drop skips the picker's accept list, so check the same list here
+  const [trace, setTrace] = useState<File | null>(null); // a picture or scanned PDF being traced in a dialog
+  const lastFile = useRef<File>(null);
   function choose(file: File | undefined) {
     if (!file) return;
+    lastFile.current = file;
+    if (isImageFile(file.name)) return setTrace(file);
     if (!/\.(dxf|dwg|ifc|pdf)$/i.test(file.name)) return setFailure({ ok: false, issues: [], kind: "rejected", message: "Choose a .dxf, .dwg, .ifc or .pdf file." });
     setFileName(file.name);
     setFileSize(file.size);
@@ -188,7 +194,11 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       setConv(DEFAULT_CONVENTIONS);
       // an existing project's conventions are loaded by the effect above instead
       if (r.kind !== "ifc" && !(fresh.proj.on && isGenerationId(fresh.proj.target.trim()))) applyConventions(DEFAULT_CONVENTIONS, r.upload_id);
-    } else setFailure(r);
+    } else {
+      setFailure(r);
+      setFileName(undefined); // the zone must not keep showing a file that was not accepted
+      setFileSize(undefined);
+    }
   }
 
   async function onSplit() {
@@ -403,9 +413,14 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       )}
       {failure && (
         <p role="alert" className="error-text">
-          <strong>{failure.kind === "rejected" ? "File rejected:" : "Error:"}</strong> {failure.message}
+          {failure.kind === "rejected" && needsTrace(failure.message) && lastFile.current ? (
+            <>This PDF is a scan, not a drawing. <button type="button" onClick={() => setTrace(lastFile.current)}>Trace it instead</button></>
+          ) : (
+            <><strong>{failure.kind === "rejected" ? "File rejected:" : "Error:"}</strong> {failure.message}</>
+          )}
         </p>
       )}
+      {trace && <TraceDialog file={trace} projectId={addingTo?.id ?? null} onClose={() => setTrace(null)} onCreated={(project, floor) => done({ project, floor })} />}
       {pdf && !pre && <PdfScalePanel key={pdf.upload_id} pages={pdf.pages ?? []} busy={busy} onConvert={onConvertPdf} />}
       {pdf && pre && <p><button type="button" disabled={busy} onClick={() => setPre(null)}>Change page or scale</button></p>}
       {pre?.kind === "ifc" && (
