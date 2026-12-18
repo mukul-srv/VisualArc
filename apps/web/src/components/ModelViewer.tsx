@@ -1,5 +1,6 @@
 "use client";
 
+import { needsFrame } from "../lib/frame-gate";
 import { orbitKey } from "../lib/orbit-keys";
 import { fetchCanonical } from "../lib/canonical";
 import { BuildMark } from "./PlanLoader";
@@ -113,6 +114,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     if (active) onActive.current();
   }, [active]);
   // in a split two viewers can be on screen: only the focused one takes walk and Esc keys
+  const wakeRef = useRef<() => void>(() => {}); // draws the next frames: any React change may have changed the scene
+  useEffect(() => wakeRef.current()); // after every render: state, props and the sun tick all reach the scene
   const focusedRef = useRef(focused);
   const releaseKeys = useRef<() => void>(() => {});
   useEffect(() => {
@@ -413,6 +416,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     el.appendChild(renderer.domElement);
     glCanvas.current = renderer.domElement;
     const controls = new OrbitControls(persp as THREE.Camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
 
     // the lights are data (lib/lighting.ts); walk mode adds a fill so the roof underside and ceilings show
     const rig = createRig(scene, renderer); // sky, sun + shadows, reflections, ambient occlusion, user lights
@@ -693,8 +698,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     });
     // one pointer owns looking; a second finger on the canvas is ignored (the stick has its own)
     const fov = persp.fov;
+    const near = persp.near;
     const lens = () => {
-      persp.fov = walker.pos ? walkFov(persp.aspect, fov) : fov;
+      persp.fov = walker.pos ? walkFov(persp.aspect, WALK.fov) : fov;
+      persp.near = walker.pos ? WALK.near : near;
       persp.updateProjectionMatrix();
     };
     let look: { id: number; x: number; y: number; x0: number; y0: number; t0: number; dragged: boolean } | null = null;
@@ -1316,8 +1323,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const t = performance.now();
       const gap = t - lastFrame;
       const dt = Math.min(0.05, gap / 1000);
-      const idle = t - lastInput > 2000 && !walker.pos && !view3d.rendering && !doors.some((d) => d.angle !== (d.open ? DOOR.open : 0));
-      if (idle && gap < 95) return; // lastFrame is kept, so the next drawn frame sees the whole gap
+      if (!walker.pos) controls.update(); // settles the damping; a 'change' wakes the loop while it moves
+      // on demand: a still scene draws nothing; lastFrame is kept, so the next drawn frame sees the whole gap
+      if (!needsFrame({ now: t, lastInput, walking: !!walker.pos, rendering: view3d.rendering, doorsMoving: doors.some((d) => d.angle !== (d.open ? DOOR.open : 0)) })) return;
       const rate = fps(t);
       if (rate !== null && fpsEl.current) fpsEl.current.textContent = `${rate} fps`;
       lastFrame = t;
@@ -1332,6 +1340,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       renderer.setAnimationLoop(on ? loop : null);
     };
     setLoop.current(activeRef.current);
+    wakeRef.current = wake;
     const onResize = () => {
       wake();
       persp.aspect = el.clientWidth / el.clientHeight;

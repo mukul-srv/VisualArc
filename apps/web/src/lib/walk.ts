@@ -15,11 +15,13 @@ import * as THREE from "three";
 
 export const WALK = {
   radius: 0.25, // m, body radius against walls
-  furnitureRadius: 0.18, // m, body radius against furniture: a visible 0.45 m gap lets the walker through; above the 0.1 m camera near plane, so the eye never clips a piece
+  furnitureRadius: 0.18, // m, body radius against furniture: a visible 0.45 m gap lets the walker through; above the 0.05 m walking near plane, so the eye never clips a piece
   eye: 1.6, // m above the floor
   probeHeights: [0.3, 0.6, 1.2, 1.6, 1.75], // m above the floor (1.75: just above the eye, so a low lintel is hit)
   lateral: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], // x radius; spacing 75 mm < a 100 mm wall stub
-  speed: 2.0, // m/s
+  speed: 1.5, // m/s, as the approved demo
+  fov: 70, // degrees, vertical, as the demo
+  near: 0.05, // m, camera near plane while walking
   deckEdge: 0.25, // m a walker keeps from the edge of a terrace deck (its railing); open at the stair head, where a stair lies below
 };
 

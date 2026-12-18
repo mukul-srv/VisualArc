@@ -72,7 +72,7 @@ test("looking turns the walking direction", () => {
   walker.keyDown("w");
   const x0 = walker.pos!.x;
   run(0.5);
-  expect(walker.pos!.x).toBeGreaterThan(x0 + 0.9);
+  expect(walker.pos!.x).toBeGreaterThan(x0 + WALK.speed * 0.5 * 0.9);
 });
 
 test("a half-pushed stick walks at half speed, a full diagonal no faster than keys, and release stops it", () => {
