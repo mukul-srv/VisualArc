@@ -61,3 +61,13 @@ export function changeTarget(prev: ProjectTarget, next: ProjectTarget): { proj: 
 /** Everything a review was read from; Accept must save exactly this, so any change makes the review stale. */
 export const reviewKey = (inputs: unknown): string => JSON.stringify(inputs);
 export const reviewStale = (saved: string | null, inputs: unknown): boolean => saved !== null && saved !== reviewKey(inputs);
+
+/** Checks on the "Add to a project" fields; run before the review opens and again before saving. */
+export function projectErrors(proj: ProjectTarget): string[] {
+  if (!proj.on) return [];
+  const errs: string[] = [];
+  if (!proj.target.trim()) errs.push("Project: enter an existing project id or a new project name.");
+  if (!proj.floorName.trim()) errs.push("Floor name is required.");
+  if (proj.elevation.trim() !== "" && !Number.isFinite(Number(proj.elevation))) errs.push("Floor elevation (mm) must be a number, or empty for the default.");
+  return errs;
+}

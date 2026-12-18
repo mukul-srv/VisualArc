@@ -73,3 +73,17 @@ test("a review is stale once any reviewed input changes", () => {
   expect(reviewStale(key, { ...a, form: { wallHeight: "3000" } })).toBe(true);
   expect(reviewStale(key, { ...a, conv: { preset: "aia", mapping: { X: "wall" } } })).toBe(true);
 });
+
+import { projectErrors } from "./upload-state";
+
+test("project fields are checked before the review opens", () => {
+  expect(projectErrors(NO_TARGET)).toEqual([]);
+  expect(projectErrors({ on: true, target: "", floorName: "", elevation: "x" })).toHaveLength(3);
+  expect(projectErrors({ ...typed, elevation: "" })).toEqual([]);
+});
+
+test("a review of one upload is stale for another page of the same form", () => {
+  const f = { form: EMPTY_FORM };
+  expect(reviewStale(reviewKey({ upload: "a", ...f }), { upload: "b", ...f })).toBe(true);
+  expect(reviewStale(reviewKey({ upload: "a", ...f }), { upload: "a", ...f })).toBe(false);
+});

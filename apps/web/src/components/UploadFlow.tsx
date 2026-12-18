@@ -8,7 +8,7 @@ import { convertPdf, createProject, getPresets, getProject, importIfc, isGenerat
 import { parseManifest, viewerUrl, type Floor } from "@/lib/project";
 import { DEFAULT_CONVENTIONS, getProjectConventions, inspectLayers, listConventions, putProjectConventions, type ConventionsSpec, type LayerRole, type PresetInfo } from "@/lib/conventions";
 import { buildRequest, unitsDoubtful, unresolvable, type FormValues } from "@/lib/params";
-import { changeTarget, EMPTY_FORM, NO_TARGET, resetForNewFile, restoredFromCache, reviewKey, reviewStale, targetAfterCreate, uploadStep } from "@/lib/upload-state";
+import { changeTarget, EMPTY_FORM, NO_TARGET, projectErrors, resetForNewFile, restoredFromCache, reviewKey, reviewStale, targetAfterCreate, uploadStep } from "@/lib/upload-state";
 import { HELP } from "@/lib/help";
 import { focusSelector, type FixAction } from "@/lib/issues";
 import { buildSplitRequest, initialRows, refreshRows, type SplitRow } from "@/lib/split";
@@ -230,6 +230,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setBusy(true);
     const r = await importIfc(pre.upload_id, projectName.trim());
     setBusy(false);
+    if (r.ok && abort.current?.signal.aborted) return; // the user left: the Done toast opens it
     if (r.ok) done({ project: r.project_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
@@ -243,13 +244,8 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       return;
     }
     const elev = proj.elevation.trim() === "" ? undefined : Number(proj.elevation);
-    if (proj.on) {
-      const errs = [];
-      if (!proj.target.trim()) errs.push("Project: enter an existing project id or a new project name.");
-      if (!proj.floorName.trim()) errs.push("Floor name is required.");
-      if (elev !== undefined && !Number.isFinite(elev)) errs.push("Floor elevation (mm) must be a number, or empty for the default.");
-      if (errs.length) return setErrors(errs);
-    }
+    const errs = projectErrors(proj);
+    if (errs.length) return setErrors(errs);
     setErrors([]);
     setFailure(null);
     setBlockedIssues(null);
@@ -282,15 +278,18 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     } else r = await generateJob({ ...req.params, conventions: conv }, setJob, undefined, undefined, abort.current?.signal);
     setBusy(false);
     setJob(null);
+    if (r.ok && abort.current?.signal.aborted) return; // the user left: the Done toast opens it
     if (r.ok) done("floor" in r ? { project: target, floor: (r.floor as Floor).id } : { generation: r.generation_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
   }
 
-  const inputs = { form, rows, conv, projectName, proj };
+  const inputs = { upload: pre?.upload_id, form, rows, conv, projectName, proj };
   // Review: a draft read of the upload that stores nothing; Accept runs the normal generate/split calls.
   async function onReview() {
     if (!pre) return;
+    const perrs = projectErrors(proj);
+    if (perrs.length) return setErrors(perrs);
     const split = (pre.floor_candidates?.length ?? 0) >= 2;
     let body;
     if (split) {
@@ -350,6 +349,11 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   // Fix action: open what hides the control, then focus it (after React has rendered the open state).
   function onFix(a: FixAction) {
     if (a.kind === "scale") return setScaleOpen(true);
+    setReviewOpen(false); // a modal dialog keeps the page inert: close it, then focus (effect below)
+    setPendingFix(a);
+  }
+  const [pendingFix, setPendingFix] = useState<FixAction | null>(null);
+  function focusFix(a: FixAction) {
     const el = document.querySelector<HTMLElement>(focusSelector(a));
     for (let d = el?.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
     el?.focus();
@@ -357,7 +361,12 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   }
 
   // a failed Create (or a block) is shown on the page, so the dialog gives way to it
-  const dialogOpen = reviewOpen && !failure && !blockedIssues;
+  const dialogOpen = reviewOpen && !failure && !blockedIssues && errors.length === 0;
+  useEffect(() => {
+    if (!pendingFix || dialogOpen) return;
+    setPendingFix(null);
+    focusFix(pendingFix);
+  }, [pendingFix, dialogOpen]);
   const splitting = (pre?.floor_candidates?.length ?? 0) >= 2;
   const setRow = (i: number, patch: Partial<SplitRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const shown = blockedIssues ?? pre?.issues ?? [];
