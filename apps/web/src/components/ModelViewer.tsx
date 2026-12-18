@@ -6,6 +6,7 @@ import { orbitKey } from "../lib/orbit-keys";
 import { fetchCanonical } from "../lib/canonical";
 import { BuildMark } from "./PlanLoader";
 import { disposeModel } from "../lib/dispose-model";
+import { loadFloors } from "../lib/load-floors";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -321,7 +322,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         // ?floor= keeps showing just that floor (as before); without it the whole building
         setView({ mode: query.get("floor") ? "isolate" : "whole", activeId: f.id, gap: GAP.default, ghost: false });
         setTarget(projectTarget(m));
-      });
+      }).catch(() => setStatus("error: could not load the project"));
     } else if (generation !== null) {
       if (!isGenerationId(generation)) return queueMicrotask(() => { setMissing(true); setStatus("error: invalid generation id"); });
       queueMicrotask(() => setGenerationId(generation));
@@ -1103,24 +1104,30 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setCeilingVisible(r, ceilingShown);
     });
     const loader = new GLTFLoader();
-    const parts = loads.map(() => 0);
-    Promise.all(
-      loads.map((l, i) =>
-        loader.loadAsync(l.url, (e) => {
-          if (disposed || !e.lengthComputable) return; // unknown size: the line stays indeterminate
-          parts[i] = e.loaded / e.total;
-          setProgress(parts.reduce((a, b) => a + b, 0) / parts.length);
-        }),
-      ),
+    loadFloors(
+      loads.map((l) => l.url),
+      (url, bytes) => loader.loadAsync(url, (e) => !disposed && e.lengthComputable && bytes(e.loaded, e.total)),
+      (f) => !disposed && setProgress(f),
     )
-      .then((gltfs) => {
+      .then((results) => {
         setProgress(null);
-        if (disposed) return;
+        if (disposed) {
+          results.forEach((r) => r.ok && disposeModel(r.value.scene)); // landed after unmount: free it
+          return;
+        }
+        const failed = loads.filter((_, i) => !results[i].ok);
+        if (failed.length === loads.length) throw new Error("no floor loaded"); // the catch below reports it
+        failed.forEach((l) => unstaged.delete(l.id)); // nothing to stage on a floor that did not load
+        if (failed.length) {
+          const names = failed.map((l) => buildingRef.current?.floors.find((f) => f.id === l.id)?.name ?? "A floor");
+          setHint(`${names.join(", ")} could not be loaded; the other floors are shown.`);
+        }
         const group = new THREE.Group();
         scene.add(group);
         model = group;
-        gltfs.forEach((g, i) => {
-          const root = g.scene;
+        results.forEach((r, i) => {
+          if (!r.ok) return;
+          const root = r.value.scene;
           root.userData.floorRoot = true;
           root.userData.floorId = loads[i].id;
           group.add(root);
