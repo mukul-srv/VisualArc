@@ -824,7 +824,8 @@ def read_dxf(
             return Project(
                 **project,
                 parameters=reading.params(),
-                issues=[*issues, _units_implausible(max(spans), k, _units_where(insunits, user_units), settings, "blocking")],
+                issues=[*issues, _units_implausible(max(spans), k, _units_where(insunits, user_units), settings, "blocking"),
+                        *dimension_check(doc.modelspace(), k, settings)],  # the dimensions name the real unit
             )
         if len(split.candidates) > 1:
             keys = ", ".join(c.key for c in split.candidates)
