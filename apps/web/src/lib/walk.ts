@@ -76,6 +76,29 @@ export function makeDoubleSided(colliders: THREE.Mesh[]): () => void {
 
 const caster = new THREE.Raycaster();
 
+// world box per collider, refreshed when its matrix changes (a floor moved by the view)
+const worldBoxes = new WeakMap<THREE.Mesh, { m: THREE.Matrix4; box: THREE.Box3 }>();
+function worldBox(mesh: THREE.Mesh): THREE.Box3 {
+  let e = worldBoxes.get(mesh);
+  if (!e || !e.m.equals(mesh.matrixWorld)) {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    e = { m: mesh.matrixWorld.clone(), box: mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld) };
+    worldBoxes.set(mesh, e);
+  }
+  return e.box;
+}
+
+/** The colliders a walker at `pos` can reach within `reach` m sideways and the probe heights above `floorY`:
+ *  rays against the rest cannot hit, so skipping them keeps the cost flat as the plan grows. */
+export function nearColliders(colliders: THREE.Mesh[], pos: THREE.Vector3, reach: number, floorY: number): THREE.Mesh[] {
+  const lo = floorY - 0.25;
+  const hi = floorY + Math.max(...WALK.probeHeights) + 0.25;
+  return colliders.filter((m) => {
+    const b = worldBox(m);
+    return b.max.x >= pos.x - reach && b.min.x <= pos.x + reach && b.max.z >= pos.z - reach && b.min.z <= pos.z + reach && b.max.y >= lo && b.min.y <= hi;
+  });
+}
+
 function blocked(pos: THREE.Vector3, dir: THREE.Vector3, dist: number, floorY: number, colliders: THREE.Mesh[]): boolean {
   const perp = new THREE.Vector3(-dir.z, 0, dir.x);
   caster.near = 0;
@@ -103,13 +126,15 @@ export function moveWithCollision(
   // m: small sub-steps so sliding along a wall is resolved in fine increments (a single
   // long step cannot tunnel anyway: each probe ray covers the whole step)
   const MAX_STEP = 0.1;
+  // the whole move plus the ray length and side spread, and a margin for the push-out of furniture
+  const near = nearColliders(colliders, pos, Math.hypot(delta.x, delta.y) + 2 * WALK.radius + 0.5, floorY);
   const n = Math.max(1, Math.ceil(Math.hypot(delta.x, delta.y) / MAX_STEP));
   const sx = delta.x / n;
   const sz = delta.y / n;
   for (let i = 0; i < n; i++) {
     const [x0, z0] = [pos.x, pos.z];
-    if (sx !== 0 && !blocked(pos, new THREE.Vector3(Math.sign(sx), 0, 0), Math.abs(sx), floorY, colliders)) pos.x += sx;
-    if (sz !== 0 && !blocked(pos, new THREE.Vector3(0, 0, Math.sign(sz)), Math.abs(sz), floorY, colliders)) pos.z += sz;
+    if (sx !== 0 && !blocked(pos, new THREE.Vector3(Math.sign(sx), 0, 0), Math.abs(sx), floorY, near)) pos.x += sx;
+    if (sz !== 0 && !blocked(pos, new THREE.Vector3(0, 0, Math.sign(sz)), Math.abs(sz), floorY, near)) pos.z += sz;
     if (!settle) continue;
     // slide: the push out of a solid runs along its surface; it is dropped (the sub-step undone) if a wall is in the way
     const [x1, z1] = [pos.x, pos.z];
@@ -122,7 +147,7 @@ export function moveWithCollision(
     const len = Math.hypot(mx, mz);
     pos.x = x1;
     pos.z = z1;
-    if (blocked(pos, new THREE.Vector3(mx / len, 0, mz / len), len, floorY, colliders)) [pos.x, pos.z] = [x0, z0];
+    if (blocked(pos, new THREE.Vector3(mx / len, 0, mz / len), len, floorY, near)) [pos.x, pos.z] = [x0, z0];
     else [pos.x, pos.z] = [x1 + mx, z1 + mz];
   }
   return pos;
