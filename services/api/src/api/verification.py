@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 TTL = timedelta(minutes=10)
 COOLDOWN = timedelta(seconds=60)
 MAX_ATTEMPTS = 5
+SEND_CAP, SEND_WINDOW = 5, timedelta(hours=1)  # code mails per email+purpose per window
 
 
 def _spawn(fn, *args) -> None:  # tests swap this for a direct call
@@ -48,13 +49,19 @@ def send_code(email: str, purpose: str = "verify") -> bool:
         live = row is not None and row.expires_at > now
         if live and row.attempts >= MAX_ATTEMPTS:
             return False  # locked until the window ends; resending must not reset the guess count
+        if row is not None and row.send_window_start and now - row.send_window_start < SEND_WINDOW:
+            if row.send_count >= SEND_CAP:
+                return False  # hourly cap: dropped silently, callers still answer the same
+            row.send_count += 1
+        elif row is not None:
+            row.send_count, row.send_window_start = 1, now
         code = f"{secrets.randbelow(10**6):06d}"
         if row is None:
-            row = EmailCodeRow(email=email, purpose=purpose)
+            row = EmailCodeRow(email=email, purpose=purpose, send_count=1, send_window_start=now)
             db.add(row)
         row.code_hash, row.attempts, row.sent_at, row.expires_at = _hash(email, code), row.attempts if live else 0, now, now + TTL
         db.commit()
-    text, html = mail.code_email(code, int(TTL.total_seconds() // 60))
+    text, html = mail.code_email(code, int(TTL.total_seconds() // 60), purpose)
     # off the request thread: SMTP latency must not reveal which accounts exist
     _spawn(_send_safely, email, f"{code} is your Edifeye code", text, html)
     return True

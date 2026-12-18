@@ -52,7 +52,7 @@ def _expire_cooldown(email):
 
 def test_register_waits_for_code_then_verify_logs_in(client, sent):
     r = _register(client)
-    assert r.status_code == 202 and r.json() == {"verify": True, "email": "v@verify.example"}
+    assert r.status_code == 202 and r.json()["verify"] is True and r.json()["email"] == "v@verify.example"
     assert client.get(f"{A}/me").status_code == 401  # no session before the code
     v = client.post(f"{A}/verify", json={"email": "v@verify.example", "code": _code(sent)})
     assert v.status_code == 200 and client.get(f"{A}/me").status_code == 200
@@ -230,3 +230,33 @@ def test_code_sending_and_checking_share_the_per_ip_limit(sent, client, monkeypa
     assert client.post(f"{A}/verify", json={"email": "lim@verify.example", "code": "000000"}).status_code == 400
     for path, body in (("resend", {"email": "other@verify.example"}), ("register", {"email": "o@verify.example", "password": PW})):
         assert client.post(f"{A}/{path}", json=body).status_code == 429
+
+
+def test_register_202_says_a_code_was_sent_for_new_and_pending(client, sent):
+    first = _register(client, "p@verify.example")
+    again = _register(client, "p@verify.example")  # pending account, live code
+    assert first.status_code == again.status_code == 202
+    assert first.json()["message"] == again.json()["message"] and "code was sent" in again.json()["message"]
+
+
+def test_sixth_send_per_hour_is_dropped_but_still_204(client, sent):
+    email = "cap@verify.example"
+    _register(client, email)  # send 1
+    for _ in range(verification.SEND_CAP - 1):
+        _expire_cooldown(email)
+        assert client.post(f"{A}/resend", json={"email": email}).status_code == 204
+    assert len(sent) == verification.SEND_CAP
+    _expire_cooldown(email)
+    assert client.post(f"{A}/resend", json={"email": email}).status_code == 204
+    assert len(sent) == verification.SEND_CAP  # 6th dropped
+    with session() as db:  # window over: sends resume
+        db.execute(update(EmailCodeRow).where(EmailCodeRow.email == email).values(send_window_start=datetime.now(UTC) - timedelta(hours=2)))
+        db.commit()
+    assert client.post(f"{A}/resend", json={"email": email}).status_code == 204
+    assert len(sent) == verification.SEND_CAP + 1
+
+
+def test_reset_mail_says_reset_code(client, sent):
+    _register(client, "rs@verify.example")
+    client.post(f"{A}/reset/request", json={"email": "rs@verify.example"})
+    assert "password reset code" in sent[-1][1] and "verification code" not in sent[-1][1].split("<")[0]
