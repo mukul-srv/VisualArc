@@ -128,6 +128,8 @@ def test_the_scale_is_confirmed_by_the_user_before_anything_is_read(client):
     assert r.status_code == 201, r.text
     pre = r.json()
     assert WALLS in pre["inventory"]["layers"] and pre["scale_ratio"] == 100
+    pdf_uid, uid = uid, pre["upload_id"]  # the PDF upload stays a PDF; the conversion is a new upload
+    assert client.post("/api/v1/generations", json={"upload_id": pdf_uid, "wall_height": 3000}).status_code == 422
     # the layer-mapping step then makes it a model like any DXF
     conv = {"preset": "aia", "mapping": {WALLS: "wall", "PDF-0000FF-W25": "floor"}}
     lay = client.post(f"/api/v1/uploads/{uid}/layers", json=conv).json()
@@ -143,6 +145,7 @@ def test_the_scale_is_confirmed_by_the_user_before_anything_is_read(client):
     two_pts = {"kind": "two_points", "p1": [0, 0], "p2": [100, 0], "distance_mm": 100 * MM_PER_PT_AT_1 * 50}
     again = client.post(url, json={"page": 2, "scale": two_pts, "confirmed": True})
     assert again.status_code == 201 and again.json()["scale_ratio"] == pytest.approx(50)
+    assert again.json()["upload_id"] not in (uid, pre["upload_id"])  # a new upload each time; the built floor's source is untouched
 
 
 def test_raster_pdf_and_garbage_are_rejected_with_a_message(client):
@@ -235,15 +238,23 @@ def test_paths_with_fewer_than_two_points_are_counted(monkeypatch, tmp_path):
     assert "pdf_objects_skipped" in codes
 
 
-def test_the_scale_note_is_replaced_per_conversion_and_gone_when_a_conversion_fails(client, monkeypatch, tmp_path):
+def test_each_conversion_is_a_new_upload_and_a_refused_one_leaves_nothing(client, monkeypatch, tmp_path):
     from api import uploads
 
-    uid = _upload(client).json()["upload_id"]
-    url = f"/api/v1/uploads/{uid}/pdf"
-    side = tmp_path / f"{uid}.dxf.pdfscale.json"
+    pdf_uid = _upload(client).json()["upload_id"]
+    pdf_bytes = (tmp_path / f"{pdf_uid}.dxf").read_bytes()
+    url = f"/api/v1/uploads/{pdf_uid}/pdf"
     body = {"page": 1, "scale": {"kind": "ratio", "ratio": 100}, "confirmed": True}
-    assert client.post(url, json=body).status_code == 201 and "1:100" in side.read_text("utf-8")
+    a = client.post(url, json=body).json()["upload_id"]
+    a_bytes = (tmp_path / f"{a}.dxf").read_bytes()
     body["scale"]["ratio"] = 50
-    assert client.post(url, json=body).status_code == 201 and "1:50" in side.read_text("utf-8")
+    b = client.post(url, json=body).json()["upload_id"]
+    assert len({pdf_uid, a, b}) == 3
+    assert "1:100" in (tmp_path / f"{a}.dxf.pdfscale.json").read_text("utf-8")
+    assert "1:50" in (tmp_path / f"{b}.dxf.pdfscale.json").read_text("utf-8")
+    assert (tmp_path / f"{pdf_uid}.dxf").read_bytes() == pdf_bytes and (tmp_path / f"{a}.dxf").read_bytes() == a_bytes
+    before = set(tmp_path.iterdir())
     monkeypatch.setattr(uploads, "_dxf_preflight", lambda p: (_ for _ in ()).throw(InputError("boom")))
-    assert client.post(url, json=body).status_code == 422 and not side.exists()
+    r = client.post(url, json=body)
+    assert r.status_code == 422 and "page 1" in r.json()["detail"]
+    assert set(tmp_path.iterdir()) == before  # no new upload, no stray note

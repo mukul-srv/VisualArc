@@ -7,7 +7,6 @@ used; the file is stored under a server-generated id.
 
 
 import os
-import shutil
 import uuid
 from dataclasses import asdict
 from typing import Literal, TypedDict
@@ -377,39 +376,44 @@ class PdfConvert(BaseModel):
 @router.post("/uploads/{upload_id}/pdf", status_code=201)
 def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> dict:
     """Turn one page of an uploaded PDF into the upload's DXF at the confirmed scale, then answer like the DXF
-    upload (inventory, issues, needs, floors) so the layer-mapping step follows. Can be repeated (other page or scale)."""
+    upload (inventory, issues, needs, floors) so the layer-mapping step follows. Each call makes a NEW upload (id in the answer); the PDF and floors built from earlier conversions stay as they were."""
     with session() as db:
         owned(db, UploadRow, upload_id, user.id, "unknown upload_id")
-    path = upload_path(upload_id)
-    src = path.with_name(path.name + ".pdf")  # the original PDF, kept once the upload holds the DXF
-    if not path.is_file():
+    src = upload_path(upload_id)  # the PDF upload stays as uploaded; every conversion is a new upload
+    if not src.is_file():
         raise HTTPException(404, "unknown upload_id")
     try:
-        if is_pdf(path):
-            shutil.copyfile(path, src)
-        elif not src.is_file():
+        if not is_pdf(src):
             raise HTTPException(422, "this upload is not a PDF")
         s = req.scale
         ratio = s.ratio if s.kind == "ratio" else ratio_from_two_points(s.p1, s.p2, s.distance_mm)
-        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # unique: two conversions never share a file
+        new_uid = new_id()
+        path = upload_path(new_uid)
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
         side = path.with_name(path.name + ".pdfscale.json")
+        side_tmp = side.with_name(f"{side.name}.tmp")
         try:
             notes = isolated(convert_pdf, src, tmp, req.page, ratio * MM_PER_PT_AT_1,
                              decode=_issues)
-            side.unlink(missing_ok=True)  # the earlier conversion's scale note goes before its plan; rewritten on success
+            scale = Issue(code="pdf_scale_applied", severity="warning", message=(
+                f"PDF converted at your scale 1:{ratio:g} ({ratio * MM_PER_PT_AT_1:.4f} mm per PDF point, "
+                f"{'the ratio you entered' if s.kind == 'ratio' else 'two points a known distance apart'}); "
+                "every length of this plan depends on it, so wall thickness and openings are marked user provided"))
+            notes = [*notes, scale]
+            try:
+                inventory, pre = _dxf_preflight(tmp)  # before anything is stored: a refusal leaves no upload behind
+            except InputError as e:
+                raise InputError(f"page {req.page} of the PDF is too complex to use: {e}") from e
+            side_tmp.write_text(scale.model_dump_json(), "utf-8")
+            side_tmp.replace(side)
             tmp.replace(path)
         finally:
             tmp.unlink(missing_ok=True)
-        scale = Issue(code="pdf_scale_applied", severity="warning", message=(
-            f"PDF converted at your scale 1:{ratio:g} ({ratio * MM_PER_PT_AT_1:.4f} mm per PDF point, "
-            f"{'the ratio you entered' if s.kind == 'ratio' else 'two points a known distance apart'}); "
-            "every length of this plan depends on it, so wall thickness and openings are marked user provided"))
-        notes = [*notes, scale]
-        inventory, pre = _dxf_preflight(path)
-        side_tmp = side.with_name(f"{side.name}.{uuid.uuid4().hex}.tmp")
-        side_tmp.write_text(scale.model_dump_json(), "utf-8")  # only a conversion that read cleanly keeps its note
-        side_tmp.replace(side)  # atomic: a reader never sees half a note
+            side_tmp.unlink(missing_ok=True)
+        with session() as db:
+            name = db.get(UploadRow, upload_id).filename
+        _record_upload(new_uid, user.id, name)
     except ValueError as e:  # InputError is one; so is a bad two-point scale
-        raise HTTPException(422, str(e).replace(str(path), "the uploaded file")) from e
-    return {"upload_id": upload_id, "kind": "dxf", "inventory": inventory, "scale_ratio": ratio,
+        raise HTTPException(422, str(e).replace(str(src), "the uploaded file")) from e
+    return {"upload_id": new_uid, "kind": "dxf", "inventory": inventory, "scale_ratio": ratio,
             **pre, "issues": [*(i.model_dump(mode="json") for i in notes), *pre["issues"]]}
