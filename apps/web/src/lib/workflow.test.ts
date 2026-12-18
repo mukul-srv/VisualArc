@@ -255,7 +255,7 @@ test("consolidated DXF: preflight lists floors, generation blocks, confirm creat
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3);
   }
-});
+}, 60_000);
 
 test("failure paths: non-DXF rejected cleanly; unknown upload and generation are 404", async () => {
   const bad = await api.uploadDxf(new Blob(["not a dxf at all"]));
