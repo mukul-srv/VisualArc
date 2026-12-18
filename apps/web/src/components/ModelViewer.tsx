@@ -1,5 +1,6 @@
 "use client";
 
+import { wakeOnAssets } from "../lib/asset-wake";
 import { needsFrame } from "../lib/frame-gate";
 import { orbitKey } from "../lib/orbit-keys";
 import { fetchCanonical } from "../lib/canonical";
@@ -1341,6 +1342,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     };
     setLoop.current(activeRef.current);
     wakeRef.current = wake;
+    const unwakeAssets = wakeOnAssets(THREE.DefaultLoadingManager, wake); // a texture or GLB part that lands while still must draw
     const onResize = () => {
       wake();
       persp.aspect = el.clientWidth / el.clientHeight;
@@ -1402,6 +1404,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKeyDown);
       el.removeEventListener("keydown", onStageKey);
+      unwakeAssets();
       window.removeEventListener("keyup", onKeyUp);
       canvas.removeEventListener("pointerdown", onLookDown);
       canvas.removeEventListener("pointermove", onLookMove);
