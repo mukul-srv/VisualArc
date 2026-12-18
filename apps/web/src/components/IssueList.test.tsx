@@ -87,7 +87,7 @@ test("empty list says so", () => {
 test("assumed-default groups are labelled as engine warnings and listed, never hidden", () => {
   const html = renderToStaticMarkup(<IssueList issues={[mk("wall_height_defaulted", "warning", "wall height assumed 2700")]} />);
   expect(html).toContain("Info:");
-  expect(html).toContain("[assumed default]");
+  expect(html).toMatch(/<span class="chip"[^>]*data-tag="default"[^>]*>default<\/span>/);
   expect(html).toContain("none are hidden");
   expect(html).toContain("wall height assumed 2700");
   expect(groupIssues([mk("wall_height_defaulted", "warning")])[0].issues[0].severity).toBe("warning"); // data untouched

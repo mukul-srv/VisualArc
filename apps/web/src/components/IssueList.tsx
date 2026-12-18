@@ -39,7 +39,7 @@ function Group({ g, open, onFix }: { g: IssueGroup; open?: boolean; onFix?: (a: 
       <summary style={{ cursor: "pointer", color: COLOR[g.level] }}>
         <Icon name={ICON[g.level]} />{" "}
         <strong>{LEVEL_LABEL[g.level]}:</strong> {g.title} ({g.issues.length}) <span className="sr-only">code {g.code}</span>
-        {g.tag && <> <em>[{g.tag}]</em></>}
+        {g.tag && <> <span className="chip" data-tag={g.tag} style={{ marginLeft: 6, padding: "0 8px", font: "12px/18px var(--ui)", borderRadius: 999, border: "1px solid var(--ink-2)", color: "var(--ink-2)" }}>{g.tag}</span></>}
       </summary>
       <p style={{ margin: "4px 0" }}>{g.help}</p>
       {onFix && g.action && <button data-variant="ghost" data-size="s" onClick={() => onFix(g.action!)}>{g.action.label}</button>}
