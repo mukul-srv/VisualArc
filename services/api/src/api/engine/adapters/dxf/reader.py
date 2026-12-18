@@ -208,6 +208,48 @@ def _drawn_lines(entities, mm, settings: Settings) -> list[Segment]:
     return out
 
 
+def _flatten(insert, depth: int) -> list:
+    """The virtual entities of an INSERT with nested INSERTs expanded too (depth bounded by `_check_blocks`)."""
+    out = []
+    for v in insert.virtual_entities():
+        if v.dxftype() == "INSERT" and depth > 1:
+            out += _flatten(v, depth - 1)
+        else:
+            out.append(v)
+    return out
+
+
+def _explode_plan_inserts(entities, plan_layers: frozenset[str], settings: Settings):
+    """INSERTs drawn on a wall or floor layer are read through their virtual entities (nested and mirrored
+    blocks included; the expansion is bounded by `_check_blocks`). Each piece sits on the INSERT's layer
+    with handle "<insert>/<n>", so its source points back at the INSERT. Pieces that cannot be made
+    (zero scale, a bad block) are reported, never dropped."""
+    out, issues, done = [], [], {}
+    for e in entities:
+        if e.dxftype() != "INSERT" or strip_floor_prefix(e.dxf.layer, settings).upper() not in plan_layers:
+            out.append(e)
+            continue
+        try:
+            pieces = _flatten(e, settings.max_block_depth)
+        except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):
+            pieces = []
+        if not pieces:  # nothing to read: keep the INSERT, which the reader reports as unsupported
+            out.append(e)
+            continue
+        for n, v in enumerate(pieces):
+            v.dxf.layer, v.dxf.handle = e.dxf.layer, f"{e.dxf.handle}/{n}"
+            out.append(v)
+        done.setdefault(e.dxf.name, []).append((e, len(pieces)))
+    for name, ins in done.items():
+        issues.append(Issue(
+            code="block_exploded", severity="warning",
+            message=f"block {name}: {len(ins)} INSERT(s) on a wall or floor layer were read through their "
+            f"contents ({sum(n for _, n in ins)} entities, first INSERT handle {ins[0][0].dxf.handle}); "
+            "each source is <insert handle>/<entity number>",
+            sources=[_ref(e) for e, _ in ins[:settings.unmapped_ref_cap]]))
+    return out, issues
+
+
 def _check_blocks(doc, settings: Settings) -> None:
     """Bound what the modelspace INSERTs expand to, before anything walks them (inventory, floor split, read):
     the nesting depth, and the virtual entities in total. A self-referencing block is nesting without end."""
@@ -807,6 +849,8 @@ def read_dxf(
     # Not for several floor prefixes in one read: their floors may lie on top of each other.
     only = scope.handles if scope else reading.plans[0].handles if reading.plans else None
     entities = [e for e in doc.modelspace() if only is None or e.dxf.handle in only]
+    entities, exploded = _explode_plan_inserts(entities, wall_layers | floor_layers, settings)
+    issues += exploded
     if not scope:
         issues += reading.leftover
     zero_scaled: dict[str, list] = {}  # block name -> its INSERTs with a zero scale (no geometry: skipped, reported)
