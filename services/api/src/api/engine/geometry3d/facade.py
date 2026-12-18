@@ -24,6 +24,7 @@ import trimesh
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 from api.engine.canonical.model import Floor, Issue, Opening, _axis
 from api.engine.settings import DEFAULTS, Settings
@@ -105,7 +106,7 @@ def _faces(floor: Floor, base: float, lift: float, s: Settings):
     for j in sorted(floor.junctions, key=lambda j: j.id):
         elements.append((j.id, Polygon(j.polygon), max((tops[i] for i in j.wall_ids if i in tops), default=base), None))
     footprint = _footprint(floor, unary_union([e[1] for e in elements]), s)
-    near, done = footprint.boundary.buffer(tol), None
+    near, covs, tree = footprint.boundary.buffer(tol), [], None
     faces: list[_Face] = []
     for el_id, poly, top, wall in elements:
         # a junction's outline edge can be short (the mitre of a bend in a curved wall): it still skins the V
@@ -118,15 +119,19 @@ def _faces(floor: Floor, base: float, lift: float, s: Settings):
                 continue
             e = (np.array(b) - np.array(a)) / seg.length
             for ln in _lines(seg.intersection(near)):
-                if done is not None:  # the same stretch seen from a neighbouring element
-                    ln = ln.difference(done)
+                if covs:  # the same stretch seen from a neighbouring element
+                    if tree is None:
+                        tree = STRtree(covs)
+                    hit = tree.query(ln, predicate="intersects")
+                    if len(hit):
+                        ln = ln.difference(unary_union([covs[i] for i in hit]))
                 for piece in _lines(ln):
                     if piece.length < least:
                         continue
                     pts = sorted((np.array(piece.coords[0]), np.array(piece.coords[-1])), key=lambda q: float(np.dot(q, e)))
                     faces.append(_Face(el_id, pts[0], e, np.array([e[1], -e[0]]), piece.length, top))
-                    cov = piece.buffer(tol)
-                    done = cov if done is None else done.union(cov)
+                    covs.append(piece.buffer(tol))  # one union per stretch (over the hits only), not one per face
+                    tree = None
     return footprint, faces
 
 
