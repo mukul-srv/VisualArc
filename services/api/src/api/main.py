@@ -22,6 +22,7 @@ from api import plan_overlay as _plan_overlay  # noqa: F401
 from api import underlays as _underlays  # noqa: F401
 from api.account import router as account_router
 from api.auth import router as auth_router
+from api.bakes import blender
 from api.bakes import public_router as bakes_public
 from api.db import session
 from api.engine.canonical.model import ModelTooNew
@@ -187,4 +188,4 @@ def health() -> JSONResponse:
     except Exception:
         log.exception("health check failed")
         return JSONResponse({"status": "unavailable"}, status_code=503)
-    return JSONResponse({"status": "ok"})
+    return JSONResponse({"status": "ok", "bake": blender() is not None})
