@@ -182,6 +182,6 @@ def test_a_height_edit_replays_saved_plan_edits_and_elevations_are_editable(clie
     assert canon["walls"][0]["height"]["source"] == "user_provided"
     assert [(x["name"], x["name_source"]) for x in canon["rooms"] if x["name"] == "Den"] == [("Den", "user_modified")]
 
-    assert _change(c, pid, elevations={"nope": 1})["status"] == "failed"
+    assert c.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"elevations": {"nope": 1}}).status_code in (404, 422)  # refused up front (AD-16)
     assert c.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"elevations": {fid: "x"}}).status_code == 422
     assert c.get(f"{P}/{pid}").json()["version"] == n + 1

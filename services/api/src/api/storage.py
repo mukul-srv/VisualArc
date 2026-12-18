@@ -3,7 +3,7 @@
 Files live under one data directory and are addressed ONLY by server-generated
 ids, so no client-supplied string ever becomes a filesystem path.
 Blobs are addressed by key (relative, "/"-separated) through put_blob/
-blob_path; the only implementation is local disk. shortcut: no expiry sweep and no
+blob_path; the only implementation is local disk. shortcut: retention is the by-hand `api sweep` and there is no
 object storage yet (Render's disk is ephemeral); add an S3 implementation and a
 retention policy before deployment. Metadata lives in Postgres (api.db).
 """

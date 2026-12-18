@@ -112,3 +112,86 @@ def test_failed_floor_write_leaves_the_data_dir_unchanged(_data, monkeypatch):
     r = add_floor(c, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.job["status"] == "failed"
     assert _files(_data) == before
+
+
+def _old_project(c, _data):
+    """A project with one floor, soft-deleted 31 days ago; returns (project id, generation id)."""
+    from api.db import ProjectRow
+
+    up = c.post("/api/v1/uploads", content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
+    pid = c.post("/api/v1/projects", json={"name": "P"}).json()["project_id"]
+    assert add_floor(c, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H}).status_code == 201
+    gid = c.get(f"/api/v1/projects/{pid}").json()["floors"][0]["generation_id"]
+    with session() as db, db.begin():
+        db.get(ProjectRow, pid).deleted_at = datetime.now(UTC) - timedelta(days=31)
+    return pid, gid
+
+
+def test_soft_deleted_project_is_purged_after_30_days_with_its_files(_data):
+    from api.db import GenerationRow, ProjectRow
+
+    c = TestClient(app)
+    pid, gid = _old_project(c, _data)
+    bake = _data / "bakes" / gid
+    bake.mkdir(parents=True)
+    (bake / "bake.json").write_bytes(b"{}")
+    found = sweep()  # dry run reports and keeps everything
+    assert pid in found["projects"] and gid in found["generations"] and gid in found["generation_dirs"]
+    assert (_data / "generations" / gid).exists()
+    with session() as db:
+        assert db.get(ProjectRow, pid) is not None and db.get(GenerationRow, gid) is not None
+    sweep(apply=True)
+    assert not (_data / "generations" / gid).exists() and not bake.exists()
+    with session() as db:
+        assert db.get(ProjectRow, pid) is None and db.get(GenerationRow, gid) is None
+
+
+def test_recently_deleted_project_and_referenced_data_stay(_data):
+    from api.db import ProjectRow
+
+    c = TestClient(app)
+    pid, gid = _old_project(c, _data)
+    with session() as db, db.begin():
+        db.get(ProjectRow, pid).deleted_at = datetime.now(UTC) - timedelta(days=29)
+    found = sweep(apply=True)
+    assert pid not in found["projects"] and gid not in found["generations"]
+    assert (_data / "generations" / gid).exists()
+
+
+def test_orphan_bakes_and_underlays_go_referenced_ones_stay(_data):
+    from api.db import ProjectRow
+
+    c = TestClient(app)
+    pid = c.post("/api/v1/projects", json={"name": "U"}).json()["project_id"]
+    used, orphan, fresh = new_id(), new_id(), new_id()
+    with session() as db, db.begin():
+        row = db.get(ProjectRow, pid)
+        row.data = {**row.data, "floors": [{"id": "f", "underlay": {"blob": used}}]}
+    (_data / "underlays").mkdir()
+    for n in (used, orphan, fresh):
+        (_data / "underlays" / f"{n}.png").write_bytes(b"x")
+    for n in (used, orphan):
+        _age(_data / "underlays" / f"{n}.png", 2)
+    orphan_bake = _data / "bakes" / new_id()
+    orphan_bake.mkdir(parents=True)
+    _age(orphan_bake, 2)
+    found = sweep(apply=True)
+    assert found["underlays"] == [f"{orphan}.png"] and found["bake_dirs"] == [orphan_bake.name]
+    assert (_data / "underlays" / f"{used}.png").exists() and (_data / "underlays" / f"{fresh}.png").exists()
+    assert not orphan_bake.exists()
+
+
+def test_old_invites_expire_after_30_days(_data):
+    from api.db import ProjectInviteRow
+
+    c = TestClient(app)
+    pid = c.post("/api/v1/projects", json={"name": "I"}).json()["project_id"]
+    with session() as db, db.begin():
+        db.add(ProjectInviteRow(project_id=pid, email="old@x.example", role="viewer",
+                                created_at=datetime.now(UTC) - timedelta(days=31)))
+        db.add(ProjectInviteRow(project_id=pid, email="new@x.example", role="viewer"))
+    assert sweep()["invites"] == [f"{pid}/old@x.example"]
+    sweep(apply=True)
+    with session() as db:
+        assert db.get(ProjectInviteRow, (pid, "old@x.example")) is None
+        assert db.get(ProjectInviteRow, (pid, "new@x.example")) is not None
