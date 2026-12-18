@@ -198,8 +198,13 @@ def test_stored_out_of_range_values_load_and_are_said():
     assert op.thickness == 5000
     door = {"op": "add_opening", "id": "e2", "kind": "door", "wall": {"start": [0, 0], "end": [1000, 0], "thickness": 200, "handles": ["A"]},
             "start": [100, 0], "end": [900, 0], "height": 99999}
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="height"):
         EditsRequest.model_validate({"edits": [door]})
+    stored = EditsRequest.model_validate({"edits": [wall, door]}, context={"stored": True}).edits
+    assert stored[1].height == 99999  # a stored opening loads too
+    issues = apply_geometry_edits([], [], stored)[2]
+    assert {i.code for i in issues} >= {"edit_value_out_of_range"}
+    assert next(i.message for i in issues if i.code == "edit_value_out_of_range").startswith("edit e1")
 
 
 # --- openings of a real drawing -------------------------------------------------------------------------
