@@ -1,5 +1,6 @@
 "use client";
 
+import { orbitKey } from "../lib/orbit-keys";
 import { fetchCanonical } from "../lib/canonical";
 import { BuildMark } from "./PlanLoader";
 import { disposeModel } from "../lib/dispose-model";
@@ -887,6 +888,23 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls.update();
     };
     setTop.current = place;
+    // keyboard orbit when the stage has focus: arrows orbit, +/- zoom, Home resets (walk mode has its own keys)
+    const onStageKey = (e: KeyboardEvent) => {
+      if (walker.pos || e.altKey || e.ctrlKey || e.metaKey || camera !== persp) return;
+      if (e.key === "Home") {
+        const d = (size * 1.05) / Math.min(1, persp.aspect);
+        controls.target.copy(center);
+        persp.position.set(center.x + d, center.y + d * 0.7, center.z + d);
+      } else {
+        const next = orbitKey(persp.position.clone().sub(controls.target), e.key);
+        if (!next) return;
+        persp.position.copy(controls.target).add(next);
+      }
+      e.preventDefault();
+      controls.update();
+      wake();
+    };
+    el.addEventListener("keydown", onStageKey);
 
     // the surroundings follow the building's footprint; they replace the grid while on
     const siteSync = () => {
@@ -1374,6 +1392,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       canvas.removeEventListener("pointerup", onUp);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKeyDown);
+      el.removeEventListener("keydown", onStageKey);
       window.removeEventListener("keyup", onKeyUp);
       canvas.removeEventListener("pointerdown", onLookDown);
       canvas.removeEventListener("pointermove", onLookMove);
@@ -1761,7 +1780,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     ) : null;
   return (
     <div className={bake.available && bake.light === "eve" ? "viewer-root eve" : "viewer-root"} data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
-      <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
+      <div ref={mount} className="viewer-stage" tabIndex={0} role="application" aria-label={walking ? "3D model, arrow keys turn, W A S D move" : "3D model, arrow keys orbit, plus and minus zoom, Home resets"} style={{ width: "100%", height: "100%" }} />
       {live && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">
           <BuildMark />
@@ -1789,9 +1808,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         <div className="viewer-stack" data-walking={walking || undefined}>
           {/* one live region that stays mounted, so a note or hint added later is announced */}
           <div role="status" className="viewer-live">
+            {status.startsWith("loading") && <span className="sr-only">{`Loading model, ${Math.floor(((progress ?? 0) * 100) / 25) * 25}%`}</span>}
             {walking && (
               <p className="glass viewer-walkhint">
-                <span className="fine-only">WASD or arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
+                <span className="fine-only">W A S D or up and down arrows move, left and right arrows turn, drag to look, click the floor to walk there, click a door or press E to open it</span>
                 <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
               </p>
             )}

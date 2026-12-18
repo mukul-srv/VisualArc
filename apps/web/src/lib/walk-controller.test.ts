@@ -344,3 +344,17 @@ test("a slide along a flight's side still stops at the wall in its way", () => {
   expect(walker.pos!.z).toBeLessThan(-1.4); // but it did slide up to it
   expect(walker.pos!.x).toBeLessThan(1.5);
 });
+
+test("left and right arrows turn in place, A and D strafe", () => {
+  const { walker, run } = start();
+  const p = walker.pos!.clone();
+  const yaw = walker.pose!.yaw;
+  walker.keyDown("arrowleft");
+  run(1);
+  walker.keyUp("arrowleft");
+  expect(walker.pose!.yaw - yaw).toBeCloseTo(Math.PI / 2, 1);
+  expect(walker.pos!.distanceTo(p)).toBeLessThan(1e-6);
+  walker.keyDown("d");
+  run(0.5);
+  expect(walker.pos!.distanceTo(p)).toBeGreaterThan(0.1);
+});
