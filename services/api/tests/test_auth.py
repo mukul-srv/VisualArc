@@ -330,7 +330,9 @@ def test_client_ip_uses_trusted_proxy_hops(monkeypatch):
 
     r = req("6.6.6.6, 1.1.1.1, 2.2.2.2")
     monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
-    assert _client_ip(r) == "2.2.2.2"  # default 1: last entry
+    assert _client_ip(r) == "9.9.9.9"  # default 0: header ignored
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    assert _client_ip(r) == "2.2.2.2"  # last entry
     monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
     assert _client_ip(r) == "1.1.1.1"  # second to last
     monkeypatch.setenv("TRUSTED_PROXY_HOPS", "0")
@@ -339,6 +341,7 @@ def test_client_ip_uses_trusted_proxy_hops(monkeypatch):
 
 def test_rate_limit_keys_on_trusted_xff_not_spoofed_prefix(monkeypatch):
     monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "2")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
     c = TestClient(app)
     body = {"email": "nobody@rl.example", "password": "x" * 12}
     codes = [c.post(f"{A}/login", json=body, headers={"X-Forwarded-For": f"spoof{i}, 5.5.5.5"}).status_code for i in range(3)]
@@ -388,3 +391,29 @@ def test_production_refuses_to_start_without_a_secret(monkeypatch):
     monkeypatch.setenv("ENV", "production")
     with pytest.raises(RuntimeError, match="SESSION_SECRET"):
         check_secrets()
+
+
+def test_rotating_xff_cannot_evade_rate_limit_with_hops_0(monkeypatch):
+    monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "10")
+    c = TestClient(app)
+    codes = [
+        c.post(f"{A}/login", json={"email": f"rot{i}@rl.example", "password": "x" * 12},
+               headers={"X-Forwarded-For": f"10.0.0.{i}"}).status_code
+        for i in range(11)
+    ]
+    assert codes[:10] == [401] * 10 and codes[10] == 429
+
+
+def test_login_locks_email_after_10_failures(monkeypatch):
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "1000")
+    auth._fails.clear()
+    c = TestClient(app)
+    _register(c, "lock@example.com")
+    bad = {"email": "lock@example.com", "password": "wrong password!"}
+    assert [c.post(f"{A}/login", json=bad).status_code for _ in range(10)] == [401] * 10
+    assert c.post(f"{A}/login", json=bad).status_code == 429
+    good = {"email": "lock@example.com", "password": PW}
+    assert c.post(f"{A}/login", json=good).status_code == 429  # locked even for the right password
+    assert c.post(f"{A}/login", json={"email": "other@example.com", "password": PW}).status_code == 401
+    auth._fails.clear()

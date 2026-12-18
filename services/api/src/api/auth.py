@@ -113,7 +113,7 @@ _last_sweep = 0.0
 
 def _client_ip(request: Request) -> str:
     # TRUSTED_PROXY_HOPS = proxies in front of the API that each append the address they saw
-    # (default 1: the web app's /api rewrite). The client is then the Nth entry from the right.
+    # (default 0; set it only where a proxy is deployed). The client is then the Nth entry from the right.
     # 0 = no proxy: ignore X-Forwarded-For (spoofable) and use the socket address.
     hops = proxy_hops()
     fwd = request.headers.get("x-forwarded-for")
@@ -126,7 +126,7 @@ def _client_ip(request: Request) -> str:
 
 def proxy_hops() -> int:
     """TRUSTED_PROXY_HOPS as a non-negative int; the app checks it once at startup."""
-    raw = os.environ.get("TRUSTED_PROXY_HOPS", "1")
+    raw = os.environ.get("TRUSTED_PROXY_HOPS", "0")
     if not (raw.isascii() and raw.isdecimal()):
         raise RuntimeError(f"TRUSTED_PROXY_HOPS must be a non-negative integer, got {raw!r}")
     return int(raw)
@@ -148,6 +148,26 @@ def _hit(key: str, limit: int, message: str) -> None:
     if len(hits) >= limit:
         raise HTTPException(429, message)
     hits.append(now)
+
+
+_fails: dict[str, deque[float]] = defaultdict(deque)
+_FAIL_LIMIT, _FAIL_WINDOW = 10, 15 * 60
+
+
+def _recent_fails(email: str) -> deque[float]:
+    now = time.monotonic()
+    d = _fails[email]
+    while d and now - d[0] > _FAIL_WINDOW:
+        d.popleft()
+    if not d:
+        _fails.pop(email, None)
+    return d
+
+
+def _check_login_lock(email: str) -> None:
+    # shortcut: in-process like _hit; each worker counts separately. Move to a shared store with several workers.
+    if len(_recent_fails(email)) >= _FAIL_LIMIT:
+        raise HTTPException(429, "too many failed sign-ins; try again later")
 
 
 def rate_limit(request: Request) -> None:
@@ -316,6 +336,7 @@ def reset_password(req: ResetRequest):
 
 @router.post("/login", dependencies=[Depends(rate_limit)])
 def login(req: Credentials):
+    _check_login_lock(req.email)
     with session() as db:
         user = db.scalar(select(UserRow).where(UserRow.email == req.email))
     # one generic failure for unknown email, OAuth-only account and wrong password
@@ -325,7 +346,10 @@ def login(req: Credentials):
     except (VerificationError, InvalidHashError):
         ok = False
     if not ok or user is None:
+        _recent_fails(req.email)
+        _fails[req.email].append(time.monotonic())
         raise HTTPException(401, "invalid email or password")
+    _fails.pop(req.email, None)
     if user.email_verified_at is None and verification.required():
         verification.send_code(user.email)
         raise HTTPException(403, "email_not_verified")
