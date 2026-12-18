@@ -51,6 +51,19 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run pytest -q
+      # advisory: pip-audit needs the PyPI advisory feed, so a network blip must not block merges
+      - run: uv export --locked --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
+      - run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt"
+        continue-on-error: true
+
+  docker:
+    # builds the API image the deploy uses, so a broken Dockerfile fails here, not on deploy day
+    if: github.event_name != 'schedule' && github.event.action != 'labeled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker build -f services/api/Dockerfile -t visual_arc-api:ci .
 
   web:
     if: github.event_name != 'schedule' && github.event.action != 'labeled'
@@ -87,6 +100,7 @@ jobs:
       - working-directory: apps/web
         run: |
           npm ci
+          npm audit --omit=dev --audit-level=high
           npm run lint
           npm run typecheck
           npm test
