@@ -40,6 +40,21 @@ def test_images_are_judged_by_content_and_capped(monkeypatch):
     assert jpg[:4] == b"\x89PNG"
     rgba, *_ = underlays.normalize(_png(mode="RGBA"))
     assert Image.open(io.BytesIO(rgba)).mode == "RGB"  # alpha is dropped
+    # black lines on a transparent background: the background becomes white, the lines stay black
+    clear = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
+    clear.paste((0, 0, 0, 255), (10, 10, 60, 20))
+    buf = io.BytesIO()
+    clear.save(buf, "PNG")
+    out = Image.open(io.BytesIO(underlays.normalize(buf.getvalue())[0]))
+    assert out.getpixel((150, 80)) == (255, 255, 255) and out.getpixel((30, 15)) == (0, 0, 0)
+    # EXIF orientation 6 (rotate to upright): a 200x100 landscape file is stored 100x200
+    photo = Image.new("RGB", (200, 100), "white")
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    buf = io.BytesIO()
+    photo.save(buf, "JPEG", exif=exif)
+    _, w, h = underlays.normalize(buf.getvalue())
+    assert (w, h) == (100, 200)
     for bad, msg in ((_png(fmt="GIF"), "only PNG"), (b"MZ\x90\x00 not an image", "not a readable"), (b"", "not a readable")):
         with pytest.raises(ValueError, match=msg):
             underlays.normalize(bad)
@@ -84,6 +99,8 @@ def test_empty_floor_from_an_image_then_calibrate_and_trace(client):
     assert m["floors"][0]["underlay"]["width_px"] == 400
     img = client.get(f"{P}/{pid}/floors/{fid}/underlay")
     assert img.status_code == 200 and img.headers["content-type"] == "image/png"
+    assert img.headers["cache-control"] == "private, no-cache" and "etag" in img.headers  # revalidated, not cached for an hour
+    assert client.get(f"{P}/{pid}/floors/{fid}/underlay", headers={"if-none-match": img.headers["etag"]}).status_code == 304
     plan = client.get(f"{P}/{pid}/floors/{fid}/plan").json()
     assert plan["source"]["segments"] == [] and plan["model"]["walls"] == []
     assert plan["underlay"]["url"].endswith("/underlay") and plan["underlay"]["calibration"] is None
