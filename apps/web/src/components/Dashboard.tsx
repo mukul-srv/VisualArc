@@ -64,7 +64,7 @@ export function Dashboard({ onSaved }: { onSaved?: (generationId: string, projec
           <button type="button" onClick={reload}>Try again</button>
         </div>
       )}
-      {projects && <ProjectList projects={projects} busy={busy} onDelete={(p) => act(() => deleteProject(p.id), reload)} />}
+      {projects && <ProjectList projects={projects} busy={busy} onAdded={(pid, f) => { emitProjectsChanged(); router.push(f ? hrefs.model(pid, f) : hrefs.project(pid)); }} onDelete={(p) => act(() => deleteProject(p.id), reload)} />}
       {(unsaved.length > 0 || recentFailed) && (
         <section id="unsaved" aria-labelledby="unsaved-h">
           <h2 id="unsaved-h">Unsaved models</h2>

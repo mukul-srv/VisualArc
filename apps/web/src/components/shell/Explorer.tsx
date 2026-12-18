@@ -9,6 +9,7 @@ import { emitProjectsChanged, onProjectsChanged } from "../../lib/shell-events";
 import { hrefs } from "../../lib/tabs";
 import { recent, starred, type Visits } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { AddFloorDialog } from "../AddFloorDialog";
 import { MoreMenu } from "../MoreMenu";
 import { can, type Role } from "../../lib/project";
 import Icon from "../Icon";
@@ -25,6 +26,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
   const [unsavedRow, setUnsavedRow] = useState<string | null>(null); // the unsaved model last activated
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null); // bound to the project it started on
   const [confirming, setConfirming] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listFailed, setListFailed] = useState(false);
@@ -158,9 +160,10 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
           </button>
           <MoreMenu label={`Actions for ${project.name}`}>
             {edit && <button type="button" disabled={busy} onClick={() => setRenaming({ id: project.id, name: project.name })}>Rename</button>}
-            {edit && <button type="button" onClick={() => onOpen(hrefs.newFloor(project.id))}>Add floor</button>}
+            {edit && <button type="button" onClick={() => setAdding(true)}>Add floor</button>}
             {manage && <button type="button" disabled={busy} onClick={() => setConfirming(true)}>Delete</button>}
           </MoreMenu>
+          {adding && <AddFloorDialog projectId={project.id} onClose={() => setAdding(false)} onAdded={(f) => { setAdding(false); emitProjectsChanged(); onOpen(f ? hrefs.model(project.id, f) : hrefs.project(project.id)); }} />}
           {renaming !== null && renaming.id === project.id && (
             <form onSubmit={(e) => { e.preventDefault(); run(() => renameProject(renaming.id, renaming.name.trim()), () => setRenaming(null)); }}>
               <label>Project name <input autoFocus value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: renaming.id, name: e.target.value })} /></label>

@@ -64,7 +64,6 @@ test("dashboard rows: visible actions by role", () => {
     renderToStaticMarkup(<ProjectList projects={[{ ...summary, role, floor_count }]} onDelete={() => {}} />);
   const owner = rows("owner");
   expect(owner).toContain(`href="/app/projects/${id}/model"`);
-  expect(owner).toContain(`/app/new?project=${id}`);
   expect(owner).toContain(`/app/projects/${id}?section=sharing`);
   expect(owner).toContain('aria-label="Delete House"');
   const editor = rows("editor");
