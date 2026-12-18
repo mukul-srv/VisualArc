@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from api import verification
 from api.access import claim_invites
@@ -285,6 +285,32 @@ def resend(req: ResendRequest):
     # same answer whether or not the address exists
     if user and user.password_hash and user.email_verified_at is None and verification.required():
         verification.send_code(user.email)
+    return Response(status_code=204)
+
+
+class ResetRequest(VerifyRequest):
+    new_password: str = Field(min_length=MIN_PASSWORD, max_length=1024)
+
+
+@router.post("/reset/request", status_code=204, dependencies=[Depends(rate_limit)])
+def reset_request(req: ResendRequest):
+    with session() as db:
+        user = db.scalar(select(UserRow).where(UserRow.email == req.email))
+    # same answer whether or not the address exists; OAuth-only accounts have no password to reset
+    if user and user.password_hash:
+        verification.send_code(user.email, "reset")
+    return Response(status_code=204)
+
+
+@router.post("/reset", status_code=204, dependencies=[Depends(rate_limit)])
+def reset_password(req: ResetRequest):
+    user = verification.check_reset(req.email, req.code)
+    if user is None:
+        raise HTTPException(400, "that code is wrong or has expired")
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.id == user.id).values(password_hash=_hasher.hash(req.new_password)))
+        db.execute(delete(SessionRow).where(SessionRow.user_id == user.id))  # every device signs out
+        db.commit()
     return Response(status_code=204)
 
 
