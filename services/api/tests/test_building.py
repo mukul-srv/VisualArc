@@ -138,6 +138,7 @@ def test_confirm_unpair_repair_and_restore(proj):
     saved = c.get(f"{P}/{pid}").json()["pairings"]
     assert [x["status"] for x in saved] == ["confirmed"]
     v_confirmed = c.get(f"{P}/{pid}").json()["version"]
+    assert c.put(f"{P}/{pid}/materials", json={"materials": {"x": "brick"}}).status_code == 200  # ends the fold
     assert c.post(f"{P}/{pid}/building/pairings/unpair", json=ref).status_code == 200
     b = _b(c, pid)
     assert [x["status"] for x in b["pairings"]] == ["rejected"]

@@ -2,8 +2,10 @@
 
 `projects.data` holds the current manifest ({id, name, floors, params}); every mutation (create,
 add floor, restore) also appends a `project_versions` row, so the latest version always equals the
-current state. Versions are never edited or deleted; restoring copies an old snapshot into a new
-version. Plain Python helpers (`create_project`, `add_floor`) let the floor-split flow build
+current state. Versions that change the floor set are pinned (`snapshot.pinned`): never edited or pruned.
+Cosmetic saves by the same user and kind within COALESCE_MINUTES update the newest version in place, and
+only cosmetic versions are pruned past MAX_PROJECT_VERSIONS. Restoring copies an old snapshot into a new
+version (none when it equals the current state). Plain Python helpers (`create_project`, `add_floor`) let the floor-split flow build
 projects without HTTP.
 """
 
@@ -13,7 +15,7 @@ import re
 import shutil
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -99,23 +101,46 @@ def _state(data: dict) -> dict:
     return {k: data[k] if k in data else deepcopy(d) for k, d in _SNAPSHOT_DEFAULTS.items()}
 
 
+COALESCE_MINUTES = 10
+
+
+def _floor_sig(floors: list[dict]) -> list:
+    return [[f["id"], f["generation_id"], f.get("name"), (f.get("elevation") or {}).get("value")] for f in floors]
+
+
+def _kind(message: str) -> str:
+    # shortcut: the first two words of the message ("Materials set", "Saved view"); give versions a real kind field if messages change
+    return " ".join(message.split()[:2])
+
+
 def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) -> ProjectVersionRow:
-    """Append a version holding the row's current manifest. Caller holds the project row lock."""
+    """Append a version holding the row's current manifest (or fold a cosmetic save into the newest one).
+    Caller holds the project row lock."""
     floors = row.data["floors"]
-    number, count = db.execute(select(func.max(ProjectVersionRow.number), func.count()).where(
-        ProjectVersionRow.project_id == row.id)).one()
+    snap = {"floors": floors, "generation_ids": [f["generation_id"] for f in floors], **_state(row.data)}
+    last = _latest(db, row.id)
+    pinned = last is None or _floor_sig(floors) != _floor_sig(last.snapshot["floors"])
+    if (not pinned and not last.snapshot.get("pinned") and last.number != 1 and last.created_by == user_id
+            and _kind(last.message) == _kind(message)
+            and datetime.now(UTC) - last.created_at < timedelta(minutes=COALESCE_MINUTES)):
+        last.message, last.snapshot, last.created_at = message, snap, func.now()
+        db.flush()
+        db.refresh(last)
+        return last
+    if pinned:
+        snap["pinned"] = True
+    count = db.scalar(select(func.count()).where(ProjectVersionRow.project_id == row.id))
     cap = max(int(os.environ.get("MAX_PROJECT_VERSIONS", "200")), 2)
-    if count >= cap:  # prune the oldest, keeping version 1 and the newest; generations stay linked
-        keep = db.scalars(select(ProjectVersionRow.number).where(ProjectVersionRow.project_id == row.id)
-                          .order_by(ProjectVersionRow.number.desc()).limit(cap - 2)).all()
-        db.execute(delete(ProjectVersionRow).where(
+    if count >= cap:  # prune the oldest cosmetic versions; pinned ones, version 1 and the newest stay
+        old = db.scalars(select(ProjectVersionRow.number).where(
             ProjectVersionRow.project_id == row.id, ProjectVersionRow.number != 1,
-            ProjectVersionRow.number.not_in(keep)))
-    number = (number or 0) + 1
-    v = ProjectVersionRow(
-        id=new_id(), project_id=row.id, number=number, created_by=user_id, message=message,
-        snapshot={"floors": floors, "generation_ids": [f["generation_id"] for f in floors], **_state(row.data)},
-    )
+            ProjectVersionRow.number != last.number,
+            ProjectVersionRow.snapshot["pinned"].astext.is_(None)).order_by(ProjectVersionRow.number)
+            .limit(count - cap + 1)).all()
+        db.execute(delete(ProjectVersionRow).where(
+            ProjectVersionRow.project_id == row.id, ProjectVersionRow.number.in_(old)))
+    v = ProjectVersionRow(id=new_id(), project_id=row.id, number=(last.number if last else 0) + 1,
+                          created_by=user_id, message=message, snapshot=snap)
     db.add(v)
     db.flush()
     link_generations(db, v)
@@ -552,12 +577,16 @@ def diff_versions(pid: str, a: int, b: int, user: CurrentUser):
 
 
 @router.post("/projects/{pid}/versions/{number}/restore", status_code=201)
-def restore_version(pid: str, number: int, user: CurrentUser):
-    """New version copying an old snapshot; history is never rewritten."""
+def restore_version(pid: str, number: int, user: CurrentUser, response: Response):
+    """New version copying an old snapshot; history is never rewritten. The current state: no new version."""
     with session() as db, db.begin():
         row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")
         old = _version_row(db, pid, number)
-        row.data = {**row.data, "floors": old.snapshot["floors"], **_state(old.snapshot)}
+        restored = {**row.data, "floors": old.snapshot["floors"], **_state(old.snapshot)}
+        if old.snapshot["floors"] == row.data["floors"] and _state(old.snapshot) == _state(row.data):
+            response.status_code = 200
+            return _info(_latest(db, pid))
+        row.data = restored
         return _info(_version(db, row, user.id, f"Restored version {number}"))
 
 
