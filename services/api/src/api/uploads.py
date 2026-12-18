@@ -412,6 +412,7 @@ def convert_upload_pdf(upload_id: str, req: PdfConvert, user: CurrentUser) -> di
     upload (inventory, issues, needs, floors) so the layer-mapping step follows. Each call makes a NEW upload (id in the answer); the PDF and floors built from earlier conversions stay as they were."""
     with session() as db:
         owned(db, UploadRow, upload_id, user.id, "unknown upload_id")
+    _check_quota(user.id)  # each conversion stores a new upload, so it counts like one
     src = upload_path(upload_id)  # the PDF upload stays as uploaded; every conversion is a new upload
     if not src.is_file():
         raise HTTPException(404, "unknown upload_id")

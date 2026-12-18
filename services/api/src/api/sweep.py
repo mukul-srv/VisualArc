@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select
 
+from api.access import INVITE_DAYS
 from api.bakes import delete_bakes
 from api.db import (
     CommentRow,
@@ -50,6 +51,7 @@ class _DryRun(Exception):
 def _purge(db, now: datetime, found: dict[str, list[str]]) -> None:
     """Delete rows past retention. Files are listed in `found` for the caller to remove after the commit."""
     cutoff = now - timedelta(days=30)
+    invite_cutoff = now - timedelta(days=INVITE_DAYS)
     pids = list(db.scalars(select(ProjectRow.id).where(ProjectRow.deleted_at < cutoff)))
     linked = set(db.scalars(select(ProjectGenerationRow.generation_id).where(ProjectGenerationRow.project_id.in_(pids))))
     if pids:
@@ -66,9 +68,9 @@ def _purge(db, now: datetime, found: dict[str, list[str]]) -> None:
     if gids:
         db.execute(delete(GenerationRow).where(GenerationRow.id.in_(gids)))
     invites = [f"{p}/{e}" for p, e in db.execute(select(ProjectInviteRow.project_id, ProjectInviteRow.email).where(
-        ProjectInviteRow.created_at < cutoff))]
+        ProjectInviteRow.created_at < invite_cutoff))]
     if invites:
-        db.execute(delete(ProjectInviteRow).where(ProjectInviteRow.created_at < cutoff))
+        db.execute(delete(ProjectInviteRow).where(ProjectInviteRow.created_at < invite_cutoff))
     found["projects"], found["generations"], found["invites"] = pids, gids, invites
 
 

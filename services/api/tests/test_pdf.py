@@ -261,6 +261,14 @@ def test_each_conversion_is_a_new_upload_and_a_refused_one_leaves_nothing(client
     assert set(tmp_path.iterdir()) == before  # no new upload, no stray note
 
 
+def test_a_conversion_counts_towards_the_upload_cap(client, monkeypatch):
+    pdf_uid = _upload(client).json()["upload_id"]
+    monkeypatch.setenv("MAX_USER_UPLOADS", "1")  # the PDF itself fills it
+    body = {"page": 1, "scale": {"kind": "ratio", "ratio": 100}, "confirmed": True}
+    r = client.post(f"/api/v1/uploads/{pdf_uid}/pdf", json=body)
+    assert r.status_code == 429 and "too many uploads" in r.json()["detail"]
+
+
 def test_two_points_too_close_or_out_of_range_are_refused():
     with pytest.raises(InputError, match="further apart"):
         ratio_from_two_points((0, 0), (0.01, 0), 3000)

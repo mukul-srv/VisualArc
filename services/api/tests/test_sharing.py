@@ -185,6 +185,26 @@ def test_pending_invite_converts_on_oauth_first_login(proj, owner):
     assert v["invites"] == [] and v["collaborators"][0]["user_id"] == user.id
 
 
+def test_an_expired_invite_is_not_claimed(proj, owner):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from api.auth import OAuthProfile, user_for_profile
+    from api.db import ProjectInviteRow
+
+    email = "oauth-late@example.com"
+    _grant(owner, proj, email, "viewer")
+    with session() as db:
+        db.execute(update(ProjectInviteRow).where(ProjectInviteRow.email == email)
+                   .values(created_at=datetime.now(UTC) - timedelta(days=31)))
+        db.commit()
+    user = user_for_profile("github", OAuthProfile("gh-late", email, True, "N"))
+    assert not isinstance(user, str)
+    assert owner.get(f"{P}/{proj}/access").json()["collaborators"] == []
+
+
+
 def test_no_per_user_project_share_limit(owner, tmp_path, monkeypatch):
     """The cap is per project; an owner can share any number of projects, each with its own link."""
     _, email = _user(tmp_path, monkeypatch)
