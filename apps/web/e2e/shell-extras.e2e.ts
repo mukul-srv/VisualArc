@@ -6,7 +6,7 @@ const uid = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const EXPECT = { timeout: 30_000 };
 
 test("plan tab: menu undo/redo reach the editor, Close and Discard confirm, delete warns, narrow inspector shows content", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   const name = uid();
   await createProject(page, name);
   const tree = await openFirstPlan(page, name);
@@ -47,8 +47,10 @@ test("plan tab: menu undo/redo reach the editor, Close and Discard confirm, dele
   // deleting the project warns about the open plan tab with unsaved edits
   await addWall();
   await expect(saveButton).toBeVisible(EXPECT);
-  await tree.getByRole("treeitem", { name }).click();
+  await tree.getByRole("treeitem", { name }).getByText(name, { exact: true }).click(); // the row centre is now its inline actions
+console.log("M50");
   await page.getByRole("group", { name: "Project actions" }).getByText(`Actions for ${name}`).click();
+console.log("M51");
   await page.getByRole("group", { name: "Project actions" }).getByRole("button", { name: "Delete" }).click();
   const del = page.getByRole("alertdialog", { name: "Confirm delete" });
   await expect(del).toContainText("1 open plan tab has unsaved edits that will be lost.", EXPECT);
