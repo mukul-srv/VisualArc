@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { can, sortFloors, viewerUrl, type Floor, type Role } from "../lib/project";
 import { HELP } from "../lib/help";
+import { menuTarget } from "../lib/menu-keys";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MoreMenu } from "./MoreMenu";
 import { PlanPreview } from "./PlanPreview";
@@ -50,11 +51,19 @@ export function ProjectToolbar(p: {
 
 export function ProjectTabs({ role, tab, onSelect }: { role: Role; tab: TabId; onSelect: (t: TabId) => void }) {
   const { help, about } = useHelp();
+  const list = tabsFor(role);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const i = menuTarget(list.findIndex((t) => t.id === tab), list.length, e.key);
+    if (i === null || e.altKey) return;
+    e.preventDefault();
+    onSelect(list[i].id);
+    document.getElementById(`tab-${list[i].id}`)?.focus();
+  };
   return (
     <>
-      <div role="tablist" aria-label="Project sections" data-segmented className={styles.row}>
+      <div role="tablist" aria-label="Project sections" data-segmented className={styles.row} onKeyDown={onKeyDown}>
         {tabsFor(role).map((t) => (
-          <button key={t.id} role="tab" type="button" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`panel-${t.id}`}
+          <button key={t.id} role="tab" type="button" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1}
             style={{ fontWeight: tab === t.id ? 700 : 400 }} onClick={() => onSelect(t.id)} {...about(t.help)}>
             {t.label}
           </button>

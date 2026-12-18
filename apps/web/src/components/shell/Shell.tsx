@@ -241,6 +241,11 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   const [stars, setStars] = useState(() => loadStars(userId));
   const [visits, setVisits] = useState(() => loadVisits(userId));
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [notice]);
   // written when the user changes something, never from an effect, so merely loading cannot overwrite what is stored
   const persist = (key: string, value: unknown, what: string) => {
     if (!save(key, value)) setNotice(`Could not save ${what} in this browser; the change lasts until the page closes`);

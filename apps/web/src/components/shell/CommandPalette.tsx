@@ -78,7 +78,7 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
       document.getElementById(`palette-${next.id}`)?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter" && items[active]) {
       e.preventDefault();
-      if (typed || picked) run(items[active]); // without a query, only a row picked with the arrows runs
+      run(items[active]);
     }
   };
   return (

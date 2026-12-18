@@ -100,7 +100,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
 
   if (!manifest)
     return (
-      <main className={styles.page}>
+      <section aria-label="Project" className={styles.page}>
         {notFound ? (
           <>
             <h1>Project not found</h1>
@@ -113,14 +113,14 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
             <button type="button" onClick={retry}>Try again</button>
           </div>
         ) : <p role="status">Loading…</p>}
-      </main>
+      </section>
     );
   const role = manifest.role ?? "viewer";
   const { edit, manage } = can(role);
   // a tab the role cannot see (e.g. #sharing for an editor) falls back to Floors
   const shown: TabId = tabsFor(role).some((t) => t.id === tab) ? tab : "floors";
   return (
-    <main className={styles.page}>
+    <section aria-label="Project" className={styles.page}>
       <header className={styles.titleBlock}>
         <div className={styles.projectName}>
           <h1>{manifest.name}</h1>
@@ -211,6 +211,6 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
         )}
         {shown === "sharing" && manage && <AccessPanel projectId={id} />}
       </section>
-    </main>
+    </section>
   );
 }
