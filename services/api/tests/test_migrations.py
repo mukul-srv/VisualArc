@@ -36,7 +36,7 @@ def test_models_match_migrations_and_last_step_round_trips(monkeypatch):
         with eng.connect() as conn:
             diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
             assert diff == [], diff
-        command.downgrade(cfg, "-1")
+        command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
         eng.dispose()
     finally:
