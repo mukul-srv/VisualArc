@@ -40,11 +40,11 @@ for (const [name, viewport, deviceScaleFactor] of [["desktop", { width: 1366, he
     test.setTimeout(240_000);
     const ctx = await browser.newContext({ storageState: "e2e/.auth/owner.json", viewport, deviceScaleFactor });
     const page = await ctx.newPage();
-    const gid = await generateFixture(page);
+    await generateFixture(page);
     await expect(page.getByRole("button", { name: "Model info" })).toBeVisible({ timeout: 90_000 });
     await page.getByRole("note").getByRole("button", { name: "Save as project" }).click();
     await page.getByLabel("Project name").fill(`e2e-still-${Date.now()}-${name}`);
-    await page.getByRole("tabpanel", { name: `Model ${gid.slice(0, 8)}` }).evaluate((first) => {
+    await page.getByRole("tabpanel").filter({ has: page.getByRole("button", { name: "Model info" }) }).evaluate((first) => {
       const seen = new Set<string>();
       (window as unknown as { __seen: Set<string> }).__seen = seen;
       const area = first.parentElement!;

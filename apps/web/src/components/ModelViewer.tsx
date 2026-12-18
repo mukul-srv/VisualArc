@@ -274,7 +274,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [view, setView] = useState<View>({ mode: "whole", activeId: null, gap: GAP.default, ghost: false });
   const viewRef = useRef(view);
   const buildingRef = useRef<Building | null>(null);
-  const applyView = useRef<(v: View, reframe: boolean) => void>(() => {});
+  const applyView = useRef<(v: View, reframe: boolean, keepSelection?: boolean) => void>(() => {});
   const floorId = view.activeId;
   const share = useRef<string | null>(null); // read-only link token
   const syncSeq = useRef(0); // latest background manifest refresh; older answers are dropped
@@ -533,7 +533,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (trim) trim.visible = useDefaults;
       });
       if (keep) highlight(keep);
-      applyView.current(viewRef.current, false); // new materials need the ghost state
+      applyView.current(viewRef.current, false, true); // new materials need the ghost state; the selection stays (a quality step-down lands here too)
       bk.changed();
     };
     const clearSelection = () => {
@@ -977,7 +977,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       cutApply();
       bk.sync(); // the roof comes or goes with the cut
     };
-    applyView.current = (v, reframe) => {
+    applyView.current = (v, reframe, keepSelection = false) => {
       wake();
       if (!model) return;
       const b = buildingRef.current;
@@ -991,8 +991,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       }
       model.updateMatrixWorld(true);
       cutApply();
-      clearSelection();
-      setPanel(null);
+      if (!keepSelection) {
+        clearSelection();
+        setPanel(null);
+      }
       frame(reframe);
     };
     let lastSky = 1;

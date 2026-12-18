@@ -15,7 +15,7 @@ test.describe("desktop", () => {
     await expect(page.getByTestId("viewer-name")).toHaveText("demo_villa");
     for (const name of ["Walk", "View", "Scene", "Tools"]) await expect(bar(page).getByRole("button", { name, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0); // not the owner of a project
-    await expect(page.getByRole("button", { name: /^Theme:/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Dark theme" })).toBeVisible();
     await expect(page.getByRole("complementary", { name: "Model sheet" })).toBeHidden();
     await expect(page.getByRole("button", { name: "Roof", exact: true })).toBeHidden(); // items live in their menu
   });

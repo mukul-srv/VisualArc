@@ -155,7 +155,7 @@ test("explorer and tabs: floor plan edit marks the tab, 3D and back keep it, clo
   await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
 });
 
-test("panel: a blocked plan save lists its issues and the failed job, and the status bar returns to Ready", async ({ page }) => {
+test("panel: a refused plan save shows why, lists the failed job, and the status bar returns to Ready", async ({ page }) => {
   test.setTimeout(120_000);
   const name = uid();
   await createProject(page, name);
@@ -166,15 +166,13 @@ test("panel: a blocked plan save lists its issues and the failed job, and the st
   const canvas = page.getByLabel("Editable plan");
   await expect(canvas).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "Add wall", exact: true }).click();
-  await page.getByLabel("New wall thickness").fill("1000"); // thicker than any wall the engine pairs: it cannot be built
+  await page.getByLabel("New wall thickness").fill("1000"); // thicker than the 600 mm the server accepts: the save is refused
   await canvas.click({ position: { x: 60, y: 60 } });
   await canvas.click({ position: { x: 200, y: 60 } });
   await page.getByRole("button", { name: /^Save \(1 change\)/ }).click();
-  await expect(page.getByText("Nothing was saved:")).toBeVisible({ timeout: 90_000 }); // an unbuildable wall blocks the save
-  await expect(page.getByRole("alert").filter({ hasText: "Nothing was saved:" })).toContainText("Wall cannot be built as drawn");
+  await expect(page.getByRole("alert").filter({ hasText: "thickness must be between 50 and 600 mm" })).toBeVisible({ timeout: 90_000 }); // the server refuses the wall
 
   await menuItem(page, "View", "Toggle panel");
-  await expect(page.getByRole("tab", { name: /^Issues \(\d+\)/ })).toBeVisible(); // the active tab's issues
   await page.getByRole("tab", { name: "Jobs" }).click();
   await expect(page.getByRole("list", { name: "Jobs" }).getByText(/^Save plan edits: Failed/)).toBeVisible();
   await expect(page.getByRole("contentinfo").getByRole("status")).toHaveText("Ready");

@@ -22,6 +22,7 @@ test("sign-up needs consent; the data downloads and the account deletes from the
 
   await page.getByRole("button", { name: "Delete account" }).click();
   const dialog = page.getByRole("alertdialog", { name: "Delete account" });
+  await dialog.getByLabel("Your password").fill("ten-chars!!"); // deleting needs proof of the password
   await dialog.getByRole("button", { name: "Delete account" }).click();
   await expect(page).toHaveURL("/", { timeout: 30_000 });
   expect(await (await page.request.get("/api/v1/auth/me")).json()).toBeNull();

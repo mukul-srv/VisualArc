@@ -27,7 +27,16 @@ export async function createProject(page: Page, name: string, file?: string) {
   await page.getByLabel("Project name").fill(name);
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+$/, { timeout: 30_000 }); // the first visit compiles the route in dev
+  await openInspector(page);
   return page.url().split("/projects/")[1].split(/[?#]/)[0];
+}
+
+/** A project page starts with its inspector collapsed (nothing to inspect yet); open it. */
+export async function openInspector(page: Page) {
+  const toggle = page.getByRole("button", { name: "Inspector", exact: true });
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
 /** Pick a menu command through the menu bar (mouse). The menu closes after the click. */

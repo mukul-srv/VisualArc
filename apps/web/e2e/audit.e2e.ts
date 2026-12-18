@@ -188,9 +188,10 @@ test("share link opens logged out with no shell and no edit controls", async ({ 
   const pid = await createProject(page, name);
   await page.goto(`/app/projects/${pid}`);
   await page.getByRole("button", { name: "Share", exact: true }).click();
-  // create the link through the Sharing UI
-  await page.getByRole("button", { name: "Create read-only link" }).click();
-  const link = page.getByLabel("Share link");
+  // create the link in the Share dialog
+  const dialog = page.getByRole("dialog", { name: "Share" });
+  await dialog.getByRole("button", { name: "Create link" }).click();
+  const link = dialog.getByRole("textbox", { name: "Share link" });
   await expect(link).toBeVisible({ timeout: 30_000 });
   const href = await link.inputValue();
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });

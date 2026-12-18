@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { clickUntil, createProject, e2eEmail, openFirstPlan } from "./helpers";
+import { clickUntil, createProject, e2eEmail, openFirstPlan, openInspector } from "./helpers";
 
 const SLOW = { timeout: 60_000 };
 
@@ -33,6 +33,7 @@ test("comments: anchors, kept drafts, and the viewer, project and 400px states",
   const context = await browser.newContext({ storageState: "e2e/.auth/viewer.json" });
   const viewer = await context.newPage();
   await viewer.goto(`/app/projects/${id}`);
+  await openInspector(viewer);
   const theirs = viewer.getByRole("complementary", { name: "Inspector" });
   await theirs.getByRole("tab", { name: "Comments" }).click(SLOW);
   await expect(theirs).toContainText("turned commenting off for your access", SLOW);
@@ -77,6 +78,7 @@ test("comments: anchors, kept drafts, and the viewer, project and 400px states",
   await expect(list).toContainText("On element ");
   // a chosen kind that disappears blocks posting instead of falling back
   await page.getByRole("tab", { name: new RegExp(`^${name}$`) }).click();
+  await openInspector(page); // a project tab starts with its inspector collapsed
   await expect(panel).toContainText("is not selected in this view, so nothing can be posted", SLOW);
   await expect(box).toHaveCount(0);
   await expect(post).toBeDisabled();
