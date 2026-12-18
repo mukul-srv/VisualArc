@@ -481,6 +481,10 @@ class Settings:
     # what drives cost. Rejected before interpretation, as InputError (exit 3 / 422).
     # File size is a backstop (~170 B/entity in the fixtures); CLI --max-mb overrides.
     max_dxf_bytes: int = 5 * 1024 * 1024
+    # the other kinds are larger on disk for the same plan (PROVISIONAL, round values)
+    max_dwg_bytes: int = 20 * 1024 * 1024
+    max_pdf_bytes: int = 50 * 1024 * 1024
+    max_ifc_bytes: int = 50 * 1024 * 1024
     dwg_convert_timeout_s: float = 120.0  # ODA File Converter run; PROVISIONAL, a round value
     # IFC/PDF parser child process (engine/isolate.py); PROVISIONAL, round values
     parser_timeout_s: float = 120.0
