@@ -190,6 +190,18 @@ def test_edit_coordinates_are_bounded_for_new_requests_only():
     EditsRequest.model_validate({"edits": [far]}, context={"stored": True})  # stored edits replay as saved
 
 
+def test_stored_out_of_range_values_load_and_are_said():
+    wall = {"op": "add_wall", "id": "e1", "start": [0, 0], "end": [1000, 0], "thickness": 5000}
+    with pytest.raises(ValidationError, match="thickness"):
+        EditsRequest.model_validate({"edits": [wall]})
+    op = EditsRequest.model_validate({"edits": [wall]}, context={"stored": True}).edits[0]
+    assert op.thickness == 5000
+    door = {"op": "add_opening", "id": "e2", "kind": "door", "wall": {"start": [0, 0], "end": [1000, 0], "thickness": 200, "handles": ["A"]},
+            "start": [100, 0], "end": [900, 0], "height": 99999}
+    with pytest.raises(ValidationError):
+        EditsRequest.model_validate({"edits": [door]})
+
+
 # --- openings of a real drawing -------------------------------------------------------------------------
 
 OPENINGS = INPUT / "fixture_openings.dxf"

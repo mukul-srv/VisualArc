@@ -44,6 +44,17 @@ def _bounded(v: float, info: ValidationInfo) -> float:
     return v
 
 
+def _range(lo: float, hi: float, what: str):
+    """New requests only: a stored value out of range still loads (apply records an issue for it)."""
+    def check(v: float | None, info: ValidationInfo):
+        if v is not None and not (info.context or {}).get("stored") and not lo <= v <= hi:
+            raise ValueError(f"{what} must be between {lo:g} and {hi:g} mm")
+        return v
+    return AfterValidator(check)
+
+
+_THICK = _range(_T_MIN, _T_MAX, "thickness")
+Thick = Annotated[float, Field(allow_inf_nan=False), _THICK]
 F = Annotated[float, Field(allow_inf_nan=False), AfterValidator(_bounded)]
 Pt = tuple[F, F]
 
@@ -91,7 +102,7 @@ class WallRef(_M):
 
     start: Pt
     end: Pt
-    thickness: float = Field(ge=_T_MIN, le=_T_MAX, allow_inf_nan=False)
+    thickness: Thick
     handles: list[str] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
@@ -133,8 +144,8 @@ class OpSwing(_M):
 
 
 class _Dims(_M):
-    height: float | None = Field(None, gt=0, le=HEIGHT_MAX, allow_inf_nan=False)
-    sill_height: float | None = Field(None, ge=0, le=HEIGHT_MAX, allow_inf_nan=False)
+    height: Annotated[float | None, Field(gt=0, allow_inf_nan=False), _range(0, HEIGHT_MAX, "height")] = None
+    sill_height: Annotated[float | None, Field(ge=0, allow_inf_nan=False), _range(0, HEIGHT_MAX, "sill height")] = None
     swing: OpSwing | None = None  # doors only; None = keep the swing read from the drawing
 
 
@@ -143,7 +154,7 @@ class SetWall(_Op):
     target: WallRef
     start: Pt
     end: Pt
-    thickness: float = Field(ge=_T_MIN, le=_T_MAX, allow_inf_nan=False)
+    thickness: Thick
 
     @model_validator(mode="after")
     def _line(self) -> "SetWall":
@@ -155,7 +166,7 @@ class AddWall(_Op):
     op: Literal["add_wall"]
     start: Pt
     end: Pt
-    thickness: float = Field(ge=_T_MIN, le=_T_MAX, allow_inf_nan=False)
+    thickness: Thick
     note: str | None = Field(None, max_length=200)  # set = the user confirmed a suggestion: measured from a picture, not typed
 
     @model_validator(mode="after")
@@ -743,6 +754,14 @@ def apply_geometry_edits(
         return min(hits, key=lambda m: math.dist(centre(m), mid))
 
     for op in ops:
+        odd = [n for n, v, lo, hi in (("thickness", getattr(op, "thickness", None), _T_MIN, _T_MAX),
+                                      ("height", getattr(op, "height", None), 0, HEIGHT_MAX),
+                                      ("sill height", getattr(op, "sill_height", None), 0, HEIGHT_MAX))
+               if v is not None and not lo <= v <= hi]
+        if odd:  # stored before the bounds: applied as saved, but said
+            issues.append(Issue(code="edit_value_out_of_range", severity="warning",
+                                message=f"edit {op.id} ({op.op}): {', '.join(odd)} is outside the usual range; applied as saved",
+                                sources=[_ref(op.id)]))
         turned = (
             (op.op in ("remove_wall", "set_wall") and (_axis(op.target.start, op.target.end, tol) is None
                                                        or (op.op == "set_wall" and _axis(op.start, op.end, tol) is None)))
