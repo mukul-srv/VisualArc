@@ -140,8 +140,13 @@ def test_reader_floor_params():
     assert "elevation_defaulted" not in {i.code for i in p.issues}
 
 
-def test_concurrent_floor_adds_keep_both_floors(client):
+def test_concurrent_floor_adds_keep_both_floors(client, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
+
+    from api import jobs
+
+    # the helper swaps jobs.submit per call; two threads doing that race, so fix it once (jobs run inline)
+    monkeypatch.setattr(jobs, "submit", lambda job_id: None)
 
     pid = _pid(client)
     ups = [_upload(client, "fixture_a.dxf") for _ in range(2)]
