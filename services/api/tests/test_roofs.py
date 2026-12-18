@@ -261,7 +261,7 @@ def test_only_the_top_floor_has_a_roof_through_add_remove_and_regenerate(client)
     assert roof["kind"] == "hip" and roof["pitch"] == {"value": 25.0, "unit": "deg", "source": "user_provided"}
     # removing the top floor moves the roof down to the new highest floor
     fid = next(f["id"] for f in c.get(f"{P}/{pid}").json()["floors"] if f["name"] == "First")
-    assert c.delete(f"{P}/{pid}/floors/{fid}").status_code == 204
+    assert c.delete(f"{P}/{pid}/floors/{fid}").status_code == 200
     assert _roofs(c, pid) == {"Ground": 1, "Cellar": 0}
 
 
@@ -305,7 +305,7 @@ def test_removing_the_top_floor_reports_a_roof_that_cannot_move(client):
     _add(c, pid2, "Ground", 0)
     _add(c, pid2, "First", 3200)
     fid2 = next(f["id"] for f in c.get(f"{P}/{pid2}").json()["floors"] if f["name"] == "First")
-    assert c.delete(f"{P}/{pid2}/floors/{fid2}").status_code == 204
+    assert c.delete(f"{P}/{pid2}/floors/{fid2}").status_code == 200
 
 
 @pytest.mark.parametrize("which", ["fixture", "synthetic"])

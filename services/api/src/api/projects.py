@@ -18,8 +18,7 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -69,15 +68,20 @@ public_router = APIRouter(prefix="/api/v1")
 _PARAMS = ("building_type", "door_height", "window_height", "units", *PARAMS)
 
 
+_Version = Annotated[int, Query(ge=1, le=2**31 - 1)]  # int4: a larger number would reach Postgres and give 500
+_VersionPath = Annotated[int, Path(ge=1, le=2**31 - 1)]
+
+
 class ProjectRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
 
 
 class FloorRequest(GenerationRequest):
+    model_config = ConfigDict(str_strip_whitespace=True)
     floor_name: str = Field(min_length=1, max_length=100)
     # None: next elevation = highest existing floor + the preset floor-to-floor, tagged `defaulted`
-    elevation: float | None = Field(None, allow_inf_nan=False, description="mm")
+    elevation: float | None = Field(None, allow_inf_nan=False, ge=-1e7, le=1e7, description="mm")
 
 
 def _params(req: GenerationRequest) -> dict:
@@ -367,7 +371,7 @@ def post_project(req: ProjectRequest, user: CurrentUser):
 
 
 class FromGeneration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     generation_id: str
     name: str = Field(min_length=1, max_length=100, description="project name")
 
@@ -410,34 +414,31 @@ def project_from_generation(req: FromGeneration, user: CurrentUser):
 
 
 @router.get("/projects")
-def list_projects(user: CurrentUser):
+def list_projects(user: CurrentUser, limit: Annotated[int, Query(ge=1, le=500)] = 100,
+                  offset: Annotated[int, Query(ge=0, le=100_000)] = 0):
+    """Newest first; the page is cut in SQL and only the needed columns are read (not the project documents)."""
     with session() as db:
-        rows = db.scalars(select(ProjectRow).where(ProjectRow.deleted_at.is_(None), or_(
-            ProjectRow.owner_id == user.id,
-            ProjectRow.id.in_(select(ProjectGrantRow.project_id).where(
-                ProjectGrantRow.user_id == user.id))))).all()
-        ids = [r.id for r in rows]
-        latest = {v.project_id: v for v in db.execute(  # columns only: snapshots can be large
-            select(ProjectVersionRow.project_id, ProjectVersionRow.number, ProjectVersionRow.created_at)
-            .where(ProjectVersionRow.project_id.in_(ids))
-            .ext(distinct_on(ProjectVersionRow.project_id))
-            .order_by(ProjectVersionRow.project_id, ProjectVersionRow.number.desc()))}
+        latest = (select(ProjectVersionRow.project_id, ProjectVersionRow.number, ProjectVersionRow.created_at)
+                  .ext(distinct_on(ProjectVersionRow.project_id))
+                  .order_by(ProjectVersionRow.project_id, ProjectVersionRow.number.desc()).subquery())
+        updated = func.coalesce(latest.c.created_at, ProjectRow.created_at)
+        rows = db.execute(
+            select(ProjectRow.id, ProjectRow.owner_id, ProjectRow.data["name"].astext,
+                   func.jsonb_array_length(ProjectRow.data["floors"]), latest.c.number, updated)
+            .outerjoin(latest, latest.c.project_id == ProjectRow.id)
+            .where(ProjectRow.deleted_at.is_(None), or_(
+                ProjectRow.owner_id == user.id,
+                ProjectRow.id.in_(select(ProjectGrantRow.project_id).where(ProjectGrantRow.user_id == user.id))))
+            .order_by(updated.desc(), ProjectRow.id).limit(limit).offset(offset)).all()
         roles = dict(db.execute(select(ProjectGrantRow.project_id, ProjectGrantRow.role).where(
-            ProjectGrantRow.user_id == user.id, ProjectGrantRow.project_id.in_(ids))).all())
-        out = []
-        for r in rows:
-            v = latest.get(r.id)
-            out.append({
-                "id": r.id, "role": "owner" if r.owner_id == user.id else roles.get(r.id), "name": r.data["name"], "floor_count": len(r.data["floors"]),
-                "version": v.number if v else 0,
-                "updated_at": (v.created_at if v else r.created_at).isoformat(),
-                "thumbnail": None,
-            })
-    return sorted(out, key=lambda p: p["updated_at"], reverse=True)
+            ProjectGrantRow.user_id == user.id, ProjectGrantRow.project_id.in_([r[0] for r in rows]))).all())
+    return [{"id": pid, "role": "owner" if owner == user.id else roles.get(pid), "name": name, "floor_count": n_floors,
+             "version": number or 0, "updated_at": at.isoformat(), "thumbnail": None}
+            for pid, owner, name, n_floors, number, at in rows]
 
 
 @public_router.get("/projects/{pid}")
-def get_project(pid: str, who: Principal, version: int | None = None):
+def get_project(pid: str, who: Principal, version: _Version | None = None):
     """Current manifest, or the snapshot of `?version=N` (read-only history)."""
     with session() as db:
         row = owned(db, ProjectRow, pid, who, "unknown project", need="viewer")
@@ -484,7 +485,7 @@ def rename_floor(pid: str, floor_id: str, req: FloorRename, user: CurrentUser):
     return {"id": floor_id, "name": name}
 
 
-@router.delete("/projects/{pid}/floors/{floor_id}", status_code=204)
+@router.delete("/projects/{pid}/floors/{floor_id}")
 def remove_floor(pid: str, floor_id: str, user: CurrentUser):
     """Remove a floor from the current state; a new version. Older versions and the generated
     files stay, so a restore brings the floor back."""
@@ -518,9 +519,7 @@ def remove_floor(pid: str, floor_id: str, user: CurrentUser):
                     "materials": materials, "lighting": lighting, "furnish_as": furnish_as,
                     "furniture": furniture, "viewpoints": viewpoints}
         _version(db, row, user.id, f"Removed floor {gone['name']}")
-    if issues:  # nothing is lost silently: the removal went through, the roof did not move
-        return JSONResponse({"issues": issues})
-    return Response(status_code=204)
+    return {"issues": issues}  # always this shape; a warning means the removal went through, the roof did not move
 
 
 @router.delete("/projects/{pid}", status_code=204)
@@ -548,7 +547,7 @@ def list_versions(pid: str, user: CurrentUser):
 
 
 @router.get("/projects/{pid}/versions/{number}")
-def get_version(pid: str, number: int, user: CurrentUser):
+def get_version(pid: str, number: _VersionPath, user: CurrentUser):
     with session() as db:
         owned(db, ProjectRow, pid, user.id, "unknown project", need="viewer")
         v = _version_row(db, pid, number)
@@ -594,7 +593,7 @@ def _diff(a, b, path: tuple = ()) -> list[dict]:
 
 
 @router.get("/projects/{pid}/versions/{a}/diff/{b}")
-def diff_versions(pid: str, a: int, b: int, user: CurrentUser):
+def diff_versions(pid: str, a: _VersionPath, b: _VersionPath, user: CurrentUser):
     """What version `b` records differently from `a` (the snapshots only: the canonical models in the
     generation blobs are not compared)."""
     with session() as db:
@@ -605,7 +604,7 @@ def diff_versions(pid: str, a: int, b: int, user: CurrentUser):
 
 
 @router.post("/projects/{pid}/versions/{number}/restore", status_code=201)
-def restore_version(pid: str, number: int, user: CurrentUser, response: Response):
+def restore_version(pid: str, number: _VersionPath, user: CurrentUser, response: Response):
     """New version copying an old snapshot; history is never rewritten. The current state: no new version."""
     with session() as db, db.begin():
         row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")

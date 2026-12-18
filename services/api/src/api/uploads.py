@@ -221,6 +221,7 @@ class FloorConfirm(BaseModel):
 
 
 class SplitRequest(GenerationRequest):
+    model_config = ConfigDict(str_strip_whitespace=True)
     upload_id: str = ""  # unused: the path names the upload
     project_name: str = Field(min_length=1, max_length=100)
     floors: list[FloorConfirm]
@@ -324,7 +325,7 @@ def split_upload(upload_id: str, req: SplitRequest, user: CurrentUser):
 
 
 class IfcImport(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     project_name: str = Field(min_length=1, max_length=100)
 
 

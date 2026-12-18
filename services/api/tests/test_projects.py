@@ -228,3 +228,33 @@ def test_edit_during_generation_every_time_gives_409(client, monkeypatch):
     assert r.job["status"] == "failed" and "changed" in r.job["error"]
     names = [f["name"] for f in client.get(f"{P}/{pid}").json()["floors"]]
     assert len(names) == 1 and names[0].startswith("R")  # the new floor was not half-written
+
+
+def test_version_bounds_names_elevation_and_remove_floor_shape(client):
+    pid = _pid(client)
+    up = _upload(client, "fixture_a.dxf")
+    assert client.get(f"{P}/{pid}?version=99999999999999999999").status_code == 422
+    assert client.get(f"{P}/{pid}?version=0").status_code == 422
+    assert client.get(f"{P}/{pid}/versions/99999999999999999999").status_code == 422
+    assert client.get(f"{P}/{pid}/versions/1/diff/99999999999999999999").status_code == 422
+    assert client.post(f"{P}/{pid}/versions/99999999999999999999/restore").status_code == 422
+    assert client.post(P, json={"name": "   "}).status_code == 422
+    assert client.post(P, json={"name": "  Padded  "}).status_code == 201
+    r = add_floor(client, pid, json={"upload_id": up, "floor_name": "G", "elevation": 1e300, **H})
+    assert r.status_code == 422
+    ok = add_floor(client, pid, json={"upload_id": up, "floor_name": "  G  ", "elevation": 0, **H})
+    assert ok.status_code == 201 and ok.json()["floor"]["name"] == "G"
+    r = client.delete(f"{P}/{pid}/floors/{ok.json()['floor']['id']}")
+    assert r.status_code == 200 and r.json() == {"issues": []}
+
+
+def test_project_list_is_paged_in_sql_newest_first(client):
+    ids = [client.post(P, json={"name": f"L{i}"}).json()["project_id"] for i in range(3)]
+    full = client.get(P).json()
+    mine = [p["id"] for p in full if p["id"] in ids]
+    assert mine == ids[::-1]  # newest first
+    assert all({"id", "role", "name", "floor_count", "version", "updated_at", "thumbnail"} == set(p) for p in full)
+    first = client.get(f"{P}?limit=1").json()
+    assert [p["id"] for p in first] == [full[0]["id"]]
+    assert [p["id"] for p in client.get(f"{P}?limit=1&offset=1").json()] == [full[1]["id"]]
+    assert client.get(f"{P}?limit=0").status_code == 422 and client.get(f"{P}?limit=501").status_code == 422

@@ -55,7 +55,7 @@ def test_rename_floor_is_a_new_version(proj):
 def test_remove_floor_versioned_ids_unique_and_restorable(proj):
     c, pid, g, f = proj
     n = len(_versions(c, pid))
-    assert c.delete(f"{P}/{pid}/floors/{g['id']}").status_code == 204
+    assert c.delete(f"{P}/{pid}/floors/{g['id']}").status_code == 200
     cur = c.get(f"{P}/{pid}").json()
     assert [x["id"] for x in cur["floors"]] == [f["id"]] and g["id"] not in cur["params"]
     assert _versions(c, pid)[0]["message"] == "Removed floor Ground"
@@ -81,7 +81,7 @@ def test_floor_edits_need_editor():
         assert c.patch(f"{P}/{pid}/floors/{g['id']}", json={"name": "X"}).status_code == 404
         assert c.delete(f"{P}/{pid}/floors/{g['id']}").status_code == 404
     assert editor.patch(f"{P}/{pid}/floors/{g['id']}", json={"name": "X"}).status_code == 200
-    assert editor.delete(f"{P}/{pid}/floors/{g['id']}").status_code == 204
+    assert editor.delete(f"{P}/{pid}/floors/{g['id']}").status_code == 200
 
 
 def test_standalone_model_becomes_a_project():
