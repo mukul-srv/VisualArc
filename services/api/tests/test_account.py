@@ -192,3 +192,15 @@ def test_oauth_account_deletes_with_emailed_code_only(monkeypatch):
     code = re.search(r"\d{6}", mails[-1][2]).group()
     assert c.request("DELETE", f"{A}/account", json={"code": "000000" if code != "000000" else "111111"}).status_code == 403
     assert c.request("DELETE", f"{A}/account", json={"code": code}).status_code == 204
+
+
+def test_delete_refused_while_an_editor_job_runs_on_my_project():
+    from api.db import JobRow
+    owner, editor = _user("jo@example.com"), _user("je@example.com")
+    pid = _project(owner, "Busy")
+    assert owner.put(f"{P}/{pid}/access", json={"email": "je@example.com", "role": "editor"}).status_code == 200
+    with session() as db:
+        db.add(JobRow(id="j" * 32, owner_id=editor.uid, project_id=pid, kind="floor", status="running",
+                      stage="x", progress=0, request={}))
+        db.commit()
+    assert owner.request("DELETE", f"{A}/account", json=PWBODY).status_code == 409

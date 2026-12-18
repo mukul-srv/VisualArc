@@ -97,6 +97,22 @@ async def _auth_headers(request: Request, call_next):
     return response
 
 
+def _allowed_origins() -> set[str]:
+    return {o.strip().rstrip("/") for o in _ORIGINS.split(",") if o.strip()} | {
+        os.environ.get("WEB_BASE_URL", "http://localhost:3000").rstrip("/")}
+
+
+@app.middleware("http")
+async def _origin_check(request: Request, call_next):
+    """CSRF depth on top of SameSite=Lax: a cookie-bearing write from a foreign Origin is refused.
+    shortcut: requests with no Origin (non-browser clients) pass; browsers always send it on cross-origin writes."""
+    origin = request.headers.get("origin")
+    if (request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None
+            and auth.COOKIE in request.cookies and origin.rstrip("/") not in _allowed_origins()):
+        return JSONResponse({"detail": "origin not allowed"}, status_code=403)
+    return await call_next(request)
+
+
 @app.exception_handler(Busy)
 async def _busy(_: Request, e: Busy) -> JSONResponse:
     return JSONResponse({"detail": str(e)}, status_code=429)

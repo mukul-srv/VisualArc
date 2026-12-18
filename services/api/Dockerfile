@@ -22,6 +22,7 @@ COPY services/api/pyproject.toml services/api/uv.lock services/api/README.md ./
 COPY services/api/src ./src
 COPY services/api/alembic.ini ./
 COPY services/api/alembic ./alembic
+COPY services/api/data ./data
 RUN uv sync --frozen --no-dev
 RUN useradd --system --no-create-home app && mkdir -p /repo/var && chown -R app /repo/services/api /repo/var
 USER app

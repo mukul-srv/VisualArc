@@ -458,3 +458,41 @@ def test_login_locks_email_after_10_failures(monkeypatch):
     assert c.post(f"{A}/login", json=good).status_code == 429  # locked even for the right password
     assert c.post(f"{A}/login", json={"email": "other@example.com", "password": PW}).status_code == 401
     auth._fails.clear()
+
+
+def test_foreign_origin_cannot_write_with_a_session_cookie(client):
+    _register(client, "csrf@example.com")
+    evil = {"Origin": "https://evil.example"}
+    assert client.post(f"{A}/logout", headers=evil).status_code == 403
+    assert client.get(f"{A}/me").status_code == 200  # not signed out
+    assert client.get(f"{A}/me", headers=evil).status_code == 200  # reads are unaffected
+    assert client.post(f"{A}/logout", headers={"Origin": "http://localhost:3000"}).status_code == 204
+
+
+def test_display_name_rejects_direction_and_control_characters(client):
+    for bad in ("Ann\u202e", "A\x00nn"):
+        assert _register(client, "dn@example.com", display_name=bad).status_code == 422
+    _register(client, "dn@example.com")
+    assert client.patch(f"{A}/profile", json={"display_name": "x\u202ey"}).status_code == 422
+    assert client.patch(f"{A}/profile", json={"display_name": "<b>Ann</b>"}).status_code == 200
+
+
+@pytest.mark.parametrize("pw", ["aaaaaaaaaa", "1234567890", "QWERTYUIOP"])
+def test_common_and_repeated_passwords_are_refused(client, pw):
+    email = f"cp-{pw.lower()}@example.com"  # the DB is shared across tests: one email per case
+    assert _register(client, email, pw).status_code == 422
+    _register(client, email)
+    assert client.patch(f"{A}/profile", json={"current_password": PW, "new_password": pw}).status_code == 422
+
+
+def test_login_rehashes_an_outdated_hash(client, monkeypatch):
+    from argon2 import PasswordHasher
+    _register(client, "rh@example.com")
+    old = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(PW)
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.email == "rh@example.com").values(password_hash=old))
+        db.commit()
+    assert TestClient(app).post(f"{A}/login", json={"email": "rh@example.com", "password": PW}).status_code == 200
+    with session() as db:
+        new = db.scalar(select(UserRow.password_hash).where(UserRow.email == "rh@example.com"))
+    assert new != old and not auth._hasher.check_needs_rehash(new)

@@ -1,5 +1,6 @@
 """Sharing: role matrix, collaborator cap, pending-invite conversion, revocable view-only link."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -300,7 +301,7 @@ def test_switch_survives_invites(proj, owner, tmp_path, monkeypatch):
     assert [i["can_comment"] for i in r.json()["invites"]] == [False, False]
     uids = [new_id(), new_id()]
     with session() as db, db.begin():
-        users = [UserRow(id=u, email=e, display_name="n") for u, e in zip(uids, emails, strict=True)]
+        users = [UserRow(id=u, email=e, display_name="n", email_verified_at=datetime.now(UTC)) for u, e in zip(uids, emails, strict=True)]
         db.add_all(users)
         db.flush()
         claim_invites(db, users[0])  # verified OAuth login
@@ -359,3 +360,17 @@ def test_member_with_a_link_is_not_downgraded_and_link_only_is_denied_old_models
     for url in (f"/api/v1/generations/{old_gid}/artifacts/glb", f"/api/v1/generations/{old_gid}/export/obj",
                 f"/api/v1/generations/{old_gid}/bakes/{key}", f"{P}/{proj}/floors/{first}/plan"):
         assert anon.get(url, params={"share": tok}).status_code in (403, 404), url
+
+
+def test_sharing_with_an_unverified_account_makes_an_invite(proj, owner, tmp_path, monkeypatch):
+    from api import verification
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
+    monkeypatch.setattr(verification, "_spawn", lambda fn, *a: None)
+    c = _anon(tmp_path, monkeypatch)
+    email = "squat@example.com"
+    r = c.post("/api/v1/auth/register", json={"email": email, "password": "correct horse 1",
+                                              "display_name": "Trusted Admin", "consent": True})
+    assert r.status_code == 202, r.text
+    v = _grant(owner, proj, email, "editor").json()
+    assert v["collaborators"] == [] and v["invites"] == [{"email": email, "role": "editor", "can_comment": True}]
+    assert "Trusted Admin" not in str(v)

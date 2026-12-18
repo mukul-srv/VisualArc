@@ -11,9 +11,12 @@ import os
 import re
 import secrets
 import time
+import unicodedata
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlencode, urlsplit
 
@@ -213,6 +216,29 @@ def _norm_email(v: str) -> str:
 Email = Annotated[str, AfterValidator(_norm_email)]
 
 
+def _clean_name(v: str | None) -> str | None:
+    if v is not None and any(unicodedata.category(c) in ("Cc", "Cf") for c in v):
+        raise ValueError("display name must not contain control or direction characters")  # e.g. U+202E
+    return v
+
+
+DisplayName = Annotated[str | None, AfterValidator(_clean_name)]
+
+
+@lru_cache(maxsize=1)
+def _common_passwords() -> frozenset[str]:
+    return frozenset((Path(__file__).resolve().parents[2] / "data" / "common-passwords.txt").read_text("utf8").split())
+
+
+def _check_password(v: str | None) -> str | None:
+    if v is not None and (len(set(v)) == 1 or v.lower() in _common_passwords()):
+        raise ValueError("choose a less common password")
+    return v
+
+
+NewPassword = Annotated[str | None, AfterValidator(_check_password)]
+
+
 class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: Email
@@ -220,16 +246,16 @@ class Credentials(BaseModel):
 
 
 class RegisterRequest(Credentials):
-    password: str = Field(min_length=MIN_PASSWORD, max_length=1024)
-    display_name: str | None = Field(None, min_length=1, max_length=100)
+    password: Annotated[str, AfterValidator(_check_password)] = Field(min_length=MIN_PASSWORD, max_length=1024)
+    display_name: DisplayName = Field(None, min_length=1, max_length=100)
     consent: Literal[True]  # 18+ and agrees to the privacy notice and terms
 
 
 class ProfileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    display_name: str | None = Field(None, min_length=1, max_length=100)
+    display_name: DisplayName = Field(None, min_length=1, max_length=100)
     current_password: str | None = Field(None, max_length=1024)
-    new_password: str | None = Field(None, min_length=MIN_PASSWORD, max_length=1024)
+    new_password: NewPassword = Field(None, min_length=MIN_PASSWORD, max_length=1024)
     code: str | None = Field(None, pattern=r"^\d{6}$")  # emailed code: re-auth for a first password
 
 
@@ -382,6 +408,10 @@ def login(req: Credentials):
         _fails[req.email].append(time.monotonic())
         raise HTTPException(401, "invalid email or password")
     _fails.pop(req.email, None)
+    if _hasher.check_needs_rehash(stored):  # parameters changed since the hash was made
+        with session() as db:
+            db.execute(update(UserRow).where(UserRow.id == user.id).values(password_hash=_hasher.hash(req.password)))
+            db.commit()
     if user.email_verified_at is None and verification.required():
         verification.send_code(user.email)
         raise HTTPException(403, "email_not_verified")

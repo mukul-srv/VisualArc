@@ -146,10 +146,11 @@ def _delete_rows(db, uid: str) -> tuple[list[str], list[str], set[str], int]:
     """Delete the account's rows. Returns (upload ids, generation ids, underlay blobs, project count),
     whose files the caller removes after the commit."""
     user = db.get(UserRow, uid, with_for_update=True)
-    busy = select(JobRow.id).where(JobRow.owner_id == uid, JobRow.status.in_(("queued", "running"))).limit(1)
-    if db.scalar(busy):
-        raise HTTPException(409, "A job is still running. Delete your account when it has finished.")
     mine = list(db.scalars(select(ProjectRow.id).where(ProjectRow.owner_id == uid).with_for_update()))
+    busy = select(JobRow.id).where(or_(JobRow.owner_id == uid, JobRow.project_id.in_(mine)),
+                                   JobRow.status.in_(("queued", "running"))).limit(1)
+    if db.scalar(busy):  # includes jobs editors started on this user's projects
+        raise HTTPException(409, "A job is still running. Delete your account when it has finished.")
     underlays = _owned_underlays(db, uid)
 
     # what other people's projects use stays, and moves to that project's owner

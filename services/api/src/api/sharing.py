@@ -93,6 +93,8 @@ def put_access(pid: str, req: GrantRequest, user: CurrentUser):
         if req.email == user.email:
             raise HTTPException(422, "you own this project")
         target = db.scalar(select(UserRow).where(UserRow.email == req.email))
+        if target is not None and target.email_verified_at is None:
+            target = None  # an unverified account may be a squatter: invite the address, not the row
         existing = (db.get(ProjectGrantRow, (pid, target.id)) if target
                     else db.get(ProjectInviteRow, (pid, req.email)))
         stale = db.get(ProjectInviteRow, (pid, req.email)) if target else None
