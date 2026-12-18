@@ -30,7 +30,7 @@ type Props = {
   onSubmit: () => void;
 };
 
-/** Pick one of your projects, or "New project…" and type its name. The target keeps its old meaning: an id, or a new name. */
+/** Pick one of your projects, or "New projectâ€¦" and type its name. The target keeps its old meaning: an id, or a new name. */
 function ProjectPicker({ proj, setProj }: { proj: ProjectTarget; setProj: (p: ProjectTarget) => void }) {
   const [items, setItems] = useState<ProjectSummary[]>([]);
   useEffect(() => {
@@ -42,7 +42,7 @@ function ProjectPicker({ proj, setProj }: { proj: ProjectTarget; setProj: (p: Pr
       <label style={block}>
         Project{" "}
         <select value={id} onChange={(e) => setProj({ ...proj, target: e.target.value })}>
-          <option value="">New project…</option>
+          <option value="">New projectâ€¦</option>
           {id && !items.some((i) => i.id === id) && <option value={id}>This project</option>}
           {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
         </select>
