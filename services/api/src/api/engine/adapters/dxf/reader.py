@@ -92,7 +92,7 @@ from api.engine.geometry2d.singles import single_line_walls
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.stairwell import stairwell_holes
 from api.engine.geometry2d.terrace import infer_inside, plan_terrace
-from api.engine.geometry2d.walls import Segment, heal_gaps, pair_walls
+from api.engine.geometry2d.walls import Segment, find_junctions, heal_gaps, pair_walls
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
@@ -500,6 +500,24 @@ def read_scale(doc, settings: Settings = DEFAULTS, user_units: str | None = None
         return k, Reading()
     reading = read_drawing(doc, k, settings, scale_ratio, from_user)
     return k * reading.factor, reading
+
+
+def _thickness_from_radii(walls: list, curves: list[Arc], settings: Settings) -> list:
+    """A wall paired from the chords of two concentric arcs is as thick as the radii differ, not as its chords
+    are apart (`dr * cos(theta / 2)`, a little less). Only a pair that already reads as that wall is corrected."""
+    radii: dict[str, set[float]] = {}
+    for a in curves:
+        radii.setdefault(a.ref.entity_handle, set()).add(a.radius)
+    out = []
+    for w in walls:
+        r = [radii.get(s.handle) for s in w.sources]
+        if len(w.sources) == 2 and w.sources[0].handle != w.sources[1].handle and all(r) and all(max(x) - min(x) <= settings.diagonal_tol_mm for x in r):
+            t = abs(sum(r[0]) / len(r[0]) - sum(r[1]) / len(r[1]))
+            if (settings.wall_thickness_min_mm <= t <= settings.wall_thickness_max_mm
+                    and abs(t - w.thickness) <= settings.diagonal_tol_mm):
+                w = replace(w, thickness=t)
+        out.append(w)
+    return out
 
 
 def _ref(e) -> SourceRef:
@@ -989,6 +1007,12 @@ def read_dxf(
             unmapped.setdefault(e.dxf.layer, []).append(e)
             continue
         if layer in wall_layers and kind == "LINE":
+            if abs(e.dxf.end.z - e.dxf.start.z) * k > settings.diagonal_tol_mm:
+                issues.append(Issue(
+                    code="line_not_planar", severity="warning",
+                    message=f"wall LINE {e.dxf.handle} slopes in Z (from {e.dxf.start.z * k:g} to {e.dxf.end.z * k:g} mm); "
+                    "it is read flattened onto the plan, its slope is not built",
+                    sources=[_ref(e)]))
             segments.append(
                 Segment(e.dxf.handle, e.dxf.layer, mm(e.dxf.start), mm(e.dxf.end))
             )
@@ -1281,7 +1305,9 @@ def read_dxf(
         issues += edit_issues
     segments, res, more_issues = resolve(segments, markers)
     issues += more_issues
-    paired, pieces = res.walls, res.junctions
+    paired, pieces = _thickness_from_radii(res.walls, curves, settings), res.junctions
+    if any(a is not b for a, b in zip(paired, res.walls, strict=True)):  # the joints fill what the corrected walls leave
+        pieces = find_junctions([*res.segments, *res.closures], paired, settings)[0]
     virtual = []  # edges that close a room outline and are not built
     extra, trial = fallback_gain(res, segments)
     if extra and (trial is not None or keep_singles):
