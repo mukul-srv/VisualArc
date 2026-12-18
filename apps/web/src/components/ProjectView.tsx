@@ -12,6 +12,7 @@ import { getProjectConventions, listConventions, putProjectConventions, type Con
 import { AccessPanel } from "./AccessPanel";
 import { HELP } from "../lib/help";
 import { BuildingPanel } from "./BuildingPanel";
+import { AddFloorDialog } from "./AddFloorDialog";
 import { TraceFloorForm } from "./TraceFloorForm";
 import { PlanOverlay } from "./PlanOverlay";
 import { ParametersPanel } from "./ParametersPanel";
@@ -40,6 +41,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
   const [name, setName] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<TabId>("floors");
   const [convOpen, setConvOpen] = useState(false); // layer conventions fold, under Floors
@@ -131,9 +133,10 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
         </dl>
       </header>
       {!edit && <p>You have view-only access to this project.</p>}
-      <ProjectToolbar id={id} role={role} floors={manifest.floors} busy={busy}
+      <ProjectToolbar id={id} role={role} floors={manifest.floors} busy={busy} onAddFloor={() => setAdding(true)}
         onOpenModel={() => nav.openModel(sortFloors(manifest.floors)[0]?.id)}
         onShare={() => { select("sharing"); setTimeout(() => document.querySelector<HTMLElement>("#panel-sharing h2")?.focus()); }} onDelete={() => setConfirming(true)} />
+      {adding && edit && <AddFloorDialog projectId={id} onClose={() => setAdding(false)} onAdded={(fid) => { setAdding(false); load().then(() => { emitProjectsChanged(); if (fid) nav.openModel(fid); }); }} />}
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {renaming && (
         <form className={styles.row} onSubmit={(e) => { e.preventDefault(); run(() => renameProject(id, name.trim()), () => { setRenaming(false); return load(); }); }}>
@@ -158,7 +161,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
             <FloorList projectId={id} floors={manifest.floors} role={role} busy={busy}
               onRename={(fid, n) => run(() => renameFloor(id, fid, n), load)}
               onRemove={(fid) => { run(() => removeFloor(id, fid), load); }}
-              onEditPlan={nav.openPlan} onOpenModel={nav.openModel} />
+              onAddFloor={() => setAdding(true)} onEditPlan={nav.openPlan} onOpenModel={nav.openModel} />
             {edit && (
               <details>
                 <summary>Trace a floor from an image (scan or photo)</summary>

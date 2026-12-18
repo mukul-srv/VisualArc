@@ -27,6 +27,7 @@ export function ProjectToolbar(p: {
   role: Role;
   floors: Floor[];
   busy?: boolean;
+  onAddFloor: () => void;
   onShare: () => void;
   onDelete: () => void;
   onOpenModel?: () => void; // in the shell: opens a model tab instead of leaving for the viewer page
@@ -40,7 +41,7 @@ export function ProjectToolbar(p: {
       ) : p.floors.length === 1 ? null : ( // one floor: its row already has "View in 3D"
         <span title="Add a floor first" aria-disabled="true">Open in viewer (no floors yet)</span>
       )}
-      {edit && <Link data-button href={`/app/new?project=${p.id}`}>Add floor</Link>}
+      {edit && <button type="button" data-variant="primary" onClick={p.onAddFloor}>Add floor</button>}
       {manage && <button type="button" onClick={p.onShare}>Share</button>}
       {manage && <button type="button" disabled={p.busy} onClick={p.onDelete}>Delete</button>}
     </div>
@@ -72,6 +73,7 @@ export function FloorList(p: {
   busy?: boolean;
   onRename: (floorId: string, name: string) => void;
   onRemove: (floorId: string) => void;
+  onAddFloor?: () => void; // opens the Add floor dialog in place
   onEditPlan?: (floorId: string) => void; // editors and the owner: opens the 2D plan editor
   onOpenModel?: (floorId: string) => void; // in the shell: opens a model tab instead of leaving for the viewer page
 }) {
@@ -79,7 +81,7 @@ export function FloorList(p: {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   if (p.floors.length === 0)
-    return <p>No floors yet.{edit && <> <Link href={`/app/new?project=${p.projectId}`}>Add the first floor</Link>.</>}</p>;
+    return <p>No floors yet.{edit && <> {p.onAddFloor ? <button type="button" data-variant="link" onClick={p.onAddFloor}>Add the first floor</button> : <Link href={`/app/new?project=${p.projectId}`}>Add the first floor</Link>}.</>}</p>;
   return (
     <ul aria-label="Floors" className={styles.floorSheets}>
       {sortFloors(p.floors).map((f) => (
