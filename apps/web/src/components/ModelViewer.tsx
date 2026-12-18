@@ -30,6 +30,7 @@ import { useCompact } from "./viewer/Pop";
 import { hrefs } from "@/lib/tabs";
 import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manifest } from "@/lib/project";
 import { resolveStem } from "@/lib/model-stem";
+import { recentGenerations } from "@/lib/projects";
 import { ViewerNav } from "@/components/ViewerNav";
 import { MetadataPanel } from "@/components/MetadataPanel";
 import { ProvenancePanel, useCanonical } from "@/components/ProvenancePanel";
@@ -58,7 +59,7 @@ import { WALK } from "@/lib/walk";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
-import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
+import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabMissing, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
 import { DEFAULT_QUALITY, QUALITY, startQuality, type QualityId } from "@/lib/quality";
 import { applyWarmPalette } from "@/lib/warm-palette";
@@ -1629,7 +1630,15 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       .then(() => setRecNote("GLB saved to your downloads."))
       .catch((e: Error) => setRecNote(`GLB export failed: ${e.message}`));
   };
-  useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : null);
+  useTabMissing(missing);
+  const [genName, setGenName] = useState<string | null>(null); // a standalone model's file name, for its tab
+  useEffect(() => {
+    if (!generationId) return;
+    let live = true;
+    recentGenerations().then((r) => live && r.ok && setGenName(r.items.find((g) => g.generation_id === generationId)?.name ?? null));
+    return () => { live = false; };
+  }, [generationId]);
+  useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : genName);
   useTabCrumbs(
     manifest
       ? {

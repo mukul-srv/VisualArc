@@ -56,7 +56,7 @@ export function tabFromUrl(pathname: string, search = ""): Tab | null {
     } catch {
       return null;
     }
-    return g ? { key: `model:gen:${g}`, kind: "model", title: "Unsaved model", href: hrefs.generation(g) } : null;
+    return g ? { key: `model:gen:${g}`, kind: "model", title: `Model ${short(g)}`, href: hrefs.generation(g) } : null;
   }
   if (rest[0] !== "projects" || rest.length < 2) return null;
   let id: string;
@@ -166,6 +166,13 @@ export function closeTab(s: TabState, key: string): TabState {
 export function closeKeepingWelcome(s: TabState, key: string): TabState {
   const next = closeTab(s, key);
   return next.tabs.length > 0 ? next : openTab(EMPTY, tabFromUrl(WELCOME_HREF) as Tab);
+}
+
+/** The state to persist: tabs whose fetch returned 404 are left out, so a dead tab does not come back after a reload. */
+export function withoutMissing(s: TabState, missing: ReadonlySet<string>): TabState {
+  if (missing.size === 0) return s;
+  const tabs = s.tabs.filter((t) => !missing.has(t.key));
+  return { tabs, active: s.active && !missing.has(s.active) ? s.active : (tabs[0]?.key ?? null) };
 }
 
 export const serialize = (s: TabState): string => JSON.stringify(s);

@@ -19,7 +19,7 @@ import { ParametersPanel } from "./ParametersPanel";
 import { ProjectDetected } from "./ProjectDetected";
 import { VersionList } from "./lists";
 import { can, FloorList, ProjectTabs, ProjectToolbar, tabsFor, type TabId } from "./ProjectParts";
-import { useTabTitle } from "./shell/slots";
+import { useTabMissing, useTabTitle } from "./shell/slots";
 import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
 import styles from "./dashboard.module.css";
 
@@ -36,6 +36,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null); // the project itself could not be loaded
   const [notFound, setNotFound] = useState(false);
+  useTabMissing(notFound);
   const [versionsFailed, setVersionsFailed] = useState(false);
   const [convFailed, setConvFailed] = useState(false);
   const [name, setName] = useState("");

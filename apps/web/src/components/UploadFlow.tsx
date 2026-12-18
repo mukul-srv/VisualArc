@@ -1,5 +1,6 @@
 "use client";
 
+import { useTabMissing } from "./shell/slots";
 import { useEffect, useRef, useState } from "react";
 import { addFloorJob, draftJob, generateJob, STAGE_LABEL, type DraftResult, type JobProgress } from "@/lib/jobs";
 import Link from "next/link";
@@ -70,6 +71,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
 
   // /new?project=<id> (Add floor on the project page or dashboard): add to that project
   const [missing, setMissing] = useState(false); // /new?project= names a project that does not exist
+  useTabMissing(missing);
   const [addingTo, setAddingTo] = useState<{ id: string; name: string } | null>(null);
   useEffect(() => {
     const id = shell ? shell.project : new URLSearchParams(window.location.search).get("project");
