@@ -178,3 +178,24 @@ def test_building_roles():
     assert stranger.put(off, json={"x": 1, "y": 1}).status_code == 404
     assert editor.put(off, json={"x": 1, "y": 1}).status_code == 200
     assert editor.post(f"{P}/{pid}/building/pairings/unpair", json=ref).status_code == 200
+
+
+def test_assemble_loads_generations_in_one_query():
+    from types import SimpleNamespace as NS
+
+    import api.building as b
+
+    class DB:
+        n = 0
+
+        def scalars(self, _q):
+            DB.n += 1
+            return []
+
+        def get(self, *_):
+            raise AssertionError("per-floor get")
+
+    floors = [{"id": f"f{i}", "name": f"F{i}", "elevation": {"value": i * 3000.0}, "generation_id": f"g{i}"}
+              for i in range(3)]
+    b.assemble(DB(), NS(data={"floors": floors}))
+    assert DB.n == 1
