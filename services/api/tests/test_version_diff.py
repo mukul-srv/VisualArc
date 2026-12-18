@@ -68,8 +68,9 @@ def test_roles_and_unknown_versions():
     url = f"{P}/{pid}/versions/1/diff/1"
     assert viewer.get(url).status_code == 200
     assert stranger.get(url).status_code == 404
-    for a, b in ((1, 2), (2, 1), (0, 1)):
+    for a, b in ((1, 2), (2, 1)):
         assert owner.get(f"{P}/{pid}/versions/{a}/diff/{b}").status_code == 404
+    assert owner.get(f"{P}/{pid}/versions/0/diff/1").status_code == 422  # below 1 is out of range (AD-07)
     token = owner.post(f"{P}/{pid}/link").json()["token"]
     anon = TestClient(app)
     anon.cookies.clear()
