@@ -457,6 +457,18 @@ def test_login_locks_email_after_10_failures(monkeypatch):
     good = {"email": "lock@example.com", "password": PW}
     assert c.post(f"{A}/login", json=good).status_code == 429  # locked even for the right password
     assert c.post(f"{A}/login", json={"email": "other@example.com", "password": PW}).status_code == 401
+    # the owner on another IP is not locked by the attacker's failures
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    assert c.post(f"{A}/login", json=good, headers={"X-Forwarded-For": "8.8.8.8"}).status_code == 200
+    auth._fails.clear()
+
+
+def test_fails_dict_is_bounded(monkeypatch):
+    auth._fails.clear()
+    monkeypatch.setattr(auth, "_FAILS_MAX", 50)
+    for i in range(200):
+        auth._record_fail(f"u{i}@x.example", "1.1.1.1")
+    assert len(auth._fails) <= 50
     auth._fails.clear()
 
 

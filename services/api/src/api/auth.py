@@ -163,23 +163,37 @@ def _hit(key: str, limit: int, message: str) -> None:
 
 
 _fails: dict[str, deque[float]] = defaultdict(deque)
-_FAIL_LIMIT, _FAIL_WINDOW = 10, 15 * 60
+# Lock per (email, ip) so a stranger cannot lock the owner out; the per-email backstop is higher.
+_FAIL_LIMIT, _FAIL_LIMIT_EMAIL, _FAIL_WINDOW, _FAILS_MAX = 10, 100, 15 * 60, 10000
 
 
-def _recent_fails(email: str) -> deque[float]:
+def _recent_fails(key: str) -> deque[float]:
     now = time.monotonic()
-    d = _fails[email]
+    d = _fails[key]
     while d and now - d[0] > _FAIL_WINDOW:
         d.popleft()
     if not d:
-        _fails.pop(email, None)
+        _fails.pop(key, None)
     return d
 
 
-def _check_login_lock(email: str) -> None:
+def _check_login_lock(email: str, ip: str) -> None:
     # shortcut: in-process like _hit; each worker counts separately. Move to a shared store with several workers.
-    if len(_recent_fails(email)) >= _FAIL_LIMIT:
+    if len(_recent_fails(f"{email}|{ip}")) >= _FAIL_LIMIT or len(_recent_fails(email)) >= _FAIL_LIMIT_EMAIL:
         raise HTTPException(429, "too many failed sign-ins; try again later")
+
+
+def _record_fail(email: str, ip: str) -> None:
+    now = time.monotonic()
+    if len(_fails) >= _FAILS_MAX - 1:  # room for 2 keys; prune expired entries, then evict oldest-inserted to hold the cap
+        for k, d in list(_fails.items()):
+            if not d or now - d[-1] > _FAIL_WINDOW:
+                _fails.pop(k, None)
+        while len(_fails) >= _FAILS_MAX - 1:
+            _fails.pop(next(iter(_fails)))
+    for k in (f"{email}|{ip}", email):
+        _recent_fails(k)
+        _fails[k].append(now)
 
 
 def rate_limit(request: Request) -> None:
@@ -367,7 +381,7 @@ def resend(req: ResendRequest):
 
 
 class ResetRequest(VerifyRequest):
-    new_password: str = Field(min_length=MIN_PASSWORD, max_length=1024)
+    new_password: Annotated[str, AfterValidator(_check_password)] = Field(min_length=MIN_PASSWORD, max_length=1024)
 
 
 @router.post("/reset/request", status_code=204, dependencies=[Depends(rate_limit)])
@@ -393,8 +407,9 @@ def reset_password(req: ResetRequest):
 
 
 @router.post("/login", dependencies=[Depends(rate_limit)])
-def login(req: Credentials):
-    _check_login_lock(req.email)
+def login(req: Credentials, request: Request):
+    ip = _client_ip(request)
+    _check_login_lock(req.email, ip)
     with session() as db:
         user = db.scalar(select(UserRow).where(UserRow.email == req.email))
     # one generic failure for unknown email, OAuth-only account and wrong password
@@ -404,10 +419,9 @@ def login(req: Credentials):
     except (VerificationError, InvalidHashError):
         ok = False
     if not ok or user is None:
-        _recent_fails(req.email)
-        _fails[req.email].append(time.monotonic())
+        _record_fail(req.email, ip)
         raise HTTPException(401, "Wrong email or password.")
-    _fails.pop(req.email, None)
+    _fails.pop(f"{req.email}|{ip}", None)
     if _hasher.check_needs_rehash(stored):  # parameters changed since the hash was made
         with session() as db:
             db.execute(update(UserRow).where(UserRow.id == user.id).values(password_hash=_hasher.hash(req.password)))

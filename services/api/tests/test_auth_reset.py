@@ -72,6 +72,8 @@ def test_expired_code_and_weak_password_rejected(client, sent):
     client.post(f"{A}/reset/request", json={"email": "r3@reset.example"})
     code = _code(sent)
     assert client.post(f"{A}/reset", json={"email": "r3@reset.example", "code": code, "new_password": "short"}).status_code == 422
+    for weak in ("a" * 12, "businessbabe"):
+        assert client.post(f"{A}/reset", json={"email": "r3@reset.example", "code": code, "new_password": weak}).status_code == 422
     with session() as db:
         db.execute(update(EmailCodeRow).where(EmailCodeRow.email == "r3@reset.example").values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
         db.commit()
