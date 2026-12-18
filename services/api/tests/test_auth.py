@@ -75,9 +75,9 @@ def test_login_ok_and_generic_failure(client):
 
 def test_oauth_only_account_cannot_password_login(client):
     with session() as db:
-        db.add(UserRow(id="f" * 32, email="o@example.com", password_hash=None, display_name="o"))
+        db.add(UserRow(id="f" * 32, email="oauth-only@example.com", password_hash=None, display_name="o"))
         db.commit()
-    r = client.post(f"{A}/login", json={"email": "o@example.com", "password": PW})
+    r = client.post(f"{A}/login", json={"email": "oauth-only@example.com", "password": PW})
     assert r.status_code == 401 and r.json() == {"detail": "invalid email or password"}
 
 
