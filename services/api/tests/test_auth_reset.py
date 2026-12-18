@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from api import mail, verification
-from api.db import EmailCodeRow, SessionRow, UserRow, session
+from api.db import EmailCodeRow, session
 from api.main import app
 
 pytestmark = pytest.mark.anon
