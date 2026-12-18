@@ -62,7 +62,7 @@ try {
   $('.status').textContent = 'The 3D view could not start in this browser, so here is a still picture instead.';
 }
 try {
-  if (viewer) start();
+  if (viewer) { start(); root.classList.add('viewed'); }
 } finally {
   // the loader lifts even if the sequence fails, but not before its drawing has finished once (1.2 s)
   setTimeout(() => root.classList.add('booted'), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(0, 1200 - performance.now()));

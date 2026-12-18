@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import PlanLoader from "@/components/PlanLoader";
 import LandingAuth from "@/components/landing/LandingAuth";
 import LandingLive from "@/components/landing/LandingLive";
 import { landingHtml } from "@/lib/landing-html";
@@ -16,11 +15,13 @@ const DEMO_ONLY = process.env.NEXT_PUBLIC_DEMO_ONLY === "1";
 
 // The complete page is static markup (src/landing/body.html, our own file), readable without script;
 // LandingLive adds the 3D and scroll scenes on top. Claims there must match README.md.
+const HTML = readFileSync(path.join(process.cwd(), "src/landing/body.html"), "utf8");
+
+// No loader: the content shows at once and the 3D fades in over it.
 export default function LandingPage() {
-  const html = readFileSync(path.join(process.cwd(), "src/landing/body.html"), "utf8");
+  const html = HTML;
   return (
     <>
-      <div className="boot first"><PlanLoader label="Setting out" /></div>
       <div data-landing style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: landingHtml(html, DEMO_ONLY) }} />
       <LandingLive />
       {!DEMO_ONLY && <LandingAuth />}
