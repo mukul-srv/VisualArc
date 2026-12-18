@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from api import auth
 from api.db import (
@@ -32,6 +32,9 @@ H = {"ceiling_height": 3000, "door_height": 2100, "window_height": 1200, "window
 def _data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("API_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "100")
+
+
+PWBODY = {"password": "a long password"}
 
 
 def _user(email: str) -> TestClient:
@@ -120,7 +123,7 @@ def test_delete_removes_rows_files_sessions_and_share_link(caplog):
     assert all(upload_path(u).is_file() for u in ups)
 
     caplog.set_level("INFO", logger="uvicorn.error")
-    assert me.delete(f"{A}/account").status_code == 204
+    assert me.request("DELETE", f"{A}/account", json=PWBODY).status_code == 204
 
     with session() as db:
         assert db.get(UserRow, me.uid) is None
@@ -143,7 +146,7 @@ def test_delete_keeps_what_another_owner_uses_and_their_data():
     floor = _floor(editor, pid, "Ground", 0)
     editor.post(f"{P}/{pid}/comments", json={"body": "editor note"})
 
-    assert editor.delete(f"{A}/account").status_code == 204
+    assert editor.request("DELETE", f"{A}/account", json=PWBODY).status_code == 204
 
     body = owner.get(f"{P}/{pid}").json()
     assert [f["generation_id"] for f in body["floors"]] == [floor["generation_id"]]
@@ -161,8 +164,43 @@ def test_delete_owner_leaves_collaborators_their_own_models():
     pid = _project(owner, "Shared")
     owner.put(f"{P}/{pid}/access", json={"email": "e2@example.com", "role": "editor"})
     floor = _floor(editor, pid, "Ground", 0)
-    assert owner.delete(f"{A}/account").status_code == 204
+    assert owner.request("DELETE", f"{A}/account", json=PWBODY).status_code == 204
     assert editor.get(f"{A}/me").status_code == 200
     assert editor.get("/api/v1/generations/recent").json() != []
     with session() as db:
         assert db.get(GenerationRow, floor["generation_id"]).deleted_at is None
+
+
+def test_delete_needs_reauth_and_wrong_password_is_403():
+    c = _user("reauth@example.com")
+    assert c.delete(f"{A}/account").status_code == 403
+    assert c.request("DELETE", f"{A}/account", json={"password": "wrong wrong wrong"}).status_code == 403
+    assert c.get(f"{A}/me").status_code == 200  # still there
+    assert c.request("DELETE", f"{A}/account", json=PWBODY).status_code == 204
+
+
+def test_oauth_account_deletes_with_emailed_code_only(monkeypatch):
+    from api import verification
+    c = _user("oauthdel@example.com")
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.id == c.uid).values(password_hash=None))
+        db.commit()
+    mails = []
+    monkeypatch.setattr(verification, "_spawn", lambda fn, *a: mails.append(a))
+    assert c.delete(f"{A}/account").status_code == 403
+    assert c.post(f"{A}/reauth/code").status_code == 204
+    code = re.search(r"\d{6}", mails[-1][2]).group()
+    assert c.request("DELETE", f"{A}/account", json={"code": "000000" if code != "000000" else "111111"}).status_code == 403
+    assert c.request("DELETE", f"{A}/account", json={"code": code}).status_code == 204
+
+
+def test_delete_refused_while_an_editor_job_runs_on_my_project():
+    from api.db import JobRow
+    owner, editor = _user("jo@example.com"), _user("je@example.com")
+    pid = _project(owner, "Busy")
+    assert owner.put(f"{P}/{pid}/access", json={"email": "je@example.com", "role": "editor"}).status_code == 200
+    with session() as db:
+        db.add(JobRow(id="j" * 32, owner_id=editor.uid, project_id=pid, kind="floor", status="running",
+                      stage="x", progress=0, request={}))
+        db.commit()
+    assert owner.request("DELETE", f"{A}/account", json=PWBODY).status_code == 409

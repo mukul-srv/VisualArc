@@ -2,16 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { NOT_VERIFIED, credentialErrors, getProviders, login, me, oauthUrl, register, resendCode, safeNext, verifyEmail, type Providers } from "../lib/auth";
+import { MIN_PASSWORD, NOT_VERIFIED, credentialErrors, getProviders, confirmReset, login, me, oauthUrl, register, requestReset, resendCode, safeNext, verifyEmail, type Providers } from "../lib/auth";
 import styles from "./auth.module.css";
 import { LegalLinks } from "./LegalLinks";
 import Wordmark from "./Wordmark";
 
-// OAuth callback error codes (?error=) -> text; anything else is shown as given.
+// OAuth callback error codes (?error=) -> text; unknown codes get OAUTH_GENERIC (never echo the URL).
 export const OAUTH_ERRORS: Record<string, string> = {
   email_exists: "An account with this email exists. Sign in with your password.",
   no_verified_email: "The provider did not share a verified email address.",
+  oauth_failed: "Sign-in with that provider failed. Try again.",
 };
+
+export const OAUTH_GENERIC = "Sign-in with that provider did not finish. Try again.";
 
 const LABEL = { github: "GitHub", google: "Google" } as const;
 
@@ -32,8 +35,13 @@ export function AuthFormView(props: {
   onVerify?: (code: string) => void;
   onResend?: () => void;
   notice?: string;
+  resetStage?: "ask" | "code" | null; // forgot-password steps replace the credentials; "code" follows the emailed code
+  onForgot?: () => void;
+  onResetRequest?: (email: string) => void;
+  onResetConfirm?: (code: string, password: string) => void;
+  onResetCancel?: () => void;
 }) {
-  const { mode, providers, next, errors, busy, onSubmit, embedded, onSwitch, pendingEmail, onVerify, onResend, notice } = props;
+  const { mode, providers, next, errors, busy, onSubmit, embedded, onSwitch, pendingEmail, onVerify, onResend, notice, resetStage, onForgot, onResetRequest, onResetConfirm, onResetCancel } = props;
   const [v, setV] = useState({ email: "", password: "", name: "", consent: false });
   const [code, setCode] = useState("");
   const [showPw, setShowPw] = useState(false);
@@ -41,7 +49,7 @@ export function AuthFormView(props: {
   useEffect(() => {
     if (errors.length > 0) alertRef.current?.focus(); // keyboard and screen-reader users land on the message
   }, [errors]);
-  const title = pendingEmail ? "Check your email" : mode === "login" ? "Log in" : "Create account";
+  const title = pendingEmail || resetStage === "code" ? "Check your email" : resetStage === "ask" ? "Reset password" : mode === "login" ? "Log in" : "Create account";
   const other = mode === "login" ? "register" : "login";
   const suffix = next === DEFAULT_NEXT ? "" : `?next=${encodeURIComponent(next)}`;
   const fields = (
@@ -53,7 +61,37 @@ export function AuthFormView(props: {
           ))}
         </ul>
       )}
-      {pendingEmail ? (
+      {resetStage ? (
+        <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (resetStage === "ask") onResetRequest?.(v.email.trim());
+              else onResetConfirm?.(code.trim(), v.password);
+            }}
+          >
+            {resetStage === "ask" ? (
+              <label>
+                Email
+                <input name="email" type="email" autoComplete="email" autoFocus required value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} />
+              </label>
+            ) : (
+              <>
+                <label>
+                  6-digit code sent to {v.email.trim()}
+                  <input name="code" autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />
+                </label>
+                <label>
+                  New password
+                  <input name="new-password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} />
+                </label>
+              </>
+            )}
+            <button type="submit" disabled={busy}>{busy ? "Please wait…" : resetStage === "ask" ? "Send code" : "Reset password"}</button>
+          </form>
+          <button type="button" data-variant="ghost" onClick={onResetCancel}>Back to log in</button>
+        </>
+      ) : pendingEmail ? (
         <>
           <form
             onSubmit={(e) => {
@@ -122,6 +160,8 @@ export function AuthFormView(props: {
           {busy ? "Please waitâ€¦" : title}
         </button>
       </form>
+      {mode === "login" && onForgot && <button type="button" data-variant="ghost" onClick={onForgot}>Forgot password?</button>}
+      {notice && <p role="status">{notice}</p>}
       {(Object.keys(LABEL) as (keyof Providers)[])
         .filter((p) => providers[p])
         .map((p) => (
@@ -178,6 +218,8 @@ export function useAuthForm(mode: "login" | "register", next: string, onDone: (n
   const [busy, setBusy] = useState(false);
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [resetStage, setResetStage] = useState<"ask" | "code" | null>(null);
+  const [resetEmail, setResetEmail] = useState("");
 
   useEffect(() => {
     getProviders().then(setProviders);
@@ -217,24 +259,57 @@ export function useAuthForm(mode: "login" | "register", next: string, onDone: (n
     setNotice(ok ? "If the address is registered, a new code is on its way (one per minute)." : "Could not send. Try again.");
   }
 
-  return { providers, errors, setErrors, busy, submit, pendingEmail, verify, resend, notice };
+  function forgot() {
+    setErrors([]);
+    setNotice("");
+    setResetStage("ask");
+  }
+
+  async function resetRequest(email: string) {
+    if (credentialErrors(email, "x", "login").length) return setErrors(["Enter a valid email address."]);
+    setErrors([]);
+    setBusy(true);
+    const ok = await requestReset(email);
+    setBusy(false);
+    if (!ok) return setErrors(["Could not send. Try again."]);
+    setResetEmail(email.toLowerCase());
+    setResetStage("code");
+  }
+
+  async function resetConfirm(code: string, password: string) {
+    if (password.length < MIN_PASSWORD) return setErrors([`Password must be at least ${MIN_PASSWORD} characters.`]);
+    setBusy(true);
+    const err = await confirmReset(resetEmail, code, password);
+    setBusy(false);
+    if (err) return setErrors([err]);
+    setErrors([]);
+    setResetStage(null);
+    setNotice("Password updated. Log in with it.");
+  }
+
+  const resetCancel = () => {
+    setErrors([]);
+    setResetStage(null);
+  };
+
+  return { providers, errors, setErrors, busy, submit, pendingEmail, verify, resend, notice, resetStage, forgot, resetRequest, resetConfirm, resetCancel };
 }
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
   const [next, setNext] = useState(DEFAULT_NEXT);
-  const { providers, errors, setErrors, busy, submit, pendingEmail, verify, resend, notice } = useAuthForm(mode, next, (n) => router.replace(n));
+  const { providers, errors, setErrors, busy, submit, pendingEmail, verify, resend, notice, resetStage, forgot, resetRequest, resetConfirm, resetCancel } = useAuthForm(mode, next, (n) => router.replace(n));
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from the URL
     setNext(afterLogin(q.get("next")));
     const oauthError = q.get("error");
-    if (oauthError) setErrors([OAUTH_ERRORS[oauthError] ?? oauthError]);
+    if (oauthError) setErrors([Object.hasOwn(OAUTH_ERRORS, oauthError) ? OAUTH_ERRORS[oauthError] : OAUTH_GENERIC]);
     // already signed in: nothing to do here
     me().then((r) => r.ok && router.replace(afterLogin(q.get("next")))).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
   }, []);
 
-  return <AuthFormView mode={mode} providers={providers} next={next} errors={errors} busy={busy} onSubmit={submit} pendingEmail={pendingEmail} onVerify={verify} onResend={resend} notice={notice} />;
+  return <AuthFormView mode={mode} providers={providers} next={next} errors={errors} busy={busy} onSubmit={submit} pendingEmail={pendingEmail} onVerify={verify} onResend={resend} notice={notice} resetStage={resetStage} onForgot={forgot} onResetRequest={resetRequest} onResetConfirm={resetConfirm} onResetCancel={resetCancel} />;
 }

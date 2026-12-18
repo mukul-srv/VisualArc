@@ -6,7 +6,7 @@ import { me } from "@/lib/auth";
 import { AuthFormView, useAuthForm } from "../AuthForm";
 import styles from "./landing-auth.module.css";
 
-const MODES = [["login", "Log in"], ["register", "Sign up"]] as const;
+const MODES = [["login", "Log in"], ["register", "Create account"]] as const;
 type Mode = (typeof MODES)[number][0];
 // a full load: the landing stylesheet is global and must not follow into the app
 // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- deliberate full load, see above
@@ -14,7 +14,7 @@ const toApp = () => window.location.assign("/app");
 
 function Panel({ mode, onSwitch }: { mode: Mode; onSwitch: () => void }) {
   const f = useAuthForm(mode, "/app", toApp);
-  return <AuthFormView embedded mode={mode} providers={f.providers} next="/app" errors={f.errors} busy={f.busy} onSubmit={f.submit} onSwitch={onSwitch} pendingEmail={f.pendingEmail} onVerify={f.verify} onResend={f.resend} notice={f.notice} />;
+  return <AuthFormView embedded mode={mode} providers={f.providers} next="/app" errors={f.errors} busy={f.busy} onSubmit={f.submit} onSwitch={onSwitch} pendingEmail={f.pendingEmail} onVerify={f.verify} onResend={f.resend} notice={f.notice} resetStage={f.resetStage} onForgot={f.forgot} onResetRequest={f.resetRequest} onResetConfirm={f.resetConfirm} onResetCancel={f.resetCancel} />;
 }
 
 /** The landing header's account control (static markup): "Dashboard" when signed in, else it opens the pop-up.

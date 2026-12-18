@@ -6,6 +6,7 @@ import os
 import re
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -104,7 +105,8 @@ def _authenticated_clients(request, monkeypatch, _need_db):
         orig(self, *a, **kw)
         with session() as db:
             uid = new_id()
-            db.add(UserRow(id=uid, email=f"{uid}@test.example", password_hash=None, display_name="t"))
+            db.add(UserRow(id=uid, email=f"{uid}@test.example", password_hash=None, display_name="t",
+                          email_verified_at=datetime.now(UTC)))
             db.commit()
         self.cookies.set(auth.COOKIE, auth.create_session(uid))
 

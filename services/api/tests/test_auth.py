@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -74,20 +75,20 @@ def test_login_ok_and_generic_failure(client):
 
 def test_oauth_only_account_cannot_password_login(client):
     with session() as db:
-        db.add(UserRow(id="f" * 32, email="o@example.com", password_hash=None, display_name="o"))
+        db.add(UserRow(id="f" * 32, email="oauth-only@example.com", password_hash=None, display_name="o"))
         db.commit()
-    r = client.post(f"{A}/login", json={"email": "o@example.com", "password": PW})
-    assert r.status_code == 401 and r.json() == {"detail": "invalid email or password"}
+    r = client.post(f"{A}/login", json={"email": "oauth-only@example.com", "password": PW})
+    assert r.status_code == 401 and r.json() == {"detail": "Wrong email or password."}
 
 
 def test_logout_revokes_session(client):
     _register(client, "x@example.com")
     token = client.cookies.get(auth.COOKIE)
     assert client.post(f"{A}/logout").status_code == 204
-    assert client.get(f"{A}/me").status_code == 401
+    assert client.get(f"{A}/me").json() is None
     stale = TestClient(app)  # replaying the old cookie must fail server-side
     stale.cookies.set(auth.COOKIE, token)
-    assert stale.get(f"{A}/me").status_code == 401
+    assert stale.get(f"{A}/me").json() is None
 
 
 def test_expired_session_rejected(client):
@@ -95,14 +96,54 @@ def test_expired_session_rejected(client):
     with session() as db:
         db.execute(update(SessionRow).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
         db.commit()
-    assert client.get(f"{A}/me").status_code == 401
+    assert client.get(f"{A}/me").json() is None
 
 
-def test_session_lasts_30_days(client):
+def test_session_idles_out_after_14_days_and_slides_on_use(client):
     _register(client, "t@example.com")
+    sid = auth._digest(client.cookies.get(auth.COOKIE))
     with session() as db:
-        row = db.get(SessionRow, auth._digest(client.cookies.get(auth.COOKIE)))
-        assert timedelta(days=29, hours=23) < row.expires_at - datetime.now(UTC) <= timedelta(days=30)
+        row = db.get(SessionRow, sid)
+        assert timedelta(days=13, hours=23) < row.expires_at - datetime.now(UTC) <= timedelta(days=14)
+        row.expires_at = datetime.now(UTC) + timedelta(days=2)
+        db.commit()
+    assert client.get(f"{A}/me").status_code == 200
+    with session() as db:
+        assert db.get(SessionRow, sid).expires_at - datetime.now(UTC) > timedelta(days=13)
+
+
+def test_delete_sessions_keeps_the_current_one(client):
+    _register(client, "o@example.com")
+    other = TestClient(app)
+    r = client.delete(f"{A}/sessions")
+    assert r.status_code == 204, r.text
+    assert client.delete(f"{A}/sessions").status_code == 204
+    assert other.get(f"{A}/me").json() is None
+    assert client.get(f"{A}/me").status_code == 200
+
+
+def test_first_password_needs_a_code_and_keeps_other_sessions(client, monkeypatch):
+    from api import verification
+    _register(client, "f@example.com")
+    other = TestClient(app)
+    other.post(f"{A}/login", json={"email": "f@example.com", "password": PW})
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.email == "f@example.com").values(password_hash=None))
+        db.commit()
+    mails = []
+    monkeypatch.setattr(verification, "_spawn", lambda fn, *a: mails.append(a))
+    body = {"new_password": "another long one"}
+    assert client.patch(f"{A}/profile", json=body).status_code == 403
+    assert client.post(f"{A}/reauth/code").status_code == 204
+    code = re.search(r"\d{6}", mails[-1][2]).group()
+    assert client.patch(f"{A}/profile", json={**body, "code": code}).status_code == 200
+    assert other.get(f"{A}/me").status_code == 200  # not signed out
+
+
+def test_profile_is_rate_limited(client):
+    _register(client, "r@example.com")
+    codes = [client.patch(f"{A}/profile", json={"display_name": "x"}).status_code for _ in range(6)]
+    assert codes[:5] == [200] * 5 and codes[5] == 429
 
 
 def test_profile_name_and_password_change(client):
@@ -115,7 +156,7 @@ def test_profile_name_and_password_change(client):
     assert client.patch(f"{A}/profile", json={**new, "current_password": "nope nope nope"}).status_code == 400
     assert client.patch(f"{A}/profile", json={**new, "current_password": PW}).status_code == 200
     assert client.patch(f"{A}/profile", json={"new_password": "tiny", "current_password": "another long one"}).status_code == 422
-    assert other.get(f"{A}/me").status_code == 401  # other devices signed out
+    assert other.get(f"{A}/me").json() is None  # other devices signed out
     assert client.get(f"{A}/me").status_code == 200
     fresh = TestClient(app)
     assert fresh.post(f"{A}/login", json={"email": "p@example.com", "password": PW}).status_code == 401
@@ -256,7 +297,7 @@ def test_oauth_never_links_to_password_account(client, providers, monkeypatch):
     c2 = TestClient(app)
     r = c2.get(f"{A}/oauth/github/callback", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/login?error=email_exists"
-    assert c2.get(f"{A}/me").status_code == 401
+    assert c2.get(f"{A}/me").json() is None
     with session() as db:
         assert db.scalar(select(OAuthAccountRow).where(OAuthAccountRow.user_id == uid)) is None
         assert len(db.scalars(select(UserRow).where(UserRow.email == "pw@example.com")).all()) == 1
@@ -269,7 +310,7 @@ def test_oauth_callback_with_bad_state_is_rejected(client, providers):
     for qs in ("code=x&state=forged", "code=x"):
         r = client.get(f"{A}/oauth/github/callback?{qs}", follow_redirects=False)
         assert r.status_code == 302 and r.headers["location"].startswith("/login?error=")
-    assert client.get(f"{A}/me").status_code == 401
+    assert client.get(f"{A}/me").json() is None
     with session() as db:
         assert len(db.scalars(select(UserRow)).all()) == before
 
@@ -286,7 +327,7 @@ def test_oauth_unverified_email_never_links(client, providers, monkeypatch):
     c2 = TestClient(app)
     r = c2.get(f"{A}/oauth/github/callback", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"].startswith("/login?error=")
-    assert c2.get(f"{A}/me").status_code == 401
+    assert c2.get(f"{A}/me").json() is None
 
 
 def test_oauth_provider_failure_redirects_to_login(client, providers, monkeypatch):
@@ -330,7 +371,9 @@ def test_client_ip_uses_trusted_proxy_hops(monkeypatch):
 
     r = req("6.6.6.6, 1.1.1.1, 2.2.2.2")
     monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
-    assert _client_ip(r) == "2.2.2.2"  # default 1: last entry
+    assert _client_ip(r) == "9.9.9.9"  # default 0: header ignored
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    assert _client_ip(r) == "2.2.2.2"  # last entry
     monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
     assert _client_ip(r) == "1.1.1.1"  # second to last
     monkeypatch.setenv("TRUSTED_PROXY_HOPS", "0")
@@ -339,6 +382,7 @@ def test_client_ip_uses_trusted_proxy_hops(monkeypatch):
 
 def test_rate_limit_keys_on_trusted_xff_not_spoofed_prefix(monkeypatch):
     monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "2")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
     c = TestClient(app)
     body = {"email": "nobody@rl.example", "password": "x" * 12}
     codes = [c.post(f"{A}/login", json=body, headers={"X-Forwarded-For": f"spoof{i}, 5.5.5.5"}).status_code for i in range(3)]
@@ -388,3 +432,79 @@ def test_production_refuses_to_start_without_a_secret(monkeypatch):
     monkeypatch.setenv("ENV", "production")
     with pytest.raises(RuntimeError, match="SESSION_SECRET"):
         check_secrets()
+
+
+def test_rotating_xff_cannot_evade_rate_limit_with_hops_0(monkeypatch):
+    monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "10")
+    c = TestClient(app)
+    codes = [
+        c.post(f"{A}/login", json={"email": f"rot{i}@rl.example", "password": "x" * 12},
+               headers={"X-Forwarded-For": f"10.0.0.{i}"}).status_code
+        for i in range(11)
+    ]
+    assert codes[:10] == [401] * 10 and codes[10] == 429
+
+
+def test_login_locks_email_after_10_failures(monkeypatch):
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "1000")
+    auth._fails.clear()
+    c = TestClient(app)
+    _register(c, "lock@example.com")
+    bad = {"email": "lock@example.com", "password": "wrong password!"}
+    assert [c.post(f"{A}/login", json=bad).status_code for _ in range(10)] == [401] * 10
+    assert c.post(f"{A}/login", json=bad).status_code == 429
+    good = {"email": "lock@example.com", "password": PW}
+    assert c.post(f"{A}/login", json=good).status_code == 429  # locked even for the right password
+    assert c.post(f"{A}/login", json={"email": "other@example.com", "password": PW}).status_code == 401
+    # the owner on another IP is not locked by the attacker's failures
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    assert c.post(f"{A}/login", json=good, headers={"X-Forwarded-For": "8.8.8.8"}).status_code == 200
+    auth._fails.clear()
+
+
+def test_fails_dict_is_bounded(monkeypatch):
+    auth._fails.clear()
+    monkeypatch.setattr(auth, "_FAILS_MAX", 50)
+    for i in range(200):
+        auth._record_fail(f"u{i}@x.example", "1.1.1.1")
+    assert len(auth._fails) <= 50
+    auth._fails.clear()
+
+
+def test_foreign_origin_cannot_write_with_a_session_cookie(client):
+    _register(client, "csrf@example.com")
+    evil = {"Origin": "https://evil.example"}
+    assert client.post(f"{A}/logout", headers=evil).status_code == 403
+    assert client.get(f"{A}/me").status_code == 200  # not signed out
+    assert client.get(f"{A}/me", headers=evil).status_code == 200  # reads are unaffected
+    assert client.post(f"{A}/logout", headers={"Origin": "http://localhost:3000"}).status_code == 204
+
+
+def test_display_name_rejects_direction_and_control_characters(client):
+    for bad in ("Ann\u202e", "A\x00nn"):
+        assert _register(client, "dn@example.com", display_name=bad).status_code == 422
+    _register(client, "dn@example.com")
+    assert client.patch(f"{A}/profile", json={"display_name": "x\u202ey"}).status_code == 422
+    assert client.patch(f"{A}/profile", json={"display_name": "<b>Ann</b>"}).status_code == 200
+
+
+@pytest.mark.parametrize("pw", ["aaaaaaaaaa", "1234567890", "QWERTYUIOP"])
+def test_common_and_repeated_passwords_are_refused(client, pw):
+    email = f"cp-{pw.lower()}@example.com"  # the DB is shared across tests: one email per case
+    assert _register(client, email, pw).status_code == 422
+    _register(client, email)
+    assert client.patch(f"{A}/profile", json={"current_password": PW, "new_password": pw}).status_code == 422
+
+
+def test_login_rehashes_an_outdated_hash(client, monkeypatch):
+    from argon2 import PasswordHasher
+    _register(client, "rh@example.com")
+    old = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(PW)
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.email == "rh@example.com").values(password_hash=old))
+        db.commit()
+    assert TestClient(app).post(f"{A}/login", json={"email": "rh@example.com", "password": PW}).status_code == 200
+    with session() as db:
+        new = db.scalar(select(UserRow.password_hash).where(UserRow.email == "rh@example.com"))
+    assert new != old and not auth._hasher.check_needs_rehash(new)
