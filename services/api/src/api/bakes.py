@@ -233,7 +233,9 @@ def _run(cmd: list[str], timeout: int, progress, job_id: str) -> None:
         for line in proc.stdout:
             tail = [*tail[-30:], line]
             if line.startswith("STAGE "):
-                progress(line.split()[1])
+                parts = line.split(maxsplit=1)
+                if len(parts) == 2:
+                    progress(parts[1].strip())
         proc.wait()
     finally:
         timer.cancel()

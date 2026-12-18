@@ -159,6 +159,7 @@ def test_untrusted_upload_is_rejected(server, body):
 
 def test_textured_upload_and_limits(monkeypatch):
     c = TestClient(app)
+    monkeypatch.setenv("MAX_USER_JOBS", "10")  # the per-user cap has its own test
     gid = _generation(c)
     assert _start(c, gid, key="../x").status_code == 422
     monkeypatch.setenv("BAKE_MAX_BYTES", "100")
@@ -203,7 +204,7 @@ def test_viewers_and_share_links_load_but_cannot_bake():
 def test_uploads_in_flight_fill_the_queue(monkeypatch):
     c = TestClient(app)
     gid = _generation(c)
-    monkeypatch.setattr(jobs, "_uploading", {str(i) for i in range(bakes.MAX_PENDING)})
+    monkeypatch.setattr(jobs, "_uploading", {str(i): "someone" for i in range(bakes.MAX_PENDING)})
     assert _start(c, gid).status_code == 429
 
 
@@ -270,3 +271,11 @@ def test_command_forms(tmp_path):
     assert blender[blender.index("-P") + 1] == str(bakes.SCRIPT)
     python = bakes.command("/venv/bin/python", tmp_path)
     assert python[:3] == ["/venv/bin/python", str(bakes.SCRIPT), "--"]
+
+
+def test_per_user_bake_cap(monkeypatch):
+    c = TestClient(app)
+    gid = _generation(c)
+    monkeypatch.setenv("MAX_USER_JOBS", "1")
+    assert _start(c, gid).status_code == 202
+    assert _start(c, gid, key="b" * 64).status_code == 429
