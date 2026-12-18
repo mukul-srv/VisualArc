@@ -98,7 +98,7 @@ afterAll(() => {
     if (process.platform === "win32") execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
     else server.kill();
   }
-  rmSync(dataDir, { recursive: true, force: true });
+  if (dataDir) rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 test("success path: openings fixture -> viewer-loadable GLB with metadata", async () => {
