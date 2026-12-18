@@ -329,3 +329,12 @@ def test_a_busy_server_gives_429_not_a_bad_file(client, monkeypatch):
     assert r.status_code == 429 and "busy" in r.json()["detail"]
     full.release()
     assert client.post("/api/v1/uploads", params={"filename": "house.ifc"}, content=_two_storeys()).status_code == 201
+
+
+def test_double_read_is_equal_and_own_ifc_has_a_floor_outline(tmp_path):
+    p = _project("fixture_a")
+    path = tmp_path / "own.ifc"
+    path.write_bytes(build_ifc([(p, (0, 0))])[0])
+    a, b = read_ifc(path), read_ifc(path)
+    assert a.model_dump_json() == b.model_dump_json()
+    assert all(f.boundaries for f in a.buildings[0].floors)  # walkable: the plan has an outline
