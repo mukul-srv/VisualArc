@@ -118,7 +118,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   }, [active]);
   // in a split two viewers can be on screen: only the focused one takes walk and Esc keys
   const wakeRef = useRef<() => void>(() => {}); // draws the next frames: any React change may have changed the scene
-  useEffect(() => wakeRef.current()); // after every render: state, props and the sun tick all reach the scene
+  useEffect(() => { wakeRef.current(); }); // after every render: state, props and the sun tick all reach the scene
   const focusedRef = useRef(focused);
   const releaseKeys = useRef<() => void>(() => {});
   useEffect(() => {

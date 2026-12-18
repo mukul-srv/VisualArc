@@ -98,6 +98,8 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - working-directory: apps/web
+        env:
+          NEXT_PUBLIC_CONTACT_EMAIL: ci@example.invalid # next.config refuses to load without it (route typegen in npm ci)
         run: |
           npm ci
           npm audit --omit=dev --audit-level=high

@@ -182,7 +182,7 @@ test("panel: a blocked plan save lists its issues and the failed job, and the st
 
 test("explorer: tree keys, unsaved models and tab arrows", async ({ page }) => {
   await page.goto("/app"); // opens the Welcome tab first
-  await generateFixture(page);
+  const gid = await generateFixture(page);
   const tree = page.getByRole("tree", { name: "Projects and models" });
   await expect(tree.getByRole("treeitem", { name: "Unsaved models" })).toBeVisible();
   await tree.getByRole("treeitem", { name: "Projects" }).focus();
@@ -190,7 +190,7 @@ test("explorer: tree keys, unsaved models and tab arrows", async ({ page }) => {
   await expect(tree.getByRole("treeitem", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("ArrowRight");
   await expect(tree.getByRole("treeitem", { name: "Projects" })).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("tab", { name: /^Unsaved model/ }).focus();
+  await page.getByRole("tab", { name: `Model ${gid.slice(0, 8)}` }).focus();
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: /^Welcome/ })).toHaveAttribute("aria-selected", "true");
 });

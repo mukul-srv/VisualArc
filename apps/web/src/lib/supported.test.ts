@@ -7,6 +7,7 @@ import { ENGINE_LIMITS, LIMITS } from "./supported";
 const SETTINGS = readFileSync(path.join(process.cwd(), "../../services/api/src/api/engine/settings.py"), "utf8");
 
 function engineDefault(name: string): number {
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- name is a constant in this file
   const m = SETTINGS.match(new RegExp(`^\\s*${name}: int = ([\\d_]+)`, "m"));
   if (!m) throw new Error(`${name} not found in settings.py`);
   return Number(m[1].replaceAll("_", ""));
