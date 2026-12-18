@@ -155,3 +155,71 @@ def test_concurrent_floor_adds_keep_both_floors(client):
     floors = client.get(f"{P}/{pid}").json()["floors"]
     assert sorted(f["id"] for f in floors) == ["floor-0", "floor-1"]
     assert len({f["generation_id"] for f in floors}) == 2
+
+
+def _spy_generation(monkeypatch, during):
+    """Run `during()` once, inside the first generation of a project floor (the pipeline has no row lock then)."""
+    from api import projects
+
+    real, calls = projects.run_generation, []
+
+    def wrapped(*a, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            during()
+        return real(*a, **kw)
+
+    monkeypatch.setattr(projects, "run_generation", wrapped)
+    return calls
+
+
+def test_generation_does_not_hold_the_project_row_lock(client, monkeypatch):
+    from sqlalchemy import text
+
+    from api.db import session
+
+    pid = _pid(client)
+    seen = []
+
+    def probe():
+        with session() as s:  # NOWAIT fails at once if the generation still held FOR UPDATE
+            s.execute(text("SET LOCAL lock_timeout = '500ms'"))
+            s.execute(text("SELECT id FROM projects WHERE id = :p FOR UPDATE NOWAIT"), {"p": pid})
+            seen.append(True)
+
+    _spy_generation(monkeypatch, probe)
+    assert _add(client, pid).status_code == 201
+    assert seen == [True]
+
+
+def test_edit_during_generation_rebuilds_instead_of_losing_it(client, monkeypatch):
+    pid = _pid(client)
+    assert _add(client, pid, floor="Ground", elev=0).status_code == 201
+    uid = _upload(client, "fixture_a.dxf")
+    calls = _spy_generation(
+        monkeypatch, lambda: client.patch(f"{P}/{pid}/floors/floor-0", json={"name": "Renamed"}))
+    body = {"upload_id": uid, "floor_name": "Upper", "elevation": 3000, **H}
+    assert add_floor(client, pid, json=body).status_code == 201
+    assert len(calls) > 2  # the first attempt (floor + old roof replay) was stale, so both were built again
+    floors = client.get(f"{P}/{pid}").json()["floors"]
+    assert sorted(f["name"] for f in floors) == ["Renamed", "Upper"]  # both writes survive
+
+
+def test_edit_during_generation_every_time_gives_409(client, monkeypatch):
+    from api import projects
+
+    pid = _pid(client)
+    assert _add(client, pid, floor="Ground", elev=0).status_code == 201
+    uid = _upload(client, "fixture_a.dxf")
+    real, n = projects.run_generation, []
+
+    def always_edit(*a, **kw):
+        n.append(1)
+        client.patch(f"{P}/{pid}/floors/floor-0", json={"name": f"R{len(n)}"})
+        return real(*a, **kw)
+
+    monkeypatch.setattr(projects, "run_generation", always_edit)
+    r = add_floor(client, pid, json={"upload_id": uid, "floor_name": "Upper", "elevation": 3000, **H})
+    assert r.job["status"] == "failed" and "changed" in r.job["error"]
+    names = [f["name"] for f in client.get(f"{P}/{pid}").json()["floors"]]
+    assert len(names) == 1 and names[0].startswith("R")  # the new floor was not half-written
