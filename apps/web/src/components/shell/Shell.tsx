@@ -286,6 +286,13 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     setClosedFor(drawerFor);
     if (drawerFor) patch({ inspectorOpen: false, ...(closedFor === null && { sideOpen: false }) });
   }
+  // a project page has nothing to inspect at first: its inspector starts collapsed each time that tab is activated
+  const projectTab = activeKind === "project" ? tabs.active : null;
+  const [collapsedFor, setCollapsedFor] = useState(projectTab);
+  if (collapsedFor !== projectTab) {
+    setCollapsedFor(projectTab);
+    if (projectTab) patch({ inspectorOpen: false });
+  }
   const activeIssues = (tabs.active && issuesByTab[tabs.active]) || NO_ISSUES; // one source for the Issues panel and the mascot
   const showPalette = (mode: "commands" | "search") => {
     setPaletteMode(mode);

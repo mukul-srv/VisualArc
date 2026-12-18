@@ -75,8 +75,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
   const known = rows.some((r) => r.email === email.trim().toLowerCase()); // changed in the list, not by the add form
   return (
     <section aria-label="Sharing">
-      <h2 tabIndex={-1}>Sharing</h2>
-      <p>Invite people by email, or create a link that lets anyone look at the model.<Hint text={HELP.roles} /></p>
+      <h2 tabIndex={-1}>Sharing<Hint text={`Invite people by email, or create a link that lets anyone look at the model. ${HELP.roles}`} /></h2>
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {notice && <p role="status">{notice}</p>}
       {!info && !error && <p role="status">Loading…</p>}
