@@ -40,7 +40,7 @@ export function PdfScalePanel({ pages, busy, onConvert }: Props) {
         <p><small>Line groups on this page (by colour and width; you map them to walls, floors and so on next): {page.groups.map((g) => `${g.layer} (${g.objects})`).join(", ")}</small></p>
       )}
       {page && page.images > 0 && <p role="note"><small>{page.images} image(s) on this page are not reconstructed.</small></p>}
-      {page && page.scale_candidates.length === 0 && <p>No scale was found in this page. Enter the scale printed on the drawing.</p>}
+      {page && page.scale_candidates.length === 0 && <p>No scale was found in this page.<Hint text="Enter the scale printed on the drawing." /></p>}
       {page?.scale_candidates.map((c) => (
         <p key={`${c.source}-${c.ratio}`}>
           Suggested 1:{Number(c.ratio.toFixed(2))} (
