@@ -30,7 +30,7 @@ from api.engine.adapters.dxf.arcs import (
     snap_markers,
     tessellate,
 )
-from api.engine.adapters.dxf.interpret import classify_block, dimension_check
+from api.engine.adapters.dxf.interpret import UNIT_MM, classify_block, dimension_check
 from api.engine.adapters.dxf.split import FloorScope, strip_floor_prefix
 from api.engine.canonical.model import (
     FLAT_ROOFS,
@@ -604,6 +604,29 @@ def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
     ]
 
 
+def _units_where(insunits, user_units) -> str:
+    return f"header $INSUNITS={insunits} ({_unit_label(insunits)})" if insunits else f"--units {user_units}"
+
+
+def _units_implausible(longest: float, k: float, where: str, settings: Settings, severity: str) -> Issue:
+    """The longest extent (mm, read with factor `k`) is no building. Suggest the one other unit that makes it
+    plausible; nothing is rescaled."""
+    lo, hi = settings.plausible_footprint_mm
+    fits = [u for u, mm in UNIT_MM.items() if mm != k and lo <= longest / k * mm <= hi]
+    # several fit: offer the one nearest the middle of the plausible range (log scale); the user confirms it
+    best = min(fits, key=lambda u: abs(math.log(longest / k * UNIT_MM[u] / math.sqrt(lo * hi))), default=None)
+    tips = [Suggestion(kind="units", value=best, label=f"choose units {best} (scale factor x{UNIT_MM[best] / k:g})")] if best else []
+    return Issue(
+        code="units_implausible",
+        severity=severity,
+        message=f"the wall lines span {longest:g} mm at their longest, outside the plausible "
+        f"{lo:g}-{hi:g} mm for a building plan, using {where}. The drawing may be in other "
+        "units; nothing was changed. If so, choose the real units (override the header) "
+        "and generate again",
+        suggestions=tips,
+    )
+
+
 def _units_unsupported(value) -> Issue:
     return Issue(
         code="units_unsupported",
@@ -748,6 +771,15 @@ def read_dxf(
     from_user = from_user or reading.source == "user_provided"  # after the units notes: they are about the units
     if scope is None:  # a consolidated file must be split and confirmed first
         split = floor_split(doc, k, settings, reading)
+        lo, hi = settings.plausible_footprint_mm
+        spans = [max(c.bbox[2] - c.bbox[0], c.bbox[3] - c.bbox[1]) for c in split.candidates]
+        if len(split.candidates) > 1 and not any(lo <= s <= hi for s in spans):
+            # every candidate is the wrong size for a building: the units are the likely cause, not several floors
+            return Project(
+                **project,
+                parameters=reading.params(),
+                issues=[*issues, _units_implausible(max(spans), k, _units_where(insunits, user_units), settings, "blocking")],
+            )
         if len(split.candidates) > 1:
             keys = ", ".join(c.key for c in split.candidates)
             return Project(
@@ -1273,17 +1305,7 @@ def read_dxf(
         ys = [v for s in segments for v in (s.start[1], s.end[1])]
         longest, lo, hi = max(max(xs) - min(xs), max(ys) - min(ys)), *settings.plausible_footprint_mm
         if not lo <= longest <= hi:
-            where = f"header $INSUNITS={insunits} ({_unit_label(insunits)})" if insunits else f"--units {user_units}"
-            issues.append(
-                Issue(
-                    code="units_implausible",
-                    severity="warning",
-                    message=f"the wall lines span {longest:g} mm at their longest, outside the plausible "
-                    f"{lo:g}-{hi:g} mm for a building plan, using {where}. The drawing may be in other "
-                    "units; nothing was changed. If so, choose the real units (override the header) "
-                    "and generate again",
-                )
-            )
+            issues.append(_units_implausible(longest, k, _units_where(insunits, user_units), settings, "warning"))
     if not paired and blank:  # a floor made from an image to trace over: empty until the user draws walls
         issues.append(Issue(code="trace_floor_empty", severity="warning",
                             message="nothing is traced on this floor yet: draw the walls over the underlay in the plan editor"))
