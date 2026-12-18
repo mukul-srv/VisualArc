@@ -98,7 +98,7 @@ textarea { resize: vertical; }
 input[type="number"] { font-family: var(--mono); font-size: 13px; }
 :where(label) { color: var(--ink); }
 
-input:is([type="checkbox"], [type="radio"]) { appearance: none; flex: none; width: 20px; height: 20px; margin: 2px 6px 2px 0; vertical-align: middle; display: inline-grid; place-content: center; background: var(--raised); border: 1.5px solid var(--ink-2); border-radius: 2px; cursor: pointer; transition: border-color var(--dur-1), scale var(--dur-2) var(--spring-ui); }
+input:is([type="checkbox"], [type="radio"]) { appearance: none; flex: none; width: 24px; height: 24px; margin: 2px 6px 2px 0; vertical-align: middle; display: inline-grid; place-content: center; background: var(--raised); border: 1.5px solid var(--ink-2); border-radius: 2px; cursor: pointer; transition: border-color var(--dur-1), scale var(--dur-2) var(--spring-ui); }
 input[type="radio"] { border-radius: 50%; }
 input[type="checkbox"]::before { content: ""; width: 12px; height: 12px; background: var(--accent); clip-path: polygon(0 50%, 14% 36%, 38% 60%, 88% 8%, 100% 22%, 38% 88%); scale: 0 1; transform-origin: left; transition: scale 160ms var(--ease-out); }
 input[type="radio"]::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); scale: 0; transition: scale var(--dur-3) var(--spring-ui); }
