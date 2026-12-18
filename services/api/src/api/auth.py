@@ -34,7 +34,8 @@ from api.storage import new_id
 router = APIRouter(prefix="/api/v1/auth")
 
 COOKIE = "session"
-SESSION_DAYS = 30
+SESSION_DAYS = 30  # cookie lifetime; the server cuts a session idle for IDLE_DAYS
+IDLE_DAYS = 14
 MIN_PASSWORD = 10
 NOTICE_VERSION = "2026-12-14"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -58,7 +59,7 @@ def create_session(user_id: str) -> str:
             SessionRow(
                 id=_digest(token),
                 user_id=user_id,
-                expires_at=datetime.now(UTC) + timedelta(days=SESSION_DAYS),
+                expires_at=datetime.now(UTC) + timedelta(days=IDLE_DAYS),
             )
         )
         db.commit()
@@ -94,9 +95,13 @@ def current_user(request: Request) -> UserRow:
     if token:
         with session() as db:
             row = db.get(SessionRow, _digest(token))
-            if row is not None and row.expires_at > datetime.now(UTC):
+            now = datetime.now(UTC)
+            if row is not None and row.expires_at > now:
                 user = db.get(UserRow, row.user_id)
                 if user is not None:
+                    if row.expires_at < now + timedelta(days=IDLE_DAYS - 1):  # slide, at most one write a day
+                        row.expires_at = now + timedelta(days=IDLE_DAYS)
+                        db.commit()
                     return user
             if row is not None:  # expired: tidy up
                 db.delete(row)
@@ -225,6 +230,26 @@ class ProfileRequest(BaseModel):
     display_name: str | None = Field(None, min_length=1, max_length=100)
     current_password: str | None = Field(None, max_length=1024)
     new_password: str | None = Field(None, min_length=MIN_PASSWORD, max_length=1024)
+    code: str | None = Field(None, pattern=r"^\d{6}$")  # emailed code: re-auth for a first password
+
+
+class ReauthRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str | None = Field(None, max_length=1024)
+    code: str | None = Field(None, pattern=r"^\d{6}$")
+
+
+def require_reauth(user: UserRow, password: str | None, code: str | None) -> None:
+    """403 unless the caller proves who they are: the password, or for a no-password account a fresh emailed code."""
+    if user.password_hash is not None:
+        try:
+            good = password is not None and _hasher.verify(user.password_hash, password)
+        except (VerificationError, InvalidHashError):
+            good = False
+    else:
+        good = code is not None and verification.check_code_for(user.email, code, "reauth")
+    if not good:
+        raise HTTPException(403, "confirm with your password" if user.password_hash else "confirm with the emailed code")
 
 
 def _user_out(u: UserRow) -> dict:
@@ -380,12 +405,29 @@ def me(user: CurrentUser):
     return _user_out(user)
 
 
-@router.patch("/profile")
+@router.post("/reauth/code", status_code=204,
+             dependencies=[Depends(user_rate_limit("reauth", "PROFILE_RATE_LIMIT_PER_MIN", 5))])
+def reauth_code(user: CurrentUser):
+    """Email a confirmation code to an account that has no password."""
+    if user.password_hash is None:
+        verification.send_code(user.email, "reauth")
+    return Response(status_code=204)
+
+
+@router.delete("/sessions", status_code=204)
+def sign_out_others(request: Request, user: CurrentUser):
+    keep = _digest(request.cookies.get(COOKIE, ""))
+    with session() as db:
+        db.execute(delete(SessionRow).where(SessionRow.user_id == user.id, SessionRow.id != keep))
+        db.commit()
+    return Response(status_code=204)
+
+
+@router.patch("/profile", dependencies=[Depends(user_rate_limit("profile", "PROFILE_RATE_LIMIT_PER_MIN", 5))])
 def update_profile(req: ProfileRequest, request: Request, user: CurrentUser):
     with session() as db:
         row = db.get(UserRow, user.id)
         if req.new_password is not None:
-            # an OAuth-only account has no password to confirm, so it may set its first one
             if row.password_hash is not None:
                 try:
                     good = req.current_password is not None and _hasher.verify(
@@ -395,10 +437,12 @@ def update_profile(req: ProfileRequest, request: Request, user: CurrentUser):
                     good = False
                 if not good:
                     raise HTTPException(400, "current password is incorrect")
+                # a password change signs out every other device
+                keep = _digest(request.cookies.get(COOKIE, ""))
+                db.execute(delete(SessionRow).where(SessionRow.user_id == row.id, SessionRow.id != keep))
+            else:
+                require_reauth(row, None, req.code)  # first password: other sessions stay (a thief must not lock the owner out)
             row.password_hash = _hasher.hash(req.new_password)
-            # a password change signs out every other device
-            keep = _digest(request.cookies.get(COOKIE, ""))
-            db.execute(delete(SessionRow).where(SessionRow.user_id == row.id, SessionRow.id != keep))
         if req.display_name is not None:
             row.display_name = req.display_name.strip()
         db.commit()

@@ -49,7 +49,7 @@ def send(to: str, subject: str, body: str, html: str | None = None) -> None:
 # follow the app's graphite theme (apps/web/src/styles/tokens.css).
 def code_email(code: str, minutes: int, purpose: str = "verify") -> tuple[str, str]:
     """(plain text, HTML) for a sign-up code."""
-    kind = "password reset" if purpose == "reset" else "verification"
+    kind = {"reset": "password reset", "reauth": "confirmation"}.get(purpose, "verification")
     text = f"Your Edifeye {kind} code is {code}.\nIt expires in {minutes} minutes. If you did not ask for it, ignore this email."
     digits = "".join(
         f'<td style="width:44px;height:56px;margin:0 3px;background:#26282B;border:1px solid #3a3c40;border-radius:10px;'

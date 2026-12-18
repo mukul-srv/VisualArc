@@ -102,3 +102,19 @@ def check_reset(email: str, code: str) -> UserRow | None:
         db.commit()
         db.refresh(user)
         return user
+
+
+def check_code_for(email: str, code: str, purpose: str) -> bool:
+    """Consume a code of the given purpose; False for any failure."""
+    now = datetime.now(UTC)
+    with session() as db:
+        row = db.get(EmailCodeRow, (email, purpose), with_for_update=True)
+        if row is None or row.expires_at < now or row.attempts >= MAX_ATTEMPTS:
+            return False
+        row.attempts += 1
+        if not hmac.compare_digest(row.code_hash, _hash(email, code.strip())):
+            db.commit()
+            return False
+        db.delete(row)
+        db.commit()
+        return True

@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -98,11 +99,51 @@ def test_expired_session_rejected(client):
     assert client.get(f"{A}/me").status_code == 401
 
 
-def test_session_lasts_30_days(client):
+def test_session_idles_out_after_14_days_and_slides_on_use(client):
     _register(client, "t@example.com")
+    sid = auth._digest(client.cookies.get(auth.COOKIE))
     with session() as db:
-        row = db.get(SessionRow, auth._digest(client.cookies.get(auth.COOKIE)))
-        assert timedelta(days=29, hours=23) < row.expires_at - datetime.now(UTC) <= timedelta(days=30)
+        row = db.get(SessionRow, sid)
+        assert timedelta(days=13, hours=23) < row.expires_at - datetime.now(UTC) <= timedelta(days=14)
+        row.expires_at = datetime.now(UTC) + timedelta(days=2)
+        db.commit()
+    assert client.get(f"{A}/me").status_code == 200
+    with session() as db:
+        assert db.get(SessionRow, sid).expires_at - datetime.now(UTC) > timedelta(days=13)
+
+
+def test_delete_sessions_keeps_the_current_one(client):
+    _register(client, "o@example.com")
+    other = TestClient(app)
+    r = client.delete(f"{A}/sessions")
+    assert r.status_code == 204, r.text
+    assert client.delete(f"{A}/sessions").status_code == 204
+    assert other.get(f"{A}/me").status_code == 401
+    assert client.get(f"{A}/me").status_code == 200
+
+
+def test_first_password_needs_a_code_and_keeps_other_sessions(client, monkeypatch):
+    from api import verification
+    _register(client, "f@example.com")
+    other = TestClient(app)
+    other.post(f"{A}/login", json={"email": "f@example.com", "password": PW})
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.email == "f@example.com").values(password_hash=None))
+        db.commit()
+    mails = []
+    monkeypatch.setattr(verification, "_spawn", lambda fn, *a: mails.append(a))
+    body = {"new_password": "another long one"}
+    assert client.patch(f"{A}/profile", json=body).status_code == 403
+    assert client.post(f"{A}/reauth/code").status_code == 204
+    code = re.search(r"\d{6}", mails[-1][2]).group()
+    assert client.patch(f"{A}/profile", json={**body, "code": code}).status_code == 200
+    assert other.get(f"{A}/me").status_code == 200  # not signed out
+
+
+def test_profile_is_rate_limited(client):
+    _register(client, "r@example.com")
+    codes = [client.patch(f"{A}/profile", json={"display_name": "x"}).status_code for _ in range(6)]
+    assert codes[:5] == [200] * 5 and codes[5] == 429
 
 
 def test_profile_name_and_password_change(client):

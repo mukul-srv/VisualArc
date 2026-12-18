@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import delete, or_, select, update
 from starlette.background import BackgroundTask
 
-from api.auth import COOKIE, CurrentUser, user_rate_limit
+from api.auth import COOKIE, CurrentUser, ReauthRequest, require_reauth, user_rate_limit
 from api.bakes import delete_bakes
 from api.db import (
     CommentRow,
@@ -189,8 +189,11 @@ def _delete_rows(db, uid: str) -> tuple[list[str], list[str], set[str], int]:
     return uploads, gens, underlays, len(mine)
 
 
-@router.delete("/account", status_code=204)
-def delete_account(user: CurrentUser) -> Response:
+@router.delete("/account", status_code=204,
+               dependencies=[Depends(user_rate_limit("account-delete", "PROFILE_RATE_LIMIT_PER_MIN", 5))])
+def delete_account(user: CurrentUser, req: ReauthRequest | None = None) -> Response:
+    req = req or ReauthRequest()
+    require_reauth(user, req.password, req.code)
     with session() as db, db.begin():
         uploads, gens, underlays, projects = _delete_rows(db, user.id)
     for upload_id in uploads:

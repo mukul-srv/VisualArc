@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { credentialErrors, deleteAccount, getProviders, login, loginUrl, me, oauthUrl, register, safeNext, updateProfile } from "./auth";
+import { credentialErrors, deleteAccount, sendReauthCode, getProviders, login, loginUrl, me, oauthUrl, register, safeNext, updateProfile } from "./auth";
 
 const reply = (status: number, body: unknown) =>
   (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
@@ -73,8 +73,8 @@ test("register sends the consent; deleting the account answers null or the reaso
     return new Response("{}");
   }) as unknown as typeof fetch);
   expect(body).toEqual({ email: "a@b.co", password: "longenoughpw", consent: true });
-  expect(await deleteAccount((async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
-  expect(await deleteAccount(reply(409, { detail: "A job is still running." }))).toBe("A job is still running.");
+  expect(await deleteAccount({ password: "x" }, (async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
+  expect(await deleteAccount({ password: "x" }, reply(409, { detail: "A job is still running." }))).toBe("A job is still running.");
 });
 
 test("password reset helpers: request is ok on 204, confirm returns null or the API message", async () => {
@@ -85,4 +85,10 @@ test("password reset helpers: request is ok on 204, confirm returns null or the 
   expect(await confirmReset("a@b.co", "123456", "a long new password", reply(400, { detail: "that code is wrong or has expired" }))).toBe("that code is wrong or has expired");
   const down = (async () => { throw new Error("x"); }) as unknown as typeof fetch;
   expect(await requestReset("a@b.co", down)).toBe(false);
+});
+
+test("sendReauthCode: null on 204, a message on 429 or failure", async () => {
+  expect(await sendReauthCode((async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
+  expect(await sendReauthCode(reply(429, {}))).toMatch(/Too many/);
+  expect(await sendReauthCode((async () => { throw new Error("x"); }) as unknown as typeof fetch)).toMatch(/Could not/);
 });
