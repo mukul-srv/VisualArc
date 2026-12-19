@@ -138,8 +138,14 @@ test("finishes and lighting on a saved project survive a reload", async ({ page 
   let wanted: string | null = null;
   // re-pick on retry: a model still settling can drop the selection
   await expect(async () => {
-    for (let y = 0.3; y < 0.8 && !(await material.first().isVisible()); y += 0.05)
-      for (let x = 0.25; x < 0.75 && !(await material.first().isVisible()); x += 0.05) await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+    // after each click give the (slow, software-GL) pick time to select, or the next click can deselect it
+    const picked = () => material.first().waitFor({ state: "visible", timeout: 600 }).then(() => true, () => false);
+    let found = await material.first().isVisible();
+    for (let y = 0.3; y < 0.8 && !found; y += 0.05)
+      for (let x = 0.25; x < 0.75 && !found; x += 0.05) {
+        await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+        found = await picked();
+      }
     wanted = await material.first().locator("option").nth(1).getAttribute("value", { timeout: 5000 });
     await material.first().selectOption({ index: 1 }, { timeout: 5000 });
   }).toPass({ timeout: 90_000 });

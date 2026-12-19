@@ -47,10 +47,9 @@ test("plan tab: menu undo/redo reach the editor, Close and Discard confirm, dele
   // deleting the project warns about the open plan tab with unsaved edits
   await addWall();
   await expect(saveButton).toBeVisible(EXPECT);
-  await tree.getByRole("treeitem", { name }).getByText(name, { exact: true }).click(); // the row centre is now its inline actions
-console.log("M50");
+  // click the row's left padding: its label span can collapse to nothing beside the inline actions in a narrow sidebar
+  await tree.getByRole("treeitem", { name }).click({ position: { x: 4, y: 4 } });
   await page.getByRole("group", { name: "Project actions" }).getByText(`Actions for ${name}`).click();
-console.log("M51");
   await page.getByRole("group", { name: "Project actions" }).getByRole("button", { name: "Delete" }).click();
   const del = page.getByRole("alertdialog", { name: "Confirm delete" });
   await expect(del).toContainText("1 open plan tab has unsaved edits that will be lost.", EXPECT);
