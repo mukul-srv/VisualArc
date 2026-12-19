@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { credentialErrors, deleteAccount, getProviders, login, loginUrl, me, oauthUrl, register, safeNext, updateProfile } from "./auth";
+import { credentialErrors, deleteAccount, sendReauthCode, getProviders, login, loginUrl, me, oauthUrl, register, safeNext, updateProfile } from "./auth";
 
 const reply = (status: number, body: unknown) =>
   (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
@@ -43,11 +43,15 @@ test("login posts credentials with cookies and returns the user", async () => {
 });
 
 test("bad login surfaces the server's generic message", async () => {
-  expect(await login("a@b.co", "x", reply(401, { detail: "invalid email or password" }))).toMatchObject({
+  expect(await login("a@b.co", "x", reply(401, { detail: "Wrong email or password." }))).toMatchObject({
     ok: false,
     kind: "unauthorized",
-    message: "invalid email or password",
+    message: "Wrong email or password.",
   });
+});
+
+test("me: an anonymous 200 null is unauthorized too", async () => {
+  expect(await me(reply(200, null))).toMatchObject({ ok: false, kind: "unauthorized" });
 });
 
 test("me is unauthorized without a session; register/profile errors pass through", async () => {
@@ -73,6 +77,22 @@ test("register sends the consent; deleting the account answers null or the reaso
     return new Response("{}");
   }) as unknown as typeof fetch);
   expect(body).toEqual({ email: "a@b.co", password: "longenoughpw", consent: true });
-  expect(await deleteAccount((async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
-  expect(await deleteAccount(reply(409, { detail: "A job is still running." }))).toBe("A job is still running.");
+  expect(await deleteAccount({ password: "x" }, (async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
+  expect(await deleteAccount({ password: "x" }, reply(409, { detail: "A job is still running." }))).toBe("A job is still running.");
+});
+
+test("password reset helpers: request is ok on 204, confirm returns null or the API message", async () => {
+  const { requestReset, confirmReset } = await import("./auth");
+  const noBody = (async () => new Response(null, { status: 204 })) as unknown as typeof fetch;
+  expect(await requestReset("a@b.co", noBody)).toBe(true);
+  expect(await confirmReset("a@b.co", "123456", "a long new password", noBody)).toBeNull();
+  expect(await confirmReset("a@b.co", "123456", "a long new password", reply(400, { detail: "that code is wrong or has expired" }))).toBe("that code is wrong or has expired");
+  const down = (async () => { throw new Error("x"); }) as unknown as typeof fetch;
+  expect(await requestReset("a@b.co", down)).toBe(false);
+});
+
+test("sendReauthCode: null on 204, a message on 429 or failure", async () => {
+  expect(await sendReauthCode((async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
+  expect(await sendReauthCode(reply(429, {}))).toMatch(/Too many/);
+  expect(await sendReauthCode((async () => { throw new Error("x"); }) as unknown as typeof fetch)).toMatch(/Could not/);
 });

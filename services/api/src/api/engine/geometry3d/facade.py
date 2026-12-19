@@ -15,6 +15,7 @@ Parts (id -> `FacadePart`):
 What is skipped or chosen by rule goes to `Facade.issues`; nothing is dropped silently.
 """
 
+import copy
 import math
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -24,6 +25,7 @@ import trimesh
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 from api.engine.canonical.model import Floor, Issue, Opening, _axis
 from api.engine.settings import DEFAULTS, Settings
@@ -105,7 +107,7 @@ def _faces(floor: Floor, base: float, lift: float, s: Settings):
     for j in sorted(floor.junctions, key=lambda j: j.id):
         elements.append((j.id, Polygon(j.polygon), max((tops[i] for i in j.wall_ids if i in tops), default=base), None))
     footprint = _footprint(floor, unary_union([e[1] for e in elements]), s)
-    near, done = footprint.boundary.buffer(tol), None
+    near, covs, tree = footprint.boundary.buffer(tol), [], None
     faces: list[_Face] = []
     for el_id, poly, top, wall in elements:
         # a junction's outline edge can be short (the mitre of a bend in a curved wall): it still skins the V
@@ -118,15 +120,19 @@ def _faces(floor: Floor, base: float, lift: float, s: Settings):
                 continue
             e = (np.array(b) - np.array(a)) / seg.length
             for ln in _lines(seg.intersection(near)):
-                if done is not None:  # the same stretch seen from a neighbouring element
-                    ln = ln.difference(done)
+                if covs:  # the same stretch seen from a neighbouring element
+                    if tree is None:
+                        tree = STRtree(covs)
+                    hit = tree.query(ln, predicate="intersects")
+                    if len(hit):
+                        ln = ln.difference(unary_union([covs[i] for i in hit]))
                 for piece in _lines(ln):
                     if piece.length < least:
                         continue
                     pts = sorted((np.array(piece.coords[0]), np.array(piece.coords[-1])), key=lambda q: float(np.dot(q, e)))
                     faces.append(_Face(el_id, pts[0], e, np.array([e[1], -e[0]]), piece.length, top))
-                    cov = piece.buffer(tol)
-                    done = cov if done is None else done.union(cov)
+                    covs.append(piece.buffer(tol))  # one union per stretch (over the hits only), not one per face
+                    tree = None
     return footprint, faces
 
 
@@ -151,8 +157,21 @@ def _plan_of(f: Floor):
     return unary_union([*rect, *(Polygon(j.polygon) for j in f.junctions), *(Polygon(b.polygon) for b in f.boundaries)])
 
 
+_MEMO: dict = {}  # last few builds: the reader records the facade issues, the GLB export asks again for the same floor
+
+
 def build_facade(floor: Floor, ground: bool, s: Settings = DEFAULTS, above: tuple[Floor, ...] = ()) -> Facade:
-    """`above`: the floors over this one; a canopy is not built where one of them reaches over the entrance."""
+    """`above`: the floors over this one; a canopy is not built where one of them reaches over the entrance.
+    Keyed on the floors' content, so an edited floor is never served a stale build."""
+    key = (floor.model_dump_json(), ground, repr(s), tuple(u.model_dump_json() for u in above))
+    if key not in _MEMO:
+        if len(_MEMO) >= 4:
+            _MEMO.pop(next(iter(_MEMO)))
+        _MEMO[key] = _build_facade(floor, ground, s, above)
+    return copy.deepcopy(_MEMO[key])  # the exporters transform the meshes in place
+
+
+def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, ...]) -> Facade:
     out = Facade()
     if not floor.walls or any(w.height is None for w in floor.walls):
         return out

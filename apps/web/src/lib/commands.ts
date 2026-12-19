@@ -63,7 +63,7 @@ export const COMMANDS: Command[] = [
   { id: "file.keys", title: "Keyboard shortcuts", group: "File", run: (c) => c.go(hrefs.keys) },
   { id: "file.logout", title: "Log out", group: "File", run: (c) => c.logout() },
   { id: "edit.undo", title: "Undo", group: "Edit", keybinding: "Mod+Z", enabled: inPlan, run: (c) => c.edit("undo") },
-  { id: "edit.redo", title: "Redo", group: "Edit", keybinding: "Mod+Shift+Z", enabled: inPlan, run: (c) => c.edit("redo") },
+  { id: "edit.redo", title: "Redo", group: "Edit", keybinding: "Mod+Shift+Z", alsoKeys: ["Mod+Y"], enabled: inPlan, run: (c) => c.edit("redo") },
   { id: "view.palette", title: "Command palette", group: "View", keybinding: "Mod+K", alsoKeys: ["Mod+Shift+P"], inInput: true, run: (c) => c.openPalette() },
   { id: "view.search", title: "Search everything", group: "View", keybinding: "Mod+Shift+F", inInput: true, run: (c) => c.openSearch() },
   { id: "view.sidebar", title: "Toggle sidebar", group: "View", keybinding: "Mod+B", inInput: true, run: (c) => c.toggleSide() },
@@ -95,7 +95,7 @@ export function filterCommands(cmds: Command[], c: CmdCtx, query: string): Comma
   });
 }
 
-export type KeyLike = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
+export type KeyLike = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"> & { code?: string };
 
 /** True when the event is exactly the binding (no extra modifiers). */
 export function matchesKey(binding: string, e: KeyLike): boolean {
@@ -103,7 +103,8 @@ export function matchesKey(binding: string, e: KeyLike): boolean {
   const key = parts[parts.length - 1];
   const mods = new Set(parts.slice(0, -1));
   return (
-    e.key.toLowerCase() === key &&
+    // letters match e.key (AZERTY/Dvorak-proof); e.code only when e.key is no ASCII letter (Mac Option+letter)
+    (/^[a-z]$/.test(key) && !/^[a-z]$/i.test(e.key) && e.code?.startsWith("Key") ? e.code === `Key${key.toUpperCase()}` : e.key.toLowerCase() === key) &&
     (e.ctrlKey || e.metaKey) === mods.has("mod") &&
     e.shiftKey === mods.has("shift") &&
     e.altKey === mods.has("alt")

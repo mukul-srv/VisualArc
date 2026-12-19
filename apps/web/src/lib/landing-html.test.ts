@@ -6,7 +6,7 @@ const body = readFileSync(new URL("../landing/body.html", import.meta.url), "utf
 
 test("the header account control is there with an API and gone on the demo-only host", () => {
   const full = landingHtml(body, false);
-  expect(full).toContain('href="/login" data-auth="pending">Log in / Sign up</a>');
+  expect(full).toContain('href="/login" data-auth="pending">Log in / Create account</a>');
   expect(full).toContain("Create account");
   const demo = landingHtml(body, true);
   expect(demo).not.toContain("head-auth");

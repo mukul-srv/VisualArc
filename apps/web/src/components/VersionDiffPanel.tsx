@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { diffVersions, getVersion, listVersions, shortDate, type VersionChange, type VersionInfo } from "../lib/projects";
 import { onProjectsChanged } from "../lib/shell-events";
 import { floorNames, groupChanges, showValue } from "../lib/version-diff";
+import { Hint } from "./Hint";
 
 type Diff = { key: string; changes: VersionChange[]; names: Record<string, string> } | { key: string; error: string };
 
@@ -89,11 +90,7 @@ export function VersionDiffPanel({ projectId }: { projectId: string }) {
       {picker("From version", a!, setFrom)}
       {picker("To version", b!, setTo)}
       {refresh}
-      <p>
-        <small>
-          Compares what each version records: floors, edits, generation ids, parameters, materials and lighting. Geometry inside a generation is not compared: a changed generation id says the floor points to another generated model, not what moved in it.
-        </small>
-      </p>
+      <p><Hint text="Compares what each version records: floors, edits, generation ids, parameters, materials and lighting. Geometry inside a generation is not compared: a changed generation id says the floor points to another generated model, not what moved in it." /></p>
       {!shown ? (
         <p role="status">Comparing…</p>
       ) : "error" in shown ? (

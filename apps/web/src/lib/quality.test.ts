@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { DEFAULT_QUALITY, QUALITY, QUALITY_IDS, shadowFrustum, startQuality } from "./quality";
+import { createFrameBudget, stepDown, DEFAULT_QUALITY, QUALITY, QUALITY_IDS, shadowFrustum, startQuality } from "./quality";
 
 test("presets get heavier from low to high; accuracy is flat", () => {
   expect(QUALITY_IDS).toEqual(["low", "medium", "high", "accuracy"]);
@@ -21,5 +21,17 @@ test("shadow frustum encloses the bounds from any direction", () => {
 
 test("touch devices start on low, others on the default", () => {
   expect(startQuality(true)).toBe("low");
-  expect(startQuality(false)).toBe(DEFAULT_QUALITY);
+  expect(startQuality(false, 2)).toBe("high");
+  expect(startQuality(false, 3)).toBe(DEFAULT_QUALITY);
+});
+
+test("downgrade ladder and frame budget", () => {
+  expect([stepDown("high"), stepDown("medium"), stepDown("low"), stepDown("accuracy")]).toEqual(["medium", "low", "low", "accuracy"]);
+  const slow = createFrameBudget();
+  const hits = Array.from({ length: 200 }, () => slow(40)).filter(Boolean);
+  expect(hits).toHaveLength(1);
+  const fast = createFrameBudget();
+  expect(Array.from({ length: 400 }, () => fast(16)).some(Boolean)).toBe(false);
+  const idle = createFrameBudget(); // long idle gaps do not count
+  expect(Array.from({ length: 50 }, () => idle(2000)).some(Boolean)).toBe(false);
 });

@@ -152,3 +152,11 @@ def test_a_wide_glazed_front_closes_the_room_and_a_bare_gap_does_not(tmp_path):
 def test_rooms_close_between_pieces_that_abut_only_to_float_noise(tmp_path):
     p = _front(tmp_path, glazing=(60, 140), noise=1e-11)
     assert len(p.buildings[0].floors[0].rooms) == 1
+
+
+def test_an_opening_word_never_names_a_room(tmp_path):
+    p = _box(tmp_path, [("TEXT", "SLIDING DOOR", (1000, 1000)), ("TEXT", "Kitchen", (2000, 1500))])
+    (room,) = p.buildings[0].floors[0].rooms
+    assert room.name == "Kitchen"
+    assert "room_label_opening_skipped" in _codes(p)
+    assert "room_label_unplaced" not in _codes(p)

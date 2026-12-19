@@ -40,6 +40,7 @@ def test_save_replace_clear_version_and_remove_floor():
     assert c.put(url, json=body).status_code == 200  # unchanged: no new version
     assert len(c.get(f"{P}/{pid}/versions").json()) == n + 1
 
+    assert c.put(f"{P}/{pid}/materials", json={"materials": {"x": "brick"}}).status_code == 200  # ends the fold
     assert c.put(url, json={**body, "ops": _ops()[:1]}).json()["furniture"][g["id"]] == _ops()[:1]  # replaced, not appended
     assert c.put(url, json={**body, "ops": []}).json()["furniture"] == {}
     assert c.get(f"{P}/{pid}?version={n + 1}").json()["furniture"]  # history keeps it

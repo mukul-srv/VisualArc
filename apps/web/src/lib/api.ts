@@ -148,16 +148,6 @@ export const convertPdf = (uploadId: string, body: import("./pdf-scale").PdfBody
 export const importIfc = (uploadId: string, projectName: string, f: Fetch = fetch) =>
   send<{ project_id: string; issues: Issue[] }>(() => post(`/uploads/${uploadId}/ifc`, { project_name: projectName }, f));
 
-export const generate = (params: GenerationParams, f: Fetch = fetch) =>
-  send<{ generation_id: string; issues: Issue[] }>(() =>
-    f(`${API_BASE}/api/v1/generations`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params),
-    }),
-  );
-
 const post = (path: string, body: unknown, f: Fetch) =>
   f(`${API_BASE}/api/v1${path}`, {
     method: "POST",

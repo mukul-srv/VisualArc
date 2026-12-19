@@ -6,6 +6,7 @@ reported (the usual sign of an open outline), as is a wall graph that encloses n
 Openings do not split walls, so doors and windows never open a room.
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -16,6 +17,8 @@ from shapely.ops import unary_union
 from api.engine.canonical.model import Issue, Point2, SourceRef
 from api.engine.geometry2d.walls import JunctionPiece, PairedWall, _ring, normal
 from api.engine.settings import DEFAULTS, Settings
+
+_OPENING_WORDS = re.compile(r"\b(door|doors|window|windows|sliding|dr|wd)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -185,6 +188,14 @@ def find_rooms(
             "check that wall outlines close",
         ))
 
+    skipped = [x for x in labels if not x.inferred and _OPENING_WORDS.search(x.text)]
+    if skipped:
+        labels = [x for x in labels if x not in skipped]
+        issues.append(Issue(
+            code="room_label_opening_skipped", severity="warning",
+            message=f"{len(skipped)} text label(s) name an opening, not a room, and were not used as room names: "
+            + "; ".join(f"{x.text!r} at {_where(x)}" for x in skipped),
+        ))
     inside: dict[int, list[Label]] = {i: [] for i in range(len(regions))}
     lost = []
     for lab in labels:

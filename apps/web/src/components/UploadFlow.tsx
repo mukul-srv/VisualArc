@@ -1,6 +1,8 @@
 "use client";
 
+import { useTabMissing } from "./shell/slots";
 import { useEffect, useRef, useState } from "react";
+import { finishJob, startJob } from "@/lib/job-store";
 import { addFloorJob, draftJob, generateJob, STAGE_LABEL, type DraftResult, type JobProgress } from "@/lib/jobs";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,7 +10,7 @@ import { convertPdf, createProject, getPresets, getProject, importIfc, isGenerat
 import { parseManifest, viewerUrl, type Floor } from "@/lib/project";
 import { DEFAULT_CONVENTIONS, getProjectConventions, inspectLayers, listConventions, putProjectConventions, type ConventionsSpec, type LayerRole, type PresetInfo } from "@/lib/conventions";
 import { buildRequest, unitsDoubtful, unresolvable, type FormValues } from "@/lib/params";
-import { changeTarget, EMPTY_FORM, NO_TARGET, resetForNewFile, restoredFromCache, reviewKey, reviewStale, targetAfterCreate, uploadStep } from "@/lib/upload-state";
+import { changeTarget, EMPTY_FORM, NO_TARGET, projectErrors, resetForNewFile, restoredFromCache, reviewKey, reviewStale, targetAfterCreate, uploadStep } from "@/lib/upload-state";
 import { HELP } from "@/lib/help";
 import { focusSelector, type FixAction } from "@/lib/issues";
 import { buildSplitRequest, initialRows, refreshRows, type SplitRow } from "@/lib/split";
@@ -25,6 +27,8 @@ import { ReviewPanel } from "./ReviewPanel";
 import { UploadForm } from "./UploadForm";
 import DropZone, { DwgNotice } from "./DropZone";
 import { FORMATS } from "@/lib/supported";
+import { isImageFile, needsTrace } from "@/lib/upload-intake";
+import { TraceDialog } from "./TraceDialog";
 
 /** What the shell supplies: the project a tab adds floors to (instead of reading the URL) and what to do with the finished model
  *  (open it as a tab instead of navigating to the viewer page). Without it the flow behaves as a standalone page. */
@@ -36,6 +40,11 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     emitProjectsChanged(); // Explorer, Welcome and open project tabs list the new project, floor or model
     if (shell) return shell.openModel(m);
     router.push("generation" in m ? `/viewer?generation=${m.generation}` : viewerUrl(m.project, m.floor));
+  };
+  // the project exists even when the user navigated away mid-call: list it and announce it
+  const announceLeft = (label: string) => {
+    emitProjectsChanged();
+    finishJob(startJob(`${label} imported`), null);
   };
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState<JobProgress | null>(null);
@@ -68,6 +77,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
 
   // /new?project=<id> (Add floor on the project page or dashboard): add to that project
   const [missing, setMissing] = useState(false); // /new?project= names a project that does not exist
+  useTabMissing(missing);
   const [addingTo, setAddingTo] = useState<{ id: string; name: string } | null>(null);
   useEffect(() => {
     const id = shell ? shell.project : new URLSearchParams(window.location.search).get("project");
@@ -155,8 +165,12 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   }
 
   // a drop skips the picker's accept list, so check the same list here
+  const [trace, setTrace] = useState<File | null>(null); // a picture or scanned PDF being traced in a dialog
+  const lastFile = useRef<File>(null);
   function choose(file: File | undefined) {
     if (!file) return;
+    lastFile.current = file;
+    if (isImageFile(file.name)) return setTrace(file);
     if (!/\.(dxf|dwg|ifc|pdf)$/i.test(file.name)) return setFailure({ ok: false, issues: [], kind: "rejected", message: "Choose a .dxf, .dwg, .ifc or .pdf file." });
     setFileName(file.name);
     setFileSize(file.size);
@@ -188,7 +202,11 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       setConv(DEFAULT_CONVENTIONS);
       // an existing project's conventions are loaded by the effect above instead
       if (r.kind !== "ifc" && !(fresh.proj.on && isGenerationId(fresh.proj.target.trim()))) applyConventions(DEFAULT_CONVENTIONS, r.upload_id);
-    } else setFailure(r);
+    } else {
+      setFailure(r);
+      setFileName(undefined); // the zone must not keep showing a file that was not accepted
+      setFileSize(undefined);
+    }
   }
 
   async function onSplit() {
@@ -201,7 +219,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setBusy(true);
     const r = await splitUpload(pre.upload_id, { ...req.body, conventions: conv });
     setBusy(false);
-    if (r.ok && abort.current?.signal.aborted) return; // the user left: the Done toast opens it
+    if (r.ok && abort.current?.signal.aborted) return announceLeft(projectName.trim() || "Project"); // the user left
     if (r.ok) done({ project: r.project_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
@@ -230,6 +248,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setBusy(true);
     const r = await importIfc(pre.upload_id, projectName.trim());
     setBusy(false);
+    if (r.ok && abort.current?.signal.aborted) return announceLeft(projectName.trim() || "Project"); // the user left
     if (r.ok) done({ project: r.project_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
@@ -243,13 +262,8 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       return;
     }
     const elev = proj.elevation.trim() === "" ? undefined : Number(proj.elevation);
-    if (proj.on) {
-      const errs = [];
-      if (!proj.target.trim()) errs.push("Project: enter an existing project id or a new project name.");
-      if (!proj.floorName.trim()) errs.push("Floor name is required.");
-      if (elev !== undefined && !Number.isFinite(elev)) errs.push("Floor elevation (mm) must be a number, or empty for the default.");
-      if (errs.length) return setErrors(errs);
-    }
+    const errs = projectErrors(proj);
+    if (errs.length) return setErrors(errs);
     setErrors([]);
     setFailure(null);
     setBlockedIssues(null);
@@ -282,15 +296,18 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     } else r = await generateJob({ ...req.params, conventions: conv }, setJob, undefined, undefined, abort.current?.signal);
     setBusy(false);
     setJob(null);
+    if (r.ok && abort.current?.signal.aborted) return; // the user left: the Done toast opens it
     if (r.ok) done("floor" in r ? { project: target, floor: (r.floor as Floor).id } : { generation: r.generation_id });
     else if (r.kind === "blocked") setBlockedIssues(r.issues);
     else setFailure(r);
   }
 
-  const inputs = { form, rows, conv, projectName, proj };
+  const inputs = { upload: pre?.upload_id, form, rows, conv, projectName, proj };
   // Review: a draft read of the upload that stores nothing; Accept runs the normal generate/split calls.
   async function onReview() {
     if (!pre) return;
+    const perrs = projectErrors(proj);
+    if (perrs.length) return setErrors(perrs);
     const split = (pre.floor_candidates?.length ?? 0) >= 2;
     let body;
     if (split) {
@@ -350,6 +367,11 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   // Fix action: open what hides the control, then focus it (after React has rendered the open state).
   function onFix(a: FixAction) {
     if (a.kind === "scale") return setScaleOpen(true);
+    setReviewOpen(false); // a modal dialog keeps the page inert: close it, then focus (effect below)
+    setPendingFix(a);
+  }
+  const [pendingFix, setPendingFix] = useState<FixAction | null>(null);
+  function focusFix(a: FixAction) {
     const el = document.querySelector<HTMLElement>(focusSelector(a));
     for (let d = el?.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
     el?.focus();
@@ -357,7 +379,12 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   }
 
   // a failed Create (or a block) is shown on the page, so the dialog gives way to it
-  const dialogOpen = reviewOpen && !failure && !blockedIssues;
+  const dialogOpen = reviewOpen && !failure && !blockedIssues && errors.length === 0;
+  useEffect(() => {
+    if (!pendingFix || dialogOpen) return;
+    setPendingFix(null);
+    focusFix(pendingFix);
+  }, [pendingFix, dialogOpen]);
   const splitting = (pre?.floor_candidates?.length ?? 0) >= 2;
   const setRow = (i: number, patch: Partial<SplitRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const shown = blockedIssues ?? pre?.issues ?? [];
@@ -394,9 +421,14 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       )}
       {failure && (
         <p role="alert" className="error-text">
-          <strong>{failure.kind === "rejected" ? "File rejected:" : "Error:"}</strong> {failure.message}
+          {failure.kind === "rejected" && needsTrace(failure.message) && lastFile.current ? (
+            <>This PDF is a scan, not a drawing. <button type="button" onClick={() => setTrace(lastFile.current)}>Trace it instead</button></>
+          ) : (
+            <><strong>{failure.kind === "rejected" ? "File rejected:" : "Error:"}</strong> {failure.message}</>
+          )}
         </p>
       )}
+      {trace && <TraceDialog file={trace} projectId={addingTo?.id ?? null} onClose={() => setTrace(null)} onCreated={(project, floor) => done({ project, floor })} />}
       {pdf && !pre && <PdfScalePanel key={pdf.upload_id} pages={pdf.pages ?? []} busy={busy} onConvert={onConvertPdf} />}
       {pdf && pre && <p><button type="button" disabled={busy} onClick={() => setPre(null)}>Change page or scale</button></p>}
       {pre?.kind === "ifc" && (

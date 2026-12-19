@@ -12,7 +12,7 @@ RUN curl -fsSLo src.tar.xz https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG}
  && make -j"$(nproc)" && make install
 
 FROM python:3.12-slim-bookworm
-COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.11@sha256:77280f2f771df71f90786c314fe1bbc1e023feac652969bbf139c280babf2eb7 /uv /usr/local/bin/uv
 COPY --from=libredwg /opt/libredwg/bin/dwg2dxf /usr/local/bin/dwg2dxf
 RUN dwg2dxf --version
 ENV DWG2DXF_PATH=/usr/local/bin/dwg2dxf
@@ -22,9 +22,11 @@ COPY services/api/pyproject.toml services/api/uv.lock services/api/README.md ./
 COPY services/api/src ./src
 COPY services/api/alembic.ini ./
 COPY services/api/alembic ./alembic
+COPY services/api/data ./data
 RUN uv sync --frozen --no-dev
 RUN useradd --system --no-create-home app && mkdir -p /repo/var && chown -R app /repo/services/api /repo/var
 USER app
 EXPOSE 8000
 ENV PATH="/repo/services/api/.venv/bin:$PATH"
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# one worker: jobs, bakes and rate limits are in-process; no access log: it would print share and bake tokens in query strings
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]

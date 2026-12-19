@@ -41,7 +41,8 @@ export type TourState = "playing" | "paused" | "done" | null;
 /** A tour waypoint in world metres; `door` is swung open on the way past it. */
 export type Waypoint = { x: number; z: number; door?: Door };
 const TOUR = { speed: 1.2, turn: 2.2 }; // m/s, rad/s
-const MOVE_KEYS = ["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"];
+const MOVE_KEYS = ["w", "a", "s", "d", "q", "arrowup", "arrowdown", "arrowleft", "arrowright"];
+const TURN_RATE = Math.PI / 2; // rad/s for the arrow and Q keys: 90 degrees a second
 
 /** The yaw that looks from `from` towards `to`. */
 export const yawTo = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(from.x - to.x, from.z - to.z);
@@ -338,8 +339,14 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
         lastBlocked = stuckKey;
         if (stuck) notify(blockedHint(stuck));
       }
+      const turn = (keys.has("arrowleft") || keys.has("q") ? 1 : 0) - (keys.has("arrowright") ? 1 : 0);
+      if (turn) {
+        pause();
+        walk.yaw += turn * TURN_RATE * dt;
+        aim();
+      }
       const f = stick.y + (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
-      const r = stick.x + (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
+      const r = stick.x + (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0);
       const d = new THREE.Vector2();
       if (f || r) {
         goal = null;

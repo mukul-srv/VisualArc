@@ -6,7 +6,7 @@ test.use({ storageState: { cookies: [], origins: [] }, contextOptions: { reduced
 
 test("sign up from the landing pop-up, then the landing offers the dashboard", async ({ page }) => {
   await page.goto("/");
-  const trigger = page.getByRole("link", { name: "Log in / Sign up" });
+  const trigger = page.getByRole("link", { name: "Log in / Create account" });
   const dialog = page.getByRole("dialog", { name: "Log in or sign up" });
 
   await trigger.click();
@@ -24,7 +24,7 @@ test("sign up from the landing pop-up, then the landing offers the dashboard", a
   await expect(dialog).toBeHidden();
 
   await trigger.click();
-  await dialog.getByRole("tab", { name: "Sign up" }).click();
+  await dialog.getByRole("tab", { name: "Create account" }).click();
   await dialog.getByLabel("Email").fill(`popup-${Date.now()}@e2e.test`);
   await dialog.getByLabel("Password", { exact: true }).fill("ten-chars!");
   await dialog.getByRole("checkbox", { name: /I am 18/ }).check();
@@ -34,5 +34,5 @@ test("sign up from the landing pop-up, then the landing offers the dashboard", a
 
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/app");
-  await expect(page.getByRole("link", { name: "Log in / Sign up" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Log in / Create account" })).toHaveCount(0);
 });

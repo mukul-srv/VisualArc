@@ -23,6 +23,7 @@ async function inMore(page: Page, act: (m: Locator) => Promise<void>) {
 test("phone More menu at 390 px: every item opens and works", async ({ page }) => {
   test.setTimeout(480_000);
   await createProject(page, `qa-more-${Date.now()}`);
+  await page.getByRole("button", { name: "Close inspector" }).click(); // createProject opens it; on a phone it covers the page
   await page.getByRole("button", { name: "View in 3D" }).click();
   await expect(viewerReady(page)).toBeVisible(SLOW);
 

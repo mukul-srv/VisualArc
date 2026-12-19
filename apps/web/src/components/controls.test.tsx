@@ -39,22 +39,20 @@ test("first-glance control counts stay low", () => {
   const counts = {
     projectRow: visibleControls(renderToStaticMarkup(<ProjectList projects={[project]} onDelete={() => {}} />)),
     recentRow: visibleControls(renderToStaticMarkup(<RecentList items={[standalone]} onSave={() => {}} onDelete={() => {}} />)),
-    projectToolbar: visibleControls(renderToStaticMarkup(<ProjectToolbar id={id} role="owner" floors={floors} onShare={() => {}} onDelete={() => {}} />)),
+    projectToolbar: visibleControls(renderToStaticMarkup(<ProjectToolbar id={id} role="owner" floors={floors} onAddFloor={() => {}} onShare={() => {}} onDelete={() => {}} />)),
     projectTabs: visibleControls(renderToStaticMarkup(<ProjectTabs role="owner" tab="floors" onSelect={() => {}} />)),
     uploadForm: visibleControls(renderToStaticMarkup(<UploadForm pre={{ upload_id: id, needs: [], inventory: { layers: [], entity_counts: {} }, issues: [] } as never} form={EMPTY_FORM} setForm={() => {}} presets={null} rows={[]} setRow={() => {}} projectName="" setProjectName={() => {}} proj={NO_TARGET} setProj={() => {}} errors={[]} disabled={false} onSubmit={() => {}} />)),
     conventions: visibleControls(renderToStaticMarkup(<ConventionsPanel spec={{ preset: "aia", mapping: {} }} setSpec={() => {}} presets={[{ id: "aia", label: "AIA", source: "s", layers: {} }]} roles={["wall", "floor"]} layers={[]} />)),
     viewerToolbar: visibleControls(dock({ staged: 3, stagedOn: true })),
     floorList: visibleControls(renderToStaticMarkup(<FloorList projectId={id} floors={floors} role="owner" onRename={() => {}} onRemove={() => {}} />)),
   };
-  process.stdout.write(`CONTROLS ${JSON.stringify(counts)}
-`);
   for (const [k, v] of Object.entries(counts)) expect(v, k).toBeLessThanOrEqual(MAX[k as keyof typeof MAX]);
 });
 
 test("nothing was removed: every moved action is still in the markup, behind its menu", () => {
   const row = renderToStaticMarkup(<ProjectList projects={[project]} onDelete={() => {}} />);
   for (const t of ["Open", "Add floor", "Share", "Delete"]) expect(row).toContain(t);
-  const toolbar = renderToStaticMarkup(<ProjectToolbar id={id} role="owner" floors={floors} onShare={() => {}} onDelete={() => {}} />);
+  const toolbar = renderToStaticMarkup(<ProjectToolbar id={id} role="owner" floors={floors} onAddFloor={() => {}} onShare={() => {}} onDelete={() => {}} />);
   // Rename moved next to the project title (ProjectView), so it is no longer a toolbar control
   for (const t of ["Open in viewer", "Add floor", "Share", "Delete"]) expect(toolbar).toContain(t);
   const viewer = dock();

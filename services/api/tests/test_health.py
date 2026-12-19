@@ -6,7 +6,7 @@ from api.main import app
 def test_health() -> None:
     response = TestClient(app).get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json()["status"] == "ok"
 
 
 def test_cors_allows_local_web_origin_only():
@@ -34,3 +34,14 @@ def test_cors_preflight_allows_put():
         "/health", headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "PUT"}
     )
     assert "PUT" in r.headers["access-control-allow-methods"]
+
+
+def test_health_reports_bake_only_when_blender_runs(monkeypatch):
+    import sys
+
+    monkeypatch.delenv("BAKE_BLENDER", raising=False)
+    assert TestClient(app).get("/health").json()["bake"] is False
+    monkeypatch.setenv("BAKE_BLENDER", "/no/such/blender")
+    assert TestClient(app).get("/health").json()["bake"] is False
+    monkeypatch.setenv("BAKE_BLENDER", sys.executable)
+    assert TestClient(app).get("/health").json()["bake"] is True

@@ -1,5 +1,7 @@
 """Generation jobs: stage progression, failure reporting, restart recovery, access."""
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -96,18 +98,37 @@ def test_unexpected_error_and_blocking_issues(monkeypatch):
     assert s["status"] == "failed" and "Blocking" in s["error"] and s["result"]["issues"][0]["code"] == "X"
 
 
-def test_restart_recovery_fails_running_and_queued_only():
+def test_restart_recovery_fails_running_and_queued_only(monkeypatch):
+    monkeypatch.setenv("MAX_USER_JOBS", "10")
     c = TestClient(app)
     queued, running, done = (_start(c).json()["job_id"] for _ in range(3))
+    live = _start(c).json()["job_id"]
     with session() as db:
         db.get(JobRow, running).status = "running"
+        db.get(JobRow, running).updated_at = datetime.now(UTC) - timedelta(seconds=3 * jobs.HEARTBEAT_S)
+        db.get(JobRow, live).status = "running"  # fresh heartbeat: another process still runs it
         db.get(JobRow, done).status = "succeeded"
         db.commit()
     assert jobs.recover_jobs() >= 2
 
-    for jid, want in ((queued, "failed"), (running, "failed"), (done, "succeeded")):
+    for jid, want in ((queued, "failed"), (running, "failed"), (live, "running"), (done, "succeeded")):
         assert _status(c, jid).json()["status"] == want
     assert _status(c, running).json()["error"] == jobs.RESTART_ERROR
+    assert _status(c, queued).json()["error"] == jobs.RESTART_QUEUED
+
+
+def test_parallel_creates_respect_the_cap():
+    c = TestClient(app)
+    ups = [_upload(c) for _ in range(10)]
+    with ThreadPoolExecutor(10) as ex:
+        codes = list(ex.map(lambda u: _start(c, up=u).status_code, ups))
+    assert sorted(codes) == [202] * 3 + [429] * 7
+
+
+def test_parameters_for_an_unknown_floor_fail_at_once():
+    c = TestClient(app)
+    pid = c.post(P, json={"name": "X"}).json()["project_id"]
+    assert c.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"elevations": {"floor-99": 0}}).status_code in (404, 422)
 
 
 def test_access_rules():

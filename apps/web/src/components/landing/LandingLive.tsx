@@ -11,8 +11,10 @@ export default function LandingLive() {
       await import("@/landing/landing.js");
       await import("@/landing/who.js");
     };
-    if (window.requestIdleCallback) window.requestIdleCallback(() => void run());
-    else setTimeout(() => void run(), 1);
+    // a chunk that fails to load leaves the static page, which is complete on its own
+    const go = () => run().catch((e) => console.error(e));
+    if (window.requestIdleCallback) window.requestIdleCallback(go);
+    else setTimeout(go, 1);
   }, []);
   return null;
 }

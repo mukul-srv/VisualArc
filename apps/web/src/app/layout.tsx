@@ -5,6 +5,7 @@ import { Gloock, IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
 import PlanLoader from "@/components/PlanLoader";
 import Effects from "@/components/Effects";
 import { THEME_COLORS, themeInitScript } from "@/lib/theme";
+import { SITE_URL } from "@/lib/origin";
 import Sprite from "@/components/Sprite";
 import "@/styles/tokens.css";
 import "@/styles/glass.css";
@@ -19,8 +20,11 @@ const schibsted = Schibsted_Grotesk({ variable: "--font-schibsted", subsets: ["l
 const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", weight: ["400", "500"], subsets: ["latin"], display: "swap" });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: { default: "Edifeye", template: "%s | Edifeye" },
   description: "Floor plans to 3D building models in the browser.",
+  openGraph: { siteName: "Edifeye", type: "website", title: "Edifeye", description: "Floor plans to 3D building models in the browser." },
+  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: light)", color: THEME_COLORS.light }, { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark }] };

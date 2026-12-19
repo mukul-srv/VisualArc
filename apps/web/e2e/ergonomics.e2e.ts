@@ -85,7 +85,7 @@ test("split: walk keys need focus, a plan save reloads the 3D side keeping unsav
   await expect(walk).toBeEnabled(SLOW);
   await expect(page).toHaveURL(/\/model\?floor=/, SLOW);
   const planTitle = page.getByRole("heading", { level: 1, name: /^Edit plan:/ });
-  const walking = page.getByText(/^WASD or arrows move/);
+  const walking = page.getByText(/^W A S D or up and down arrows move/);
   const inspector = page.getByRole("complementary", { name: "Inspector" });
 
   // Walk is enabled before the model arrives, and a click then does nothing: wait for the loaded size

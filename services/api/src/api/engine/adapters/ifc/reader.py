@@ -34,6 +34,7 @@ from api.engine.canonical.model import (
     Building,
     Column,
     Floor,
+    FloorBoundary,
     Issue,
     LineGeometry,
     Measured,
@@ -248,12 +249,12 @@ def read_ifc(path: Path, storey: str | None = None, floor_id: str | None = None,
     if storey is None:  # elements outside every storey, once for the whole file
         placed = {e.id() for st in model.by_type("IfcBuildingStorey") for e in uel.get_decomposition(st)}
         loose = defaultdict(list)
-        for e in elements:  # handled types too: none is dropped
+        for e in sorted(elements, key=lambda e: (e.GlobalId, e.id())):  # handled types too: none is dropped
             if e.id() not in placed:
                 loose[e.is_a()].append(e)
         for cls, items in sorted(loose.items()):
             ctx.issue("ifc_not_in_storey", f"{len(items)} {cls} not in any storey; not imported", items)
-    return Project(**project, buildings=[Building(id="bldg-0", floors=floors)], issues=ctx.issues,
+    return Project(**project, buildings=[Building(id="bldg-0", floors=floors)], issues=sorted(ctx.issues, key=lambda i: (i.code, i.message)),
                    parameters={"ifc_schema": Param(value=model.schema, unit="none", source="source_extracted")})
 
 
@@ -269,7 +270,7 @@ def _unsupported(ctx: _Ctx, els, where: str):
 def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_mm: float,
            assumed: str | None = None) -> Floor:
     s = ctx.s
-    els = uel.get_decomposition(st)
+    els = sorted(uel.get_decomposition(st), key=lambda e: (e.is_a(), getattr(e, "GlobalId", None) or "", e.id()))  # stable ids
     _unsupported(ctx, els, f"storey {st.Name or st.GlobalId}")
     of = lambda cls: [e for e in els if e.is_a(cls)]
     # slabs first: the finished level (elevation + slab thickness) is the reference of every height
@@ -345,9 +346,38 @@ def _floor(ctx: _Ctx, st, fid: str, name: str, forced_elev: float | None, unit_m
     for lst, pre in ((cols, "column"), (stairs, "stair"), (roof_models, "roof")):
         for n, x in enumerate(lst, 1):
             lst[n - 1] = x.model_copy(update={"id": f"{pre}-{n:03d}"})
+    boundaries = _boundaries(ctx, st, slab_models, rooms, wall_models)
+    if slab_models:  # each slab lies under the boundary of its own footprint
+        slab_models = [sl.model_copy(update={"boundary_id": b.id}) for sl, b in zip(slab_models, boundaries, strict=True)]
     return Floor(id=fid, name=name, elevation=Measured(value=elev, source=src), ceiling_height=ceiling,
-                 walls=wall_models, openings=openings, slabs=slab_models, rooms=rooms, columns=cols,
+                 boundaries=boundaries, walls=wall_models, openings=openings, slabs=slab_models, rooms=rooms, columns=cols,
                  stairs=stairs, roofs=roof_models)
+
+
+def _boundaries(ctx: _Ctx, st, slabs, rooms, walls) -> list[FloorBoundary]:
+    """The floor outline a viewer walks on: the IfcSlab footprints (as read), else the IfcSpace footprints, else
+    the convex hull of the walls (the last two `inferred`, with an issue). None of it: an issue, no outline."""
+    if slabs:
+        out = []
+        for n, sl in enumerate(slabs, 1):
+            out.append(FloorBoundary(id=f"fb-{n:03d}", polygon=sl.polygon, holes=sl.holes, sources=sl.sources))
+        return out
+    where = f"storey {st.Name or st.GlobalId}"
+    if rooms:
+        ctx.issue("floor_boundary_inferred", f"{where} has no IfcSlab: the floor outline is taken from its "
+                  f"{len(rooms)} IfcSpace footprint(s)", [st])
+        return [FloorBoundary(id=f"fb-{n:03d}", polygon=r.polygon, holes=r.holes, sources=r.label_sources,
+                              source="inferred") for n, r in enumerate(rooms, 1)]
+    pts = [p for w in walls for p in (w.centreline.start, w.centreline.end)]
+    hull = MultiPoint(pts).convex_hull if len(pts) >= 3 else None
+    if hull is not None and hull.geom_type == "Polygon":
+        ctx.issue("floor_boundary_inferred", f"{where} has no IfcSlab or IfcSpace: the floor outline is the convex "
+                  "hull of its walls; check it", [st])
+        return [FloorBoundary(id="fb-001", polygon=list(hull.exterior.coords)[:-1], sources=[s for w in walls for s in w.sources][: ctx.s.unmapped_ref_cap],
+                              source="inferred")]
+    ctx.issue("floor_boundary_not_inferred", f"{where} has no IfcSlab, IfcSpace or enough walls: no floor outline",
+              [st])
+    return []
 
 
 def _openings(ctx: _Ctx, els, wall_of, finished, wall_models) -> list[Opening]:

@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 import trimesh
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api import uploads
 from api.engine.adapters.dxf.reader import load_doc, read_dxf
@@ -187,7 +188,7 @@ def test_preflight_lists_candidates_and_blocks(client, name):
     assert [c["key"] for c in pre["floor_candidates"]] == [c.key for c in _split(name).candidates]
     codes = [i["code"] for i in pre["issues"]]
     assert "floor_split_unconfirmed" in codes and "content_not_reconstructed" in codes
-    r = client.post("/api/v1/generations", json={"upload_id": pre["upload_id"], **H})
+    r = generate(client, json={"upload_id": pre["upload_id"], **H})
     assert r.status_code == 409
     assert "floor_split_unconfirmed" in [i["code"] for i in r.json()["issues"]]
 

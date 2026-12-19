@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { clickUntil, createProject, menuItem, openFirstPlan } from "./helpers";
+import { clickUntil, createProject, menuItem, openFirstPlan, openInspector } from "./helpers";
 
 const SLOW = { timeout: 60_000 };
 
@@ -20,6 +20,8 @@ test("provenance tab: follows the focused group's selection with an empty state;
   await page.goto(`/app/projects/${pid}`);
 
   await openFirstPlan(page, name);
+  await openInspector(page); // a reload starts collapsed and on Properties
+  await inspector.getByRole("tab", { name: "Provenance" }).click();
   const panel = inspector.getByRole("tabpanel", { name: "Provenance" });
   await expect(panel).toContainText("Select an element", SLOW);
   await page.getByRole("button", { name: "Select / move" }).click();

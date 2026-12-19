@@ -11,7 +11,7 @@ BLOCKING = {"units_conflict", "units_missing", "units_unsupported"}
 
 
 @pytest.mark.parametrize("header, user, override",
-                         itertools.product([0, 1, 4, 5, 6, 21, 99], [None, *USER_UNITS], [False, True]))
+                         list(itertools.product([0, 1, 4, 5, 6, 21, 99], [None, *USER_UNITS], [False, True])))
 def test_split_and_build_paths_agree(tmp_path, header, user, override):
     doc = ezdxf.new("R2018", setup=False)
     doc.header["$INSUNITS"] = header

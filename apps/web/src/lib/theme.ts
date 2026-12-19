@@ -10,9 +10,9 @@ export const parseTheme = (v: unknown): ThemePref | null => (v === "light" || v 
 export const resolveTheme = (stored: unknown, systemDark: boolean): ThemePref => parseTheme(stored) ?? (systemDark ? "dark" : "light");
 export const nextTheme = (pref: ThemePref): ThemePref => (pref === "dark" ? "light" : "dark");
 
-export const themeInitScript = `(function(){try{var k=${JSON.stringify(THEME_KEY)},p=localStorage.getItem(k);var l=p==="dark"||p==="light"?p:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";if(p==="system")localStorage.setItem(k,l);document.documentElement.dataset.theme=l}catch(e){}})()`;
-
 export const THEME_COLORS = { light: "#F2F1EE", dark: "#17181A" } as const; // = --page in tokens.css
+
+export const themeInitScript = `(function(){try{var k=${JSON.stringify(THEME_KEY)},p=localStorage.getItem(k);var l=p==="dark"||p==="light"?p:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";if(p==="system")localStorage.setItem(k,l);document.documentElement.dataset.theme=l;var c=${JSON.stringify(THEME_COLORS)}[l],m=function(){document.querySelectorAll('meta[name="theme-color"]').forEach(function(e){e.setAttribute("content",c)})};m();document.addEventListener("DOMContentLoaded",m)}catch(e){}})()`;
 
 /** Browser chrome follows the in-app choice, not just the OS: both theme-color metas get the resolved colour. */
 const paintChrome = (look: ThemePref) => document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", THEME_COLORS[look]));

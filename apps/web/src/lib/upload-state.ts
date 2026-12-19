@@ -28,10 +28,10 @@ export function resetForNewFile(proj: ProjectTarget, locked: boolean) {
 /** Where the person is in the upload flow, in plain words (shown as one line above the form). */
 export function uploadStep(hasFile: boolean, working: boolean, addingToProject: boolean, reviewed = false): string {
   // working without a checked file = still reading the upload; with one = building the model
-  if (working) return hasFile ? "Step 3 of 3: building the 3D model. You will land in the viewer when it is ready." : "Step 1 of 3: reading your file.";
-  if (!hasFile) return `Step 1 of 3: choose your floor plan file (DXF, DWG, IFC or PDF)${addingToProject ? " for the new floor" : ""}.`;
-  if (reviewed) return "Step 3 of 3: open the review (Show review) and press Create 3D model.";
-  return "Step 2 of 3: check what we found, then create your 3D model.";
+  if (working) return hasFile ? "Building the 3D model. You will land in the viewer when it is ready." : "Reading your file.";
+  if (!hasFile) return `Choose your floor plan file (DXF, DWG, IFC or PDF)${addingToProject ? " for the new floor" : ""}.`;
+  if (reviewed) return "Open the review (Show review) and press Create 3D model.";
+  return "Check what we found, then create your 3D model.";
 }
 
 /** Remount key of the upload page: one per query string, so a different project target never
@@ -61,3 +61,13 @@ export function changeTarget(prev: ProjectTarget, next: ProjectTarget): { proj: 
 /** Everything a review was read from; Accept must save exactly this, so any change makes the review stale. */
 export const reviewKey = (inputs: unknown): string => JSON.stringify(inputs);
 export const reviewStale = (saved: string | null, inputs: unknown): boolean => saved !== null && saved !== reviewKey(inputs);
+
+/** Checks on the "Add to a project" fields; run before the review opens and again before saving. */
+export function projectErrors(proj: ProjectTarget): string[] {
+  if (!proj.on) return [];
+  const errs: string[] = [];
+  if (!proj.target.trim()) errs.push("Project: enter an existing project id or a new project name.");
+  if (!proj.floorName.trim()) errs.push("Floor name is required.");
+  if (proj.elevation.trim() !== "" && !Number.isFinite(Number(proj.elevation))) errs.push("Floor elevation (mm) must be a number, or empty for the default.");
+  return errs;
+}

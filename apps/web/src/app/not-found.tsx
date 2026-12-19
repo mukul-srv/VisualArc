@@ -24,9 +24,9 @@ export default function NotFound() {
         <h1>Oops, wrong address.</h1>
         <p>There is no building here. The page may have moved, or you may not have access to it.</p>
         <p className={styles.actions}>
-          <Link href="/app" data-button data-variant="primary">Back to projects</Link>
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- the landing page is a separate document: load it whole */}
-          <a href="/" data-button>Home</a>
+          <a href="/" data-button data-variant="primary">Home</a>
+          <Link href="/app" data-button>Back to projects</Link>
         </p>
       </main>
     </div>

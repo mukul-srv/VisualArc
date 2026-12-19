@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.adapters.dwg import convert
 from api.engine.adapters.dxf.reader import InputError
@@ -77,7 +78,7 @@ def test_dwg_upload_is_converted_and_read_as_dxf(client, fake):
     argv, kw = fake[0]
     assert kw["shell"] is False and kw["timeout"] > 0 and isinstance(argv, list)
     assert argv[3:5] == ["ACAD2018", "DXF"] and Path(argv[1]).name == "in"  # fixed names, no client string
-    g = client.post("/api/v1/generations", json={"upload_id": r.json()["upload_id"], "wall_height": 3000,
+    g = generate(client, json={"upload_id": r.json()["upload_id"], "wall_height": 3000,
                                                  "ceiling_height": 3000})
     assert g.status_code == 201  # the stored file is the DXF: the rest of the pipeline is unchanged
     assert "dwg_converted" in [i["code"] for i in g.json()["issues"]]

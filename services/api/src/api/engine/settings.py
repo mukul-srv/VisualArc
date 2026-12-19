@@ -481,6 +481,10 @@ class Settings:
     # what drives cost. Rejected before interpretation, as InputError (exit 3 / 422).
     # File size is a backstop (~170 B/entity in the fixtures); CLI --max-mb overrides.
     max_dxf_bytes: int = 5 * 1024 * 1024
+    # the other kinds are larger on disk for the same plan (PROVISIONAL, round values)
+    max_dwg_bytes: int = 20 * 1024 * 1024
+    max_pdf_bytes: int = 50 * 1024 * 1024
+    max_ifc_bytes: int = 50 * 1024 * 1024
     dwg_convert_timeout_s: float = 120.0  # ODA File Converter run; PROVISIONAL, a round value
     # IFC/PDF parser child process (engine/isolate.py); PROVISIONAL, round values
     parser_timeout_s: float = 120.0
@@ -521,7 +525,7 @@ class Settings:
     max_parsers: int = 2
     parser_wait_s: float = 5.0
     max_entities: int = 20000  # all modelspace entities; backstop (PROVISIONAL: the 3 vector PDFs of 5.7k-14k read in 7-25 s)
-    max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer (~7 s)
+    max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer. Kept: after the EC-11 STRtree fixture_d reads in 0.7 s (1.1 s before) but a 2x tiling took 3.0 s read, so growth is still superlinear (pairing), not safe to lift
     max_opening_markers: int = 120  # LWPOLYLINEs and INSERTs on door/window layers (ratio-derived)
     # Block expansion (PROVISIONAL, round values far above the fixtures): total virtual entities the modelspace
     # INSERTs expand to, and the nesting depth. A block that nests blocks can otherwise expand to millions.

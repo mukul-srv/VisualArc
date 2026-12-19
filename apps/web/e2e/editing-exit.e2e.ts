@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fit, overlayBounds, toScreen, type OverlayData } from "../src/lib/overlay";
 import { hitTest, toEditModel, type EditModel, type Pt, type Selection } from "../src/lib/plan-edit";
-import { createProject, furnitureBar as bar, menuItem, openDock, openFirstPlan, selectAPiece, viewerReady } from "./helpers";
+import { createProject, furnitureBar as bar, menuItem, openDock, openFirstPlan, openInspector, selectAPiece, viewerReady } from "./helpers";
 
 // R4 exit gate: fix a wall and a door swing in the plan, furnish, move / swap / add / delete pieces, reload. The edits
 // are still there and what is shown says which values came from the drawing and which from the user. Nothing uses
@@ -13,13 +13,14 @@ test.use({ actionTimeout: 30_000 }); // a control that never comes fails at its 
 async function clickOnPlan(page: Page, plan: OverlayData, sel: Selection, from: Pt, to: Pt) {
   const canvas = page.getByLabel("Editable plan");
   await expect(canvas).toBeVisible(SLOW);
-  const [model, view] = [toEditModel(plan)!, fit(overlayBounds(plan)!, 720, 520)]; // PlanEditor's canvas size
+  const box = (await canvas.boundingBox())!;
+  const [w, h] = [Math.max(200, Math.round(box.width)), Math.max(200, Math.round(box.height))]; // PlanEditor's canvas fills its container
+  const [model, view] = [toEditModel(plan)!, fit(overlayBounds(plan)!, w, h)];
   const p = [0.5, 0.3, 0.7, 0.15, 0.85]
     .map((k): Pt => [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k])
     .find((q) => hitTest(model, q, 1)?.id === sel.id)!;
   const [x, y] = toScreen(view, p[0], p[1]);
-  const box = (await canvas.boundingBox())!;
-  await canvas.click({ position: { x: (x * box.width) / 720, y: (y * box.height) / 520 } });
+  await canvas.click({ position: { x: (x * box.width) / w, y: (y * box.height) / h } });
 }
 const mid = (e: { start: Pt; end: Pt }): Pt => [(e.start[0] + e.end[0]) / 2, (e.start[1] + e.end[1]) / 2];
 const near = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1;
@@ -66,7 +67,7 @@ test("editing exit: fix a wall and a door, rearrange the furniture, reload, sour
   await selection.getByLabel("Thickness (mm)").fill(wider);
   await selection.getByRole("button", { name: "Apply", exact: true }).click();
   await page.getByRole("button", { name: "Save (2 changes)" }).click();
-  await expect(page.getByText("Saved. Edits the drawing could not apply")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Saved \u00b7 (no|\d+) issue/)).toBeVisible({ timeout: 90_000 });
   expect(await rooms()).toBe(roomsBefore); // fixing the wall lost no room
 
   // --- furnish the saved plan
@@ -126,6 +127,7 @@ test("editing exit: fix a wall and a door, rearrange the furniture, reload, sour
   await page.goto(`/app/projects/${pid}`);
   await menuItem(page, "View", "Close all tabs").catch(() => {});
   await openFirstPlan(page, name);
+  await openInspector(page); // a fresh page load collapses it again
   await page.getByRole("button", { name: "Select / move" }).click();
   const after = await plan();
   const edited = toEditModel(after)!;
