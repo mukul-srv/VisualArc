@@ -28,15 +28,19 @@ def upgrade() -> None:
     op.execute("UPDATE email_codes SET send_count = 1, send_window_start = sent_at")
     op.drop_constraint("email_codes_pkey", "email_codes", type_="primary")
     op.create_primary_key("email_codes_pkey", "email_codes", ["email", "purpose"])
-    for name, table, cols, where in INDEXES:
-        op.create_index(name, table, cols, postgresql_where=where)
-    op.drop_index("ix_project_versions_project_id", table_name="project_versions")
+    # CONCURRENTLY cannot run in a transaction: commit the column work, then build without locking writes
+    with op.get_context().autocommit_block():
+        for name, table, cols, where in INDEXES:
+            op.create_index(name, table, cols, postgresql_where=where, postgresql_concurrently=True, if_not_exists=True)
+        op.drop_index("ix_project_versions_project_id", table_name="project_versions", postgresql_concurrently=True, if_exists=True)
 
 
 def downgrade() -> None:
-    op.create_index("ix_project_versions_project_id", "project_versions", ["project_id"])
-    for name, table, _, _ in reversed(INDEXES):
-        op.drop_index(name, table_name=table)
+    with op.get_context().autocommit_block():
+        op.create_index("ix_project_versions_project_id", "project_versions", ["project_id"],
+                        postgresql_concurrently=True, if_not_exists=True)
+        for name, table, _, _ in reversed(INDEXES):
+            op.drop_index(name, table_name=table, postgresql_concurrently=True, if_exists=True)
     op.execute("DELETE FROM email_codes WHERE purpose <> 'verify'")
     op.drop_constraint("email_codes_pkey", "email_codes", type_="primary")
     op.create_primary_key("email_codes_pkey", "email_codes", ["email"])

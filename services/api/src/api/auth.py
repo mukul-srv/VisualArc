@@ -23,7 +23,14 @@ from urllib.parse import urlencode, urlsplit
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from authlib.integrations.starlette_client import OAuth
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -371,13 +378,16 @@ def verify(req: VerifyRequest):
 
 
 @router.post("/resend", status_code=204, dependencies=[Depends(rate_limit)])
-def resend(req: ResendRequest):
+def resend(req: ResendRequest, background: BackgroundTasks):
+    background.add_task(_send_verify, req.email)  # after the answer, so timing never shows the address
+    return Response(status_code=204, background=background)
+
+
+def _send_verify(email: str) -> None:
     with session() as db:
-        user = db.scalar(select(UserRow).where(UserRow.email == req.email))
-    # same answer whether or not the address exists
+        user = db.scalar(select(UserRow).where(UserRow.email == email))
     if user and user.password_hash and user.email_verified_at is None and verification.required():
         verification.send_code(user.email)
-    return Response(status_code=204)
 
 
 class ResetRequest(VerifyRequest):
@@ -385,13 +395,17 @@ class ResetRequest(VerifyRequest):
 
 
 @router.post("/reset/request", status_code=204, dependencies=[Depends(rate_limit)])
-def reset_request(req: ResendRequest):
+def reset_request(req: ResendRequest, background: BackgroundTasks):
+    background.add_task(_send_reset, req.email)  # lookup and send run after the answer, so timing never shows the address
+    return Response(status_code=204, background=background)
+
+
+def _send_reset(email: str) -> None:
     with session() as db:
-        user = db.scalar(select(UserRow).where(UserRow.email == req.email))
-    # same answer whether or not the address exists; OAuth-only accounts have no password to reset
+        user = db.scalar(select(UserRow).where(UserRow.email == email))
+    # OAuth-only accounts have no password to reset
     if user and user.password_hash:
         verification.send_code(user.email, "reset")
-    return Response(status_code=204)
 
 
 @router.post("/reset", status_code=204, dependencies=[Depends(rate_limit)])

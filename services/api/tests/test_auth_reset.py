@@ -87,3 +87,18 @@ def test_reset_code_does_not_verify_and_verify_code_does_not_reset(client, sent)
         purposes = set(db.scalars(select(EmailCodeRow.purpose).where(EmailCodeRow.email == "r4@reset.example")))
     assert purposes == {"reset"}
     assert client.post(f"{A}/verify", json={"email": "r4@reset.example", "code": _code(sent)}).status_code == 400
+
+
+def test_reset_request_answers_204_for_known_and_unknown_and_sends_only_for_known(sent, client):
+    _user(client, "r@example.com")
+    sent.clear()
+    assert client.post(f"{A}/reset/request", json={"email": "nobody@example.com"}).status_code == 204
+    assert sent == []
+    assert client.post(f"{A}/reset/request", json={"email": "r@example.com"}).status_code == 204
+    assert len(sent) == 1
+
+
+def test_validation_message_has_no_pydantic_prefix(client):
+    r = client.post(f"{A}/register", json={"email": "v@example.com", "password": "short"})
+    assert r.status_code == 422
+    assert not any(e["msg"].startswith("Value error") for e in r.json()["detail"])

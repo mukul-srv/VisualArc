@@ -195,3 +195,18 @@ def test_old_invites_expire_after_30_days(_data):
     with session() as db:
         assert db.get(ProjectInviteRow, (pid, "old@x.example")) is None
         assert db.get(ProjectInviteRow, (pid, "new@x.example")) is not None
+
+
+def test_project_with_a_running_job_is_not_purged(_data):
+    from api.db import JobRow, ProjectRow
+
+    c = TestClient(app)
+    pid, _gid = _old_project(c, _data)
+    with session() as db, db.begin():
+        owner = db.get(ProjectRow, pid).owner_id
+        db.add(JobRow(id=new_id(), owner_id=owner, project_id=pid, kind="floor", status="running",
+                      stage="read", progress=10, request={}))
+    found = sweep(apply=True)
+    assert pid not in found["projects"]
+    with session() as db:
+        assert db.get(ProjectRow, pid) is not None

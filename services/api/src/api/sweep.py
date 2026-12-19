@@ -52,7 +52,9 @@ def _purge(db, now: datetime, found: dict[str, list[str]]) -> None:
     """Delete rows past retention. Files are listed in `found` for the caller to remove after the commit."""
     cutoff = now - timedelta(days=30)
     invite_cutoff = now - timedelta(days=INVITE_DAYS)
-    pids = list(db.scalars(select(ProjectRow.id).where(ProjectRow.deleted_at < cutoff)))
+    busy = select(JobRow.project_id).where(JobRow.status.in_(("queued", "running")) & JobRow.project_id.is_not(None))
+    # a project with a queued or running job waits for the next sweep: its rows and files stay under the job
+    pids = list(db.scalars(select(ProjectRow.id).where((ProjectRow.deleted_at < cutoff) & ProjectRow.id.not_in(busy))))
     linked = set(db.scalars(select(ProjectGenerationRow.generation_id).where(ProjectGenerationRow.project_id.in_(pids))))
     if pids:
         db.execute(delete(CommentRow).where(CommentRow.project_id.in_(pids)))

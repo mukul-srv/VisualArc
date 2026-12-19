@@ -169,6 +169,9 @@ async def _validation_error(request: Request, exc: RequestValidationError):
         else e
         for e in exc.errors()
     ]
+    for e in errors:  # pydantic prefixes validator ValueErrors; users see the plain sentence
+        if isinstance(e.get("msg"), str):
+            e["msg"] = e["msg"].removeprefix("Value error, ")
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
