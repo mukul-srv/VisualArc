@@ -9,7 +9,7 @@ for (const [name, viewport, touch] of [["desktop", { width: 1280, height: 800 },
     const ctx = await browser.newContext({ storageState: "e2e/.auth/owner.json", viewport, hasTouch: touch, isMobile: touch });
     const page = await ctx.newPage();
     await generateFixture(page);
-    // sample the canvas size and the page's scroll height on every frame from the first canvas until the toast has gone,
+    // sample the canvas size and the page's scroll height on every frame once the workspace is shown until the toast has gone,
     // and note whether a "Done" toast was ever on screen (slow machines can show and drop it, 6 s, while the page loads)
     await page.evaluate(() => {
       const w = window as unknown as { __seen: Set<string>; __done: boolean };
@@ -17,7 +17,8 @@ for (const [name, viewport, touch] of [["desktop", { width: 1280, height: 800 },
       w.__done = false;
       const tick = () => {
         const c = document.querySelector("canvas");
-        if (c) {
+        // measure only the settled workspace (the model info button is in the top bar): the first frames are the pre-layout transient
+        if (c && document.querySelector('[aria-label="Model info"]')) {
           const r = c.getBoundingClientRect();
           w.__seen.add(`${Math.round(r.width)}x${Math.round(r.height)} scroll=${document.documentElement.scrollHeight - innerHeight}`);
         }
