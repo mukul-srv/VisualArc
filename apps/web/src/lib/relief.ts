@@ -107,10 +107,10 @@ export function contactShade(cast: THREE.Mesh[], y: number, blur: number, opacit
 
 /** Edges and room-corner shading for each floor, plus one contact shadow on the ground under the lowest.
  *  Call once per load, while the floor roots still sit at the origin. */
-export function addRelief(roots: THREE.Object3D[]): void {
+export function addRelief(roots: THREE.Object3D[], shadeUnder = true): void {
   const base = (r: THREE.Object3D) => new THREE.Box3().setFromObject(r).min.y;
   const lowest = [...roots].sort((a, b) => base(a) - base(b))[0];
-  const under = lowest && contactShade(meshesOf(lowest, [...SOLID, "slab", "floor_boundary"]), base(lowest) - 0.003, 0.9, 0.38);
+  const under = shadeUnder && lowest && contactShade(meshesOf(lowest, [...SOLID, "slab", "floor_boundary"]), base(lowest) - 0.003, 0.9, 0.38);
   for (const root of roots) {
     const floors = meshesOf(root, ["floor_boundary"]);
     const walls = meshesOf(root, SOLID);

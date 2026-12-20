@@ -7,7 +7,7 @@ import { fetchCanonical } from "../lib/canonical";
 import { BuildMark } from "./PlanLoader";
 import { disposeModel } from "../lib/dispose-model";
 import { disposeCopy, highlightCopy } from "../lib/highlight-material";
-import { loadFloors } from "../lib/load-floors";
+import { loadFloors, type FloorLoad } from "../lib/load-floors";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -1108,62 +1108,22 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setCeilingVisible(r, ceilingShown);
     });
     const loader = new GLTFLoader();
-    loadFloors(
-      loads.map((l) => l.url),
-      (url, bytes) => loader.loadAsync(url, (e) => !disposed && e.lengthComputable && bytes(e.loaded, e.total)),
-      (f) => !disposed && setProgress(f),
-    )
-      .then((results) => {
-        setProgress(null);
-        if (disposed) {
-          results.forEach((r) => r.ok && disposeModel(r.value.scene)); // landed after unmount: free it
-          return;
-        }
-        const failed = loads.filter((_, i) => !results[i].ok);
-        if (failed.length === loads.length) throw new Error("no floor loaded"); // the catch below reports it
-        failed.forEach((l) => unstaged.delete(l.id)); // nothing to stage on a floor that did not load
-        if (failed.length) {
-          const names = failed.map((l) => buildingRef.current?.floors.find((f) => f.id === l.id)?.name ?? "A floor");
-          setHint(`${names.join(", ")} could not be loaded; the other floors are shown.`);
-        }
-        const group = new THREE.Group();
-        scene.add(group);
-        model = group;
-        results.forEach((r, i) => {
-          if (!r.ok) return;
-          const root = r.value.scene;
-          root.userData.floorRoot = true;
-          root.userData.floorId = loads[i].id;
-          group.add(root);
-          roots.set(loads[i].id, root);
-          layerCeilings(root);
-          rig.prepare(root);
-          doors.push(...buildDoors(root));
-        });
-        addRelief([...roots.values()]); // after the doors are rigged, while the floors sit at the origin
-        setRoofPresent([...roots.values()].some(hasRoof)); // only the top floor has one
-        setRoofOn(true);
-        setRoof.current = (on) => {
-          view3d.roof = on;
-          cutApply(); // shows the roof only when the walls are not cut
-          bk.sync();
-        };
-        setFacadePresent([...roots.values()].some(hasFacade));
-        setFacade.current = (on) => {
-          facadeRef.current = on;
-          roots.forEach((r) => setFacadeVisible(r, on));
-          bk.sync(); // the bake key follows what is shown
-        };
-        setFacade.current(facadeRef.current);
-        setCeilingPresent([...roots.values()].some(hasCeiling));
-        setCeilingOn(true);
-        setCeiling.current = (on) => {
-          ceilingShown = on;
-          roots.forEach((r) => setCeilingVisible(r, on));
-        };
+    setRoof.current = (on) => {
+      view3d.roof = on;
+      cutApply(); // shows the roof only when the walls are not cut
+      bk.sync();
+    };
+    setFacade.current = (on) => {
+      facadeRef.current = on;
+      roots.forEach((r) => setFacadeVisible(r, on));
+      bk.sync(); // the bake key follows what is shown
+    };
+    setCeiling.current = (on) => {
+      ceilingShown = on;
+      roots.forEach((r) => setCeilingVisible(r, on));
+    };
+    const tops = new Map<string | null, number>(); // set as each floor is revealed
         // staged furniture: rule-based from each floor's canonical rooms and openings; the GLB is untouched
-        const tops = new Map([...roots].map(([id, root]) => [id, floorTop(root)]));
-        roots.forEach((r, id) => cutting.tops.set(r, tops.get(id) ?? 0));
         const refresh = () => applyMats.current(QUALITY[lightState.current.quality].textures ? materialsRef.current : {});
         setStagedVisible.current = (on) => {
           stagedShown = on;
@@ -1201,7 +1161,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               }),
           ]),
         );
-        loads.forEach((l) => {
+    const stageFloor = (l: (typeof loads)[number]) => {
           const root = roots.get(l.id);
           const own = canonical.get(l.id);
           if (!root || !own) return;
@@ -1298,17 +1258,61 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               stage();
             })
             .catch(() => settled(l.id)); // no furniture is not an error: the model shows as before; the floor must not wait for it
-        });
+      };
+      let statusLine = "";
+      // a floor is revealed as soon as it and every floor below it have settled (ground floor first)
+      const reveal = (i: number, r: FloorLoad<{ scene: THREE.Object3D }>) => {
+        if (!r.ok) return unstaged.delete(loads[i].id); // nothing to stage on a floor that did not load
+        const l = loads[i];
+        const root = r.value.scene;
+        if (disposed) return disposeModel(root); // landed after unmount: free it
+        const first = !model;
+        if (!model) scene.add((model = new THREE.Group()));
+        root.userData.floorRoot = true;
+        root.userData.floorId = l.id;
+        model.add(root);
+        roots.set(l.id, root);
+        layerCeilings(root);
+        rig.prepare(root);
+        doors.push(...buildDoors(root));
+        addRelief([root], first); // while the floor sits at the origin; the contact shade under the lowest floor only
+        setRoofPresent([...roots.values()].some(hasRoof)); // only the top floor has one
+        setFacadePresent([...roots.values()].some(hasFacade));
+        setCeilingPresent([...roots.values()].some(hasCeiling));
+        setFacade.current(facadeRef.current);
+        if (first) {
+          setRoofOn(true);
+          setCeilingOn(true);
+        }
+        tops.set(l.id, floorTop(root));
+        cutting.tops.set(root, tops.get(l.id) ?? 0);
+        stageFloor(l);
         applyAll();
         applyLighting.current();
-        applyView.current(viewRef.current, false);
-        const s = frame(true).getSize(new THREE.Vector3());
+        applyView.current(viewRef.current, false, !first); // later floors keep the selection
+        const s = frame(first).getSize(new THREE.Vector3()); // only the first reveal moves the camera
+        setWalkable([...roots.values()].some((x) => spawnPoint(x) !== null));
         // a standalone model has no name here: its stem is "generation <id>", which says nothing to a person
-        setWalkable([...roots.values()].some((r) => spawnPoint(r) !== null));
-        const line = `${stem.startsWith("generation ") ? "Unsaved model" : stem}: ${s.x.toFixed(2)} m x ${s.z.toFixed(2)} m, ${s.y.toFixed(2)} m tall`;
-        setDims(line.slice(line.indexOf(": ") + 2)); // the name is on the page already
-        setStatus(line);
-      })
+        statusLine = `${stem.startsWith("generation ") ? "Unsaved model" : stem}: ${s.x.toFixed(2)} m x ${s.z.toFixed(2)} m, ${s.y.toFixed(2)} m tall`;
+        setDims(statusLine.slice(statusLine.indexOf(": ") + 2)); // the name is on the page already
+      };
+      loadFloors(
+        loads.map((l) => l.url),
+        (url, bytes) => loader.loadAsync(url, (e) => !disposed && e.lengthComputable && bytes(e.loaded, e.total)),
+        (f) => !disposed && setProgress(f),
+        reveal,
+      )
+        .then((results) => {
+          setProgress(null);
+          if (disposed) return;
+          const failed = loads.filter((_, i) => !results[i].ok);
+          if (failed.length === loads.length) throw new Error("no floor loaded"); // the catch below reports it
+          if (failed.length) {
+            const names = failed.map((l) => buildingRef.current?.floors.find((f) => f.id === l.id)?.name ?? "A floor");
+            setHint(`${names.join(", ")} could not be loaded; the other floors are shown.`);
+          }
+          setStatus(statusLine);
+        })
       .catch(() => {
         console.warn(`could not load ${loads.map((l) => l.url).join(", ")}: missing, unreachable or not a valid GLB (API models: is the backend running and on the same data dir? ?model=: copy it to apps/web/public/models/)`);
         setStatus("error: the file is missing or unreachable");
