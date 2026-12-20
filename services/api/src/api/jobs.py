@@ -63,7 +63,8 @@ HEARTBEAT_S = 30  # a running job touches updated_at this often; recovery spares
 # created at import: the single-runner invariant must not depend on a lazy-init race
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="job")
 _bake_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bake")
-_uploading: dict[str, str] = {}  # bake upload id -> user, still streaming: they count towards the queue limits
+# bake upload id -> user, still streaming: they count towards the queue limits. Per process: the caps hold because --workers 1 is enforced.
+_uploading: dict[str, str] = {}
 
 
 def submit(job_id: str) -> None:

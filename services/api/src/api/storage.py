@@ -56,7 +56,9 @@ def blob_path(key: str) -> Path:
 def put_blob(key: str, data: bytes) -> None:
     p = blob_path(key)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_bytes(data)
+    tmp = p.with_name(f"{p.name}.{new_id()}.tmp")  # a concurrent reader sees the old file or the whole new one
+    tmp.write_bytes(data)
+    os.replace(tmp, p)
 
 
 def upload_key(upload_id: str) -> str:

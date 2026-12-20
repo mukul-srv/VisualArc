@@ -118,7 +118,9 @@ def _kind(message: str) -> str:
 
 
 def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) -> ProjectVersionRow:
-    """Append a version holding the row's current manifest (or fold a cosmetic save into the newest one).
+    """Append a version holding the row's current manifest. Coalescing (owner decision): a cosmetic save of the
+    same kind by the same user within COALESCE_MINUTES overwrites the newest version in place (same number, new
+    message, snapshot and time), so that number's content can change; floor changes always append.
     Caller holds the project row lock."""
     floors = row.data["floors"]
     snap = {"floors": floors, "generation_ids": [f["generation_id"] for f in floors], **_state(row.data)}
