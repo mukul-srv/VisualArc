@@ -90,11 +90,11 @@ def test_reset_code_does_not_verify_and_verify_code_does_not_reset(client, sent)
 
 
 def test_reset_request_answers_204_for_known_and_unknown_and_sends_only_for_known(sent, client):
-    _user(client, "r@example.com")
+    _user(client, "reset-known@example.com")
     sent.clear()
     assert client.post(f"{A}/reset/request", json={"email": "nobody@example.com"}).status_code == 204
     assert sent == []
-    assert client.post(f"{A}/reset/request", json={"email": "r@example.com"}).status_code == 204
+    assert client.post(f"{A}/reset/request", json={"email": "reset-known@example.com"}).status_code == 204
     assert len(sent) == 1
 
 

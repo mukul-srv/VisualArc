@@ -26,7 +26,7 @@ test("viewer: standalone generation offers Save as project in place", async ({ p
 
 test("dashboard: project list failure shows an alert and Try again recovers", async ({ page }) => {
   let fail = true;
-  await page.route("**/api/v1/projects", (route) => (fail && route.request().method() === "GET" ? route.abort() : route.continue()));
+  await page.route(/\/api\/v1\/projects(\?.*)?$/, (route) => (fail && route.request().method() === "GET" ? route.abort() : route.continue()));
   await page.goto("/app");
   await expect(page.getByRole("alert").filter({ hasText: "Could not load your projects." })).toBeVisible();
   fail = false;
