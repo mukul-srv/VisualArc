@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api.building import FloorData, check_alignment, check_stairs, effective_pairings
 from api.main import app
@@ -78,7 +79,7 @@ def test_alignment_warns_for_offset_and_not_for_aligned_or_smaller_floor():
 
 def _floor(c, pid, name, elev):
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_stairs.dxf").read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
     assert r.status_code == 201, r.text
     return r.json()["floor"]
 
@@ -138,6 +139,7 @@ def test_confirm_unpair_repair_and_restore(proj):
     saved = c.get(f"{P}/{pid}").json()["pairings"]
     assert [x["status"] for x in saved] == ["confirmed"]
     v_confirmed = c.get(f"{P}/{pid}").json()["version"]
+    assert c.put(f"{P}/{pid}/materials", json={"materials": {"x": "brick"}}).status_code == 200  # ends the fold
     assert c.post(f"{P}/{pid}/building/pairings/unpair", json=ref).status_code == 200
     b = _b(c, pid)
     assert [x["status"] for x in b["pairings"]] == ["rejected"]
@@ -178,3 +180,24 @@ def test_building_roles():
     assert stranger.put(off, json={"x": 1, "y": 1}).status_code == 404
     assert editor.put(off, json={"x": 1, "y": 1}).status_code == 200
     assert editor.post(f"{P}/{pid}/building/pairings/unpair", json=ref).status_code == 200
+
+
+def test_assemble_loads_generations_in_one_query():
+    from types import SimpleNamespace as NS
+
+    import api.building as b
+
+    class DB:
+        n = 0
+
+        def scalars(self, _q):
+            DB.n += 1
+            return []
+
+        def get(self, *_):
+            raise AssertionError("per-floor get")
+
+    floors = [{"id": f"f{i}", "name": f"F{i}", "elevation": {"value": i * 3000.0}, "generation_id": f"g{i}"}
+              for i in range(3)]
+    b.assemble(DB(), NS(data={"floors": floors}))
+    assert DB.n == 1

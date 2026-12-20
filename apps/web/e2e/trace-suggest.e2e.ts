@@ -76,7 +76,7 @@ test("picture: calibrate, accept the suggested walls, rooms close, name chip, bu
   await page.setViewportSize({ width: 1280, height: 800 });
 
   await page.getByRole("button", { name: /^Save \(\d+ changes?\)$/ }).click();
-  await expect(page.getByText("Saved.")).toBeVisible(SLOW);
+  await expect(page.getByRole("status").filter({ hasText: /Saved ·/ })).toBeVisible(SLOW);
   const manifest = await (await page.request.get(`/api/v1/projects/${pid}`)).json();
   const fid = manifest.floors.find((f: { name: string }) => f.name === "Traced").id;
   const plan = await (await page.request.get(`/api/v1/projects/${pid}/floors/${fid}/plan`)).json();
@@ -87,7 +87,7 @@ test("picture: calibrate, accept the suggested walls, rooms close, name chip, bu
   // the room name read from the picture is offered inside its room; a tap accepts it
   await page.getByRole("button", { name: "Name room KITCHEN" }).click();
   await page.getByRole("button", { name: /^Save \(1 change\)$/ }).click();
-  await expect(page.getByText("Saved.")).toBeVisible(SLOW);
+  await expect(page.getByRole("status").filter({ hasText: /Saved ·/ })).toBeVisible(SLOW);
 
   await page.goto(`/app/projects/${pid}`);
   // createProject already added a floor, so each floor row has its own "View in 3D"

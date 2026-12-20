@@ -1,4 +1,4 @@
-import { API_BASE, send, wrapJson } from "./api";
+import { API_BASE, send, wrapJson, type Result } from "./api";
 
 // Client for the project/version endpoints (owner-only; other users' ids give 404).
 export type ProjectSummary = { id: string; role?: string; name: string; floor_count: number; version: number; updated_at: string; thumbnail: string | null };
@@ -36,7 +36,17 @@ const call = (method: string, path: string, f: Fetch, body?: unknown) =>
 export type ProjectParam = { value: number | string; unit: "mm" | "deg" | "none"; source: "user_provided" | "defaulted" };
 export const getParameters = (pid: string, f: Fetch = fetch) => call("GET", `/projects/${pid}/parameters`, f);
 
-export const listProjects = (f: Fetch = fetch) => listOf<ProjectSummary>("/projects", f);
+const PAGE = 100; // the API default page size; keep in step with `list_projects`
+// Pages until a short page, so a long list is never cut off silently.
+export const listProjects = async (f: Fetch = fetch): Promise<Result<{ items: ProjectSummary[] }>> => {
+  const items: ProjectSummary[] = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const r = await listOf<ProjectSummary>(`/projects?limit=${PAGE}&offset=${offset}`, f);
+    if (!r.ok) return r;
+    items.push(...r.items);
+    if (r.items.length < PAGE) return { ok: true, items };
+  }
+};
 export const recentGenerations = (f: Fetch = fetch) => listOf<RecentGeneration>("/generations/recent", f);
 export const listVersions = (pid: string, f: Fetch = fetch) => listOf<VersionInfo>(`/projects/${pid}/versions`, f);
 export type VersionSnapshot = { floors: { id: string; name: string }[] } & Record<string, unknown>;

@@ -9,6 +9,7 @@ import { emitProjectsChanged, onProjectsChanged } from "../../lib/shell-events";
 import { hrefs } from "../../lib/tabs";
 import { recent, starred, type Visits } from "../../lib/stars";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { AddFloorDialog } from "../AddFloorDialog";
 import { MoreMenu } from "../MoreMenu";
 import { can, type Role } from "../../lib/project";
 import Icon from "../Icon";
@@ -25,6 +26,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
   const [unsavedRow, setUnsavedRow] = useState<string | null>(null); // the unsaved model last activated
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null); // bound to the project it started on
   const [confirming, setConfirming] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listFailed, setListFailed] = useState(false);
@@ -75,7 +77,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
   };
   const onKeyDown = (e: KeyboardEvent, r: Row) => {
     const a = keyAction(rows, r.id, e.key);
-    if (!a) return;
+    if (!a || e.target !== e.currentTarget) return; // keys inside the row's own buttons stay theirs
     e.preventDefault();
     if (a.type === "focus") {
       setFocus(a.id);
@@ -138,12 +140,24 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
             aria-setsize={r.setsize}
             aria-expanded={r.expandable ? r.expanded : undefined}
             title={r.label}
-            style={{ paddingLeft: 12 + (r.level - 1) * 16, cursor: r.href || r.expandable ? "pointer" : "default", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+            style={{ paddingLeft: 12 + (r.level - 1) * 16, cursor: r.href || r.expandable ? "pointer" : "default", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: 4 }}
             onClick={() => activate(r)}
             onFocus={() => setFocus(r.id)}
             onKeyDown={(e) => onKeyDown(e, r)}
           >
-            {r.label}
+            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{r.label}</span>
+            {project && r.id === `p:${project.id}` && (
+              <span role="group" aria-label="Project actions" onClick={(e) => e.stopPropagation()}>
+                <button type="button" aria-pressed={stars.includes(project.id)} aria-label={`Star ${project.name}`} onClick={() => onToggleStar(project.id)}>
+                  <Icon name={stars.includes(project.id) ? "star-filled" : "star"} />
+                </button>
+                <MoreMenu label={`Actions for ${project.name}`}>
+                  {edit && <button type="button" disabled={busy} onClick={() => setRenaming({ id: project.id, name: project.name })}>Rename</button>}
+                  {edit && <button type="button" onClick={() => setAdding(true)}>Add floor</button>}
+                  {manage && <button type="button" disabled={busy} onClick={() => setConfirming(true)}>Delete</button>}
+                </MoreMenu>
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -151,16 +165,8 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
         <button type="button" onClick={() => onSaveModel(unsavedRow)}>Save as project</button>
       )}
       {project && (
-        <div role="group" aria-label="Project actions">
-          <button type="button" aria-pressed={stars.includes(project.id)} aria-label={`Star ${project.name}`} onClick={() => onToggleStar(project.id)}>
-            <Icon name={stars.includes(project.id) ? "star-filled" : "star"} />
-            {stars.includes(project.id) ? "Starred" : "Star"}
-          </button>
-          <MoreMenu label={`Actions for ${project.name}`}>
-            {edit && <button type="button" disabled={busy} onClick={() => setRenaming({ id: project.id, name: project.name })}>Rename</button>}
-            {edit && <button type="button" onClick={() => onOpen(hrefs.newFloor(project.id))}>Add floor</button>}
-            {manage && <button type="button" disabled={busy} onClick={() => setConfirming(true)}>Delete</button>}
-          </MoreMenu>
+        <div>
+          {adding && <AddFloorDialog projectId={project.id} onClose={() => setAdding(false)} onAdded={(f) => { setAdding(false); emitProjectsChanged(); onOpen(f ? hrefs.model(project.id, f) : hrefs.project(project.id)); }} />}
           {renaming !== null && renaming.id === project.id && (
             <form onSubmit={(e) => { e.preventDefault(); run(() => renameProject(renaming.id, renaming.name.trim()), () => setRenaming(null)); }}>
               <label>Project name <input autoFocus value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: renaming.id, name: e.target.value })} /></label>

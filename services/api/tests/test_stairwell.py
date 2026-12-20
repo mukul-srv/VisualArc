@@ -174,5 +174,6 @@ def test_round_room_two_floors_with_a_terrace_builds_and_records_what_it_did(tmp
         assert f.walls and build_scene(p).geometry
         for st in f.stairs:  # inside the round floor
             assert Polygon(f.boundaries[0].polygon).buffer(1e-6).contains(Polygon(st.polygon)) or st.roof_id
-    assert outline == bool(lo.buildings[0].floors[0].boundaries)
+    b = lo.buildings[0].floors[0].boundaries  # drawn outline, else inferred from the walls (EC-02)
+    assert b and (b[0].source == "inferred") is not outline
     assert up.buildings[0].floors[0].roofs[0].kind == "terrace"

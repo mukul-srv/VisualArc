@@ -4,6 +4,7 @@ from pathlib import Path
 import ezdxf
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.settings import DEFAULTS
 from api.main import app
@@ -130,7 +131,7 @@ def test_used_uploads_do_not_count_towards_the_cap(client, monkeypatch):
     uid = client.post(URL, content=body).json()["upload_id"]
     assert client.post(URL, content=body).status_code == 429  # one unused upload fills the cap
     gen = {"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000}
-    assert client.post("/api/v1/generations", json=gen).status_code == 201  # now used
+    assert generate(client, json=gen).status_code == 201  # now used
     assert client.post(URL, content=body).status_code == 201
 
 
@@ -142,3 +143,58 @@ def test_zip_and_xml_uploads_are_refused_unread(client, tmp_path, payload):
     r = client.post(URL, content=payload)
     assert r.status_code == 422 and "not accepted" in r.json()["detail"]
     assert _stored(tmp_path) == []
+
+
+def test_dxf_parse_honours_the_parser_timeout(client, monkeypatch):
+    from dataclasses import replace
+
+    from api.engine import isolate
+
+    monkeypatch.setattr(isolate, "DEFAULTS", replace(DEFAULTS, parser_timeout_s=0.01))  # child start-up alone overruns
+    r = client.post(URL, content=FIXTURE_A.read_bytes())
+    assert r.status_code == 422 and "took longer" in r.json()["detail"]
+
+
+def test_busy_server_gives_429_for_dxf_upload_and_layers(client, monkeypatch):
+    import threading
+    from dataclasses import replace
+
+    from api.engine import limits
+
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(limits, "_SLOTS", full)
+    monkeypatch.setattr(limits, "DEFAULTS", replace(DEFAULTS, parser_wait_s=0.01))
+    r = client.post(URL, content=FIXTURE_A.read_bytes())
+    assert r.status_code == 429 and "busy" in r.json()["detail"]
+    full.release()
+    uid = client.post(URL, content=FIXTURE_A.read_bytes()).json()["upload_id"]
+    full.acquire()
+    r = client.post(f"{URL}/{uid}/layers", json={"preset": "aia", "mapping": {}})
+    assert r.status_code == 429
+
+
+PDF = FIXTURE_A.with_name("fixture_plan.pdf")
+
+
+def test_pdf_over_the_dxf_cap_is_accepted(client):
+    body = PDF.read_bytes()
+    body += b"\n%" + b"0" * (int(8.4 * 2**20) - len(body))  # an 8.4 MB PDF: over the DXF cap, under its own
+    assert len(body) > DEFAULTS.max_dxf_bytes
+    assert client.post(URL, content=body).status_code == 201
+
+
+def test_oversized_pdf_error_names_its_cap(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("api.uploads.DEFAULTS", DEFAULTS.__class__(max_pdf_bytes=2000))
+    r = client.post(URL, content=PDF.read_bytes() + b"\n%" + b"0" * 3000)
+    assert r.status_code == 413 and "PDF" in r.json()["detail"] and "MB" in r.json()["detail"]
+    assert _stored(tmp_path) == []
+
+
+def test_large_page_is_rendered_smaller_not_refused():
+    from dataclasses import replace
+
+    from api.engine.adapters.pdf.reader import render_first_page
+
+    im = render_first_page(PDF.read_bytes(), replace(DEFAULTS, underlay_max_pixels=10_000))
+    assert 0 < im.width * im.height <= 10_000 * 1.05

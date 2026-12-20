@@ -1,9 +1,11 @@
 """Sharing: role matrix, collaborator cap, pending-invite conversion, revocable view-only link."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api.access import MAX_COLLABORATORS, claim_invites
 from api.db import ProjectGrantRow, UserRow, session
@@ -38,7 +40,7 @@ def _anon(tmp_path, monkeypatch):
 
 def _floor(c, pid, name, elev):
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
-    return c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
+    return add_floor(c, pid, json={"upload_id": up, "floor_name": name, "elevation": elev, **H})
 
 
 @pytest.fixture
@@ -183,6 +185,26 @@ def test_pending_invite_converts_on_oauth_first_login(proj, owner):
     assert v["invites"] == [] and v["collaborators"][0]["user_id"] == user.id
 
 
+def test_an_expired_invite_is_not_claimed(proj, owner):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from api.auth import OAuthProfile, user_for_profile
+    from api.db import ProjectInviteRow
+
+    email = "oauth-late@example.com"
+    _grant(owner, proj, email, "viewer")
+    with session() as db:
+        db.execute(update(ProjectInviteRow).where(ProjectInviteRow.email == email)
+                   .values(created_at=datetime.now(UTC) - timedelta(days=31)))
+        db.commit()
+    user = user_for_profile("github", OAuthProfile("gh-late", email, True, "N"))
+    assert not isinstance(user, str)
+    assert owner.get(f"{P}/{proj}/access").json()["collaborators"] == []
+
+
+
 def test_no_per_user_project_share_limit(owner, tmp_path, monkeypatch):
     """The cap is per project; an owner can share any number of projects, each with its own link."""
     _, email = _user(tmp_path, monkeypatch)
@@ -246,7 +268,7 @@ def test_members_comment_and_authors_have_no_email(proj, owner, tmp_path, monkey
     assert got["comments"][0]["author"] == "t" and ve not in str(got)
     assert got["blocked_reason"] is None and got["can_manage"] is False and _list(owner, proj)["can_manage"]
 
-    assert owner.delete(f"{P}/{proj}/floors/{floor['id']}").status_code == 204
+    assert owner.delete(f"{P}/{proj}/floors/{floor['id']}").status_code == 200
     assert [c["anchor_state"] for c in _list(owner, proj)["comments"]] == ["current", "floor_removed", "floor_removed"]
     assert _floor(owner, proj, "New", 0).status_code == 201  # may reuse the id: never reported as current
     assert _list(owner, proj)["comments"][2]["anchor_state"] != "current"
@@ -300,7 +322,7 @@ def test_switch_survives_invites(proj, owner, tmp_path, monkeypatch):
     assert [i["can_comment"] for i in r.json()["invites"]] == [False, False]
     uids = [new_id(), new_id()]
     with session() as db, db.begin():
-        users = [UserRow(id=u, email=e, display_name="n") for u, e in zip(uids, emails, strict=True)]
+        users = [UserRow(id=u, email=e, display_name="n", email_verified_at=datetime.now(UTC)) for u, e in zip(uids, emails, strict=True)]
         db.add_all(users)
         db.flush()
         claim_invites(db, users[0])  # verified OAuth login
@@ -329,7 +351,7 @@ def test_link_sees_only_the_latest_version(proj, owner, tmp_path, monkeypatch):
     old_gid = _gid(owner, proj)
     assert _floor(owner, proj, "Upper", 3000).status_code == 201
     first = owner.get(f"{P}/{proj}").json()["floors"][0]["id"]
-    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 204  # Ground now only in old versions
+    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 200  # Ground now only in old versions
     tok = owner.post(f"{P}/{proj}/link").json()["token"]
     latest = owner.get(f"{P}/{proj}").json()
     assert [f["name"] for f in latest["floors"]] == ["Upper"]
@@ -350,7 +372,7 @@ def test_member_with_a_link_is_not_downgraded_and_link_only_is_denied_old_models
     old_gid = _gid(owner, proj)
     first = owner.get(f"{P}/{proj}").json()["floors"][0]["id"]
     assert _floor(owner, proj, "Upper", 3000).status_code == 201
-    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 204
+    assert owner.delete(f"{P}/{proj}/floors/{first}").status_code == 200
     tok = owner.post(f"{P}/{proj}/link").json()["token"]
     assert editor.get(f"{P}/{proj}", params={"share": tok}).json()["role"] == "editor"  # the grant wins over the link
     assert editor.get(f"/api/v1/generations/{old_gid}/artifacts/glb", params={"share": tok}).status_code == 200
@@ -359,3 +381,17 @@ def test_member_with_a_link_is_not_downgraded_and_link_only_is_denied_old_models
     for url in (f"/api/v1/generations/{old_gid}/artifacts/glb", f"/api/v1/generations/{old_gid}/export/obj",
                 f"/api/v1/generations/{old_gid}/bakes/{key}", f"{P}/{proj}/floors/{first}/plan"):
         assert anon.get(url, params={"share": tok}).status_code in (403, 404), url
+
+
+def test_sharing_with_an_unverified_account_makes_an_invite(proj, owner, tmp_path, monkeypatch):
+    from api import verification
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
+    monkeypatch.setattr(verification, "_spawn", lambda fn, *a: None)
+    c = _anon(tmp_path, monkeypatch)
+    email = "squat@example.com"
+    r = c.post("/api/v1/auth/register", json={"email": email, "password": "correct horse 1",
+                                              "display_name": "Trusted Admin", "consent": True})
+    assert r.status_code == 202, r.text
+    v = _grant(owner, proj, email, "editor").json()
+    assert v["collaborators"] == [] and v["invites"] == [{"email": email, "role": "editor", "can_comment": True}]
+    assert "Trusted Admin" not in str(v)

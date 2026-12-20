@@ -55,7 +55,7 @@ def box_uv(mesh: trimesh.Trimesh, material) -> None:
     pairs = np.array([[2, 1], [0, 2], [0, 1]])  # glTF (x, y up, z): X-facing -> (z, y), Y -> (x, z), Z -> (x, y)
     uv = np.take_along_axis(v, pairs[axis][:, None, :].repeat(3, 1), axis=2)
     mesh.visual = trimesh.visual.TextureVisuals(uv=uv.reshape(-1, 2), material=material)
-    _ = mesh.vertex_normals  # computed (= the face normal: vertices are unmerged) so the exporter writes NORMAL
+    mesh.vertex_normals = np.repeat(mesh.face_normals, 3, axis=0)  # = the face normal (vertices are unmerged); the exporter writes NORMAL
 
 
 def build_scene(project: Project) -> trimesh.Scene:
@@ -92,6 +92,8 @@ def build_scene(project: Project) -> trimesh.Scene:
 
     def place(mesh, material: str, meta: dict, el_id: str) -> None:
         """mm -> m, metadata, box-projected UVs with the shared material, then the node."""
+        if not len(mesh.faces):  # nothing to draw (e.g. a coordinate too large to keep): no empty node
+            return
         mesh.apply_transform(PLAN_MM_TO_GLTF_M)  # baked: viewer gets metres
         mesh.metadata = meta
         box_uv(mesh, materials[material])

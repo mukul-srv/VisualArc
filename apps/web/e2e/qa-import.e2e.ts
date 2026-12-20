@@ -67,7 +67,7 @@ test("layer conventions: a changed role changes the rebuilt result and is saved 
   // saved on the project: build it into a new project, then read the mapping back on the project page
   await review(page).getByRole("button", { name: "Back to settings" }).click();
   await page.getByLabel("Add to a project (multi-floor)").check();
-  await page.getByLabel(/^Project id \(existing\) or name/).fill(`conv-${Date.now()}`);
+  await page.getByLabel("New project name").fill(`conv-${Date.now()}`);
   const floorName = page.getByRole("textbox", { name: "Floor name" });
   if (!(await floorName.inputValue())) await floorName.fill("Ground");
   await check(page);

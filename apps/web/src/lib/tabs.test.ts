@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activateTab, closeKeepingWelcome, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, reorder, restore, retitle, serialize, setPinned, tabFromUrl, type Tab, type TabState } from "./tabs";
+import { activateTab, closeKeepingWelcome, closeTab, EMPTY, hrefs, keysOfProject, neighbour, openTab, reorder, restore, retitle, serialize, setPinned, tabFromUrl, withoutMissing, type Tab, type TabState } from "./tabs";
 
 const t = (path: string, search = "") => tabFromUrl(path, search) as Tab;
 
@@ -168,4 +168,19 @@ test("pins survive serialize and restore; old or bad saved state is tolerated", 
 
 test("a malformed escape in a model id gives null, not a throw", () => {
   expect(tabFromUrl("/app/models/%E0%A4%A")).toBeNull();
+});
+
+test("unsaved model tabs are told apart by generation id", () => {
+  const a = tabFromUrl("/app/models/aaaaaaaa-1")!;
+  const b = tabFromUrl("/app/models/bbbbbbbb-2")!;
+  expect(a.title).not.toBe(b.title);
+  expect(a.title).toBe("Model aaaaaaaa");
+});
+
+test("withoutMissing drops 404 tabs from the persisted state and fixes the active key", () => {
+  const s = [tabFromUrl("/app")!, tabFromUrl("/app/projects/p1")!, tabFromUrl("/app/projects/p2")!].reduce(openTab, EMPTY);
+  expect(withoutMissing(s, new Set())).toBe(s);
+  const r = withoutMissing(s, new Set(["project:p2"]));
+  expect(r.tabs.map((t) => t.key)).toEqual(["welcome", "project:p1"]);
+  expect(r.active).toBe("welcome");
 });

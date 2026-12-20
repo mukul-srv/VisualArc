@@ -90,3 +90,10 @@ test("project elevation placeholder: first floor of a new project says default 0
   expect(render(pre(), form, { target: "New house" })).toContain('placeholder="default 0"');
   expect(render(pre(), form, { target: "a".repeat(32) })).toContain('placeholder="default highest floor + 3000"');
 });
+
+test("adding to a project offers a picker with New project, not a raw id field", () => {
+  const h = render(pre(), form, { target: "" });
+  expect(h).toContain("New project…");
+  expect(h).toContain("New project name");
+  expect(h).not.toContain("Project id");
+});

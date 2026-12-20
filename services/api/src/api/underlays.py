@@ -10,17 +10,18 @@ Pixel (px, py) (origin top-left, y down) is plan (px * m, (height_px - py) * m),
 
 import io
 import math
+import threading
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse
-from PIL import Image, UnidentifiedImageError
+from fastapi import Depends, HTTPException, Request
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from api.access import owned
-from api.auth import CurrentUser
+from api.auth import CurrentUser, user_rate_limit
+from api.bakes import revalidated
 from api.db import ProjectRow, UploadRow, session
 from api.engine.adapters.dxf.reader import make_blank_dxf
 from api.engine.adapters.pdf.reader import render_first_page
@@ -69,7 +70,13 @@ def normalize(data: bytes) -> tuple[bytes, int, int]:
                 if probe.width * probe.height > s.underlay_max_pixels:
                     raise ValueError(f"the image has {probe.width * probe.height / 1e6:.0f} megapixels, "
                                      f"limit {s.underlay_max_pixels / 1e6:g}")
-                im = probe.convert("RGB")  # decodes; alpha and metadata are dropped
+                im = ImageOps.exif_transpose(probe) or probe  # a phone photo's orientation tag is applied, then dropped
+                if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:  # lines on transparent: white paper, not black
+                    rgba = im.convert("RGBA")
+                    im = Image.new("RGB", rgba.size, "white")
+                    im.paste(rgba, mask=rgba.getchannel("A"))
+                else:
+                    im = im.convert("RGB")  # decodes; metadata is dropped
         except Image.DecompressionBombError as e:
             raise ValueError("the image has far too many pixels (decompression-bomb guard)") from e
         except (UnidentifiedImageError, OSError) as e:
@@ -97,7 +104,8 @@ async def _body(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-@router.post("/trace/floors", status_code=201)
+@router.post("/trace/floors", status_code=201,
+             dependencies=[Depends(user_rate_limit("underlay", "UNDERLAY_RATE_LIMIT_PER_MIN", 30))])
 async def create_trace_floor(request: Request, user: CurrentUser, floor_name: Annotated[str, Field(min_length=1, max_length=100)],
                              project_id: str | None = None, project_name: Annotated[str | None, Field(min_length=1, max_length=100)] = None,
                              elevation: float | None = None, filename: str | None = None):
@@ -112,6 +120,11 @@ async def create_trace_floor(request: Request, user: CurrentUser, floor_name: An
         png, w, h = await run_in_threadpool(normalize, raw)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    return await run_in_threadpool(_create_floor, user, png, w, h, floor_name, project_id, project_name, elevation, filename)
+
+
+def _create_floor(user, png, w, h, floor_name, project_id, project_name, elevation, filename):
+    """Sync (DB and files): run in a thread so the event loop stays free."""
     if project_id is not None:  # before anything is written: only an editor of the project may add to it
         with session() as chk:
             owned(chk, ProjectRow, project_id, user.id, "unknown project", need="editor")
@@ -156,14 +169,14 @@ def _underlay(row: ProjectRow, floor_id: str) -> dict:
 
 
 @public_router.get("/projects/{pid}/floors/{floor_id}/underlay")
-def get_underlay(pid: str, floor_id: str, who: Principal):
+def get_underlay(pid: str, floor_id: str, who: Principal, request: Request):
     with session() as db:
         row = owned(db, ProjectRow, pid, who, "unknown project", need="viewer")
         u = _underlay(row, floor_id)
     path = blob_path(f"underlays/{u['blob']}.png")
     if not path.is_file():
         raise HTTPException(404, "the underlay image is missing")
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+    return revalidated(request, path, "image/png")  # access can be revoked: the browser asks each time
 
 
 class Calibration(BaseModel):
@@ -192,6 +205,9 @@ def put_calibration(pid: str, floor_id: str, req: Calibration, user: CurrentUser
     return u
 
 
+_suggest_lock = threading.Lock()  # shortcut: one detect at a time process-wide, so concurrent first hits compute once; per-key locks if it queues
+
+
 @lru_cache(maxsize=16)
 def _suggest(blob: str, mm_per_px: float) -> dict:
     """Cached per stored picture and scale: the picture of a blob never changes, so (blob, scale) is its identity."""
@@ -210,6 +226,7 @@ def get_suggestions(pid: str, floor_id: str, who: Principal):
     if not blob_path(f"underlays/{u['blob']}.png").is_file():
         raise HTTPException(404, "the underlay image is missing")
     try:
-        return _suggest(u["blob"], float(u["calibration"]["mm_per_px"]))
+        with _suggest_lock:
+            return _suggest(u["blob"], float(u["calibration"]["mm_per_px"]))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e

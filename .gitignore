@@ -49,3 +49,4 @@ fixtures/input/fp1344-1535.*
 .playwright-cli/
 
 shots/
+.coverage

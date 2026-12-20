@@ -6,10 +6,10 @@ const SLOW = { timeout: 90_000 };
 const input = (f: string) => path.resolve(__dirname, "../../../fixtures/input", f);
 const floors = (page: Page) => page.getByRole("list", { name: "Floors" }).getByRole("listitem");
 
-/** Add a floor through the project's own "Add floor" action, then come back to the project page. */
+/** Add a floor through the project's "Add floor" dialog, then come back to the project page. */
 async function addFloor(page: Page, pid: string, name: string, elevation: string, file = "fixture_a.dxf") {
   await page.goto(`/app/projects/${pid}`);
-  await page.getByRole("toolbar", { name: "Project actions" }).getByRole("link", { name: "Add floor" }).click();
+  await page.getByRole("toolbar", { name: "Project actions" }).getByRole("button", { name: "Add floor" }).click();
   await expect(page.getByRole("heading", { name: /^Add a floor to / })).toBeVisible(SLOW);
   await page.getByLabel("Floor plan file").setInputFiles(input(file));
   await expect(page.getByRole("heading", { name: "What we found" })).toBeVisible(SLOW);

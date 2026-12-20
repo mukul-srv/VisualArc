@@ -126,3 +126,8 @@ def test_a_parser_over_the_memory_limit_is_stopped():
 def test_a_result_that_is_not_a_regular_file_is_never_opened(tmp_path):
     with pytest.raises(ValueError, match="regular file"):  # a FIFO or symlink takes the same path
         isolate._read_capped(tmp_path, 10)
+
+
+def test_the_child_pins_native_thread_pools():
+    import os
+    assert isolated(os.getenv, "OMP_NUM_THREADS") == "1"

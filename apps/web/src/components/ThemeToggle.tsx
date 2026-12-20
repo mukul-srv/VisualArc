@@ -3,12 +3,9 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { applyTheme, nextTheme, storedTheme, type ThemePref } from "../lib/theme";
-import type { IconName } from "./Sprite";
 import Icon from "./Icon";
 
-const ICON: Record<ThemePref, IconName> = { light: "sun", dark: "moon" };
-
-/** A quiet icon button that flips light and dark. The label names the current look, the tooltip the other. */
+/** A quiet icon button that flips light and dark. The icon follows html[data-theme] in CSS, so it never flashes the wrong one. */
 export function ThemeToggle({ className }: { className?: string }) {
   const [pref, setPref] = useState<ThemePref>("light");
   useEffect(() => {
@@ -19,11 +16,11 @@ export function ThemeToggle({ className }: { className?: string }) {
     return () => document.removeEventListener("theme", flush);
   }, []);
   return (
-    <button type="button" className={className} aria-label={`Theme: ${pref}`} title={`Theme: ${pref}. Click for ${nextTheme(pref)}`} onClick={(e) => {
+    <button type="button" className={className} aria-label="Dark theme" aria-pressed={pref === "dark"} title={`Switch to ${nextTheme(pref)}`} onClick={(e) => {
       const b = e.currentTarget.getBoundingClientRect();
       applyTheme(nextTheme(pref), { x: b.x + b.width / 2, y: b.y + b.height / 2 });
     }}>
-      <Icon name={ICON[pref]} />
+      <span className="theme-sun"><Icon name="sun" /></span><span className="theme-moon"><Icon name="moon" /></span>
     </button>
   );
 }

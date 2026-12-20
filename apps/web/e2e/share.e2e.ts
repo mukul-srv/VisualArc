@@ -40,6 +40,6 @@ test("share: create, copy and revoke the link from the viewer's Share popover an
   await shared.goto(url);
   await expect(shared.getByRole("button", { name: "Walk" })).toBeVisible(SLOW);
   await expect(shared.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
-  await expect(shared.getByRole("button", { name: /^Theme:/ })).toBeVisible();
+  await expect(shared.getByRole("button", { name: "Dark theme" })).toBeVisible();
   await guest.close();
 });

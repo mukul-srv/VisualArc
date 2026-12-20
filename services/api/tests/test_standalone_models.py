@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.main import app
 
@@ -19,7 +20,7 @@ def client(monkeypatch, tmp_path):
 def _generate(c, filename="Villa plan.dxf"):
     up = c.post("/api/v1/uploads", params={"filename": filename},
                 content=(INPUT / "fixture_a.dxf").read_bytes()).json()["upload_id"]
-    r = c.post("/api/v1/generations", json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000})
+    r = generate(c, json={"upload_id": up, "wall_height": 3000, "ceiling_height": 3000})
     assert r.status_code == 201
     return r.json()["generation_id"]
 

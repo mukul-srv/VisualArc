@@ -1,7 +1,7 @@
 "use client";
 
 import Icon from "./Icon";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { Issue } from "../lib/api";
 import { saveEditsJob, STAGE_LABEL, type JobProgress } from "../lib/jobs";
 import { fit, getPlanOverlay, overlayBounds, panBy, toPlan, toScreen, wallCorners, zoomAt, type Fit, type OverlayData } from "../lib/overlay";
@@ -26,8 +26,7 @@ import { themeColor } from "@/lib/theme-color";
 import { GHOST_OPACITY } from "../lib/ghost";
 import { AUTO_NOTE, acceptPlan, chips, ghostAt, inReview, ghostsIn, visibleGhosts, getSuggestions, type Ghost, type SuggestedLabel } from "../lib/suggest";
 
-const W = 720;
-const H = 520;
+const DEFAULT_SIZE = { w: 720, h: 520 }; // logical canvas units until the container is measured
 type Drag =
   | { kind: "move" | "start" | "end"; wall: EditWall; origin: Pt; cur: Pt }
   | { kind: "slide"; opening: EditOpening; host: EditWall; origin: Pt; cur: Pt }
@@ -59,6 +58,10 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
   const [tool, setTool] = useState<Tool>("select");
   const [sel, setSel] = useState<Selection | null>(null);
   const [view, setView] = useState<Fit | null>(null);
+  const [size, setSize] = useState(DEFAULT_SIZE);
+  const [dpr, setDpr] = useState(1);
+  const box = useRef<HTMLDivElement>(null);
+  const bounds = useRef<ReturnType<typeof overlayBounds>>(null);
   const [anchor, setAnchor] = useState<Pt | null>(null);
   const [hover, setHover] = useState<Pt | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -105,7 +108,8 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       const q = imageRect(r.overlay.underlay);
       b = b ? { minX: Math.min(b.minX, q.x0), minY: Math.min(b.minY, q.y0), maxX: Math.max(b.maxX, q.x1), maxY: Math.max(b.maxY, q.y1) } : { minX: q.x0, minY: q.y0, maxX: q.x1, maxY: q.y1 };
     }
-    if (b) setView(fit(b, W, H));
+    bounds.current = b;
+    if (b) setView(fit(b, size.w, size.h));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new generation is a new plan
   }, [projectId, floor.id, floor.generation_id]);
   useEffect(() => {
@@ -135,11 +139,28 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const r = c.getBoundingClientRect();
-      setView((v) => v && zoomAt(v, ((e.clientX - r.left) * W) / r.width, ((e.clientY - r.top) * H) / r.height, e.deltaY < 0 ? 1.15 : 1 / 1.15));
+      setView((v) => v && zoomAt(v, ((e.clientX - r.left) * size.w) / r.width, ((e.clientY - r.top) * size.h) / r.height, e.deltaY < 0 ? 1.15 : 1 / 1.15));
     };
     c.addEventListener("wheel", onWheel, { passive: false });
     return () => c.removeEventListener("wheel", onWheel);
-  }, [data]);
+  }, [data, size]);
+
+  // The canvas fills its container: logical units = CSS pixels, backing store x devicePixelRatio. shortcut: a resize refits the view, losing zoom.
+  const ready = !!data;
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.max(200, Math.round(e.contentRect.width)), h = Math.max(200, Math.round(e.contentRect.height));
+      setDpr(window.devicePixelRatio || 1);
+      setSize((o) => (o.w === w && o.h === h ? o : { w, h }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ready]);
+  useEffect(() => {
+    if (bounds.current) setView(fit(bounds.current, size.w, size.h));
+  }, [size]);
 
   const abort = useRef<AbortController | null>(null); // detaches this view's progress callback when it goes away; the job keeps running and finishes in the job store
   useEffect(() => {
@@ -179,7 +200,8 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d");
     if (!ctx || !data || !now || !base || !view) return;
-    ctx.clearRect(0, 0, W, H);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size.w, size.h);
     const S = (p: Pt) => toScreen(view, p[0], p[1]);
     const path = (pts: Pt[], close = true) => {
       pts.forEach((p, i) => (i ? ctx.lineTo(...S(p)) : ctx.moveTo(...S(p))));
@@ -295,15 +317,47 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev, showCheck, toCheck, ghosts, drag]);
+  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev, showCheck, toCheck, ghosts, drag, size, dpr]);
 
   const point = (e: RPointerEvent<HTMLCanvasElement>): { s: [number, number]; p: Pt } | null => {
     const c = canvas.current;
     if (!c || !view) return null;
     const r = c.getBoundingClientRect();
-    const s: [number, number] = [((e.clientX - r.left) * W) / r.width, ((e.clientY - r.top) * H) / r.height];
+    const s: [number, number] = [((e.clientX - r.left) * size.w) / r.width, ((e.clientY - r.top) * size.h) / r.height];
     return { s, p: toPlan(view, s[0], s[1]) };
   };
+
+  function onKey(e: ReactKeyboardEvent<HTMLCanvasElement>) {
+    if (busy || !committed || e.ctrlKey || e.metaKey || e.altKey) return;
+    const ids: Selection[] = [...committed.walls.map((w) => ({ kind: "wall" as const, id: w.id })), ...committed.openings.map((o) => ({ kind: "opening" as const, id: o.id }))];
+    const at = ids.findIndex((x) => x.kind === sel?.kind && x.id === sel.id);
+    if (e.key === "Tab") { // cycle walls then openings; past either end focus leaves the canvas
+      const next = at + (e.shiftKey ? -1 : 1);
+      if (next < 0 || next >= ids.length) return setSel(null);
+      e.preventDefault();
+      return setSel(ids[next]);
+    }
+    if (e.key === "Escape") return setSel(null);
+    const id = nextId(allOps);
+    const wall = sel?.kind === "wall" ? committed.walls.find((w) => w.id === sel.id) : undefined;
+    const opening = sel?.kind === "opening" ? committed.openings.find((o) => o.id === sel.id) : undefined;
+    if (e.key === "Delete" || e.key === "Backspace") {
+      if (!wall && !opening) return;
+      e.preventDefault();
+      commit(wall ? removeWallOp(id, wall) : removeOpeningOp(id, opening!));
+      return setSel(null);
+    }
+    const dir: Record<string, Pt> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }; // plan y points up
+    const d = dir[e.key];
+    if (!d || (!wall && !opening)) return;
+    e.preventDefault();
+    const step = EDIT.gridMm * (e.shiftKey ? 10 : 1);
+    const delta: Pt = [d[0] * step, d[1] * step];
+    if (wall) return commit(setWallOp(id, wall, moveWall(wall, delta)));
+    const host = committed.walls.find((w) => w.id === opening!.wall_id);
+    const g = host && slideOpening(opening!, host, delta, committed.openings);
+    if (g) commit(setOpeningOp(id, opening!, g));
+  }
 
   function onDown(e: RPointerEvent<HTMLCanvasElement>) {
     const q = point(e);
@@ -483,7 +537,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       </InspectorPortal>
       <h3 className="sr-only">Edit plan: {floor.name}</h3>
       <div style={{ float: "right", marginLeft: 12 }}><button type="button" onClick={() => (hist.done.length === 0 ? onClose() : setAsking("close"))} disabled={busy}>Close</button></div>
-      <p style={{ margin: "4px 0 12px", maxWidth: "80ch", color: "var(--ink-2)" }}><small>Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version.</small></p>
+      <Hint text="Walls (orthogonal, or at any angle: pick an angle mode), doors, windows (drawn by dragging along a wall, also on angled walls) and room names. Rooms and everything built from them update when you save; the 3D viewer shows the saved version. With the plan focused: Tab selects the next wall or opening, arrows nudge it (Shift for bigger steps), Delete removes it." />
       {under && side(
         <UnderlayPanel underlay={under} opacity={opacity} setOpacity={setOpacity} hidden={hideImg} setHidden={setHideImg} locked={locked} setLocked={setLocked}
           calib={calib} setCalib={(c) => { setCalib(c); setCalibError(null); }} onSaveCalibration={saveCalibration} busy={busy} error={calibError} />
@@ -536,7 +590,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       {error && <p role="alert" className="error-text">{error}</p>}
       {saved && (
         <div role="status">
-          <p><Icon name="check" className="draw-check" /> Saved. Edits the drawing could not apply, and other notes about the result, are listed here:</p>
+          <p><Icon name="check" className="draw-check" /> Saved · {saved.length === 0 ? "no issues" : `${saved.length} issue${saved.length === 1 ? "" : "s"}`}</p>
           <IssueList issues={saved.filter((i) => i.code.startsWith("edit_"))} />
           <details><summary>All issues of the saved floor ({saved.length})</summary><IssueList issues={saved} /></details>
         </div>
@@ -548,14 +602,14 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         </div>
       )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <div style={{ position: "relative", maxWidth: "100%", lineHeight: 0 }}>
-        <canvas ref={canvas} width={W} height={H} aria-label="Editable plan" style={{ background: "var(--raised)", maxWidth: "100%", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
+        <div ref={box} style={{ position: "relative", flex: "1 1 480px", minWidth: 0, height: "max(360px, calc(100dvh - 260px))", lineHeight: 0 }}>
+        <canvas ref={canvas} width={Math.round(size.w * dpr)} height={Math.round(size.h * dpr)} tabIndex={0} onKeyDown={onKey} aria-label="Editable plan (Tab selects, arrows nudge, Delete removes)" style={{ background: "var(--raised)", width: size.w, height: size.h, display: "block", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)} />
         {view && !drag && chips(labels, committed).map((c) => { // room names read from the picture, offered inside the room they fall in
           const [x, y] = toScreen(view, c.at[0], c.at[1]);
           return (
             <button key={`${c.text}-${c.at}`} type="button" disabled={busy} aria-label={`Name room ${c.text}`}
-              style={{ position: "absolute", left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%`, transform: "translate(-50%, -50%)", lineHeight: 1.2, padding: "2px 8px", borderRadius: 999, fontSize: 12, border: "1px solid var(--accent)", background: "var(--raised)", color: "var(--ink)", cursor: "pointer" }}
+              style={{ position: "absolute", left: `${(x / size.w) * 100}%`, top: `${(y / size.h) * 100}%`, transform: "translate(-50%, -50%)", lineHeight: 1.2, padding: "2px 8px", borderRadius: 999, fontSize: 12, border: "1px solid var(--accent)", background: "var(--raised)", color: "var(--ink)", cursor: "pointer" }}
               onClick={() => { commit({ op: "rename_room", id: nextId(allOps), point: c.point, name: c.text }); setLabels(labels.filter((l) => l.text !== c.text || l.at !== c.at)); }}>{c.text}</button>
           );
         })}

@@ -9,23 +9,29 @@ for (const [name, viewport, touch] of [["desktop", { width: 1280, height: 800 },
     const ctx = await browser.newContext({ storageState: "e2e/.auth/owner.json", viewport, hasTouch: touch, isMobile: touch });
     const page = await ctx.newPage();
     await generateFixture(page);
-    const canvas = page.locator("canvas").first();
-    await expect(canvas).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByRole("button", { name: "Model info" })).toBeVisible({ timeout: 90_000 });
-    // sample the canvas size and the page's scroll height on every frame until the last success toast has gone
+    // sample the canvas size and the page's scroll height on every frame once the workspace is shown until the toast has gone,
+    // and note whether a "Done" toast was ever on screen (slow machines can show and drop it, 6 s, while the page loads)
     await page.evaluate(() => {
-      const seen = new Set<string>();
-      (window as unknown as { __seen: Set<string> }).__seen = seen;
-      const c = document.querySelector("canvas")!;
+      const w = window as unknown as { __seen: Set<string>; __done: boolean };
+      w.__seen = new Set<string>();
+      w.__done = false;
       const tick = () => {
-        const r = c.getBoundingClientRect();
-        seen.add(`${Math.round(r.width)}x${Math.round(r.height)} scroll=${document.documentElement.scrollHeight - innerHeight}`);
+        const c = document.querySelector("canvas");
+        // measure only the settled workspace (the model info button is in the top bar): the first frames are the pre-layout transient
+        if (c && document.querySelector('[aria-label="Model info"]')) {
+          const r = c.getBoundingClientRect();
+          w.__seen.add(`${Math.round(r.width)}x${Math.round(r.height)} scroll=${document.documentElement.scrollHeight - innerHeight}`);
+        }
+        if (document.querySelector('[role="status"][aria-label="Job notifications"]')?.textContent?.includes("Done")) w.__done = true;
         requestAnimationFrame(tick);
       };
       tick();
     });
+    const canvas = page.locator("canvas").first();
+    await expect(canvas).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole("button", { name: "Model info" })).toBeVisible({ timeout: 90_000 });
     const toasts = page.getByRole("status", { name: "Job notifications" });
-    await expect(toasts).toContainText("Done", { timeout: 15_000 }); // a toast is on screen while the layout is sampled
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __done: boolean }).__done), { timeout: 30_000 }).toBe(true); // a toast was on screen while the layout was sampled
     await expect(toasts).not.toContainText("Done", { timeout: 30_000 });
     const seen = await page.evaluate(() => [...(window as unknown as { __seen: Set<string> }).__seen]);
     expect(seen).toHaveLength(1);
@@ -44,7 +50,7 @@ for (const [name, viewport, deviceScaleFactor] of [["desktop", { width: 1366, he
     await expect(page.getByRole("button", { name: "Model info" })).toBeVisible({ timeout: 90_000 });
     await page.getByRole("note").getByRole("button", { name: "Save as project" }).click();
     await page.getByLabel("Project name").fill(`e2e-still-${Date.now()}-${name}`);
-    await page.getByRole("tabpanel", { name: "Unsaved model" }).evaluate((first) => {
+    await page.getByRole("tabpanel").filter({ has: page.getByRole("button", { name: "Model info" }) }).evaluate((first) => {
       const seen = new Set<string>();
       (window as unknown as { __seen: Set<string> }).__seen = seen;
       const area = first.parentElement!;

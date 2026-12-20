@@ -27,7 +27,7 @@ test("first save: one project, project tab active, model tab gone, Explorer and 
   await expect(page).toHaveURL(/\/projects\/[^/]+$/, EXPECT);
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible(EXPECT);
   await expect(tabs.getByRole("tab", { name, selected: true })).toBeVisible(EXPECT); // the project tab, titled and active
-  await expect(tabs.getByRole("tab", { name: "Unsaved model" })).toHaveCount(0); // replaced by the project tab
+  await expect(tabs.getByRole("tab", { name: `Model ${gid.slice(0, 8)}` })).toHaveCount(0); // replaced by the project tab
   await expect(tree.getByRole("treeitem", { name })).toBeVisible(EXPECT); // no reload
   expect(await countNamed(page, name)).toBe(1);
 
@@ -135,7 +135,7 @@ test("shortcuts work with focus in the 3D canvas", async ({ page }) => {
 
 test("keyboard: Esc closes a More menu back to its button; upload leaves focus on the model tab", async ({ page }) => {
   const gid = await generateFixture(page);
-  await expect(page.getByRole("tab", { name: "Unsaved model", selected: true })).toBeFocused();
+  await expect(page.getByRole("tab", { name: `Model ${gid.slice(0, 8)}`, selected: true })).toBeFocused();
   await page.goto("/app");
   const item = unsavedItem(page, gid);
   const more = item.getByText("More", { exact: true });
@@ -151,7 +151,7 @@ test("keyboard: Esc closes a More menu back to its button; upload leaves focus o
 
 test("viewer: Save as project opens a dialog in place; Enter saves and the open tab becomes the project's model tab", async ({ page }) => {
   const name = uid();
-  await generateFixture(page);
+  const gid = await generateFixture(page);
   const tabs = page.getByRole("tablist", { name: "Open tabs" });
   const url = page.url();
   await page.getByRole("note").getByRole("button", { name: "Save as project" }).click();
@@ -167,7 +167,7 @@ test("viewer: Save as project opens a dialog in place; Enter saves and the open 
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/projects\/[^/]+\/model$/, EXPECT);
   await expect(tabs.getByRole("tab", { name, selected: true })).toBeVisible(EXPECT); // same tab, now named
-  await expect(tabs.getByRole("tab", { name: "Unsaved model" })).toHaveCount(0);
+  await expect(tabs.getByRole("tab", { name: `Model ${gid.slice(0, 8)}` })).toHaveCount(0);
   await expect(page.getByRole("tree", { name: "Projects and models" }).getByRole("treeitem", { name })).toBeVisible(EXPECT);
   expect(await countNamed(page, name)).toBe(1);
 });

@@ -4,3 +4,9 @@ node_modules
 fixtures/local
 docs
 .git
+var
+**/.env
+**/.env.*
+**/out
+**/.next
+shots

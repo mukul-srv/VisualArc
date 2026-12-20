@@ -24,7 +24,7 @@ function Items({ issues }: { issues: Issue[] }) {
                 <small>{locs.join(", ")}</small>
               </details>
             ) : (
-              <small>(no source entity)</small>
+              <small>(not tied to one drawing element)</small>
             )}
           </li>
         );
@@ -38,8 +38,8 @@ function Group({ g, open, onFix }: { g: IssueGroup; open?: boolean; onFix?: (a: 
     <details open={open} className="issue-group">
       <summary style={{ cursor: "pointer", color: COLOR[g.level] }}>
         <Icon name={ICON[g.level]} />{" "}
-        <code>{g.code}</code> <strong>{LEVEL_LABEL[g.level]}{g.level === "info" ? " (engine warning)" : ""}:</strong> {g.title} ({g.issues.length})
-        {g.tag && <> <em>[{g.tag}]</em></>}
+        <strong>{LEVEL_LABEL[g.level]}:</strong> {g.title} ({g.issues.length}) <span className="sr-only">code {g.code}</span>
+        {g.tag && <> <span className="chip" data-tag={g.tag} style={{ marginLeft: 6, padding: "0 8px", font: "12px/18px var(--ui)", borderRadius: 999, border: "1px solid var(--ink-2)", color: "var(--ink-2)" }}>{g.tag}</span></>}
       </summary>
       <p style={{ margin: "4px 0" }}>{g.help}</p>
       {onFix && g.action && <button data-variant="ghost" data-size="s" onClick={() => onFix(g.action!)}>{g.action.label}</button>}

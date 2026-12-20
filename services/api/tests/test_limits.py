@@ -179,10 +179,17 @@ def test_a_tiny_bulge_and_a_huge_radius_read_as_straight(tmp_path):
     doc = _doc()
     msp = doc.modelspace()
     msp.add_lwpolyline([(0, 0, 0, 0, 1e-20), (5000, 0, 0, 0, 0)], format="xyseb", dxfattribs={"layer": "A-WALL"})
-    msp.add_arc((0, 0), 1e18, 0, 1e-15, dxfattribs={"layer": "A-WALL"})
-    msp.add_circle((0, 0), 1e18, dxfattribs={"layer": "A-WALL"})
+    msp.add_arc((0, 0), 5e9, 0, 1e-15, dxfattribs={"layer": "A-WALL"})  # over arc_max_radius_mm, inside the coordinate bound
+    msp.add_circle((0, 0), 5e9, dxfattribs={"layer": "A-WALL"})
     codes = [i.code for i in _read(tmp_path, doc, rejected=False).issues]
     assert codes.count("arc_treated_straight") == 3
+
+
+def test_an_arc_beyond_the_coordinate_bound_is_refused_not_dropped(tmp_path):
+    doc = _doc()
+    doc.modelspace().add_circle((0, 0), 1e18, dxfattribs={"layer": "A-WALL"})
+    with pytest.raises(InputError, match="coordinates beyond"):
+        _read(tmp_path, doc, rejected=False)
 
 
 @pytest.mark.parametrize("depth, fan", [(7, 10), (9, 1)])

@@ -10,6 +10,7 @@ from pathlib import Path
 import ezdxf
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.main import app
@@ -78,8 +79,7 @@ def client(tmp_path, monkeypatch):
 
 def _job(client, name):
     up = client.post("/api/v1/uploads", content=(INPUT / name).read_bytes()).json()
-    gen = client.post(
-        "/api/v1/generations", json={"upload_id": up["upload_id"], "wall_height": 3000, "ceiling_height": 3000}
+    gen = generate(client, json={"upload_id": up["upload_id"], "wall_height": 3000, "ceiling_height": 3000}
     )
     assert gen.status_code == 201
     body = gen.json()

@@ -7,6 +7,7 @@ all give the same 404 so ids cannot be probed. Callers pass `need` (default owne
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -22,6 +23,8 @@ from api.db import (
     UserRow,
 )
 from api.storage import valid_id
+
+INVITE_DAYS = 30  # an invite older than this is never claimed (the sweep deletes it)
 
 RANK = {"viewer": 1, "editor": 2, "owner": 3}
 MAX_COLLABORATORS = 8  # grants + pending invites per project
@@ -94,7 +97,8 @@ def owned(db: Session, model, id: str, who: "str | Who", what: str, lock: bool =
 
 def claim_invites(db: Session, user: UserRow) -> None:
     """Turn pending invites for the user's VERIFIED email (OAuth only) into grants. Caller commits."""
-    for inv in db.scalars(select(ProjectInviteRow).where(ProjectInviteRow.email == user.email)).all():
+    fresh = ProjectInviteRow.created_at >= datetime.now(UTC) - timedelta(days=INVITE_DAYS)
+    for inv in db.scalars(select(ProjectInviteRow).where(ProjectInviteRow.email == user.email, fresh)).all():
         db.add(ProjectGrantRow(project_id=inv.project_id, user_id=user.id, role=inv.role,
                                can_comment=inv.can_comment))
         db.delete(inv)

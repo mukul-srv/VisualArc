@@ -18,8 +18,10 @@ from shapely.geometry import Polygon
 from api.access import owned
 from api.db import GenerationRow, ProjectConventionsRow, ProjectRow, session
 from api.engine.adapters.dxf.reader import InputError, load_doc, resolve_scale
+from api.engine.adapters.ifc.reader import is_ifc
 from api.engine.canonical.model import load_canonical_dict
 from api.engine.conventions import resolve
+from api.engine.isolate import isolated
 from api.engine.settings import DEFAULTS
 from api.projects import _floor, public_router
 from api.sharing import Principal
@@ -32,6 +34,11 @@ from api.storage import blob_path, upload_path
 def _segments(path: str, mtime: float, units, override: bool, handles, offset, ratio: float):
     """Source segments of one floor of an upload (immutable input; mtime in the key so a replaced file is
     never served stale), or None when its units cannot be resolved. Errors are not cached."""
+    return isolated(_segments_child, path, units, override, handles, offset, ratio,
+                    decode=lambda v: None if v is None else tuple(tuple(s) for s in v))
+
+
+def _segments_child(path: str, units, override: bool, handles, offset, ratio: float):
     return segments_in_doc(load_doc(Path(path)), units, override, handles, offset, ratio)
 
 
@@ -114,6 +121,13 @@ def get_plan_overlay(pid: str, floor_id: str, who: Principal):
     req = f["request"]
     conv = req.get("conventions") or ({"preset": saved.preset, "mapping": saved.mapping} if saved else None)
     settings = DEFAULTS if conv is None else resolve(conv["preset"], conv["mapping"])
+    u = f.get("underlay")
+    under = None if u is None else {"url": f"/api/v1/projects/{pid}/floors/{floor_id}/underlay", "width_px": u["width_px"],
+                                    "height_px": u["height_px"], "calibration": u.get("calibration")}
+    up = upload_path(req["upload_id"])
+    if up.is_file() and is_ifc(up):  # IFC floors have no 2D source drawing yet (IM-09): empty overlay, not 409
+        empty = {"walls": [], "junctions": [], "openings": [], "rooms": [], "boundaries": []}
+        return {"floor_id": floor_id, "unit": "mm", **overlay_of(empty, [], settings), "edits": f.get("edits", []), "underlay": under}
     sc = f.get("scope")
     try:
         segs = source_segments(req["upload_id"], req.get("units"), bool(req.get("units_override")),
@@ -127,7 +141,4 @@ def get_plan_overlay(pid: str, floor_id: str, who: Principal):
         fl = copy.deepcopy(_canonical_floor(str(blob_path(f"{prefix}/model.canonical.json"))))
     except (OSError, ValueError, KeyError, IndexError) as e:
         raise HTTPException(409, "this floor's model data is missing or unreadable") from e
-    u = f.get("underlay")
-    under = None if u is None else {"url": f"/api/v1/projects/{pid}/floors/{floor_id}/underlay", "width_px": u["width_px"],
-                                    "height_px": u["height_px"], "calibration": u.get("calibration")}
     return {"floor_id": floor_id, "unit": "mm", **overlay_of(fl, segs, settings), "edits": f.get("edits", []), "underlay": under}

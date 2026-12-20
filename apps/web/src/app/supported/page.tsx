@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { FORMATS, LIMITS, MEASURED, READS_WELL } from "@/lib/supported";
+import Wordmark from "@/components/Wordmark";
 import styles from "./supported.module.css";
 
 export const metadata: Metadata = { title: "Supported files" };
@@ -9,8 +9,9 @@ export const metadata: Metadata = { title: "Supported files" };
 export default function SupportedPage() {
   const m = MEASURED;
   return (
-    <main className={styles.page}>
-      <p><Link href="/">Edifeye</Link></p>
+    <main className={`${styles.page} paper`}>
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- full load keeps the landing stylesheet off app pages */}
+      <p><a href="/" aria-label="Edifeye home"><Wordmark /></a></p>
       <h1>Supported files</h1>
       <section aria-labelledby="formats">
         <h2 id="formats">Formats</h2>

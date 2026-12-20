@@ -6,6 +6,7 @@ allowlisted name.
 """
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -213,21 +214,17 @@ def result(gid: str, issues: list[dict]) -> dict:
     }
 
 
-@router.post("/generations", status_code=201)
-def create_generation(req: GenerationRequest, user: CurrentUser):
-    gid, issues = run_generation(req, user.id)
-    return blocked_response(issues) if gid is None else result(gid, issues)
-
-
 @router.get("/generations/recent")
 def recent_generations(user: CurrentUser):
     """My last 10 generations with their project and floor names (none for standalone ones).
     Generations of deleted projects are hidden."""
     with session() as db:
-        where = {}  # generation id -> (project row, floor name)
-        for p in db.scalars(select(ProjectRow).where(ProjectRow.owner_id == user.id)):
-            for f in p.data["floors"]:
-                where[f["generation_id"]] = (p, f)
+        where = {}  # generation id -> (project, floor); only the name and floors of each document are read
+        for pid, pname, deleted_at, floors in db.execute(select(
+                ProjectRow.id, ProjectRow.data["name"], ProjectRow.deleted_at, ProjectRow.data["floors"]
+        ).where(ProjectRow.owner_id == user.id)):
+            for f in floors:
+                where[f["generation_id"]] = (SimpleNamespace(id=pid, name=pname, deleted_at=deleted_at), f)
         hidden = [g for g, (p, _) in where.items() if p.deleted_at is not None]
         # every generation a project of mine ever used (older versions, deleted projects too) is the
         # project's, not a standalone model: it is changed through the project
@@ -243,7 +240,7 @@ def recent_generations(user: CurrentUser):
         p, floor = where.get(g.id, (None, None))
         out.append({"generation_id": g.id, "created_at": g.created_at.isoformat(),
                     "name": g.name,
-                    "project_id": p and p.id, "project_name": p and p.data["name"],
+                    "project_id": p and p.id, "project_name": p and p.name,
                     "floor_name": floor and floor["name"], "floor_id": floor and floor["id"],
                     "artifacts": result(g.id, [])["artifacts"]})
     return out

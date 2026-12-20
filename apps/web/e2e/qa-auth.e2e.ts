@@ -23,7 +23,7 @@ test("login page shows the OAuth error from ?error=", async ({ page }) => {
   await page.goto("/login?error=no_verified_email");
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("The provider did not share a verified email address.");
   await page.goto("/login?error=something_else");
-  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("something_else");
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("Sign-in with that provider did not finish. Try again.");
 });
 
 test("Continue with Google goes to the API's Google login", async ({ page }) => {

@@ -40,6 +40,7 @@ def test_default_set_validate_version_restore_and_floor_removal():
     for b in bad:
         assert c.put(f"{P}/{pid}/lighting", json=b).status_code == 422, b
     assert _b(c, pid)["lighting"]["north_deg"] == 30  # nothing stored by the rejected calls
+    assert c.put(f"{P}/{pid}/materials", json={"materials": {"x": "brick"}}).status_code == 200  # ends the fold
     ten = {"lights": [_light(g["id"], id=f"l{i}") for i in range(10)]}
     assert c.put(f"{P}/{pid}/lighting", json=ten).status_code == 200  # exactly the cap
     c.put(f"{P}/{pid}/lighting", json={})  # clear

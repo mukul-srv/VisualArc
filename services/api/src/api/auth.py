@@ -11,20 +11,30 @@ import os
 import re
 import secrets
 import time
+import unicodedata
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlencode, urlsplit
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from authlib.integrations.starlette_client import OAuth
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from api import verification
 from api.access import claim_invites
@@ -34,9 +44,10 @@ from api.storage import new_id
 router = APIRouter(prefix="/api/v1/auth")
 
 COOKIE = "session"
-SESSION_DAYS = 30
+SESSION_DAYS = 30  # cookie lifetime; the server cuts a session idle for IDLE_DAYS
+IDLE_DAYS = 14
 MIN_PASSWORD = 10
-NOTICE_VERSION = "2026-12-14"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
+NOTICE_VERSION = "2026-12-18"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _hasher = PasswordHasher()
 # verified against when the email is unknown, so timing does not reveal whether it exists
@@ -58,11 +69,15 @@ def create_session(user_id: str) -> str:
             SessionRow(
                 id=_digest(token),
                 user_id=user_id,
-                expires_at=datetime.now(UTC) + timedelta(days=SESSION_DAYS),
+                expires_at=datetime.now(UTC) + timedelta(days=IDLE_DAYS),
             )
         )
         db.commit()
     return token
+
+
+def cookie_secure() -> bool:
+    return os.environ.get("AUTH_COOKIE_SECURE", "").lower() in ("1", "true", "yes")
 
 
 def _set_cookie(response: Response, token: str) -> None:
@@ -72,7 +87,7 @@ def _set_cookie(response: Response, token: str) -> None:
         max_age=SESSION_DAYS * 86400,
         httponly=True,
         samesite="lax",
-        secure=os.environ.get("AUTH_COOKIE_SECURE", "").lower() in ("1", "true", "yes"),
+        secure=cookie_secure(),
         path="/",
     )
 
@@ -90,9 +105,13 @@ def current_user(request: Request) -> UserRow:
     if token:
         with session() as db:
             row = db.get(SessionRow, _digest(token))
-            if row is not None and row.expires_at > datetime.now(UTC):
+            now = datetime.now(UTC)
+            if row is not None and row.expires_at > now:
                 user = db.get(UserRow, row.user_id)
                 if user is not None:
+                    if row.expires_at < now + timedelta(days=IDLE_DAYS - 1):  # slide, at most one write a day
+                        row.expires_at = now + timedelta(days=IDLE_DAYS)
+                        db.commit()
                     return user
             if row is not None:  # expired: tidy up
                 db.delete(row)
@@ -113,7 +132,7 @@ _last_sweep = 0.0
 
 def _client_ip(request: Request) -> str:
     # TRUSTED_PROXY_HOPS = proxies in front of the API that each append the address they saw
-    # (default 1: the web app's /api rewrite). The client is then the Nth entry from the right.
+    # (default 0; set it only where a proxy is deployed). The client is then the Nth entry from the right.
     # 0 = no proxy: ignore X-Forwarded-For (spoofable) and use the socket address.
     hops = proxy_hops()
     fwd = request.headers.get("x-forwarded-for")
@@ -126,7 +145,7 @@ def _client_ip(request: Request) -> str:
 
 def proxy_hops() -> int:
     """TRUSTED_PROXY_HOPS as a non-negative int; the app checks it once at startup."""
-    raw = os.environ.get("TRUSTED_PROXY_HOPS", "1")
+    raw = os.environ.get("TRUSTED_PROXY_HOPS", "0")
     if not (raw.isascii() and raw.isdecimal()):
         raise RuntimeError(f"TRUSTED_PROXY_HOPS must be a non-negative integer, got {raw!r}")
     return int(raw)
@@ -148,6 +167,40 @@ def _hit(key: str, limit: int, message: str) -> None:
     if len(hits) >= limit:
         raise HTTPException(429, message)
     hits.append(now)
+
+
+_fails: dict[str, deque[float]] = defaultdict(deque)
+# Lock per (email, ip) so a stranger cannot lock the owner out; the per-email backstop is higher.
+_FAIL_LIMIT, _FAIL_LIMIT_EMAIL, _FAIL_WINDOW, _FAILS_MAX = 10, 100, 15 * 60, 10000
+
+
+def _recent_fails(key: str) -> deque[float]:
+    now = time.monotonic()
+    d = _fails[key]
+    while d and now - d[0] > _FAIL_WINDOW:
+        d.popleft()
+    if not d:
+        _fails.pop(key, None)
+    return d
+
+
+def _check_login_lock(email: str, ip: str) -> None:
+    # shortcut: in-process like _hit; each worker counts separately. Move to a shared store with several workers.
+    if len(_recent_fails(f"{email}|{ip}")) >= _FAIL_LIMIT or len(_recent_fails(email)) >= _FAIL_LIMIT_EMAIL:
+        raise HTTPException(429, "too many failed sign-ins; try again later")
+
+
+def _record_fail(email: str, ip: str) -> None:
+    now = time.monotonic()
+    if len(_fails) >= _FAILS_MAX - 1:  # room for 2 keys; prune expired entries, then evict oldest-inserted to hold the cap
+        for k, d in list(_fails.items()):
+            if not d or now - d[-1] > _FAIL_WINDOW:
+                _fails.pop(k, None)
+        while len(_fails) >= _FAILS_MAX - 1:
+            _fails.pop(next(iter(_fails)))
+    for k in (f"{email}|{ip}", email):
+        _recent_fails(k)
+        _fails[k].append(now)
 
 
 def rate_limit(request: Request) -> None:
@@ -184,6 +237,29 @@ def _norm_email(v: str) -> str:
 Email = Annotated[str, AfterValidator(_norm_email)]
 
 
+def _clean_name(v: str | None) -> str | None:
+    if v is not None and any(unicodedata.category(c) in ("Cc", "Cf") for c in v):
+        raise ValueError("display name must not contain control or direction characters")  # e.g. U+202E
+    return v
+
+
+DisplayName = Annotated[str | None, AfterValidator(_clean_name)]
+
+
+@lru_cache(maxsize=1)
+def _common_passwords() -> frozenset[str]:
+    return frozenset((Path(__file__).resolve().parents[2] / "data" / "common-passwords.txt").read_text("utf8").split())
+
+
+def _check_password(v: str | None) -> str | None:
+    if v is not None and (len(set(v)) == 1 or v.lower() in _common_passwords()):
+        raise ValueError("choose a less common password")
+    return v
+
+
+NewPassword = Annotated[str | None, AfterValidator(_check_password)]
+
+
 class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: Email
@@ -191,16 +267,36 @@ class Credentials(BaseModel):
 
 
 class RegisterRequest(Credentials):
-    password: str = Field(min_length=MIN_PASSWORD, max_length=1024)
-    display_name: str | None = Field(None, min_length=1, max_length=100)
+    password: Annotated[str, AfterValidator(_check_password)] = Field(min_length=MIN_PASSWORD, max_length=1024)
+    display_name: DisplayName = Field(None, min_length=1, max_length=100)
     consent: Literal[True]  # 18+ and agrees to the privacy notice and terms
 
 
 class ProfileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    display_name: str | None = Field(None, min_length=1, max_length=100)
+    display_name: DisplayName = Field(None, min_length=1, max_length=100)
     current_password: str | None = Field(None, max_length=1024)
-    new_password: str | None = Field(None, min_length=MIN_PASSWORD, max_length=1024)
+    new_password: NewPassword = Field(None, min_length=MIN_PASSWORD, max_length=1024)
+    code: str | None = Field(None, pattern=r"^\d{6}$")  # emailed code: re-auth for a first password
+
+
+class ReauthRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str | None = Field(None, max_length=1024)
+    code: str | None = Field(None, pattern=r"^\d{6}$")
+
+
+def require_reauth(user: UserRow, password: str | None, code: str | None) -> None:
+    """403 unless the caller proves who they are: the password, or for a no-password account a fresh emailed code."""
+    if user.password_hash is not None:
+        try:
+            good = password is not None and _hasher.verify(user.password_hash, password)
+        except (VerificationError, InvalidHashError):
+            good = False
+    else:
+        good = code is not None and verification.check_code_for(user.email, code, "reauth")
+    if not good:
+        raise HTTPException(403, "confirm with your password" if user.password_hash else "confirm with the emailed code")
 
 
 def _user_out(u: UserRow) -> dict:
@@ -237,7 +333,7 @@ def register(req: RegisterRequest):
         elif need and user.password_hash and user.email_verified_at is None:
             # abandoned sign-up: the newest attempt replaces it, but only once the pending code is
             # dead; while it lives, a stranger must not re-point the account to their password
-            code = db.get(EmailCodeRow, user.email, with_for_update=True)
+            code = db.get(EmailCodeRow, (user.email, "verify"), with_for_update=True)
             if code is None or code.expires_at <= now:
                 if code is not None:
                     db.delete(code)
@@ -252,7 +348,10 @@ def register(req: RegisterRequest):
     if need:
         if send:
             verification.send_code(user.email)
-        return JSONResponse({"verify": True, "email": user.email}, status_code=202)
+        # one message for every 202, so it cannot tell a new address from a pending one
+        return JSONResponse({"verify": True, "email": user.email,
+                             "message": "A code was sent to this email. If you registered recently, use that code or ask for a new one."},
+                            status_code=202)
     return _login_response(user, 201)
 
 
@@ -279,17 +378,52 @@ def verify(req: VerifyRequest):
 
 
 @router.post("/resend", status_code=204, dependencies=[Depends(rate_limit)])
-def resend(req: ResendRequest):
+def resend(req: ResendRequest, background: BackgroundTasks):
+    background.add_task(_send_verify, req.email)  # after the answer, so timing never shows the address
+    return Response(status_code=204, background=background)
+
+
+def _send_verify(email: str) -> None:
     with session() as db:
-        user = db.scalar(select(UserRow).where(UserRow.email == req.email))
-    # same answer whether or not the address exists
+        user = db.scalar(select(UserRow).where(UserRow.email == email))
     if user and user.password_hash and user.email_verified_at is None and verification.required():
         verification.send_code(user.email)
+
+
+class ResetRequest(VerifyRequest):
+    new_password: Annotated[str, AfterValidator(_check_password)] = Field(min_length=MIN_PASSWORD, max_length=1024)
+
+
+@router.post("/reset/request", status_code=204, dependencies=[Depends(rate_limit)])
+def reset_request(req: ResendRequest, background: BackgroundTasks):
+    background.add_task(_send_reset, req.email)  # lookup and send run after the answer, so timing never shows the address
+    return Response(status_code=204, background=background)
+
+
+def _send_reset(email: str) -> None:
+    with session() as db:
+        user = db.scalar(select(UserRow).where(UserRow.email == email))
+    # OAuth-only accounts have no password to reset
+    if user and user.password_hash:
+        verification.send_code(user.email, "reset")
+
+
+@router.post("/reset", status_code=204, dependencies=[Depends(rate_limit)])
+def reset_password(req: ResetRequest):
+    user = verification.check_reset(req.email, req.code)
+    if user is None:
+        raise HTTPException(400, "that code is wrong or has expired")
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.id == user.id).values(password_hash=_hasher.hash(req.new_password)))
+        db.execute(delete(SessionRow).where(SessionRow.user_id == user.id))  # every device signs out
+        db.commit()
     return Response(status_code=204)
 
 
 @router.post("/login", dependencies=[Depends(rate_limit)])
-def login(req: Credentials):
+def login(req: Credentials, request: Request):
+    ip = _client_ip(request)
+    _check_login_lock(req.email, ip)
     with session() as db:
         user = db.scalar(select(UserRow).where(UserRow.email == req.email))
     # one generic failure for unknown email, OAuth-only account and wrong password
@@ -299,7 +433,13 @@ def login(req: Credentials):
     except (VerificationError, InvalidHashError):
         ok = False
     if not ok or user is None:
-        raise HTTPException(401, "invalid email or password")
+        _record_fail(req.email, ip)
+        raise HTTPException(401, "Wrong email or password.")
+    _fails.pop(f"{req.email}|{ip}", None)
+    if _hasher.check_needs_rehash(stored):  # parameters changed since the hash was made
+        with session() as db:
+            db.execute(update(UserRow).where(UserRow.id == user.id).values(password_hash=_hasher.hash(req.password)))
+            db.commit()
     if user.email_verified_at is None and verification.required():
         verification.send_code(user.email)
         raise HTTPException(403, "email_not_verified")
@@ -319,16 +459,35 @@ def logout(request: Request):
 
 
 @router.get("/me")
-def me(user: CurrentUser):
-    return _user_out(user)
+def me(request: Request):
+    """Anonymous visitors get 200 null (no console 401 on public pages)."""
+    user = optional_user(request)
+    return _user_out(user) if user else None
 
 
-@router.patch("/profile")
+@router.post("/reauth/code", status_code=204,
+             dependencies=[Depends(user_rate_limit("reauth", "PROFILE_RATE_LIMIT_PER_MIN", 5))])
+def reauth_code(user: CurrentUser):
+    """Email a confirmation code to an account that has no password."""
+    if user.password_hash is None:
+        verification.send_code(user.email, "reauth")
+    return Response(status_code=204)
+
+
+@router.delete("/sessions", status_code=204)
+def sign_out_others(request: Request, user: CurrentUser):
+    keep = _digest(request.cookies.get(COOKIE, ""))
+    with session() as db:
+        db.execute(delete(SessionRow).where(SessionRow.user_id == user.id, SessionRow.id != keep))
+        db.commit()
+    return Response(status_code=204)
+
+
+@router.patch("/profile", dependencies=[Depends(user_rate_limit("profile", "PROFILE_RATE_LIMIT_PER_MIN", 5))])
 def update_profile(req: ProfileRequest, request: Request, user: CurrentUser):
     with session() as db:
         row = db.get(UserRow, user.id)
         if req.new_password is not None:
-            # an OAuth-only account has no password to confirm, so it may set its first one
             if row.password_hash is not None:
                 try:
                     good = req.current_password is not None and _hasher.verify(
@@ -338,10 +497,12 @@ def update_profile(req: ProfileRequest, request: Request, user: CurrentUser):
                     good = False
                 if not good:
                     raise HTTPException(400, "current password is incorrect")
+                # a password change signs out every other device
+                keep = _digest(request.cookies.get(COOKIE, ""))
+                db.execute(delete(SessionRow).where(SessionRow.user_id == row.id, SessionRow.id != keep))
+            else:
+                require_reauth(row, None, req.code)  # first password: other sessions stay (a thief must not lock the owner out)
             row.password_hash = _hasher.hash(req.new_password)
-            # a password change signs out every other device
-            keep = _digest(request.cookies.get(COOKIE, ""))
-            db.execute(delete(SessionRow).where(SessionRow.user_id == row.id, SessionRow.id != keep))
         if req.display_name is not None:
             row.display_name = req.display_name.strip()
         db.commit()
@@ -446,8 +607,8 @@ async def oauth_login(provider: str, request: Request, next: str | None = None):
     return await client.authorize_redirect(request, redirect_uri)
 
 
-def _fail(message: str) -> RedirectResponse:
-    return RedirectResponse(f"/login?{urlencode({'error': message})}", status_code=302)
+def _fail(code: str) -> RedirectResponse:
+    return RedirectResponse(f"/login?{urlencode({'error': code})}", status_code=302)
 
 
 def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
@@ -475,7 +636,7 @@ def user_for_profile(provider: str, p: OAuthProfile) -> UserRow | str:
             # unverified sign-up cannot block the real owner: provider-verified login takes it over
             user.password_hash, user.email_verified_at = None, datetime.now(UTC)
             user.consent_at, user.consent_version = datetime.now(UTC), NOTICE_VERSION
-            code = db.get(EmailCodeRow, email)
+            code = db.get(EmailCodeRow, (email, "verify"))
             if code is not None:
                 db.delete(code)
             db.execute(delete(SessionRow).where(SessionRow.user_id == user.id))  # the squatter's logins end
@@ -505,7 +666,7 @@ async def oauth_callback(provider: str, request: Request):
         profile = await fetch_profile(provider, request)
     except Exception:
         logging.getLogger("uvicorn.error").exception("%s oauth callback failed", provider)
-        return _fail(f"{provider} sign-in failed")
+        return _fail("oauth_failed")
     user = await run_in_threadpool(user_for_profile, provider, profile)
     if isinstance(user, str):
         return _fail(user)

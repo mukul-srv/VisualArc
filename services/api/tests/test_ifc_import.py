@@ -10,6 +10,7 @@ import ifcopenshell.api.spatial
 import ifcopenshell.api.unit
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.engine.adapters.ifc.reader import is_ifc, read_ifc
 from api.engine.canonical.model import Measured, Project
@@ -166,7 +167,7 @@ def test_upload_and_import_flow(client):
     # IFC floors are not DXF floors: no edits, and the export round-trips
     assert client.get(f"/api/v1/projects/{pid}/export/ifc").status_code == 200
     # the whole file as one standalone model also works through the normal generation call
-    g = client.post("/api/v1/generations", json={"upload_id": body["upload_id"]})
+    g = generate(client, json={"upload_id": body["upload_id"]})
     assert g.status_code == 201 and len(client.get(g.json()["artifacts"]["canonical"]).json()["buildings"][0]["floors"]) == 2
 
 
@@ -329,3 +330,12 @@ def test_a_busy_server_gives_429_not_a_bad_file(client, monkeypatch):
     assert r.status_code == 429 and "busy" in r.json()["detail"]
     full.release()
     assert client.post("/api/v1/uploads", params={"filename": "house.ifc"}, content=_two_storeys()).status_code == 201
+
+
+def test_double_read_is_equal_and_own_ifc_has_a_floor_outline(tmp_path):
+    p = _project("fixture_a")
+    path = tmp_path / "own.ifc"
+    path.write_bytes(build_ifc([(p, (0, 0))])[0])
+    a, b = read_ifc(path), read_ifc(path)
+    assert a.model_dump_json() == b.model_dump_json()
+    assert all(f.boundaries for f in a.buildings[0].floors)  # walkable: the plan has an outline

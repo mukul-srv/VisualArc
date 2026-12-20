@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { SaveModelDialog } from "./SaveModelDialog";
 import { change, closeInGroup, dropTab, openToSide, promoteGeneration, sideHref, layoutKey, loadWorkspace, type Workspace } from "../../lib/panes";
-import { activateTab, closeKeepingWelcome, hrefs, keysOfProject, openTab, projectOfTab, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, type TabState } from "../../lib/tabs";
+import { activateTab, closeKeepingWelcome, hrefs, keysOfProject, openTab, projectOfTab, retitle, serialize, tabFromUrl, tabsStorageKey, WELCOME_HREF, withoutMissing, type TabState } from "../../lib/tabs";
 import type { Issue } from "../../lib/api";
 import type { Crumb } from "../../lib/crumbs";
 import type { Anchor } from "../../lib/comments";
@@ -115,8 +115,10 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   const setCrumbs = useCallback((key: string, crumbs: Crumb[] | null) => setCrumbsByTab((m) => (crumbs ? { ...m, [key]: crumbs } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setAnchor = useCallback((key: string, anchor: Anchor | null) => setAnchorByTab((m) => (anchor ? { ...m, [key]: anchor } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
   const setElement = useCallback((key: string, element: Panel | null) => setElementByTab((m) => (element ? { ...m, [key]: element } : key in m ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)) : m)), []);
+  const [missingTabs, setMissingTabs] = useState<ReadonlySet<string>>(new Set());
+  const markMissing = useCallback((key: string, gone: boolean) => setMissingTabs((m) => (m.has(key) === gone ? m : new Set(gone ? [...m, key] : [...m].filter((k) => k !== key)))), []);
   const [saving, setSaving] = useState<string | null>(null); // generation being saved as a project
-  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement, saveModel: setSaving }), [inspectorEl, provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement]);
+  const slots = useMemo<ShellSlots>(() => ({ inspector: inspectorEl, provenance: provenanceEl, setIssues, setTitle, setCrumbs, setAnchor, setElement, saveModel: setSaving, markMissing }), [inspectorEl, provenanceEl, setIssues, markMissing, setTitle, setCrumbs, setAnchor, setElement]);
   const patch = (p: Partial<Layout>) => setLayout((l) => ({ ...l, ...p }));
 
   useEffect(() => {
@@ -127,11 +129,11 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   }, [pathname, search, setTabs]);
   useEffect(() => {
     try {
-      localStorage.setItem(tabsStorageKey(userId), serialize(tabs));
+      localStorage.setItem(tabsStorageKey(userId), serialize(withoutMissing(tabs, missingTabs)));
     } catch {
       /* full or blocked: the tabs last until the page closes */
     }
-  }, [tabs, userId]);
+  }, [tabs, userId, missingTabs]);
   useEffect(() => void save(layoutKey(userId), { ...layout, split: ws.split }), [layout, ws.split, userId]);
 
   useEffect(() => {
@@ -241,6 +243,11 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   const [stars, setStars] = useState(() => loadStars(userId));
   const [visits, setVisits] = useState(() => loadVisits(userId));
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [notice]);
   // written when the user changes something, never from an effect, so merely loading cannot overwrite what is stored
   const persist = (key: string, value: unknown, what: string) => {
     if (!save(key, value)) setNotice(`Could not save ${what} in this browser; the change lasts until the page closes`);
@@ -278,6 +285,13 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
   if (closedFor !== drawerFor) {
     setClosedFor(drawerFor);
     if (drawerFor) patch({ inspectorOpen: false, ...(closedFor === null && { sideOpen: false }) });
+  }
+  // a project page has nothing to inspect at first: its inspector starts collapsed each time that tab is activated
+  const projectTab = activeKind === "project" ? tabs.active : null;
+  const [collapsedFor, setCollapsedFor] = useState(projectTab);
+  if (collapsedFor !== projectTab) {
+    setCollapsedFor(projectTab);
+    if (projectTab) patch({ inspectorOpen: false });
   }
   const activeIssues = (tabs.active && issuesByTab[tabs.active]) || NO_ISSUES; // one source for the Issues panel and the mascot
   const showPalette = (mode: "commands" | "search") => {

@@ -1,4 +1,4 @@
-import { send } from "./api";
+import { send, type Result } from "./api";
 
 type Fetch = typeof fetch;
 export type User = { id: string; email: string; display_name: string; has_password: boolean };
@@ -54,9 +54,34 @@ export const resendCode = async (email: string, f: Fetch = fetch) => {
   }
 };
 
+// Reset answers 204 either way; the request step never reveals whether the address exists.
+export const requestReset = async (email: string, f: Fetch = fetch) => {
+  try {
+    return (await call("/reset/request", "POST", { email }, f)).ok;
+  } catch {
+    return false;
+  }
+};
+
+// Error message, or null when the password was changed.
+export const confirmReset = async (email: string, code: string, new_password: string, f: Fetch = fetch): Promise<string | null> => {
+  try {
+    const res = await call("/reset", "POST", { email, code, new_password }, f);
+    if (res.ok) return null;
+    const detail = (await res.json().catch(() => null))?.detail;
+    return typeof detail === "string" ? detail : "Could not reset the password. Check the code and try again.";
+  } catch {
+    return "Cannot reach the API. Is the backend running?";
+  }
+};
+
 export const NOT_VERIFIED = "email_not_verified"; // login's 403 detail
 
-export const me = (f: Fetch = fetch) => send<User>(() => f("/api/v1/auth/me", { credentials: "include" }));
+// The API answers 200 `null` to anonymous visitors (no console 401), so map it back to "unauthorized" for callers.
+export const me = async (f: Fetch = fetch): Promise<Result<User>> => {
+  const r = await send<User>(() => f("/api/v1/auth/me", { credentials: "include" }));
+  return r.ok && !r.id ? { ok: false, kind: "unauthorized", message: "not authenticated", issues: [] } : r;
+};
 
 export const logout = async (f: Fetch = fetch) => {
   try {
@@ -67,21 +92,34 @@ export const logout = async (f: Fetch = fetch) => {
 };
 
 export const updateProfile = (
-  body: { display_name?: string; current_password?: string; new_password?: string },
+  body: { display_name?: string; current_password?: string; new_password?: string; code?: string },
   f: Fetch = fetch,
 ) => send<User>(() => call("/profile", "PATCH", body, f));
 
 export const EXPORT_URL = "/api/v1/auth/export";
 
 // 204 has no body, so this answers with an error message or null.
-export const deleteAccount = async (f: Fetch = fetch): Promise<string | null> => {
+export type Reauth = { password?: string; code?: string };
+
+export const deleteAccount = async (proof: Reauth, f: Fetch = fetch): Promise<string | null> => {
   try {
-    const res = await call("/account", "DELETE", undefined, f);
+    const res = await call("/account", "DELETE", proof, f);
     if (res.ok) return null;
     const detail = (await res.json().catch(() => null))?.detail;
     return typeof detail === "string" ? detail : "Could not delete the account. Try again.";
   } catch {
     return "Could not delete the account. Try again.";
+  }
+};
+
+// Emails a confirmation code to an account that has no password; null on success, else a message.
+export const sendReauthCode = async (f: Fetch = fetch): Promise<string | null> => {
+  try {
+    const res = await call("/reauth/code", "POST", undefined, f);
+    if (res.ok) return null;
+    return res.status === 429 ? "Too many requests. Try again in a minute." : "Could not send the code. Try again.";
+  } catch {
+    return "Could not send the code. Try again.";
   }
 };
 

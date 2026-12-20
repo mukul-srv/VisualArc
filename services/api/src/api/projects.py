@@ -2,8 +2,10 @@
 
 `projects.data` holds the current manifest ({id, name, floors, params}); every mutation (create,
 add floor, restore) also appends a `project_versions` row, so the latest version always equals the
-current state. Versions are never edited or deleted; restoring copies an old snapshot into a new
-version. Plain Python helpers (`create_project`, `add_floor`) let the floor-split flow build
+current state. Versions that change the floor set are pinned (`snapshot.pinned`): never edited or pruned.
+Cosmetic saves by the same user and kind within COALESCE_MINUTES update the newest version in place, and
+only cosmetic versions are pruned past MAX_PROJECT_VERSIONS. Restoring copies an old snapshot into a new
+version (none when it equals the current state). Plain Python helpers (`create_project`, `add_floor`) let the floor-split flow build
 projects without HTTP.
 """
 
@@ -13,11 +15,10 @@ import re
 import shutil
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -67,15 +68,20 @@ public_router = APIRouter(prefix="/api/v1")
 _PARAMS = ("building_type", "door_height", "window_height", "units", *PARAMS)
 
 
+_Version = Annotated[int, Query(ge=1, le=2**31 - 1)]  # int4: a larger number would reach Postgres and give 500
+_VersionPath = Annotated[int, Path(ge=1, le=2**31 - 1)]
+
+
 class ProjectRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
 
 
 class FloorRequest(GenerationRequest):
+    model_config = ConfigDict(str_strip_whitespace=True)
     floor_name: str = Field(min_length=1, max_length=100)
     # None: next elevation = highest existing floor + the preset floor-to-floor, tagged `defaulted`
-    elevation: float | None = Field(None, allow_inf_nan=False, description="mm")
+    elevation: float | None = Field(None, allow_inf_nan=False, ge=-1e7, le=1e7, description="mm")
 
 
 def _params(req: GenerationRequest) -> dict:
@@ -99,23 +105,48 @@ def _state(data: dict) -> dict:
     return {k: data[k] if k in data else deepcopy(d) for k, d in _SNAPSHOT_DEFAULTS.items()}
 
 
+COALESCE_MINUTES = 10
+
+
+def _floor_sig(floors: list[dict]) -> list:
+    return [[f["id"], f["generation_id"], f.get("name"), (f.get("elevation") or {}).get("value")] for f in floors]
+
+
+def _kind(message: str) -> str:
+    # shortcut: the first two words of the message ("Materials set", "Saved view"); give versions a real kind field if messages change
+    return " ".join(message.split()[:2])
+
+
 def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) -> ProjectVersionRow:
-    """Append a version holding the row's current manifest. Caller holds the project row lock."""
+    """Append a version holding the row's current manifest. Coalescing (owner decision): a cosmetic save of the
+    same kind by the same user within COALESCE_MINUTES overwrites the newest version in place (same number, new
+    message, snapshot and time), so that number's content can change; floor changes always append.
+    Caller holds the project row lock."""
     floors = row.data["floors"]
-    number, count = db.execute(select(func.max(ProjectVersionRow.number), func.count()).where(
-        ProjectVersionRow.project_id == row.id)).one()
+    snap = {"floors": floors, "generation_ids": [f["generation_id"] for f in floors], **_state(row.data)}
+    last = _latest(db, row.id)
+    pinned = last is None or _floor_sig(floors) != _floor_sig(last.snapshot["floors"])
+    if (not pinned and not last.snapshot.get("pinned") and last.number != 1 and last.created_by == user_id
+            and _kind(last.message) == _kind(message)
+            and datetime.now(UTC) - last.created_at < timedelta(minutes=COALESCE_MINUTES)):
+        last.message, last.snapshot, last.created_at = message, snap, func.now()
+        db.flush()
+        db.refresh(last)
+        return last
+    if pinned:
+        snap["pinned"] = True
+    count = db.scalar(select(func.count()).where(ProjectVersionRow.project_id == row.id))
     cap = max(int(os.environ.get("MAX_PROJECT_VERSIONS", "200")), 2)
-    if count >= cap:  # prune the oldest, keeping version 1 and the newest; generations stay linked
-        keep = db.scalars(select(ProjectVersionRow.number).where(ProjectVersionRow.project_id == row.id)
-                          .order_by(ProjectVersionRow.number.desc()).limit(cap - 2)).all()
-        db.execute(delete(ProjectVersionRow).where(
+    if count >= cap:  # prune the oldest cosmetic versions; pinned ones, version 1 and the newest stay
+        old = db.scalars(select(ProjectVersionRow.number).where(
             ProjectVersionRow.project_id == row.id, ProjectVersionRow.number != 1,
-            ProjectVersionRow.number.not_in(keep)))
-    number = (number or 0) + 1
-    v = ProjectVersionRow(
-        id=new_id(), project_id=row.id, number=number, created_by=user_id, message=message,
-        snapshot={"floors": floors, "generation_ids": [f["generation_id"] for f in floors], **_state(row.data)},
-    )
+            ProjectVersionRow.number != last.number,
+            ProjectVersionRow.snapshot["pinned"].astext.is_(None)).order_by(ProjectVersionRow.number)
+            .limit(count - cap + 1)).all()
+        db.execute(delete(ProjectVersionRow).where(
+            ProjectVersionRow.project_id == row.id, ProjectVersionRow.number.in_(old)))
+    v = ProjectVersionRow(id=new_id(), project_id=row.id, number=(last.number if last else 0) + 1,
+                          created_by=user_id, message=message, snapshot=snap)
     db.add(v)
     db.flush()
     link_generations(db, v)
@@ -134,8 +165,9 @@ def _tx(db: Session | None):
     if db is not None:
         yield db
     else:
-        with session() as own, own.begin():
+        with session() as own:
             yield own
+            own.commit()
 
 
 def create_project(name: str, owner_id: str | None = None, version: bool = True,
@@ -159,6 +191,19 @@ def record_version(db: Session, pid: str, user_id: str, message: str) -> None:
              user_id, message)
 
 
+class _Conflict(HTTPException):
+    """The project changed while a generation ran outside its row lock."""
+
+    def __init__(self):
+        super().__init__(409, "This project changed while the model was being built. Try again.")
+
+
+def _unchanged(row: ProjectRow, seen: dict) -> None:
+    """Optimistic check under the row lock: floors and parameters (all a generation reads) are as it saw them."""
+    if row.data["floors"] != seen["floors"] or row.data.get("parameters") != seen.get("parameters"):
+        raise _Conflict
+
+
 def _stored_model(gid: str) -> dict:
     return load_canonical_dict(blob_path(f"generations/{gid}/model.canonical.json").read_text("utf-8"))
 
@@ -170,7 +215,19 @@ def _scale_entry(gid: str) -> dict:
     return {"scale": scale} if scale else {}
 
 
-def add_floor(
+def add_floor(*args, **kw):
+    """`_add_floor`; when it generated outside the lock and the project changed meanwhile, build again
+    (a few times) before giving up with 409."""
+    last = None
+    for _ in range(3):
+        try:
+            return _add_floor(*args, **kw)
+        except _Conflict as e:
+            last = e
+    raise last
+
+
+def _add_floor(
     pid: str,
     req: FloorRequest,
     scope: FloorScope | None = None,
@@ -184,14 +241,15 @@ def add_floor(
 ):
     """Generate and append a floor (a new version). HTTPException 404 (unknown or foreign ids)
     / 422 (duplicate name or elevation); returns the 409 response when blocking issues stop it."""
-    # the row lock serialises adds to one project, so no floor is lost (and floor ids
-    # stay unique); generation runs inside it. shortcut: a long generation blocks
-    # other adds to the same project, fine at this scale.
+    # Own transaction (`db` None): generation runs outside the row lock; the write re-locks and checks that
+    # floors and parameters are unchanged (else _Conflict). With the caller's `db` (floor split) the lock is
+    # held throughout, as that flow builds several floors in one transaction.
+    detached = db is None
     gid = None  # set once run_generation wrote its directory; removed again if this call then fails
     made: list[str] = []  # the old top floor's regenerated generation, likewise
     try:
         with _tx(db) as db:  # noqa: PLR1704
-            row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=True, need="editor")
+            row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=not detached, need="editor")
             manifest = row.data
             # project parameters the user set apply to every floor unless this request gives its own
             req = req.model_copy(update={k: v for k, v in manifest.get("parameters", {}).items()
@@ -226,10 +284,13 @@ def add_floor(
             auto = roof is None
             if auto:
                 roof = all(elevation > f["elevation"]["value"] for f in manifest["floors"])
+            stairs = _stairs_below(db, manifest["floors"], {"elevation": {"value": elevation}})
+            if detached:
+                db.rollback()  # release the connection while generating
             gid, issues = run_generation(
-                req, owner_id, db=db, floor_id=fid, floor_name=name, floor_elevation=elevation,
-                elevation_assumed=assumed, scope=scope, progress=progress, roof=roof,
-                stairs_below=_stairs_below(db, manifest["floors"], {"elevation": {"value": elevation}}),
+                req, owner_id, db=None if detached else db, floor_id=fid, floor_name=name,
+                floor_elevation=elevation, elevation_assumed=assumed, scope=scope, progress=progress,
+                roof=roof, stairs_below=stairs,
             )
             if gid is None:
                 return blocked_response(issues)
@@ -237,7 +298,7 @@ def add_floor(
             if auto and roof and floors:
                 prev = max(floors, key=lambda f: f["elevation"]["value"])
                 if prev.get("roof"):  # the old top floor gives its roof up
-                    moved = _replay(db, pid, prev, {}, False, owner_id, floors=manifest["floors"])[0]
+                    moved = _replay(db, pid, prev, {}, False, owner_id, floors=manifest["floors"], detached=detached)[0]
                     if moved is None:
                         issues = [*issues, {
                             "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
@@ -260,15 +321,18 @@ def add_floor(
                     "handles": sorted(scope.handles), "offset": list(scope.offset),
                     "notes": [i.model_dump(mode="json") for i in scope.notes]},
             }
+            if detached:
+                row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=True, need="editor")
+                _unchanged(row, manifest)
             row.data = {
-                **manifest,
+                **row.data,
                 "floors": [*floors, floor],
-                "params": {**manifest.get("params", {}), fid: _params(req)},
+                "params": {**row.data.get("params", {}), fid: _params(req)},
             }
             if version:
                 _version(db, row, owner_id, f"Added floor {name}")
     except BaseException:
-        _discard(([gid] if gid is not None else []) + made)
+        _discard(([gid] if gid is not None else []) + made, rows=detached)
         raise
     return {"floor": floor, **result(gid, issues)}
 
@@ -309,7 +373,7 @@ def post_project(req: ProjectRequest, user: CurrentUser):
 
 
 class FromGeneration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     generation_id: str
     name: str = Field(min_length=1, max_length=100, description="project name")
 
@@ -352,39 +416,31 @@ def project_from_generation(req: FromGeneration, user: CurrentUser):
 
 
 @router.get("/projects")
-def list_projects(user: CurrentUser):
+def list_projects(user: CurrentUser, limit: Annotated[int, Query(ge=1, le=500)] = 100,
+                  offset: Annotated[int, Query(ge=0, le=100_000)] = 0):
+    """Newest first; the page is cut in SQL and only the needed columns are read (not the project documents)."""
     with session() as db:
-        rows = db.scalars(select(ProjectRow).where(ProjectRow.deleted_at.is_(None), or_(
-            ProjectRow.owner_id == user.id,
-            ProjectRow.id.in_(select(ProjectGrantRow.project_id).where(
-                ProjectGrantRow.user_id == user.id))))).all()
-        ids = [r.id for r in rows]
-        latest = {v.project_id: v for v in db.execute(  # columns only: snapshots can be large
-            select(ProjectVersionRow.project_id, ProjectVersionRow.number, ProjectVersionRow.created_at)
-            .where(ProjectVersionRow.project_id.in_(ids))
-            .ext(distinct_on(ProjectVersionRow.project_id))
-            .order_by(ProjectVersionRow.project_id, ProjectVersionRow.number.desc()))}
+        latest = (select(ProjectVersionRow.project_id, ProjectVersionRow.number, ProjectVersionRow.created_at)
+                  .ext(distinct_on(ProjectVersionRow.project_id))
+                  .order_by(ProjectVersionRow.project_id, ProjectVersionRow.number.desc()).subquery())
+        updated = func.coalesce(latest.c.created_at, ProjectRow.created_at)
+        rows = db.execute(
+            select(ProjectRow.id, ProjectRow.owner_id, ProjectRow.data["name"].astext,
+                   func.jsonb_array_length(ProjectRow.data["floors"]), latest.c.number, updated)
+            .outerjoin(latest, latest.c.project_id == ProjectRow.id)
+            .where(ProjectRow.deleted_at.is_(None), or_(
+                ProjectRow.owner_id == user.id,
+                ProjectRow.id.in_(select(ProjectGrantRow.project_id).where(ProjectGrantRow.user_id == user.id))))
+            .order_by(updated.desc(), ProjectRow.id).limit(limit).offset(offset)).all()
         roles = dict(db.execute(select(ProjectGrantRow.project_id, ProjectGrantRow.role).where(
-            ProjectGrantRow.user_id == user.id, ProjectGrantRow.project_id.in_(ids))).all())
-        out = []
-        for r in rows:
-            v = latest.get(r.id)
-            out.append({
-                "id": r.id, "role": "owner" if r.owner_id == user.id else roles.get(r.id), "name": r.data["name"], "floor_count": len(r.data["floors"]),
-                "version": v.number if v else 0,
-                "updated_at": (v.created_at if v else r.created_at).isoformat(),
-                "thumbnail": None,
-            })
-    return sorted(out, key=lambda p: p["updated_at"], reverse=True)
-
-
-@router.post("/projects/{pid}/floors", status_code=201)
-def post_floor(pid: str, req: FloorRequest, user: CurrentUser):
-    return add_floor(pid, req, None, user.id)
+            ProjectGrantRow.user_id == user.id, ProjectGrantRow.project_id.in_([r[0] for r in rows]))).all())
+    return [{"id": pid, "role": "owner" if owner == user.id else roles.get(pid), "name": name, "floor_count": n_floors,
+             "version": number or 0, "updated_at": at.isoformat(), "thumbnail": None}
+            for pid, owner, name, n_floors, number, at in rows]
 
 
 @public_router.get("/projects/{pid}")
-def get_project(pid: str, who: Principal, version: int | None = None):
+def get_project(pid: str, who: Principal, version: _Version | None = None):
     """Current manifest, or the snapshot of `?version=N` (read-only history)."""
     with session() as db:
         row = owned(db, ProjectRow, pid, who, "unknown project", need="viewer")
@@ -431,7 +487,7 @@ def rename_floor(pid: str, floor_id: str, req: FloorRename, user: CurrentUser):
     return {"id": floor_id, "name": name}
 
 
-@router.delete("/projects/{pid}/floors/{floor_id}", status_code=204)
+@router.delete("/projects/{pid}/floors/{floor_id}")
 def remove_floor(pid: str, floor_id: str, user: CurrentUser):
     """Remove a floor from the current state; a new version. Older versions and the generated
     files stay, so a restore brings the floor back."""
@@ -465,9 +521,7 @@ def remove_floor(pid: str, floor_id: str, user: CurrentUser):
                     "materials": materials, "lighting": lighting, "furnish_as": furnish_as,
                     "furniture": furniture, "viewpoints": viewpoints}
         _version(db, row, user.id, f"Removed floor {gone['name']}")
-    if issues:  # nothing is lost silently: the removal went through, the roof did not move
-        return JSONResponse({"issues": issues})
-    return Response(status_code=204)
+    return {"issues": issues}  # always this shape; a warning means the removal went through, the roof did not move
 
 
 @router.delete("/projects/{pid}", status_code=204)
@@ -495,7 +549,7 @@ def list_versions(pid: str, user: CurrentUser):
 
 
 @router.get("/projects/{pid}/versions/{number}")
-def get_version(pid: str, number: int, user: CurrentUser):
+def get_version(pid: str, number: _VersionPath, user: CurrentUser):
     with session() as db:
         owned(db, ProjectRow, pid, user.id, "unknown project", need="viewer")
         v = _version_row(db, pid, number)
@@ -541,23 +595,27 @@ def _diff(a, b, path: tuple = ()) -> list[dict]:
 
 
 @router.get("/projects/{pid}/versions/{a}/diff/{b}")
-def diff_versions(pid: str, a: int, b: int, user: CurrentUser):
+def diff_versions(pid: str, a: _VersionPath, b: _VersionPath, user: CurrentUser):
     """What version `b` records differently from `a` (the snapshots only: the canonical models in the
     generation blobs are not compared)."""
     with session() as db:
         owned(db, ProjectRow, pid, user.id, "unknown project", need="viewer")
         old, new = _version_row(db, pid, a), _version_row(db, pid, b)
         return {"from": _info(old), "to": _info(new), "changes": _diff(
-            {**_SNAPSHOT_DEFAULTS, **old.snapshot}, {**_SNAPSHOT_DEFAULTS, **new.snapshot})}
+            *({**_SNAPSHOT_DEFAULTS, **{k: v for k, v in s.snapshot.items() if k != "pinned"}} for s in (old, new)))}
 
 
 @router.post("/projects/{pid}/versions/{number}/restore", status_code=201)
-def restore_version(pid: str, number: int, user: CurrentUser):
-    """New version copying an old snapshot; history is never rewritten."""
+def restore_version(pid: str, number: _VersionPath, user: CurrentUser, response: Response):
+    """New version copying an old snapshot; history is never rewritten. The current state: no new version."""
     with session() as db, db.begin():
         row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")
         old = _version_row(db, pid, number)
-        row.data = {**row.data, "floors": old.snapshot["floors"], **_state(old.snapshot)}
+        restored = {**row.data, "floors": old.snapshot["floors"], **_state(old.snapshot)}
+        if old.snapshot["floors"] == row.data["floors"] and _state(old.snapshot) == _state(row.data):
+            response.status_code = 200
+            return _info(_latest(db, pid))
+        row.data = restored
         return _info(_version(db, row, user.id, f"Restored version {number}"))
 
 
@@ -741,9 +799,11 @@ def _scale_factor(f: dict, req: FloorRequest) -> float:
     return reading.factor / (f.get("scale") or {}).get("ratio", 1.0)
 
 
-def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id: str, progress=None, floors=()):
+def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id: str, progress=None, floors=(),
+            detached: bool = False):
     """Regenerate one floor from its stored request (+ overrides). (new floor dict, issues), or
-    None when blocking issues stopped it. 422 when the floor predates stored requests."""
+    None when blocking issues stopped it. 422 when the floor predates stored requests.
+    `detached`: `db` holds no row lock; it is rolled back (connection freed) and the generation row commits on its own."""
     if "request" not in f:
         raise HTTPException(422, f"floor {f['name']!r} cannot be regenerated; re-add it")
     req = FloorRequest(**{**f["request"], **overrides})
@@ -757,11 +817,14 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
     scope = None if sc is None else FloorScope(
         frozenset(sc["handles"]), tuple(sc["offset"]),
         tuple(Issue.model_validate(i) for i in sc["notes"]))
+    stairs = _stairs_below(db, list(floors), f)
+    if detached:
+        db.rollback()
     gid, found = run_generation(
-        req, user_id, db=db, floor_id=f["id"], floor_name=f["name"],
+        req, user_id, db=None if detached else db, floor_id=f["id"], floor_name=f["name"],
         floor_elevation=f["elevation"]["value"], elevation_assumed=f.get("elevation_assumed"),
         scope=scope, progress=progress, roof=roof, edits=EditsRequest.model_validate({"edits": f.get("edits", [])}, context={"stored": True}).edits,
-        stairs_below=_stairs_below(db, list(floors), f), check_upload=False)  # editor access to the project covers its stored uploads
+        stairs_below=stairs, check_upload=False)  # editor access to the project covers its stored uploads
     if gid is None:
         return None, found
     kept = {k: v for k, v in f.items() if k != "scale"}
@@ -769,10 +832,15 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
             **_scale_entry(gid)}, found
 
 
-def _discard(gids) -> None:
-    """Delete generation directories whose transaction failed (rows were never committed)."""
+def _discard(gids, rows: bool = False) -> None:
+    """Delete generation directories whose transaction failed. `rows`: their rows were committed on their own."""
+    gids = list(gids)
     for g in gids:
         shutil.rmtree(blob_path(f"generations/{g}"), ignore_errors=True)
+    if rows and gids:
+        with session() as s:
+            s.execute(delete(GenerationRow).where(GenerationRow.id.in_(gids)))
+            s.commit()
 
 
 def _replay_losses(f: dict, moved: dict, found: list[dict], req: FloorRequest) -> list[Issue]:
@@ -823,9 +891,9 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     elevations = overrides.pop("elevations", None) or {}
     made: list[str] = []  # generations written by this attempt
     try:
-        with session() as db, db.begin():
-            row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
-            manifest = row.data
+        with session() as db:  # no row lock while generating; the write re-locks and checks (_unchanged)
+            seen = owned(db, ProjectRow, pid, user_id, "unknown project", need="editor").data
+            manifest = seen
             if elevations:
                 manifest = {**manifest, "floors": _elevated(manifest["floors"], elevations)}
             params = {k: v for k, v in {**manifest.get("parameters", {}), **overrides}.items()
@@ -840,7 +908,7 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
                 own = overrides if (not scaled or f["id"] in scaled) and not f.get("underlay") else {
                     k: v for k, v in overrides.items() if k != "scale_ratio"}
                 moved, found = _replay(db, pid, f, own, f["elevation"]["value"] == top,
-                                       user_id, progress, floors=current)
+                                       user_id, progress, floors=current, detached=True)
                 issues += found
                 if moved is not None:
                     made.append(moved["generation_id"])
@@ -852,16 +920,19 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
             floors.sort(key=lambda g: [h["id"] for h in manifest["floors"]].index(g["id"]))  # manifest order
             if len(floors) < len(manifest["floors"]):
                 raise _Blocked
-            row.data = {**manifest, "floors": floors, "parameters": params,
+            row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
+            _unchanged(row, seen)
+            row.data = {**row.data, "floors": floors, "parameters": params,
                         "params": {f["id"]: _params(FloorRequest(**f["request"])) for f in floors}}
             names = ", ".join(sorted([*overrides, *(["elevations"] if elevations else [])])) or "none"
             v = _version(db, row, user_id, f"Parameters changed: {names}"[:200])
             number = v.number
+            db.commit()
     except _Blocked:
-        _discard(made)
+        _discard(made, rows=True)
         return blocked_response(issues)
     except BaseException:
-        _discard(made)
+        _discard(made, rows=True)
         raise
     return {"project_id": pid, "version": number, "floors": floors, "issues": issues}
 
@@ -875,15 +946,15 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
 
     moved = None
     try:
-        with session() as db, db.begin():
-            row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
+        with session() as db:  # no row lock while generating; the write re-locks and checks (_unchanged)
+            row = owned(db, ProjectRow, pid, user_id, "unknown project", need="editor")
             manifest = row.data
             f = _floor(row, floor_id)
             if base is not None and base != [e["id"] for e in f.get("edits", [])]:
                 raise HTTPException(409, "This floor changed. Check the rooms again.")
             top = max(g["elevation"]["value"] for g in manifest["floors"])
             moved, issues = _replay(db, pid, {**f, "edits": edits}, {}, f["elevation"]["value"] == top,
-                                    user_id, progress, floors=manifest["floors"])
+                                    user_id, progress, floors=manifest["floors"], detached=True)
             if moved is None:
                 raise _Blocked  # leaving the transaction by exception rolls it back
             old_model, new_model = (_stored_model(g["generation_id"]) for g in (f, moved))
@@ -893,15 +964,18 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
             if found := unbuilt_walls(before, after, f.get("edits", []), edits, missing, closed_over=now, had_closed=was):
                 issues = [*(i.model_dump(mode="json") for i in found), *issues]
                 raise _Blocked
-            row.data = {**manifest, "floors": [moved if g["id"] == floor_id else g for g in manifest["floors"]]}
+            row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
+            _unchanged(row, manifest)
+            row.data = {**row.data, "floors": [moved if g["id"] == floor_id else g for g in manifest["floors"]]}
             v = _version(db, row, user_id, f"Edited {f['name']}: {len(edits)} changes"[:200])
             number = v.number
+            db.commit()
     except _Blocked:
         if moved is not None:  # built, then refused
-            _discard([moved["generation_id"]])
+            _discard([moved["generation_id"]], rows=True)
         return blocked_response(issues)
     except BaseException:
         if moved is not None:
-            _discard([moved["generation_id"]])
+            _discard([moved["generation_id"]], rows=True)
         raise
     return {"project_id": pid, "version": number, "floor": moved, "issues": issues}

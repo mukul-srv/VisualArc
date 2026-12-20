@@ -1,8 +1,13 @@
 "use client";
 
+import { wakeOnAssets } from "../lib/asset-wake";
+import { needsFrame } from "../lib/frame-gate";
+import { orbitKey } from "../lib/orbit-keys";
 import { fetchCanonical } from "../lib/canonical";
 import { BuildMark } from "./PlanLoader";
 import { disposeModel } from "../lib/dispose-model";
+import { disposeCopy, highlightCopy } from "../lib/highlight-material";
+import { loadFloors } from "../lib/load-floors";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -30,6 +35,7 @@ import { useCompact } from "./viewer/Pop";
 import { hrefs } from "@/lib/tabs";
 import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manifest } from "@/lib/project";
 import { resolveStem } from "@/lib/model-stem";
+import { recentGenerations } from "@/lib/projects";
 import { ViewerNav } from "@/components/ViewerNav";
 import { MetadataPanel } from "@/components/MetadataPanel";
 import { ProvenancePanel, useCanonical } from "@/components/ProvenancePanel";
@@ -58,9 +64,9 @@ import { WALK } from "@/lib/walk";
 import { setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
-import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabTitle } from "@/components/shell/slots";
+import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabMissing, useTabTitle } from "@/components/shell/slots";
 import { LightingPanel } from "@/components/LightingPanel";
-import { DEFAULT_QUALITY, QUALITY, startQuality, type QualityId } from "@/lib/quality";
+import { createFrameBudget, DEFAULT_QUALITY, QUALITY, startQuality, stepDown, type QualityId } from "@/lib/quality";
 import { applyWarmPalette } from "@/lib/warm-palette";
 import { addRelief, setReliefVisible } from "@/lib/relief";
 import { getPlanOverlay } from "@/lib/overlay";
@@ -111,6 +117,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     if (active) onActive.current();
   }, [active]);
   // in a split two viewers can be on screen: only the focused one takes walk and Esc keys
+  const wakeRef = useRef<() => void>(() => {}); // draws the next frames: any React change may have changed the scene
+  useEffect(() => { wakeRef.current(); }); // after every render: state, props and the sun tick all reach the scene
   const focusedRef = useRef(focused);
   const releaseKeys = useRef<() => void>(() => {});
   useEffect(() => {
@@ -136,6 +144,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [status, setStatus] = useState("loading…");
   const [dims, setDims] = useState<string | null>(null); // "w x d, h tall" once the model has loaded (the status line adds the name)
   const [noGl, setNoGl] = useState(false);
+  const [gpuReset, setGpuReset] = useState(false); // noGl because the context kept dying, not because WebGL is missing
   const [attempt, setAttempt] = useState(0); // "Try again" after a WebGL failure rebuilds the scene
   const [progress, setProgress] = useState<number | null>(null);
   const [walkable, setWalkable] = useState<boolean | null>(null); // null: model still loading (Walk calmly disabled, no text); false: no floor outline, disabled with a reason
@@ -229,7 +238,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const materialsRef = useRef<MaterialMap>({});
   const applyMats = useRef<(m: MaterialMap) => void>(() => {});
   const [quality, setQuality] = useState<QualityId>(DEFAULT_QUALITY);
-  useEffect(() => queueMicrotask(() => setQuality(startQuality(window.matchMedia("(pointer: coarse)").matches))), []);
+  useEffect(() => queueMicrotask(() => setQuality(startQuality(window.matchMedia("(pointer: coarse)").matches, window.devicePixelRatio))), []);
   const [site, setSiteState] = useState<SiteLighting>(NO_LIGHTING); // edited copy; `savedSite` is what the project holds
   const [savedSite, setSavedState] = useState<SiteLighting>(NO_LIGHTING);
   const [nowMs, setNowMs] = useState(() => Date.now()); // the sun follows the clock (refreshed every minute)
@@ -265,7 +274,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [view, setView] = useState<View>({ mode: "whole", activeId: null, gap: GAP.default, ghost: false });
   const viewRef = useRef(view);
   const buildingRef = useRef<Building | null>(null);
-  const applyView = useRef<(v: View, reframe: boolean) => void>(() => {});
+  const applyView = useRef<(v: View, reframe: boolean, keepSelection?: boolean) => void>(() => {});
   const floorId = view.activeId;
   const share = useRef<string | null>(null); // read-only link token
   const syncSeq = useRef(0); // latest background manifest refresh; older answers are dropped
@@ -315,7 +324,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         // ?floor= keeps showing just that floor (as before); without it the whole building
         setView({ mode: query.get("floor") ? "isolate" : "whole", activeId: f.id, gap: GAP.default, ghost: false });
         setTarget(projectTarget(m));
-      });
+      }).catch(() => setStatus("error: could not load the project"));
     } else if (generation !== null) {
       if (!isGenerationId(generation)) return queueMicrotask(() => { setMissing(true); setStatus("error: invalid generation id"); });
       queueMicrotask(() => setGenerationId(generation));
@@ -379,7 +388,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     // transparent: the stage gradient and grid behind the canvas are CSS (viewer.css)
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
     } catch {
       queueMicrotask(() => setNoGl(true));
       return;
@@ -395,7 +404,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       lost.current = false;
       const now = Date.now();
       rebuilds.current = rebuilds.current.filter((x) => now - x < 30_000).concat(now);
-      if (rebuilds.current.length > 3) return setNoGl(true); // a context that keeps dying: "Try again" is the user's call
+      if (rebuilds.current.length > 3) return (setGpuReset(true), setNoGl(true)); // a context that keeps dying: "Try again" is the user's call
       setAttempt((a) => a + 1);
     };
     const onLost = (e: Event) => {
@@ -411,6 +420,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     el.appendChild(renderer.domElement);
     glCanvas.current = renderer.domElement;
     const controls = new OrbitControls(persp as THREE.Camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
 
     // the lights are data (lib/lighting.ts); walk mode adds a fill so the roof underside and ceilings show
     const rig = createRig(scene, renderer); // sky, sun + shadows, reflections, ambient occlusion, user lights
@@ -495,11 +506,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     });
     baker.current = bk;
     const highlight = (mesh: THREE.Mesh) => {
-      const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
-      mat.emissive.set(accent);
-      mat.emissiveIntensity = 0.6;
       selected = { mesh, original: mesh.material };
-      mesh.material = mat;
+      mesh.material = highlightCopy(mesh.material, accent);
     };
     applyMats.current = (map) => {
       wake();
@@ -525,11 +533,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (trim) trim.visible = useDefaults;
       });
       if (keep) highlight(keep);
-      applyView.current(viewRef.current, false); // new materials need the ghost state
+      applyView.current(viewRef.current, false, true); // new materials need the ghost state; the selection stays (a quality step-down lands here too)
       bk.changed();
     };
     const clearSelection = () => {
-      if (selected) selected.mesh.material = selected.original;
+      if (selected) {
+        disposeCopy(selected.mesh.material); // the highlight copy; the original goes back
+        selected.mesh.material = selected.original;
+      }
       if (overlay) {
         scene.remove(overlay);
         overlay.geometry.dispose();
@@ -691,8 +702,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     });
     // one pointer owns looking; a second finger on the canvas is ignored (the stick has its own)
     const fov = persp.fov;
+    const near = persp.near;
     const lens = () => {
-      persp.fov = walker.pos ? walkFov(persp.aspect, fov) : fov;
+      persp.fov = walker.pos ? walkFov(persp.aspect, WALK.fov) : fov;
+      persp.near = walker.pos ? WALK.near : near;
       persp.updateProjectionMatrix();
     };
     let look: { id: number; x: number; y: number; x0: number; y0: number; t0: number; dragged: boolean } | null = null;
@@ -886,6 +899,23 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       controls.update();
     };
     setTop.current = place;
+    // keyboard orbit when the stage has focus: arrows orbit, +/- zoom, Home resets (walk mode has its own keys)
+    const onStageKey = (e: KeyboardEvent) => {
+      if (walker.pos || e.altKey || e.ctrlKey || e.metaKey || camera !== persp) return;
+      if (e.key === "Home") {
+        const d = (size * 1.05) / Math.min(1, persp.aspect);
+        controls.target.copy(center);
+        persp.position.set(center.x + d, center.y + d * 0.7, center.z + d);
+      } else {
+        const next = orbitKey(persp.position.clone().sub(controls.target), e.key);
+        if (!next) return;
+        persp.position.copy(controls.target).add(next);
+      }
+      e.preventDefault();
+      controls.update();
+      wake();
+    };
+    el.addEventListener("keydown", onStageKey);
 
     // the surroundings follow the building's footprint; they replace the grid while on
     const siteSync = () => {
@@ -947,7 +977,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       cutApply();
       bk.sync(); // the roof comes or goes with the cut
     };
-    applyView.current = (v, reframe) => {
+    applyView.current = (v, reframe, keepSelection = false) => {
       wake();
       if (!model) return;
       const b = buildingRef.current;
@@ -961,8 +991,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       }
       model.updateMatrixWorld(true);
       cutApply();
-      clearSelection();
-      setPanel(null);
+      if (!keepSelection) {
+        clearSelection();
+        setPanel(null);
+      }
       frame(reframe);
     };
     let lastSky = 1;
@@ -1076,24 +1108,30 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       setCeilingVisible(r, ceilingShown);
     });
     const loader = new GLTFLoader();
-    const parts = loads.map(() => 0);
-    Promise.all(
-      loads.map((l, i) =>
-        loader.loadAsync(l.url, (e) => {
-          if (disposed || !e.lengthComputable) return; // unknown size: the line stays indeterminate
-          parts[i] = e.loaded / e.total;
-          setProgress(parts.reduce((a, b) => a + b, 0) / parts.length);
-        }),
-      ),
+    loadFloors(
+      loads.map((l) => l.url),
+      (url, bytes) => loader.loadAsync(url, (e) => !disposed && e.lengthComputable && bytes(e.loaded, e.total)),
+      (f) => !disposed && setProgress(f),
     )
-      .then((gltfs) => {
+      .then((results) => {
         setProgress(null);
-        if (disposed) return;
+        if (disposed) {
+          results.forEach((r) => r.ok && disposeModel(r.value.scene)); // landed after unmount: free it
+          return;
+        }
+        const failed = loads.filter((_, i) => !results[i].ok);
+        if (failed.length === loads.length) throw new Error("no floor loaded"); // the catch below reports it
+        failed.forEach((l) => unstaged.delete(l.id)); // nothing to stage on a floor that did not load
+        if (failed.length) {
+          const names = failed.map((l) => buildingRef.current?.floors.find((f) => f.id === l.id)?.name ?? "A floor");
+          setHint(`${names.join(", ")} could not be loaded; the other floors are shown.`);
+        }
         const group = new THREE.Group();
         scene.add(group);
         model = group;
-        gltfs.forEach((g, i) => {
-          const root = g.scene;
+        results.forEach((r, i) => {
+          if (!r.ok) return;
+          const root = r.value.scene;
           root.userData.floorRoot = true;
           root.userData.floorId = loads[i].id;
           group.add(root);
@@ -1290,6 +1328,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
     };
     const fps = createFpsMeter();
+    const slowStart = createFrameBudget(); // a sustained slow start steps the preset down once
     const wakeEvents = ["pointerdown", "pointermove", "wheel", "keydown"] as const;
     wakeEvents.forEach((n) => window.addEventListener(n, wake, { passive: true }));
     controls.addEventListener("change", wake);
@@ -1297,10 +1336,12 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const t = performance.now();
       const gap = t - lastFrame;
       const dt = Math.min(0.05, gap / 1000);
-      const idle = t - lastInput > 2000 && !walker.pos && !view3d.rendering && !doors.some((d) => d.angle !== (d.open ? DOOR.open : 0));
-      if (idle && gap < 95) return; // lastFrame is kept, so the next drawn frame sees the whole gap
+      if (!walker.pos) controls.update(); // settles the damping; a 'change' wakes the loop while it moves
+      // on demand: a still scene draws nothing; lastFrame is kept, so the next drawn frame sees the whole gap
+      if (!needsFrame({ now: t, lastInput, walking: !!walker.pos, rendering: view3d.rendering, doorsMoving: doors.some((d) => d.angle !== (d.open ? DOOR.open : 0)) })) return;
       const rate = fps(t);
       if (rate !== null && fpsEl.current) fpsEl.current.textContent = `${rate} fps`;
+      if (slowStart(gap)) queueMicrotask(() => !disposed && setQuality(stepDown));
       lastFrame = t;
       animateDoors(doors, dt);
       walker.step(dt);
@@ -1313,6 +1354,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       renderer.setAnimationLoop(on ? loop : null);
     };
     setLoop.current(activeRef.current);
+    wakeRef.current = wake;
+    const unwakeAssets = wakeOnAssets(THREE.DefaultLoadingManager, wake); // a texture or GLB part that lands while still must draw
     const onResize = () => {
       wake();
       persp.aspect = el.clientWidth / el.clientHeight;
@@ -1373,6 +1416,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       canvas.removeEventListener("pointerup", onUp);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKeyDown);
+      el.removeEventListener("keydown", onStageKey);
+      unwakeAssets();
       window.removeEventListener("keyup", onKeyUp);
       canvas.removeEventListener("pointerdown", onLookDown);
       canvas.removeEventListener("pointermove", onLookMove);
@@ -1629,7 +1674,15 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       .then(() => setRecNote("GLB saved to your downloads."))
       .catch((e: Error) => setRecNote(`GLB export failed: ${e.message}`));
   };
-  useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : null);
+  useTabMissing(missing);
+  const [genName, setGenName] = useState<string | null>(null); // a standalone model's file name, for its tab
+  useEffect(() => {
+    if (!generationId) return;
+    let live = true;
+    recentGenerations().then((r) => live && r.ok && setGenName(r.items.find((g) => g.generation_id === generationId)?.name ?? null));
+    return () => { live = false; };
+  }, [generationId]);
+  useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : genName);
   useTabCrumbs(
     manifest
       ? {
@@ -1752,7 +1805,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     ) : null;
   return (
     <div className={bake.available && bake.light === "eve" ? "viewer-root eve" : "viewer-root"} data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
-      <div ref={mount} className="viewer-stage" style={{ width: "100%", height: "100%" }} />
+      <div ref={mount} className="viewer-stage" tabIndex={0} role="application" aria-label={walking ? "3D model, arrow keys turn, W A S D move" : "3D model, arrow keys orbit, plus and minus zoom, Home resets"} style={{ width: "100%", height: "100%" }} />
       {live && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">
           <BuildMark />
@@ -1780,9 +1833,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         <div className="viewer-stack" data-walking={walking || undefined}>
           {/* one live region that stays mounted, so a note or hint added later is announced */}
           <div role="status" className="viewer-live">
+            {status.startsWith("loading") && <span className="sr-only">{`Loading model, ${Math.floor(((progress ?? 0) * 100) / 25) * 25}%`}</span>}
             {walking && (
               <p className="glass viewer-walkhint">
-                <span className="fine-only">WASD or arrows move, drag to look, click the floor to walk there, click a door or press E to open it</span>
+                <span className="fine-only">W A S D or up and down arrows move, left and right arrows turn, drag to look, click the floor to walk there, click a door or press E to open it</span>
                 <span className="coarse-only">Stick moves, drag to look, tap the floor to walk there, tap a door to open it</span>
               </p>
             )}
@@ -1908,8 +1962,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       )}
       {noGl ? (
         <main role="alert" className="glass viewer-card">
-          <h1>3D could not start in this browser (WebGL is unavailable). Try another browser or turn on hardware acceleration.</h1>
-          <button type="button" data-variant="primary" onClick={() => { setNoGl(false); setAttempt((n) => n + 1); }}>Try again</button>{" "}
+          <h1>{gpuReset ? "The graphics driver reset several times in a row. Try again, or close other tabs and apps that use the GPU." : "3D could not start in this browser (WebGL is unavailable). Try another browser or turn on hardware acceleration."}</h1>
+          <button type="button" data-variant="primary" onClick={() => { setNoGl(false); setGpuReset(false); setAttempt((n) => n + 1); }}>Try again</button>{" "}
           <Link href="/app">Back to projects</Link>
         </main>
       ) : failed ? (

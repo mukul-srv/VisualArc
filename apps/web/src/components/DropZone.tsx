@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useId, useState } from "react";
+import { dropNotice } from "../lib/upload-intake";
 import Icon from "./Icon";
 import styles from "./drop.module.css";
 
@@ -10,6 +11,7 @@ import styles from "./drop.module.css";
  *  the short format notes in place, with a link to the full /supported page. */
 export default function DropZone({ label, accept, disabled, file, size, help, onFile }: { label?: string; accept: string; disabled?: boolean; file?: string; size?: number; help?: string[]; onFile: (file: File | undefined) => void }) {
   const [over, setOver] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   return (
     <>
       <div
@@ -24,14 +26,17 @@ export default function DropZone({ label, accept, disabled, file, size, help, on
         onDrop={(e) => {
           e.preventDefault();
           setOver(false);
-          if (!disabled) onFile(e.dataTransfer.files[0]);
+          if (disabled) return;
+          setNotice(dropNotice(e.dataTransfer.files));
+          onFile(e.dataTransfer.files[0]);
         }}
       >
-        <input type="file" aria-label={label} accept={accept} autoComplete="off" disabled={disabled} className={styles.input} onChange={(e) => onFile(e.target.files?.[0])} />
+        <input type="file" aria-label={label} accept={accept} autoComplete="off" disabled={disabled} className={styles.input} onChange={(e) => { setNotice(null); onFile(e.target.files?.[0]); }} />
         <Icon name="upload" />
         {file ? <span className={styles.file}>{file}</span> : <span>Drop a file here, or choose one</span>}
         {file && size !== undefined && <small className={styles.file}>{size < 1024 ? `${size} B` : size < 1048576 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1048576).toFixed(1)} MB`}</small>}
       </div>
+      {notice && <p role="status"><small>{notice}</small></p>}
       {help && <FormatHelp lines={help} />}
     </>
   );

@@ -8,7 +8,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("the baked view keeps a dark, shadow-casting sun for the ground shadow", () => {
   vi.stubGlobal("window", { devicePixelRatio: 1 });
-  const renderer = { shadowMap: {}, setPixelRatio() {}, setSize() {} } as unknown as THREE.WebGLRenderer;
+  const renderer = { shadowMap: {}, setPixelRatio() {}, getPixelRatio: () => 1, setSize() {} } as unknown as THREE.WebGLRenderer;
   const rig = createRig(new THREE.Scene(), renderer);
   const input = { quality: { ...QUALITY.medium, env: false }, sunDir: null, sunStrength: 1, skyStrength: 1, lights: [], selectedLight: null };
   const roots = { rootOf: () => undefined, elevationMm: () => 0 };

@@ -21,24 +21,25 @@ test("sharing by email: grant, change role, remove; the other user sees each cha
   const yourRole = guest.locator("dl").filter({ hasText: "Your role" });
   await guest.goto(`/app/projects/${id}`);
   await expect(guest.getByRole("heading", { level: 1, name })).toBeVisible(SLOW);
-  await expect(yourRole).toContainText("viewer");
+  await expect(yourRole).toContainText("Viewer");
   await expect(guest.getByText("You have view-only access to this project.")).toBeVisible();
   await expect(guest.getByRole("button", { name: "Rename", exact: true })).toHaveCount(0);
 
   await role.selectOption("editor");
   await expect(role).toHaveValue("editor", SLOW);
   await guest.reload();
-  await expect(yourRole).toContainText("editor", SLOW);
+  await expect(yourRole).toContainText("Editor", SLOW);
   await expect(guest.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
   await expect(guest.getByRole("tab", { name: "Sharing" })).toHaveCount(0); // only the owner shares
 
   await role.selectOption("viewer");
   await expect(role).toHaveValue("viewer", SLOW);
   await guest.reload();
-  await expect(yourRole).toContainText("viewer", SLOW);
+  await expect(yourRole).toContainText("Viewer", SLOW);
   await expect(guest.getByRole("button", { name: "Rename", exact: true })).toHaveCount(0);
 
   await sharing.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("alertdialog", { name: "Remove access" }).getByRole("button", { name: "Remove" }).click(); // confirm
   await expect(sharing.getByText(`Removed access for ${email}.`)).toBeVisible(SLOW);
   await expect(sharing.getByLabel(`Role for ${email}`)).toHaveCount(0);
   await guest.reload();

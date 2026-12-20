@@ -5,6 +5,7 @@ from pathlib import Path
 import ezdxf
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 from pydantic import ValidationError
 from shapely.geometry import LineString
 from shapely.ops import unary_union
@@ -190,6 +191,23 @@ def test_edit_coordinates_are_bounded_for_new_requests_only():
     EditsRequest.model_validate({"edits": [far]}, context={"stored": True})  # stored edits replay as saved
 
 
+def test_stored_out_of_range_values_load_and_are_said():
+    wall = {"op": "add_wall", "id": "e1", "start": [0, 0], "end": [1000, 0], "thickness": 5000}
+    with pytest.raises(ValidationError, match="thickness"):
+        EditsRequest.model_validate({"edits": [wall]})
+    op = EditsRequest.model_validate({"edits": [wall]}, context={"stored": True}).edits[0]
+    assert op.thickness == 5000
+    door = {"op": "add_opening", "id": "e2", "kind": "door", "wall": {"start": [0, 0], "end": [1000, 0], "thickness": 200, "handles": ["A"]},
+            "start": [100, 0], "end": [900, 0], "height": 99999}
+    with pytest.raises(ValidationError, match="height"):
+        EditsRequest.model_validate({"edits": [door]})
+    stored = EditsRequest.model_validate({"edits": [wall, door]}, context={"stored": True}).edits
+    assert stored[1].height == 99999  # a stored opening loads too
+    issues = apply_geometry_edits([], [], stored)[2]
+    assert {i.code for i in issues} >= {"edit_value_out_of_range"}
+    assert next(i.message for i in issues if i.code == "edit_value_out_of_range").startswith("edit e1")
+
+
 # --- openings of a real drawing -------------------------------------------------------------------------
 
 OPENINGS = INPUT / "fixture_openings.dxf"
@@ -259,7 +277,7 @@ def client(tmp_path, monkeypatch):
 def _project(c, tmp_path):
     pid = c.post(P, json={"name": "E"}).json()["project_id"]
     up = c.post("/api/v1/uploads", content=_two_rooms(tmp_path / "two.dxf").read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.status_code == 201, r.text
     return pid, r.json()["floor"]["id"]
 
@@ -412,7 +430,7 @@ def test_undoing_a_wall_added_onto_a_drawn_one_saves(client, tmp_path):
     doc.saveas(path)
     pid = client.post(P, json={"name": "S"}).json()["project_id"]
     up = client.post("/api/v1/uploads", content=path.read_bytes()).json()["upload_id"]
-    r = client.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    r = add_floor(client, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.status_code == 201, r.text
     fid = r.json()["floor"]["id"]
 
@@ -455,7 +473,7 @@ def test_reading_keeps_a_partial_build_and_it_can_still_be_edited(client, tmp_pa
     doc.saveas(path)
     pid = client.post(P, json={"name": "U"}).json()["project_id"]
     up = client.post("/api/v1/uploads", content=path.read_bytes()).json()["upload_id"]
-    r = client.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    r = add_floor(client, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.status_code == 201, r.text  # built in part, the unclear lines reported
     assert "ambiguous_pairing" in {i["code"] for i in r.json()["issues"]}
     op = {"op": "add_wall", "id": "e1", "start": [200, 2500], "end": [4000, 2500], "thickness": 200}
@@ -779,3 +797,13 @@ def test_a_turned_wall_keeps_its_joints(two, ends):
     sides = [w for w in after["walls"] if w["centreline"]["start"][0] != w["centreline"]["end"][0]]
     gone = unbuilt_walls(before, {**after, "walls": sides}, [], ops, set())  # trimmed is fine, vanished is not
     assert "edit_wall_lost" in [i.code for i in gone]
+
+
+@pytest.mark.parametrize("t", [5, 49, 601, 1e9])
+def test_a_wall_thickness_outside_the_build_window_is_refused(t):
+    from api.engine.edits import AddWall
+
+    with pytest.raises(ValidationError):
+        AddWall(op="add_wall", id="e1", start=(0, 0), end=(1000, 0), thickness=t)
+    assert AddWall(op="add_wall", id="e1", start=(0, 0), end=(1000, 0), thickness=50)
+    assert AddWall(op="add_wall", id="e1", start=(0, 0), end=(1000, 0), thickness=600)

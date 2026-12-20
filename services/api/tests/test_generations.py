@@ -4,11 +4,12 @@ import numpy as np
 import pytest
 import trimesh
 from fastapi.testclient import TestClient
+from jobhelp import generate
 
 from api.main import app
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "input"
-GEN = "/api/v1/generations"
+GEN = "/api/v1/generations"  # artifacts only; creation goes through jobs
 
 
 @pytest.fixture
@@ -24,7 +25,7 @@ def _upload(client, name="fixture_a.dxf") -> str:
 
 
 def test_generation_success_serves_usable_glb(client):
-    r = client.post(GEN, json={"upload_id": _upload(client), "wall_height": 3000, "ceiling_height": 3000})
+    r = generate(client, json={"upload_id": _upload(client), "wall_height": 3000, "ceiling_height": 3000})
     assert r.status_code == 201
     body = r.json()
     assert set(body["artifacts"]) == {"glb", "meta", "canonical", "report"}
@@ -58,7 +59,7 @@ def test_missing_heights_come_from_preset_tagged_defaulted(client, kind, wall, c
     body = {"upload_id": _upload(client, "fixture_openings.dxf")}
     if kind:
         body["building_type"] = kind
-    r = client.post(GEN, json=body)
+    r = generate(client, json=body)
     assert r.status_code == 201
     floor = _canon(client, r)
     assert {w["height"]["value"] for w in floor["walls"]} == {wall}
@@ -77,8 +78,7 @@ def test_missing_heights_come_from_preset_tagged_defaulted(client, kind, wall, c
 
 
 def test_user_values_win_over_preset_and_stay_user_provided(client):
-    r = client.post(
-        GEN,
+    r = generate(client,
         json={
             "upload_id": _upload(client, "fixture_openings.dxf"), "building_type": "commercial",
             "wall_height": 3300, "ceiling_height": 3100, "door_height": 2000,
@@ -98,7 +98,7 @@ def test_user_values_win_over_preset_and_stay_user_provided(client):
 
 def test_unknown_building_type_is_422(client):
     body = {"upload_id": "x", "building_type": "castle"}
-    assert client.post(GEN, json=body).status_code == 422
+    assert generate(client, json=body).status_code == 422
 
 
 def test_presets_endpoint_serves_settings(client):
@@ -113,8 +113,8 @@ def test_presets_endpoint_serves_settings(client):
 
 def test_openings_parameters_are_applied(client):
     uid = _upload(client, "fixture_openings.dxf")
-    r = client.post(
-        GEN, json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000, "door_height": 2000}
+    r = generate(client,
+        json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000, "door_height": 2000}
     )
     assert r.status_code == 201
     canon = client.get(r.json()["artifacts"]["canonical"]).json()
@@ -136,7 +136,7 @@ def test_openings_parameters_are_applied(client):
     ],
 )
 def test_bad_requests(client, body, status):
-    assert client.post(GEN, json=body).status_code == status
+    assert generate(client, json=body).status_code == status
 
 
 def test_unitless_needs_units_then_succeeds(client, tmp_path):
@@ -153,10 +153,10 @@ def test_unitless_needs_units_then_succeeds(client, tmp_path):
     uid = client.post("/api/v1/uploads", content=buf.getvalue().encode()).json()[
         "upload_id"
     ]
-    r = client.post(GEN, json={"upload_id": uid})  # presets fill heights, never units
+    r = generate(client, json={"upload_id": uid})  # presets fill heights, never units
     assert r.status_code == 409
     assert "units_missing" in {i["code"] for i in r.json()["issues"]}
-    r = client.post(GEN, json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000, "units": "m"})
+    r = generate(client, json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 3000, "units": "m"})
     assert r.status_code == 201
 
 
@@ -176,13 +176,13 @@ def test_artifact_unknown_or_traversal_is_404(client, gid, name):
 
 def test_missing_ceiling_height_is_a_tagged_warning_not_a_block(client):
     uid = _upload(client)
-    r = client.post(GEN, json={"upload_id": uid, "wall_height": 3000})
+    r = generate(client, json={"upload_id": uid, "wall_height": 3000})
     assert r.status_code == 201
     assert {i["code"] for i in r.json()["issues"]} == {
         "ceiling_height_defaulted", "elevation_defaulted", "wall_role_inferred", "slab_thickness_defaulted",
         "room_name_defaulted", "roof_type_defaulted", "walls_above_ceiling",
     }
-    r = client.post(GEN, json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 2600})
+    r = generate(client, json={"upload_id": uid, "wall_height": 3000, "ceiling_height": 2600})
     assert r.status_code == 201
-    assert client.post(GEN, json={"upload_id": uid, "ceiling_height": 0}).status_code == 422
+    assert generate(client, json={"upload_id": uid, "ceiling_height": 0}).status_code == 422
 

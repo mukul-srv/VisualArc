@@ -54,3 +54,18 @@ test("sign-up asks for consent with an unticked required box; provider buttons c
   expect(login).toContain('href="/privacy"');
   expect(login).toContain('href="/terms"');
 });
+
+test("login offers Forgot password; the reset steps replace the credentials", () => {
+  const p = { github: false, google: false };
+  const login = renderToStaticMarkup(<AuthFormView mode="login" providers={p} {...base} onForgot={() => {}} />);
+  expect(login).toContain("Forgot password?");
+  const register = renderToStaticMarkup(<AuthFormView mode="register" providers={p} {...base} onForgot={() => {}} />);
+  expect(register).not.toContain("Forgot password?");
+  const ask = renderToStaticMarkup(<AuthFormView mode="login" providers={p} {...base} resetStage="ask" />);
+  expect(ask).toContain("Send code");
+  expect(ask).not.toContain('type="password"');
+  const code = renderToStaticMarkup(<AuthFormView mode="login" providers={p} {...base} resetStage="code" />);
+  expect(code).toContain('autoComplete="one-time-code"');
+  expect(code).toContain("New password");
+  expect(code).toContain("Reset password");
+});

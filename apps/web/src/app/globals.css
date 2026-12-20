@@ -8,3 +8,7 @@ html.leaving .boot:not(.first) { content-visibility: visible; visibility: visibl
   html:not(.booted) .boot.first { content-visibility: visible; visibility: visible; opacity: 1; animation: boot-off 300ms 15s forwards; }
 }
 @keyframes boot-off { to { opacity: 0; visibility: hidden; } }
+
+/* ThemeToggle icon: from the theme attribute, not state, so it is right before hydration */
+html[data-theme="dark"] .theme-sun, html:not([data-theme="dark"]) .theme-moon { display: none; }
+.theme-sun, .theme-moon { display: contents; }

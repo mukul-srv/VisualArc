@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getProject } from "../lib/api";
@@ -12,14 +12,15 @@ import { getProjectConventions, listConventions, putProjectConventions, type Con
 import { AccessPanel } from "./AccessPanel";
 import { HELP } from "../lib/help";
 import { BuildingPanel } from "./BuildingPanel";
+import { AddFloorDialog } from "./AddFloorDialog";
 import { TraceFloorForm } from "./TraceFloorForm";
 import { PlanOverlay } from "./PlanOverlay";
 import { ParametersPanel } from "./ParametersPanel";
 import { ProjectDetected } from "./ProjectDetected";
 import { VersionList } from "./lists";
 import { can, FloorList, ProjectTabs, ProjectToolbar, tabsFor, type TabId } from "./ProjectParts";
-import { useTabTitle } from "./shell/slots";
-import { emitProjectsChanged, onProjectsChanged } from "../lib/shell-events";
+import { useTabMissing, useTabTitle } from "./shell/slots";
+import { emitProjectsChanged, emitShare, onProjectsChanged } from "../lib/shell-events";
 import styles from "./dashboard.module.css";
 
 type Outcome = { ok: boolean; message?: string };
@@ -35,21 +36,27 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null); // the project itself could not be loaded
   const [notFound, setNotFound] = useState(false);
+  useTabMissing(notFound);
   const [versionsFailed, setVersionsFailed] = useState(false);
   const [convFailed, setConvFailed] = useState(false);
   const [name, setName] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<TabId>("floors");
   const [convOpen, setConvOpen] = useState(false); // layer conventions fold, under Floors
   const [conv, setConv] = useState<ConventionsSpec | null>(null);
   const [convInfo, setConvInfo] = useState<{ presets: PresetInfo[]; roles: string[] } | null>(null);
 
+  const seq = useRef(0); // only the newest load may set state (an action and onProjectsChanged both reload)
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     const [p, v] = await Promise.all([getProject(id), listVersions(id)]);
+    if (mine !== seq.current) return;
     const m = p.ok ? parseManifest(p.manifest) : null;
-    if (!p.ok && p.kind === "not_found") return setNotFound(true);
+    setNotFound(!p.ok && p.kind === "not_found");
+    if (!p.ok && p.kind === "not_found") return;
     if (!p.ok || !m) return setLoadError(p.ok ? "Malformed project." : p.message);
     setLoadError(null);
     setManifest(m);
@@ -57,6 +64,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
     setVersionsFailed(!v.ok);
     if (v.ok) setVersions(v.items);
     const [c, info] = await Promise.all([getProjectConventions(id), listConventions()]);
+    if (mine !== seq.current) return;
     setConvFailed(!c.ok || !info.ok);
     if (c.ok) setConv({ preset: c.preset, mapping: c.mapping });
     if (info.ok) setConvInfo({ presets: info.presets, roles: info.roles });
@@ -98,7 +106,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
 
   if (!manifest)
     return (
-      <main className={styles.page}>
+      <section aria-label="Project" className={styles.page}>
         {notFound ? (
           <>
             <h1>Project not found</h1>
@@ -111,14 +119,14 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
             <button type="button" onClick={retry}>Try again</button>
           </div>
         ) : <p role="status">Loading…</p>}
-      </main>
+      </section>
     );
   const role = manifest.role ?? "viewer";
   const { edit, manage } = can(role);
   // a tab the role cannot see (e.g. #sharing for an editor) falls back to Floors
   const shown: TabId = tabsFor(role).some((t) => t.id === tab) ? tab : "floors";
   return (
-    <main className={styles.page}>
+    <section aria-label="Project" className={styles.page}>
       <header className={styles.titleBlock}>
         <div className={styles.projectName}>
           <h1>{manifest.name}</h1>
@@ -127,13 +135,14 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
         <dl>
           <div><dt>Floors</dt><dd>{manifest.floors.length}</dd></div>
           {versions.length > 0 && <div><dt>Version</dt><dd>v{Math.max(...versions.map((v) => v.number))}</dd></div>}
-          <div><dt>Your role</dt><dd>{role}</dd></div>
+          <div><dt>Your role</dt><dd>{role === "owner" ? "Owner" : role === "editor" ? "Editor" : "Viewer"}</dd></div>
         </dl>
       </header>
       {!edit && <p>You have view-only access to this project.</p>}
-      <ProjectToolbar id={id} role={role} floors={manifest.floors} busy={busy}
+      <ProjectToolbar id={id} role={role} floors={manifest.floors} busy={busy} onAddFloor={() => setAdding(true)}
         onOpenModel={() => nav.openModel(sortFloors(manifest.floors)[0]?.id)}
-        onShare={() => { select("sharing"); setTimeout(() => document.querySelector<HTMLElement>("#panel-sharing h2")?.focus()); }} onDelete={() => setConfirming(true)} />
+        onShare={() => emitShare(id)} onDelete={() => setConfirming(true)} />
+      {adding && edit && <AddFloorDialog projectId={id} onClose={() => setAdding(false)} onAdded={(fid) => { setAdding(false); load().then(() => { emitProjectsChanged(); if (fid) nav.openModel(fid); }); }} />}
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {renaming && (
         <form className={styles.row} onSubmit={(e) => { e.preventDefault(); run(() => renameProject(id, name.trim()), () => { setRenaming(false); return load(); }); }}>
@@ -158,7 +167,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
             <FloorList projectId={id} floors={manifest.floors} role={role} busy={busy}
               onRename={(fid, n) => run(() => renameFloor(id, fid, n), load)}
               onRemove={(fid) => { run(() => removeFloor(id, fid), load); }}
-              onEditPlan={nav.openPlan} onOpenModel={nav.openModel} />
+              onAddFloor={() => setAdding(true)} onEditPlan={nav.openPlan} onOpenModel={nav.openModel} />
             {edit && (
               <details>
                 <summary>Trace a floor from an image (scan or photo)</summary>
@@ -208,6 +217,6 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
         )}
         {shown === "sharing" && manage && <AccessPanel projectId={id} />}
       </section>
-    </main>
+    </section>
   );
 }

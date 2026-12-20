@@ -12,10 +12,10 @@ test("404: page not found with a way back", async ({ page }) => {
   await expectNoA11yViolations(page);
 });
 
-test("project page: owner Share button opens the Sharing tab", async ({ page }) => {
+test("project page: owner Share button opens the Share dialog", async ({ page }) => {
   await createProject(page, `e2e-${Date.now()}`);
   await page.getByRole("toolbar", { name: "Project actions" }).getByRole("button", { name: "Share" }).click();
-  await expect(page.getByRole("tab", { name: "Sharing" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("dialog", { name: "Share" })).toBeVisible();
   await expectNoA11yViolations(page, KNOWN_SUMMARY_SIZE);
 });
 
@@ -26,7 +26,7 @@ test("viewer: standalone generation offers Save as project in place", async ({ p
 
 test("dashboard: project list failure shows an alert and Try again recovers", async ({ page }) => {
   let fail = true;
-  await page.route("**/api/v1/projects", (route) => (fail && route.request().method() === "GET" ? route.abort() : route.continue()));
+  await page.route(/\/api\/v1\/projects(\?.*)?$/, (route) => (fail && route.request().method() === "GET" ? route.abort() : route.continue()));
   await page.goto("/app");
   await expect(page.getByRole("alert").filter({ hasText: "Could not load your projects." })).toBeVisible();
   fail = false;
@@ -109,11 +109,11 @@ test("upload: plain heading and button names; floor name is visible before the c
   await expect(page.getByText("More options")).toBeVisible();
 });
 
-test("project page: Rename is visible by the title; Share moves focus to the Sharing heading", async ({ page }) => {
+test("project page: Rename is visible by the title; Share moves focus into the Share dialog", async ({ page }) => {
   await createProject(page, `e2e-${Date.now()}`);
   await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
   await page.getByRole("toolbar", { name: "Project actions" }).getByRole("button", { name: "Share" }).click();
-  await expect(page.getByRole("heading", { name: "Sharing" })).toBeFocused();
+  await expect(page.getByRole("dialog", { name: "Share" })).toBeFocused();
 });
 
 test("dashboard: an unsaved model is listed under Unsaved models", async ({ page }) => {

@@ -8,18 +8,20 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
     create_engine,
     func,
+    text,
     true,
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 # compose credentials from docker-compose.yml / .env.example (local dev only)
-DEFAULT_URL = "postgresql+psycopg://visual_arc:visual_arc@localhost:5432/visual_arc"
+DEFAULT_URL = "postgresql+psycopg://visual_arc:visual_arc@127.0.0.1:5432/visual_arc"
 
 
 def database_url() -> str:
@@ -48,10 +50,14 @@ class EmailCodeRow(Base):
 
     __tablename__ = "email_codes"
     email: Mapped[str] = mapped_column(String(254), primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(10), primary_key=True, server_default="verify")  # 'verify' | 'reset'
     code_hash: Mapped[str] = mapped_column(String(64))
     attempts: Mapped[int] = mapped_column(default=0)
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # code sends since send_window_start (hourly cap per email)
+    send_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    send_window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class OAuthAccountRow(Base):
@@ -73,6 +79,7 @@ class SessionRow(Base):
 
 class ProjectRow(Base):
     __tablename__ = "projects"
+    __table_args__ = (Index("ix_projects_owner_created", "owner_id", "created_at"),)
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     # the project manifest ({id, name, floors}) as served by GET /projects/{id}
     data: Mapped[dict] = mapped_column(JSONB)
@@ -89,7 +96,7 @@ class ProjectVersionRow(Base):
     __tablename__ = "project_versions"
     __table_args__ = (UniqueConstraint("project_id", "number"),)
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
     number: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -141,6 +148,7 @@ class CommentRow(Base):
     """A note on a project, floor or element; floor name and generation are as they were when written."""
 
     __tablename__ = "comments"
+    __table_args__ = (Index("ix_comments_author_id", "author_id"),)
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
     author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
@@ -175,6 +183,11 @@ class JobRow(Base):
     """A background generation (kind 'generation' | 'floor'); see api.jobs."""
 
     __tablename__ = "jobs"
+    __table_args__ = (
+        Index("ix_jobs_status", "status"),
+        Index("ix_jobs_project_id", "project_id"),
+        Index("ix_jobs_owner_active", "owner_id", postgresql_where=text("status IN ('queued','running')")),
+    )
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id"), nullable=True)
@@ -191,6 +204,7 @@ class JobRow(Base):
 
 class UploadRow(Base):
     __tablename__ = "uploads"
+    __table_args__ = (Index("ix_uploads_owner_id", "owner_id"),)
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     blob_key: Mapped[str] = mapped_column(String(255))
     filename: Mapped[str | None] = mapped_column(String(255), nullable=True)  # as uploaded, for display
@@ -201,6 +215,7 @@ class UploadRow(Base):
 
 class GenerationRow(Base):
     __tablename__ = "generations"
+    __table_args__ = (Index("ix_generations_owner_created", "owner_id", "created_at"),)
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     blob_prefix: Mapped[str] = mapped_column(String(255))  # artifacts live under this key prefix
     # display name of a standalone model: the uploaded file name unless the owner renamed it

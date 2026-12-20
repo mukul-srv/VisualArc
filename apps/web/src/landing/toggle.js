@@ -7,9 +7,16 @@ const GLYPH = `<svg viewBox="0 0 24 24" aria-hidden="true"><mask id="bite" maskU
 export const THEME_KEY = 'edifeye-theme';
 export const themeChoice = (eve) => (eve ? 'dark' : 'light');
 
-export function lightToggle(host, pick) {
+// Dark (stored choice, else the OS) opens in Evening without writing the choice back.
+export const startsDark = () => {
+  try { const s = localStorage.getItem(THEME_KEY); if (s === 'dark' || s === 'light') return s === 'dark'; } catch { /* storage blocked */ }
+  return matchMedia('(prefers-color-scheme: dark)').matches;
+};
+
+export function lightToggle(host, pick, eve0 = false) {
   host.innerHTML = `<button type="button" class="toggle" role="switch" aria-checked="false" aria-label="Evening light">${GLYPH}</button>`;
   const button = host.firstChild;
+  if (eve0) pick(true).then((r) => { if (r !== false) button.setAttribute('aria-checked', 'true'); });
   button.onclick = async () => {
     const eve = button.getAttribute('aria-checked') !== 'true';
     if ((await pick(eve)) === false) return;

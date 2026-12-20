@@ -39,6 +39,7 @@ def test_set_clear_validate_version_and_remove_floor():
     assert c.put(url, json={**body, "generation_id": "0" * 32}).status_code == 409
     assert c.put(url.replace(rid, "room-999"), json=body).status_code == 404
 
+    assert c.put(f"{P}/{pid}/materials", json={"materials": {"x": "brick"}}).status_code == 200  # ends the fold
     assert c.put(url, json={**body, "type": None}).json()["furnish_as"] == {}
     assert c.get(f"{P}/{pid}?version={n + 1}").json()["furnish_as"]  # history keeps it
     assert c.post(f"{P}/{pid}/versions/{n + 1}/restore").status_code == 201

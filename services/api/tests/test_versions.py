@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor, generate
 
 from api.main import app
 
@@ -29,7 +30,7 @@ def _upload(c, name="fixture_a.dxf"):
 
 def _floor(c, pid, name, elev, up=None, **kw):
     body = {"upload_id": up or _upload(c), "floor_name": name, "elevation": elev, **H, **kw}
-    return c.post(f"{P}/{pid}/floors", json=body)
+    return add_floor(c, pid, json=body)
 
 
 @pytest.fixture
@@ -56,7 +57,7 @@ def test_other_user_gets_404_everywhere(client, other, proj):
         other.post(f"{P}/{pid}/versions/1/restore"),
         _floor(other, pid, "Hack", 5000, up=_upload(other)),  # foreign project
         _floor(other, pid, "Hack", 5000, up=up),  # foreign upload on foreign project
-        other.post("/api/v1/generations", json={"upload_id": up, **H}),  # foreign upload
+        generate(other, json={"upload_id": up, **H}),  # foreign upload
         other.post(f"/api/v1/uploads/{up}/split", json={
             "project_name": "x", "floors": [{"key": "a", "exclude": True}]}),
         other.get(art),
@@ -84,7 +85,7 @@ def test_ownerless_rows_are_inaccessible(client, proj):
         db.commit()
     assert client.get(f"{P}/{pid}").status_code == 404
     assert client.get(floor["artifacts"]["glb"]).status_code == 404
-    assert client.post("/api/v1/generations", json={"upload_id": up, **H}).status_code == 404
+    assert generate(client, json={"upload_id": up, **H}).status_code == 404
 
 
 def test_every_mutation_writes_a_version(client, proj):
@@ -144,7 +145,7 @@ def test_rename_and_soft_delete(client, other, proj, tmp_path):
 
 def test_dashboard_and_recent_generations(client, proj):
     pid, floor = proj
-    standalone = client.post("/api/v1/generations", json={"upload_id": _upload(client), **H}).json()
+    standalone = generate(client, json={"upload_id": _upload(client), **H}).json()
     rec = client.get("/api/v1/generations/recent").json()
     assert [g["generation_id"] for g in rec] == [standalone["generation_id"], floor["generation_id"]]
     assert (rec[1]["project_name"], rec[1]["floor_name"], rec[1]["project_id"]) == ("House", "Ground", pid)
@@ -152,19 +153,41 @@ def test_dashboard_and_recent_generations(client, proj):
     lst = client.get(P).json()
     assert [(p["name"], p["floor_count"], p["version"]) for p in lst] == [("House", 1, 2)]
     for _ in range(11):
-        client.post("/api/v1/generations", json={"upload_id": _upload(client), **H})
+        generate(client, json={"upload_id": _upload(client), **H})
     assert len(client.get("/api/v1/generations/recent").json()) == 10
 
 
-def test_version_cap_prunes_oldest_but_keeps_first_and_newest(client, proj, monkeypatch):
+def test_version_cap_prunes_cosmetic_but_keeps_first_floor_and_newest(client, proj, monkeypatch):
     pid, _ = proj
     monkeypatch.setenv("MAX_PROJECT_VERSIONS", "4")
-    for _ in range(5):
-        newest = client.get(f"{P}/{pid}/versions").json()[0]["number"]
-        assert client.post(f"{P}/{pid}/versions/{newest}/restore").status_code == 201
+    pos = {"floor_id": client.get(f"{P}/{pid}").json()["floors"][0]["id"],
+           "pos": [0, 0, 0], "yaw": 0, "pitch": 0}
+    for i in range(4):  # alternating kinds, so nothing coalesces
+        vid = client.post(f"{P}/{pid}/viewpoints", json={"name": f"v{i}", **pos}).json()["viewpoints"][-1]["id"]
+        assert client.delete(f"{P}/{pid}/viewpoints/{vid}").status_code == 200
     nums = [v["number"] for v in client.get(f"{P}/{pid}/versions").json()]
-    assert nums == [7, 6, 5, 1]  # 4 kept: the newest 3 and version 1
+    assert len(nums) == 4 and nums[0] == 10 and nums[-2:] == [2, 1]  # newest, then pinned floor + first
     assert client.get(f"{P}/{pid}").json()["floors"]  # the project still reads
+
+
+def test_cosmetic_saves_coalesce_and_keep_floor_versions(client, proj, monkeypatch):
+    pid, _ = proj
+    monkeypatch.setenv("MUTATION_RATE_LIMIT_PER_MIN", "1000")
+    before = len(client.get(f"{P}/{pid}/versions").json())
+    for i in range(300):
+        assert client.put(f"{P}/{pid}/materials", json={"materials": {f"e{i}": "brick"}}).status_code == 200
+    assert _floor(client, pid, "Upper", 3000).status_code == 201
+    msgs = [v["message"] for v in client.get(f"{P}/{pid}/versions").json()]
+    assert len(msgs) == before + 2  # one folded materials version + the new floor
+    assert "Project created" in msgs and any(m.startswith("Added floor Ground") for m in msgs)
+
+
+def test_restoring_the_current_state_is_a_noop(client, proj):
+    pid, _ = proj
+    newest = client.get(f"{P}/{pid}/versions").json()[0]["number"]
+    r = client.post(f"{P}/{pid}/versions/{newest}/restore")
+    assert r.status_code == 200 and r.json()["number"] == newest
+    assert client.get(f"{P}/{pid}/versions").json()[0]["number"] == newest
 
 
 def test_mutations_are_rate_limited_but_reads_are_not(other, monkeypatch):

@@ -5,13 +5,14 @@
 // shortcut: no browser/WebGL rendering (needs an unapproved dependency such as
 // Playwright); the viewer step is GLTFLoader on the served bytes. Rendering is MC-6.
 import { execSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { generateJob } from "./jobs";
 
 /** Box of the building itself: the facade parts (plinth, sills, canopy) stand outside it. */
 const buildingBox = (root: THREE.Object3D) => {
@@ -28,6 +29,7 @@ let server: ChildProcess;
 let base: string;
 let api: typeof import("./api");
 let afterAllRestore = () => {};
+let dataDir = "";
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -57,7 +59,7 @@ beforeAll(async () => {
   // never touch the dev database `visual_arc`: the spawned API writes users, projects and sessions
   const dbUrl = process.env.DATABASE_URL;
   if (!dbUrl || /\/visual_arc(\?|$)/.test(dbUrl))
-    throw new Error("workflow.test.ts writes to Postgres: set DATABASE_URL to a scratch database (not `visual_arc`), e.g. postgresql+psycopg://visual_arc:visual_arc@localhost:5432/visual_arc_agent");
+    throw new Error("workflow.test.ts writes to Postgres: set DATABASE_URL to a scratch database (not `visual_arc`), e.g. postgresql+psycopg://visual_arc:visual_arc@127.0.0.1:5432/visual_arc_agent");
   const realFetch = globalThis.fetch;
   let cookie = "";
   globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -70,9 +72,10 @@ beforeAll(async () => {
     return res;
   }) as typeof fetch;
   afterAllRestore = () => (globalThis.fetch = realFetch);
+  dataDir = mkdtempSync(path.join(tmpdir(), "wf-"));
   server = spawn("uv", ["run", "uvicorn", "api.main:app", "--port", String(port)], {
     cwd: path.join(root, "services/api"),
-    env: { ...process.env, API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0", API_DATA_DIR: mkdtempSync(path.join(tmpdir(), "wf-")) },
+    env: { ...process.env, API_SKIP_DOTENV: "1", REQUIRE_EMAIL_VERIFICATION: "0", API_DATA_DIR: dataDir },
     stdio: "ignore",
   });
   for (let i = 0; i < 100; i++) {
@@ -91,10 +94,12 @@ beforeAll(async () => {
 
 afterAll(() => {
   afterAllRestore();
-  if (!server?.pid) return;
   // uv spawns the real server as a child; on Windows kill the whole tree
-  if (process.platform === "win32") execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
-  else server.kill();
+  if (server?.pid) {
+    if (process.platform === "win32") execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
+    else server.kill();
+  }
+  if (dataDir) rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
 });
 
 test("success path: openings fixture -> viewer-loadable GLB with metadata", async () => {
@@ -103,16 +108,16 @@ test("success path: openings fixture -> viewer-loadable GLB with metadata", asyn
   expect(up.needs).toEqual([]); // heights are defaulted (tagged), never asked
 
   // blocked first: structured issues reach the web client intact (units still cannot be defaulted)
-  const blocked = await api.generate({ upload_id: up.upload_id, units: "cm" });
+  const blocked = await generateJob({ upload_id: up.upload_id, units: "cm" }, undefined, fetch, 50);
   expect(blocked).toMatchObject({ ok: false, kind: "blocked" });
   expect(!blocked.ok && blocked.issues.map((i) => i.code)).toContain("units_conflict");
 
   const presets = await api.getPresets();
   expect(presets.ok && presets.presets.commercial.wall_height).toBe(3000);
-  const assumed = await api.generate({ upload_id: up.upload_id, building_type: "commercial" });
+  const assumed = await generateJob({ upload_id: up.upload_id, building_type: "commercial" }, undefined, fetch, 50);
   expect(assumed.ok && assumed.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["wall_height_defaulted", "ceiling_height_defaulted"]));
 
-  const gen = await api.generate({ upload_id: up.upload_id, wall_height: 3000, ceiling_height: 3000 });
+  const gen = await generateJob({ upload_id: up.upload_id, wall_height: 3000, ceiling_height: 3000 }, undefined, fetch, 50);
   if (!gen.ok) throw new Error(gen.message);
   expect(api.isGenerationId(gen.generation_id)).toBe(true);
 
@@ -224,7 +229,7 @@ test("2-floor project: create, add floors, manifest, each floor GLB sits at its 
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3); // the elevation is the base: slab and walls start there
   }
-});
+}, 60_000);
 
 test("consolidated DXF: preflight lists floors, generation blocks, confirm creates a 2-floor project", async () => {
   const { parseManifest, sortFloors } = await import("./project");
@@ -234,7 +239,7 @@ test("consolidated DXF: preflight lists floors, generation blocks, confirm creat
   const cands = up.floor_candidates ?? [];
   expect(cands).toHaveLength(2);
   expect(up.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["floor_split_unconfirmed", "content_not_reconstructed"]));
-  expect(await api.generate({ upload_id: up.upload_id, wall_height: 3000, ceiling_height: 3000 })).toMatchObject({ ok: false, kind: "blocked" });
+  expect(await generateJob({ upload_id: up.upload_id, wall_height: 3000, ceiling_height: 3000 }, undefined, fetch, 50)).toMatchObject({ ok: false, kind: "blocked" });
 
   const form = { buildingType: "residential" as const, wallHeight: "3000", ceilingHeight: "3000", units: "", doorHeight: "", windowHeight: "", windowSill: "", scaleRatio: "" };
   const rows = initialRows(cands).map((r, i) => ({ ...r, name: ["Ground", "First"][i], elevation: ["0", "3200"][i] }));
@@ -250,14 +255,14 @@ test("consolidated DXF: preflight lists floors, generation blocks, confirm creat
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3);
   }
-});
+}, 60_000);
 
 test("failure paths: non-DXF rejected cleanly; unknown upload and generation are 404", async () => {
   const bad = await api.uploadDxf(new Blob(["not a dxf at all"]));
   expect(bad).toMatchObject({ ok: false, kind: "rejected" });
   expect(!bad.ok && bad.message).not.toMatch(/Traceback|[A-Za-z]:\\|\/tmp\//);
 
-  const unknown = await api.generate({ upload_id: "0".repeat(32), wall_height: 3000, ceiling_height: 3000 });
+  const unknown = await generateJob({ upload_id: "0".repeat(32), wall_height: 3000, ceiling_height: 3000 }, undefined, fetch, 50);
   expect(unknown).toMatchObject({ ok: false, kind: "not_found" });
   expect((await fetch(api.glbUrl("0".repeat(32)))).status).toBe(404);
 });
@@ -306,7 +311,7 @@ test("changing a parameter regenerates the floor and the served GLB changes (rea
 async function generated(name: string, extra: Record<string, unknown> = {}) {
   const up = await api.uploadDxf(fixture(name));
   if (!up.ok) throw new Error(up.message);
-  const gen = await api.generate({ upload_id: up.upload_id, ceiling_height: 2700, wall_height: 2700, ...extra } as never);
+  const gen = await generateJob({ upload_id: up.upload_id, ceiling_height: 2700, wall_height: 2700, ...extra } as never, undefined, fetch, 50);
   if (!gen.ok) throw new Error(gen.message);
   const scene = (await loadGlb(api.glbUrl(gen.generation_id))).scene;
   scene.updateMatrixWorld(true);

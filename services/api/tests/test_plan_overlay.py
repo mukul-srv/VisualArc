@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from jobhelp import add_floor
 
 from api.engine.settings import DEFAULTS
 from api.main import app
@@ -21,7 +22,7 @@ def _data(tmp_path, monkeypatch):
 def _project(c):
     pid = c.post(P, json={"name": "O"}).json()["project_id"]
     up = c.post("/api/v1/uploads", content=(INPUT / "fixture_openings.dxf").read_bytes()).json()["upload_id"]
-    r = c.post(f"{P}/{pid}/floors", json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
+    r = add_floor(c, pid, json={"upload_id": up, "floor_name": "G", "elevation": 0, **H})
     assert r.status_code == 201, r.text
     return pid, r.json()["floor"]["id"]
 
@@ -68,8 +69,8 @@ def test_overlay_parses_source_and_model_once_across_gets(monkeypatch):
     import api.plan_overlay as po
 
     calls = []
-    real = po.load_doc
-    monkeypatch.setattr(po, "load_doc", lambda *a, **k: calls.append(1) or real(*a, **k))
+    real = po.isolated  # the parse runs in a child process: count the calls into it
+    monkeypatch.setattr(po, "isolated", lambda *a, **k: calls.append(1) or real(*a, **k))
     c = TestClient(app)
     pid, fid = _project(c)
     a = c.get(f"{P}/{pid}/floors/{fid}/plan").json()
@@ -86,3 +87,19 @@ def test_overlay_carries_each_doors_swing_and_none_for_windows():
     for o in doors:
         assert o["swing"]["hinge"] in ("start", "end") and bool(o["swing"]["opens_toward"]) != bool(o["swing"]["side"])
     assert all(o["swing"] is None for o in ops if o["kind"] == "window")
+
+
+def test_ifc_floor_gets_an_empty_overlay_not_409():
+    from api.engine.canonical.model import Project
+    from api.engine.exporters.ifc import build_ifc
+
+    c = TestClient(app)
+    p = Project.model_validate_json((INPUT.parent / "expected" / "fixture_openings.canonical.json").read_text("utf-8"))
+    up = c.post("/api/v1/uploads", params={"filename": "house.ifc"}, content=build_ifc([(p, (0, 0))])[0]).json()["upload_id"]
+    pid = c.post(f"/api/v1/uploads/{up}/ifc", json={"project_name": "I"}).json()["project_id"]
+    fl = c.get(f"{P}/{pid}").json()["floors"][0]
+    r = c.get(f"{P}/{pid}/floors/{fl['id']}/plan")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["source"] == {"segments": [], "total": 0, "truncated": False}
+    assert d["model"] == {"walls": [], "junctions": [], "openings": [], "rooms": [], "boundaries": []}

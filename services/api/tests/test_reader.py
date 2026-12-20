@@ -516,3 +516,35 @@ def test_polylines_without_subclass_markers_are_read_with_a_warning(tmp_path):
     project = read_dxf(bad, 3000, ceiling_height=3000)
     assert "dxf_read_tolerantly" in [i.code for i in project.issues]
     assert "dxf_read_tolerantly" not in [i.code for i in read_dxf(path, 3000, ceiling_height=3000).issues]
+
+
+def test_implausible_units_carry_a_units_suggestion_and_change_nothing(tmp_path: Path):
+    # mm coordinates flagged as metres: 8000 "m" is far too large; mm is the only unit that fits
+    walls = [((0, 0), (8000, 0)), ((0, 150), (8000, 150)), ((0, 4000), (8000, 4000)), ((0, 4150), (8000, 4150))]
+    p = read_dxf(_dxf(tmp_path, 6, walls), 3000, ceiling_height=3000)
+    (i,) = [i for i in p.issues if i.code == "units_implausible"]
+    assert [(s.kind, s.value) for s in i.suggestions] == [("units", "mm")] and "nothing was changed" in i.message
+
+
+def test_wrong_units_on_a_two_floor_file_say_units_not_floors(tmp_path: Path):
+    doc = ezdxf.readfile(Path(__file__).resolve().parents[3] / "fixtures" / "input" / "fixture_f.dxf")
+    doc.header["$INSUNITS"] = 6  # drawn in mm, flagged metres: both floor clusters are huge
+    path = tmp_path / "f_m.dxf"
+    doc.saveas(path)
+    p = read_dxf(path, 3000, ceiling_height=3000)
+    codes = [i.code for i in p.issues]
+    assert "units_implausible" in codes and "floor_split_unconfirmed" not in codes
+    (i,) = [i for i in p.issues if i.code == "units_implausible"]
+    assert i.severity == "blocking" and [s.kind for s in i.suggestions] == ["units"]
+
+
+@pytest.mark.parametrize("offset", [1e11, 1e14])
+def test_absurd_coordinates_are_refused_not_built(tmp_path: Path, offset: float):
+    walls = [((offset, 0), (offset + 8000, 0)), ((offset, 150), (offset + 8000, 150))]
+    with pytest.raises(InputError, match="not supported"):
+        read_dxf(_dxf(tmp_path, 4, walls), 3000, ceiling_height=3000)
+
+
+def test_a_survey_sized_offset_is_still_read(tmp_path: Path):
+    walls = [((5e9, 0), (5e9 + 8000, 0)), ((5e9, 150), (5e9 + 8000, 150))]
+    read_dxf(_dxf(tmp_path, 4, walls), 3000, ceiling_height=3000)

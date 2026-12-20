@@ -2,6 +2,7 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from api import layer_conventions, uploads
@@ -10,6 +11,13 @@ from api.main import app
 
 FIXTURE_A = Path(__file__).resolve().parents[3] / "fixtures" / "input" / "fixture_a.dxf"
 URL = "/api/v1/uploads"
+
+
+@pytest.fixture(autouse=True)
+def _in_process(monkeypatch):
+    # these tests patch the parser, so it must run in this process (the child process is covered in test_uploads)
+    for mod in (uploads, layer_conventions):
+        monkeypatch.setattr(mod, "isolated", lambda fn, *args, **_: fn(*args))
 
 
 def test_slow_parse_does_not_block_health(tmp_path, monkeypatch):
