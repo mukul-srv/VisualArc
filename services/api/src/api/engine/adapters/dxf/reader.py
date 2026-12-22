@@ -734,6 +734,7 @@ def _units_implausible(longest: float, k: float, where: str, settings: Settings,
     )
 
 
+_TAG = re.compile(r"(?m)^\s*@\w[\w.\-]*\s*=.*$")  # a line of text a CAD program keeps data in, not a name
 def _units_unsupported(value) -> Issue:
     return Issue(
         code="units_unsupported",
@@ -944,6 +945,7 @@ def read_dxf(
     curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
     unusable_floor = False  # a floor outline is drawn, but it means nothing: the floor may be inferred
+    tags: list[SourceRef] = []  # texts with CAD data lines (`_TAG`)
     floor_layer_seen = False  # anything on a floor-outline layer: the user's own outline rules, no autofill
     unmapped: dict[str, list] = {}  # layer -> entities, in drawing order
     opening_kind = {
@@ -1040,7 +1042,10 @@ def read_dxf(
         if kind in ("TEXT", "MTEXT") and not any(
             fnmatchcase(layer, p) for p in settings.non_floor_layer_patterns
         ):
-            text = (e.dxf.text if kind == "TEXT" else e.plain_text()).strip()
+            drawn = (e.dxf.text if kind == "TEXT" else e.plain_text()).strip()
+            text = _TAG.sub("", drawn).strip()
+            if text != drawn:
+                tags.append(_ref(e))
             if text:
                 at = e.ocs().to_wcs(e.dxf.insert) if kind == "TEXT" else e.dxf.insert
                 labels.append(Label(text, mm(at), _ref(e)))
@@ -1302,6 +1307,9 @@ def read_dxf(
                 sources=[_ref(e) for e in ents[:ref_cap]],
             )
         )
+    if tags:
+        issues.append(Issue(code="cad_tags_ignored", severity="warning", sources=tags[:ref_cap],
+                            message=f"{len(tags)} text(s) hold data of the CAD program (@NAME=value), which was not read as a room name"))
     edit_ids = {e.id for e in edits}
     thickness_edits = modified_thickness(edits, settings)
     confirmed = confirmed_walls(edits)
