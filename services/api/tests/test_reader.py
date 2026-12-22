@@ -109,7 +109,8 @@ def _plan(tmp_path: Path, floor=None, extra=()) -> tuple[Path, dict]:
 
 
 def _line(msp, layer):
-    return msp.add_line((0, 5000), (100, 5000), dxfattribs={"layer": layer})
+    y = 5000 + len(msp)  # each line in its own place: exact copies count once
+    return msp.add_line((0, y), (100, y), dxfattribs={"layer": layer})
 
 
 def _circle(msp, layer):

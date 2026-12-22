@@ -35,3 +35,11 @@ test("standalone model: one Save as project action, a button in the shell else a
   expect(b).not.toContain("href=");
   expect(renderToStaticMarkup(<ViewerNav shared manifest={null} viewing={null} standalone />)).toBe("");
 });
+
+test("the drawing check stands beside the name, on a share link too", () => {
+  const check = { status: "to_check", open: 2, confirmed: 1 } as const;
+  const nav = (shared: boolean, manifest: typeof m | null, standalone = false) => renderToStaticMarkup(<ViewerNav shared={shared} manifest={manifest} viewing={null} check={check} standalone={standalone} />);
+  expect(nav(true, m)).toMatch(/2 to check.*confirmed by hand/);
+  expect(nav(false, m)).toMatch(/2 to check.*confirmed by you/);
+  expect(nav(false, null, true)).toContain("2 to check");
+});
