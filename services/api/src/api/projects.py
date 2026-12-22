@@ -306,7 +306,9 @@ def _add_floor(
             if auto and roof and floors:
                 prev = max(floors, key=lambda f: f["elevation"]["value"])
                 if prev.get("roof"):  # the old top floor gives its roof up
-                    moved = _replay(db, pid, prev, {}, False, owner_id, floors=manifest["floors"], detached=detached)[0]
+                    new = {"id": fid, "elevation": {"value": elevation}, "request": stored,
+                           "scope": scope and {"handles": scope.handles}}
+                    moved = _replay(db, pid, prev, {}, False, owner_id, floors=[*manifest["floors"], new], detached=detached)[0]
                     if moved is None:
                         issues = [*issues, {
                             "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
@@ -327,7 +329,7 @@ def _add_floor(
                 **_model_entries(gid),
                 "scope": None if scope is None else {
                     "handles": sorted(scope.handles), "offset": list(scope.offset),
-                    "notes": [i.model_dump(mode="json") for i in scope.notes], "others": sorted(scope.others)},
+                    "notes": [i.model_dump(mode="json") for i in scope.notes]},
             }
             if detached:
                 row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=True, need="editor")
@@ -832,7 +834,10 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
     sc = f.get("scope")
     scope = None if sc is None else FloorScope(
         frozenset(sc["handles"]), tuple(sc["offset"]),
-        tuple(Issue.model_validate(i) for i in sc["notes"]), frozenset(sc.get("others", ())))
+        tuple(Issue.model_validate(i) for i in sc["notes"]),
+        # the floors of the same file that stand now: one that was removed no longer looks after its lines
+        frozenset(h for g in floors if g["id"] != f["id"] and g.get("scope") and g["request"]["upload_id"] == req.upload_id
+                  for h in g["scope"]["handles"]))
     stairs = _stairs_below(db, list(floors), f)
     if detached:
         db.rollback()

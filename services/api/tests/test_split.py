@@ -14,7 +14,7 @@ import trimesh
 from fastapi.testclient import TestClient
 from jobhelp import generate
 
-from api import uploads
+from api import jobs, uploads
 from api.engine.adapters.dxf.reader import load_doc, read_dxf
 from api.engine.adapters.dxf.split import FloorScope, detect_floors
 from api.engine.canonical.model import Issue
@@ -407,14 +407,25 @@ def test_block_inserted_with_zero_scale_does_not_crash_the_reader(tmp_path):
 
 def test_the_check_of_a_floor_knows_the_other_built_floors(client):
     """Also after the project is built again: the floors a split built are not left out, an excluded one is."""
-    def outside(out):
-        return ["outside_floors" in {f["code"] for f in client.get(x["artifacts"]["canonical"]).json()["check"]["findings"]}
-                for x in out["floors"]]
+    def outside(pid):
+        floors = client.get(f"/api/v1/projects/{pid}").json()["floors"]
+        found = [client.get(f"/api/v1/generations/{f['generation_id']}/artifacts/canonical").json()["check"]["findings"] for f in floors]
+        return ["outside_floors" in {f["code"] for f in x} for x in found]
 
     pre = _upload(client)
     both = _post(client, pre, _body(pre))
-    assert both.status_code == 201 and outside(both.json()) == [False, False]
+    pid = both.json()["project_id"]
+    assert both.status_code == 201 and outside(pid) == [False, False]
+    high = client.get(f"/api/v1/projects/{pid}").json()["floors"][1]["id"]
+
+    def again(height):
+        r = client.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"wall_height": height})
+        jobs.execute(r.json()["job_id"])
+        return outside(pid)
+    assert again(3100) == [False, False]
+    assert client.delete(f"/api/v1/projects/{pid}/floors/{high}").status_code == 200
+    assert again(3200) == [True]  # nothing else looks after the lines of the removed floor
     body = _body(pre)
     body["floors"][1]["exclude"] = True
     one = _post(client, pre, body)
-    assert one.status_code == 201 and outside(one.json()) == [True]
+    assert one.status_code == 201 and outside(one.json()["project_id"]) == [True]
