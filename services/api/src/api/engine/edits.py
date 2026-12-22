@@ -232,8 +232,19 @@ class RenameRoom(_Op):
         return v
 
 
+class IgnoreFinding(_Op):
+    """The user's answer "this is right" to one finding of the drawing check. It changes no geometry and never
+    reaches the engine; `api.check_status` matches it to the finding again after each generation."""
+
+    op: Literal["ignore_finding"]
+    code: str = Field(min_length=1, max_length=100)
+    message: str = Field(max_length=2000)
+    position: Pt | None = None  # model mm
+    handles: list[Annotated[str, Field(max_length=100)]] = Field(default=[], max_length=200)
+
+
 EditOp = Annotated[
-    SetWall | AddWall | RemoveWall | SetOpening | AddOpening | RemoveOpening | RenameRoom,
+    SetWall | AddWall | RemoveWall | SetOpening | AddOpening | RemoveOpening | RenameRoom | IgnoreFinding,
     Field(discriminator="op"),
 ]
 
@@ -262,7 +273,7 @@ def rescale(edits: list[dict], factor: float) -> list[dict]:
     out = []
     typed: set[str] = set()  # ids of the edits whose wall has the user's thickness, also after later moves
     for op in edits:
-        new = {**op, **{k: pt(op[k]) for k in ("start", "end", "point") if k in op}}
+        new = {**op, **{k: pt(op[k]) for k in ("start", "end", "point", "position") if op.get(k)}}
         for key in ("target", "wall"):
             if ref := op.get(key):
                 moved = {**ref, "start": pt(ref["start"]), "end": pt(ref["end"])}

@@ -49,7 +49,7 @@ test("plan tab: menu undo/redo reach the editor, Close and Discard confirm, dele
   await expect(saveButton).toBeVisible(EXPECT);
   // click the row's left padding: its label span can collapse to nothing beside the inline actions in a narrow sidebar
   await tree.getByRole("treeitem", { name }).click({ position: { x: 4, y: 4 } });
-  await page.getByRole("group", { name: "Project actions" }).getByText(`Actions for ${name}`).click();
+  await page.getByRole("group", { name: "Project actions" }).locator("summary", { hasText: `Actions for ${name}` }).click();
   await page.getByRole("group", { name: "Project actions" }).getByRole("button", { name: "Delete" }).click();
   const del = page.getByRole("alertdialog", { name: "Confirm delete" });
   await expect(del).toContainText("1 open plan tab has unsaved edits that will be lost.", EXPECT);

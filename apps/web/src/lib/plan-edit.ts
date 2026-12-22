@@ -31,7 +31,8 @@ export type EditOp =
   | ({ op: "set_opening"; id: string; target: OpeningRef; kind: Kind; start: Pt; end: Pt } & Dims)
   | ({ op: "add_opening"; id: string; wall: WallRef; kind: Kind; start: Pt; end: Pt } & Dims)
   | { op: "remove_opening"; id: string; target: OpeningRef }
-  | { op: "rename_room"; id: string; point: Pt; name: string };
+  | { op: "rename_room"; id: string; point: Pt; name: string }
+  | { op: "ignore_finding"; id: string; code: string; message: string; position: Pt | null; handles: string[] }; // an answer to the drawing check: no geometry
 
 // --- the model the editor works on (from the plan overlay) -------------------------------------------------------
 export type EditWall = { id: string; start: Pt; end: Pt; thickness: number; handles: string[]; provenance: string };
@@ -429,7 +430,7 @@ export function applyOps(base: EditModel, ops: EditOp[]): EditModel {
     } else if (op.op === "remove_opening") {
       const o = matchOpening(m, op.target);
       if (o) m = { ...m, openings: m.openings.filter((x) => x !== o) };
-    } else {
+    } else if (op.op === "rename_room") {
       const r = m.rooms.find((x) => pointInPolygon(op.point, x.polygon));
       if (r) m = { ...m, rooms: m.rooms.map((x) => (x === r ? { ...r, name: op.name, name_source: "user_modified" } : x)) };
     }

@@ -151,7 +151,7 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
                 <button type="button" aria-pressed={stars.includes(project.id)} aria-label={`Star ${project.name}`} onClick={() => onToggleStar(project.id)}>
                   <Icon name={stars.includes(project.id) ? "star-filled" : "star"} />
                 </button>
-                <MoreMenu label={`Actions for ${project.name}`}>
+                <MoreMenu label={<><span className="sr-only">Actions for {project.name}</span><span aria-hidden="true">⋯</span></>}>
                   {edit && <button type="button" disabled={busy} onClick={() => setRenaming({ id: project.id, name: project.name })}>Rename</button>}
                   {edit && <button type="button" onClick={() => setAdding(true)}>Add floor</button>}
                   {manage && <button type="button" disabled={busy} onClick={() => setConfirming(true)}>Delete</button>}

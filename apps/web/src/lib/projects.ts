@@ -1,7 +1,8 @@
+import type { CheckState } from "./findings";
 import { API_BASE, send, wrapJson, type Result } from "./api";
 
 // Client for the project/version endpoints (owner-only; other users' ids give 404).
-export type ProjectSummary = { id: string; role?: string; name: string; floor_count: number; version: number; updated_at: string; thumbnail: string | null };
+export type ProjectSummary = { id: string; role?: string; name: string; floor_count: number; version: number; updated_at: string; thumbnail: string | null; check?: CheckState | null };
 export type RecentGeneration = {
   generation_id: string;
   name: string | null; // a standalone model: the uploaded file name unless renamed
