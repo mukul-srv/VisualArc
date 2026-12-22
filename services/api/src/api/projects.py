@@ -10,6 +10,7 @@ projects without HTTP.
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -134,6 +135,11 @@ def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) ->
         db.refresh(last)
         return last
     if pinned:
+        cap_pinned = int(os.environ.get("MAX_PINNED_VERSIONS", "100"))  # pinned versions are never pruned
+        if last is not None and db.scalar(select(func.count()).where(
+                ProjectVersionRow.project_id == row.id,
+                ProjectVersionRow.snapshot["pinned"].astext.is_not(None))) >= cap_pinned:
+            raise HTTPException(422, f"a project can have at most {cap_pinned} floor-set versions")
         snap["pinned"] = True
     count = db.scalar(select(func.count()).where(ProjectVersionRow.project_id == row.id))
     cap = max(int(os.environ.get("MAX_PROJECT_VERSIONS", "200")), 2)
@@ -778,7 +784,7 @@ def _stairs_below(db: Session, floors: list[dict], f: dict) -> list[tuple[str, l
 def _rescaled(f: dict, req: FloorRequest) -> dict:
     """`f` with its split offset and edits (both mm) following the scale `req` will be read at."""
     factor = _scale_factor(f, req)
-    if factor == 1.0:
+    if math.isclose(factor, 1.0):
         return f
     out = {**f, "edits": rescale(f.get("edits", []), factor)}
     if sc := f.get("scope"):
