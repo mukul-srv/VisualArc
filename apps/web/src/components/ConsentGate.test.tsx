@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { ConsentDialog, ConsentGate } from "./ConsentGate";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => {} }) }));
 
 const user = { id: "u", email: "a@b.co", display_name: "A", has_password: true };
 

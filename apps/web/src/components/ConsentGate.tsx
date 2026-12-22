@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { acceptConsent, logout, type User } from "../lib/auth";
 
@@ -7,6 +8,7 @@ import { acceptConsent, logout, type User } from "../lib/auth";
  *  A modal that cannot be dismissed: the only ways out are agreeing or leaving the page. Same wording as sign-up. */
 export function ConsentDialog({ busy, error, onAccept }: { busy: boolean; error: string | null; onAccept: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const router = useRouter();
   useEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
@@ -19,7 +21,7 @@ export function ConsentDialog({ busy, error, onAccept }: { busy: boolean; error:
       </p>
       {error && <p role="alert">{error}</p>}
       <button type="button" disabled={busy} onClick={onAccept}>{busy ? "Please wait…" : "I agree"}</button>
-      <button type="button" data-variant="ghost" disabled={busy} onClick={() => void logout().then(() => window.location.assign("/login"))}>Sign out</button>
+      <button type="button" data-variant="ghost" disabled={busy} onClick={() => void logout().then(() => router.replace("/login"))}>Sign out</button>
     </dialog>
   );
 }
