@@ -16,16 +16,34 @@ def _axis(s: Segment, tol: float) -> str | None:
     return "h" if abs(y1 - y0) <= tol < abs(x1 - x0) else "v" if abs(x1 - x0) <= tol < abs(y1 - y0) else None
 
 
+def _once(lines: list, tol: float) -> tuple[list, dict[int, list[Segment]]]:
+    """(the lines that lie on no longer one, the segments each of them covers by position): a wall drawn twice, or
+    piece by piece under one long line, is one wall, and copies are no hatch."""
+    kept, covers = [], {}
+    for i in sorted(range(len(lines)), key=lambda i: -lines[i][2].length):
+        s, ax, _ = lines[i]
+        on = next((j for j in kept if lines[j][1] == ax
+                   and all(lines[j][2].distance(Point(p)) <= tol for p in (s.start, s.end))), None)
+        if on is None:
+            kept.append(i)
+            covers[i] = []
+        else:
+            covers[on].append(s)
+    kept.sort()  # drawing order
+    return [lines[i] for i in kept], {n: covers[i] for n, i in enumerate(kept)}
+
+
 def single_line_walls(segments: list[Segment], walls: list[PairedWall], settings: Settings) -> list[PairedWall]:
     """Single-line walls (ids continue after `walls`) from the lines that no double-line wall accounts for."""
     tol, join = settings.tolerance_mm, settings.raster_single_join_mm
     rects = [w.rect().buffer(tol) for w in walls]
     lines = []  # (segment, axis, shapely line)
     for s in segments:
-        if (ax := _axis(s, tol)) and LineString([s.start, s.end]).length >= settings.raster_single_min_mm:
+        if (ax := _axis(s, tol)) and LineString([s.start, s.end]).length >= settings.raster_single_min_mm - tol:
             ln = LineString([s.start, s.end])
             if not any(ln.intersection(r).length >= 0.5 * ln.length for r in rects):  # a double-line wall wins
                 lines.append((s, ax, ln))
+    lines, covers = _once(lines, tol)
     keep = []
     for i, (s, ax, ln) in enumerate(lines):
         i0, i1 = (0, 1) if ax == "h" else (1, 0)
@@ -36,7 +54,7 @@ def single_line_walls(segments: list[Segment], walls: list[PairedWall], settings
                     and min(hi, max(t.start[i0], t.end[i0])) - max(lo, min(t.start[i0], t.end[i0])) > 0)
         if hatch >= settings.raster_hatch_lines:
             continue
-        keep.append((s, ax, ln, [Point(s.start), Point(s.end)]))
+        keep.append((s, ax, ln, [Point(s.start), Point(s.end)], covers[i]))
     group = list(range(len(keep)))  # union-find: lines that meet end to line
 
     def root(i: int) -> int:
@@ -46,13 +64,13 @@ def single_line_walls(segments: list[Segment], walls: list[PairedWall], settings
 
     near_wall = []
     ok = []
-    for i, (s, ax, ln, ends) in enumerate(keep):
+    for i, (s, ax, ln, ends, _) in enumerate(keep):
         met = [False, False]
         to_wall = False
         for k, p in enumerate(ends):
             if any(p.distance(r) <= join for r in rects):
                 met[k] = to_wall = True
-            for j, (_, bx, other, _) in enumerate(keep):
+            for j, (_, bx, other, *_) in enumerate(keep):
                 if bx != ax and p.distance(other) <= join:
                     met[k] = True
                     group[root(i)] = root(j)
@@ -61,14 +79,14 @@ def single_line_walls(segments: list[Segment], walls: list[PairedWall], settings
     anchored = {root(i) for i in range(len(keep)) if near_wall[i]}
     if not walls and keep:  # a plan in single lines only: the building is the largest group of lines that meet
         size: dict[int, float] = {}
-        for i, (_, _, ln, _) in enumerate(keep):
+        for i, (_, _, ln, *_) in enumerate(keep):
             if ok[i]:
                 size[root(i)] = size.get(root(i), 0.0) + ln.length
         anchored = {max(size, key=size.get)} if size else set()
     out = []
     taken = {w.id for w in walls}
     n = len(walls)
-    for i, (s, ax, ln, _) in enumerate(keep):
+    for i, (s, ax, _, _, under) in enumerate(keep):
         if not ok[i] or root(i) not in anchored:
             continue
         n += 1
@@ -80,5 +98,5 @@ def single_line_walls(segments: list[Segment], walls: list[PairedWall], settings
                       else (((x0 + x1) / 2, y0), ((x0 + x1) / 2, y1)))
         if start > end:
             start, end = end, start
-        out.append(PairedWall(wid, start, end, settings.raster_single_thickness_mm, (s,), single=True))
+        out.append(PairedWall(wid, start, end, settings.raster_single_thickness_mm, (s, *under), single=True))
     return out
