@@ -16,6 +16,7 @@ export function TraceDialog({ file, projectId, onCreated, onClose }: { file: Fil
   const [error, setError] = useState<string | null>(null);
   const made = useRef<string | null>(null); // the project this dialog created, if any
   const floorAdded = useRef(false);
+  const [floorBusy, setFloorBusy] = useState(false); // no close while the floor uploads: the discard would delete it
   useEffect(() => {
     const d = ref.current;
     d?.showModal();
@@ -41,9 +42,9 @@ export function TraceDialog({ file, projectId, onCreated, onClose }: { file: Fil
     onClose();
   }
   return (
-    <dialog ref={ref} aria-label="Trace a floor" style={{ width: "min(520px, calc(100vw - 24px))" }} onCancel={(e) => busy && e.preventDefault()} onClose={closed}>
+    <dialog ref={ref} aria-label="Trace a floor" style={{ width: "min(520px, calc(100vw - 24px))" }} onCancel={(e) => (busy || floorBusy) && e.preventDefault()} onClose={closed}>
       {pid ? (
-        <TraceFloorForm projectId={pid} initialFile={file} onCreated={(f) => { floorAdded.current = true; onCreated(pid, f); }} />
+        <TraceFloorForm projectId={pid} initialFile={file} onCreated={(f) => { floorAdded.current = true; onCreated(pid, f); }} onBusy={setFloorBusy} />
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); void start(); }} aria-label="New project">
           <label>Project name <input value={name} maxLength={100} disabled={busy} autoFocus /* NOSONAR S9379: the dialog just opened */ onChange={(e) => setName(e.target.value)} /></label>{" "}
@@ -51,7 +52,7 @@ export function TraceDialog({ file, projectId, onCreated, onClose }: { file: Fil
           {error && <p role="alert" className="error-text">{error}</p>}
         </form>
       )}
-      <p><button type="button" data-variant="ghost" onClick={() => ref.current?.close()}>Cancel</button></p>
+      <p><button type="button" data-variant="ghost" disabled={busy || floorBusy} onClick={() => ref.current?.close()}>Cancel</button></p>
     </dialog>
   );
 }

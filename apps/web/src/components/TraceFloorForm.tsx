@@ -7,7 +7,7 @@ import DropZone from "./DropZone";
 import { Hint } from "./Hint";
 
 /** Add an empty floor with a picture (PNG, JPEG or a PDF scan) to trace over. Walls found in it are only suggested. */
-export function TraceFloorForm({ projectId, initialFile, onCreated }: { projectId: string; initialFile?: File; onCreated: (floorId: string) => void }) {
+export function TraceFloorForm({ projectId, initialFile, onCreated, onBusy }: { projectId: string; initialFile?: File; onCreated: (floorId: string) => void; onBusy?: (busy: boolean) => void }) {
   const [file, setFile] = useState<File | null>(initialFile ?? null);
   const [name, setName] = useState("");
   const [elevation, setElevation] = useState("");
@@ -20,8 +20,10 @@ export function TraceFloorForm({ projectId, initialFile, onCreated }: { projectI
     if (el !== undefined && !Number.isFinite(el)) return setError("Elevation (mm) must be a number, or empty for the default.");
     setError(null);
     setBusy(true);
+    onBusy?.(true);
     const r = await createTraceFloor(file, { projectId, floorName: name.trim(), elevation: el });
     setBusy(false);
+    onBusy?.(false);
     if (r.ok) {
       setFile(null);
       setName("");

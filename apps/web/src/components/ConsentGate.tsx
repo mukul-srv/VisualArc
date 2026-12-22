@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { acceptConsent, type User } from "../lib/auth";
+import { acceptConsent, logout, type User } from "../lib/auth";
 
 /** Asks a signed-in user to agree again after the privacy notice or terms changed (the API says `consent_current: false`).
  *  A modal that cannot be dismissed: the only ways out are agreeing or leaving the page. Same wording as sign-up. */
@@ -19,6 +19,7 @@ export function ConsentDialog({ busy, error, onAccept }: { busy: boolean; error:
       </p>
       {error && <p role="alert">{error}</p>}
       <button type="button" disabled={busy} onClick={onAccept}>{busy ? "Please wait…" : "I agree"}</button>
+      <button type="button" data-variant="ghost" disabled={busy} onClick={() => void logout().then(() => window.location.assign("/login"))}>Sign out</button>
     </dialog>
   );
 }

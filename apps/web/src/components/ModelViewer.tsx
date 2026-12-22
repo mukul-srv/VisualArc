@@ -822,7 +822,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (!d) return notify("No door within reach.");
         return toggleOpening(d.opening, here);
       }
-      if (down) walker.keyDown(e.key.toLowerCase());
+      if (down && !e.ctrlKey && !e.metaKey && !e.altKey) walker.keyDown(e.key.toLowerCase()); // Ctrl+R reloads, not turns
       else walker.keyUp(e.key.toLowerCase());
     };
     const onKeyDown = (e: KeyboardEvent) => onKey(e, true);
