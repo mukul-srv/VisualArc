@@ -194,3 +194,15 @@ def test_fourth_concurrent_job_is_429_while_another_user_still_queues():
     r = start(a, up_a)
     assert r.status_code == 429 and "too many jobs" in r.json()["detail"]
     assert start(b, up_b).status_code == 202
+
+
+def test_ahead_counts_only_the_jobs_own_pool():
+    c = TestClient(app)
+    first = _start(c).json()["job_id"]
+    with session() as db, db.begin():
+        mine = db.get(JobRow, first)
+        db.add(JobRow(id="b" * 32, owner_id=mine.owner_id, project_id=None, kind="bake", status="queued",
+                      stage="queued", progress=0, request={}, created_at=mine.created_at - timedelta(seconds=5)))
+    second = _start(c).json()["job_id"]
+    assert _status(c, second).json()["ahead"] == 1  # the first floor job; the older bake runs in its own pool
+    assert _status(c, first).json()["ahead"] == 0
