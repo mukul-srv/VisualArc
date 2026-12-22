@@ -5,7 +5,7 @@ ARG LIBREDWG=0.15
 ARG SHA256=0be320387464f1ef272cd0fdfe89ef3cebe2f9e01de53371a98e4baf6e7784ac
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential pkg-config curl xz-utils ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSLo src.tar.xz https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG}.tar.xz \
+RUN curl -fsSL --proto '=https' --proto-redir '=https' -o src.tar.xz https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG}.tar.xz \
  && echo "${SHA256}  src.tar.xz" | sha256sum -c - \
  && tar xf src.tar.xz && cd libredwg-${LIBREDWG} \
  && ./configure --prefix=/opt/libredwg --disable-bindings --disable-shared --disable-werror \
