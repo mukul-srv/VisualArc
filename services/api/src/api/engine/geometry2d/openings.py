@@ -1161,15 +1161,24 @@ def _squared(
     return replace(m, rect=_bbox(quad), quad=quad if n else None, guessed=True), abs(math.degrees(turn))
 
 
-def as_built(markers: list[Marker], res: Resolution) -> tuple[list[Marker], list[Issue]]:
+def as_built(markers: list[Marker], res: Resolution, new_walls: bool = False) -> tuple[list[Marker], list[Issue], list[Issue]]:
     """The markers with each one that was given a best reading in `res` replaced by the outline(s) built from it (still
-    marked as an assumption), and the notes that say what was assumed."""
+    marked as an assumption), the notes that say what was assumed, and a note for each marker left out: one that made
+    no opening beside the others must not turn up when one of those is edited. With `new_walls` (an edit draws or
+    moves a wall) a marker on no wall stays: that wall may be its own."""
     built: dict[SourceRef, list[Marker]] = {}
     for m in (o.marker for o in res.openings):
         if (m.placed or m.guessed) and not m.pane:
             built.setdefault(m.ref, []).append(replace(m, placed=False, guessed=True))
-    out = [b for m in markers for b in built.get(m.ref, [m])]
-    return out, [i for i in res.issues if i.severity == "warning" and i.sources and i.sources[0] in built]
+    made = {o.marker.ref for o in res.openings}
+    code = {r: i.code for i in reversed(res.issues) for r in i.sources[1:]} | {i.sources[0]: i.code for i in reversed(res.issues) if i.sources}
+    gone = {id(m): m for m in markers
+            if m.ref not in made and not m.pane and not (new_walls and code.get(m.ref) == "opening_marker_outside_wall")}
+    out = [b for m in markers if id(m) not in gone for b in built.get(m.ref, [m])]
+    left = [Issue(code=code.get(m.ref, "opening_marker_without_gap"), severity="warning", sources=[m.ref],
+                  message=f"{_name(m)} made no opening when the drawing was read, and none was made after the edits; add the "
+                  "opening in the plan if it is wanted") for m in gone.values()]
+    return out, [i for i in res.issues if i.severity == "warning" and i.sources and i.sources[0] in built], left
 
 
 def _across_edges(m: Marker, ends: tuple[Point2, Point2]) -> list[Segment]:

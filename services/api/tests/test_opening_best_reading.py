@@ -268,6 +268,30 @@ def test_a_marker_that_is_not_built_is_always_named(tmp_path, turn):
 
 
 @turned
+@pytest.mark.parametrize("gap, window, new, kept", [
+    ((2000, 2900), (2000, 2800), (2400, 2900), []),  # the window was not built: it stays out
+    ((2000, 4400), (3500, 4400), (2000, 2700), [("window", 3500, 4400)]),
+])
+def test_an_edit_leaves_the_other_markers_of_a_gap_as_they_were(tmp_path, turn, gap, window, new, kept):
+    path = _house(tmp_path, [gap], [("A-DOOR", (2000, 0, 2900, 200)), ("A-GLAZ", (window[0], 0, window[1], 200))],
+                  name="edit", turn=turn)
+    p = _read(path)
+    assert _low(p, turn) == [("door", 2000, 2900), *kept]
+    door = next(o for o in _floor(p).openings if o.kind == "door" and o.width.value == pytest.approx(900, abs=0.5)
+                and _plan(p, turn).index(("door", 2000, 100, 2900, 100)) >= 0
+                and abs(o.span.start[0] * math.sin(math.radians(turn)) - o.span.start[1] * math.cos(math.radians(turn)) + 100) < 1)
+    gone = _read(path, [{"op": "remove_opening", "id": "e1", "target": _target(door)}])
+    assert _low(gone, turn) == kept and len(_floor(gone).walls) == 4
+    at = lambda x: [x * math.cos(math.radians(turn)) - 100 * math.sin(math.radians(turn)),
+                    x * math.sin(math.radians(turn)) + 100 * math.cos(math.radians(turn))]
+    moved = _read(path, [{"op": "set_opening", "id": "e2", "target": _target(door), "kind": "door",
+                          "start": at(new[0]), "end": at(new[1])}])
+    assert _low(moved, turn) == [("door", *new), *kept] and len(_floor(moved).walls) == 4
+    if not kept:  # the window is still said to be missing
+        assert all("multiple_opening_markers" in _codes(q, "warning") for q in (gone, moved))
+
+
+@turned
 def test_a_marker_that_touches_its_jambs_belongs_to_its_wall(tmp_path, turn):
     p = _read(_house(tmp_path, GAP, [("A-DOOR", (2000, 20, 2900, 180))], name="touch", extra=_jambs(2000, 2900), turn=turn))
     assert _low(p, turn) == [("door", 2000, 2900)] and "opening_marker_outside_wall" not in _codes(p)

@@ -1415,7 +1415,10 @@ def read_dxf(
         keep_singles = fallback_gain(res0, segs0)[1] is not None
         if not res0.walls and not keep_singles and (other := from_any_layer()):
             return other
-        markers, read_as = as_built(markers, res0)  # an edit acts on the opening the user saw
+        # an edit acts on the opening the user saw
+        markers, read_as, left_out = as_built(markers, res0, any(e.op in ("add_wall", "set_wall") for e in edits))
+        segments = [*segments, *res0.fills]
+        issues += left_out
         segments, markers, edit_issues = apply_geometry_edits(segments, markers, edits, settings)
         issues += edit_issues
     segments, res, more_issues = resolve(segments, markers)
