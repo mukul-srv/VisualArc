@@ -388,7 +388,9 @@ def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
                     if code == "90":
                         fresh.append((SUBCLASS, "AcDbPolyline"))
                 fresh.append((c, v))
-            body = fresh
+            # with no $ACADVER, or an old one, ezdxf reads the layer and the closed flag from before the first marker
+            head = [(c, v) for c, v in body[1:] if c.strip() not in ("10", "20", "40", "41", "42", SUBCLASS)]
+            body = [body[0], *(head if need_entity else []), *fresh[1:]]
         out += body
         i = j
     text = [x for pair in out for x in pair]
