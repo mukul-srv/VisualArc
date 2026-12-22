@@ -490,12 +490,13 @@ class _Run:
 
     def arc(self, d: _Drawing, e, layer, ref, group) -> None:
         true = e.dxftype() == "ARC"
+        circular = true or math.isclose(abs(e.dxf.ratio), 1.0, abs_tol=self.s.block_rel_tolerance)
         turn = (e.dxf.end_angle - e.dxf.start_angle if true else math.degrees(e.dxf.end_param - e.dxf.start_param)) % 360
         centre = self.mm(e.ocs().to_wcs(e.dxf.center) if true else e.dxf.center)
         ends = self.mm(e.start_point), self.mm(e.end_point)
         r = math.dist(centre, ends[0])
         (lo, hi), (small, large) = self.s.block_swing_span_deg, self.c.swing_radius_mm
-        usual = true and lo <= turn <= hi and small <= r <= large
+        usual = circular and lo <= turn <= hi and small <= r <= large
         (lo, hi), (small, large) = self.c.loose_swing_span_deg, self.c.loose_swing_radius_mm
         kind = self.role(layer) or d.group_kind.get(group)
         if usual or lo <= turn <= hi and small <= r <= large and kind != "wall":
@@ -924,7 +925,7 @@ class _Run:
                                    self.walls[reads[i][0][0]].at(sum(reads[i][0][1]) / 2), (s.ref,), True, tuple(leaves)))
             elif s.loose and any(math.dist(s.centre, self.walls[n].at(sum(p) / 2)) <= s.radius for n, p, _ in self.openings):
                 continue  # it belongs to this door, which its other lines place
-            elif s.kind in ("door", "either") or leaf and s.kind is None and not self.annotation(s.ref.layer.upper()):
+            elif s.kind in ("door", "either") or (leaf or s.loose) and s.kind is None and not self.annotation(s.ref.layer.upper()):
                 out.append(_Symbol("door", (), s.centre, (s.ref,), True))
         return out
 

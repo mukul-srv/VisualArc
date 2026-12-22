@@ -504,6 +504,18 @@ def test_arcs_without_a_leaf_at_a_wall_are_no_doors(read):
     assert p.check.findings == [] and p.check.status == "checked"
 
 
+@pytest.mark.parametrize("turn", [45, 60, 110, None])
+def test_a_door_arc_that_misses_the_wall_or_is_drawn_as_an_ellipse_is_found(read, turn):
+    doc = _draw(door=None)
+    msp = doc.modelspace()
+    if turn:
+        msp.add_arc((4100, 2000), 900, 0, turn, dxfattribs={"layer": "0"})
+        msp.add_line((4100, 2000), (5000, 2000), dxfattribs={"layer": "0"})
+    else:
+        msp.add_ellipse((4100, 2000), (900, 0), 1.0, 0, math.pi / 2, dxfattribs={"layer": "0"})
+    assert _near(read(doc), "symbol_without_opening", 4100, 2200)
+
+
 def test_a_door_cut_at_the_wrong_place_of_a_whole_wall_is_found(read):
     door = lambda f: f.openings[0].model_copy(update={
         "id": "cut", "kind": "door", "wall_id": next(w.id for w in f.walls if w.thickness.value == 100),
