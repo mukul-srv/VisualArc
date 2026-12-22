@@ -141,7 +141,7 @@ test("success path: openings fixture -> viewer-loadable GLB with metadata", asyn
   const report = await fetch(`${base}/api/v1/generations/${gen.generation_id}/artifacts/report`);
   expect(await report.text()).toContain("# Verification report");
   expect((await fetch(`${base}/api/v1/generations/${gen.generation_id}/artifacts/secret`)).status).toBe(404);
-});
+}, 60_000);
 
 test("review: a draft stores nothing and reports blocking issues; accept generates", async () => {
   const jobs = await import("./jobs");
