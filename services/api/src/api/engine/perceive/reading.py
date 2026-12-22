@@ -1,15 +1,17 @@
 """Read a drawing the layer and units rules cannot: one with nothing on a convention layer at a sheet size, or whose
 mapped plan has an implausible size. Order: the sheet (frame, furniture, plans), text (OCR only for traced strokes),
 the scale. Any other drawing, and one with no scale cue at all, gives an empty `Reading`: the reader behaves exactly
-as before. A user's scale always wins."""
+as before. A plan taken from a paper layout needs proof of its scale, else it is asked. A user's scale always wins.
+`guess_units` works out the unit of a drawing whose header gives none, or a wrong one."""
 
 import difflib
 import math
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from functools import lru_cache
+from statistics import median
 
 import ezdxf
 from ezdxf import bbox as ezbbox
@@ -23,13 +25,14 @@ from api.engine.adapters.dxf.split import (
     strip_floor_prefix,
 )
 from api.engine.canonical.model import Issue, Param, SourceRef, Suggestion
-from api.engine.conventions import known_roles
+from api.engine.conventions import known_roles, layer_hint_role
 from api.engine.geom import inside
-from api.engine.perceive.primitives import edges
-from api.engine.perceive.scale import estimate_scale
+from api.engine.perceive.primitives import _flatten, edges
+from api.engine.perceive.scale import Candidate as Cue
+from api.engine.perceive.scale import _largest_run, _stated_mm, estimate_scale
 from api.engine.perceive.sheet import read_sheet
 from api.engine.perceive.text import TextItem, read_text
-from api.engine.settings import SCALE, Settings
+from api.engine.settings import DEFAULTS, SCALE, Settings
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,101 @@ def _span(segments) -> float:
     return max(max(c) - min(c) for c in zip(*(p for s in segments for p in (s.start, s.end))))
 
 
+def _lines_of(e, settings: Settings, opened: bool) -> list[tuple[str, list]]:
+    """(layer name without floor prefix, straight edges) of an entity. `opened`: an INSERT gives the lines in its block,
+    as the reader builds them (`_explode_plan_inserts`), under the handle of the INSERT."""
+    pieces = [e]
+    if opened and e.dxftype() == "INSERT":
+        try:
+            pieces = _flatten(e, settings.max_block_depth)
+        except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # the reader reports it
+            return []
+    out = []
+    for v in pieces:
+        if got := edges(v, lambda p: (p[0], p[1]), settings):
+            name = e.dxf.layer if v.dxf.layer == "0" else v.dxf.layer
+            out.append((strip_floor_prefix(name, settings).upper(), [replace(s, handle=e.dxf.handle, layer=name) for s in got[0]]))
+    return out
+
+
+def _dimension_entities(entities, unit_mm: float) -> list[Cue]:
+    """The scale the DIMENSIONs state: typed text against the length between their points (a measured value only
+    repeats the drawing's own numbers)."""
+    ratios = []
+    for e in entities:
+        try:
+            if e.dxftype() != "DIMENSION" or e.dimtype not in (0, 1) or not (stated := _stated_mm(e.dxf.get("text", ""))):
+                continue
+            dx, dy = e.dxf.defpoint3.x - e.dxf.defpoint2.x, e.dxf.defpoint3.y - e.dxf.defpoint2.y
+            a = math.radians(e.dxf.get("angle", 0.0))
+            drawn = abs(dx * math.cos(a) + dy * math.sin(a)) if e.dimtype == 0 else math.hypot(dx, dy)
+        except (AttributeError, ValueError, TypeError, ezdxf.DXFError):
+            continue
+        if drawn:
+            ratios.append(stated / (drawn * unit_mm))
+    run = _largest_run(ratios, SCALE.dim_agree_tol)
+    if len(run) < SCALE.min_dimensions or len(run) * 2 <= len(ratios):
+        return []
+    return [Cue(median(run), "dimensions", run[0], run[-1], len(run), f"{len(run)} dimensions agree")]
+
+
+def _allows(cue: Cue, ratio: float) -> bool:
+    return cue.low * (1 - SCALE.dim_agree_tol) <= ratio <= cue.high * (1 + SCALE.dim_agree_tol)
+
+
+@dataclass(frozen=True)
+class UnitGuess:
+    unit: str | None = None  # the one common unit every cue allows and that gives a plausible footprint
+    proven: bool = False  # by the dimension texts: used without asking
+    why: str = ""
+    walls: bool = False  # the drawing has pairs of lines that look like walls
+
+
+def guess_units(doc) -> UnitGuess:
+    """The unit the drawing was made in, from what it shows. Independent of the user's conventions, so every reader of
+    the document agrees; worked out once per loaded document."""
+    if (known := getattr(doc, "unit_guess", None)) is not None:
+        return known
+    s, entities, segments, named = DEFAULTS, list(doc.modelspace()), [], []
+
+    def is_wall(name: str) -> bool:
+        return (known_roles(s).get(name) or layer_hint_role(name, s) or "").startswith("wall")
+
+    for e in entities:
+        for name, lines in _lines_of(e, s, opened=is_wall(strip_floor_prefix(e.dxf.layer, s).upper())):
+            if any(fnmatchcase(name, p) for p in s.non_floor_layer_patterns):
+                continue
+            segments += lines
+            if is_wall(name):
+                named += lines
+        if len(segments) > s.perception_max_segments:
+            break
+    guess, (lo, hi) = UnitGuess(), s.plausible_footprint_mm
+    if segments and len(segments) <= s.perception_max_segments:
+        arcs = _arcs(entities, SCALE.swing_min_share * _span(segments))
+        cues = [c for c in estimate_scale(segments, arcs, _texts(entities)).candidates if c.source != "note"]
+        cues += _dimension_entities(entities, 1.0)
+        span = _span(named or segments)
+        fits = [n for n, mm in UNIT_MM.items() if lo <= span * mm <= hi and all(_allows(c, mm) for c in cues)]
+        walls = any(c.source == "wall" for c in cues)
+        if cues and len(fits) == 1:
+            stated = [c for c in cues if c.source == "dimensions"]
+            # texts equal to the drawn numbers only say that both use the same unit: something else must confirm it
+            proven = any(not _allows(c, 1.0) for c in stated) or bool(stated) and len({c.source for c in cues}) > 1
+            guess = UnitGuess(fits[0], proven, ", ".join(dict.fromkeys(c.detail for c in cues)), walls)
+        else:
+            guess = UnitGuess(walls=walls)
+    doc.unit_guess = guess
+    return guess
+
+
+def _proven_scale(cues, span: float, settings: Settings) -> float | None:
+    """The scale stated by dimension texts or a scale note, when no other cue speaks against it."""
+    lo, hi = settings.plausible_footprint_mm
+    ratio = next((c.ratio for c in cues if c.source in ("dimensions", "note")), None)
+    return ratio if ratio and lo <= span * ratio <= hi and all(_allows(c, ratio) for c in cues) else None
+
+
 def _sheet_plans(entities, segments, sheet, settings: Settings) -> tuple[tuple[SheetPlan, ...], tuple[Issue, ...]]:
     """Every entity goes to the plan that has most of its lines (else the plan around it) or is reported."""
     where: dict[str, Counter] = defaultdict(Counter)
@@ -163,20 +261,23 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
     plan_layers = settings.wall_layers | settings.floor_layers
     mapped = any(layer(e) in plan_layers for e in entities)
     conventional = any(layer(e) in known_roles(settings) for e in entities)
-    read, per_entity = [], {}
+    aside = getattr(doc, "set_aside", None)
+    paper = bool(aside and aside.sheet_size)
+    read, on_plan = [], []
     for e in entities:
         if layer(e) in settings.ignore_layers or any(
                 fnmatchcase(layer(e), p) for p in settings.non_floor_layer_patterns):
             continue
-        if got := edges(e, lambda p: (p[0], p[1]), settings):
-            per_entity[e.dxf.handle] = layer(e)
-            read += got[0]
-    judged = [s for s in read if per_entity[s.handle] in plan_layers] if mapped else read
+        for name, lines in _lines_of(e, settings, opened=paper and layer(e) in plan_layers):
+            read += lines
+            if name in plan_layers:
+                on_plan += lines
+    judged = on_plan if mapped else read
     span = _span(judged) * k
     lo, hi = settings.plausible_footprint_mm
     odd = bool(span) and (not lo <= span <= hi if mapped else
                           settings.auto_walls and not conventional and (span <= SCALE.paper_max_mm or span > hi))
-    if not odd:
+    if not (odd or paper):
         return mine
     if len(read) > settings.perception_max_segments:
         note = _warn("perception_skipped", f"the drawing has {len(read)} straight edges, over the limit of "
@@ -185,7 +286,7 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
 
     texts = _texts(entities)
     sheet, items, issues, content = None, texts, [], read
-    if not mapped and _span(read) * k <= SCALE.paper_max_mm:
+    if read and not mapped and _span(read) * k <= SCALE.paper_max_mm:
         sheet = read_sheet(read, texts)
         framed = set(map(id, sheet.frame))
         content = [s for s in read if id(s) not in framed]
@@ -197,7 +298,8 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
                             plans=[list(p.segments) for p in sheet.plans] if sheet and sheet.plans else None)
     issues += [_warn("scale_cues_limited", m) for m in result.limits]
 
-    seen = ", ".join(dict.fromkeys(c.detail for c in result.candidates)) or "no cue"
+    cues = [*_dimension_entities(entities, k), *result.candidates]
+    seen = ", ".join(dict.fromkeys(c.detail for c in cues)) or "no cue"
     factor, source, units, blocked = 1.0, None, None, None
     if user_ratio is not None:
         factor, source = user_ratio, "user_provided"
@@ -210,7 +312,20 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
         factor, source = result.ratio, "inferred"
         issues.append(_warn("scale_inferred", f"the drawing is at a sheet scale; read at 1:{factor:.4g} (inferred "
                             f"from {seen}). Change the scale if a known length is different"))
-    elif not result.applied and result.ratio is not None:
+    elif paper and (proven := _proven_scale(cues, _span(judged) * k, settings)):
+        factor, source = proven, "inferred"
+        issues.append(_warn("scale_inferred", f"the plan is on a paper layout; read at 1:{factor:.4g} (inferred from "
+                            f"{seen}). Change the scale if a known length is different"))
+    elif not paper and not units_from_user and (told := guess_units(doc)).proven and UNIT_MM[told.unit] != k:
+        factor, source, units = UNIT_MM[told.unit] / k, "inferred", told.unit
+        issues.append(_warn("units_corrected", f"the drawing makes no sense in its stated units, so it was read in "
+                            f"{units} (inferred from {told.why}). Change the scale if a known length is different"))
+    elif paper and result.ratio is None:
+        blocked = Issue(
+            code="scale_unconfirmed", severity="blocking",
+            message=f"the plan is on the paper layout {aside.page}, at the size of the sheet, and nothing on it tells its "
+            "real size: give the scale (1:N), or 1 if the sizes are right")
+    elif result.ratio is not None and (paper or not result.applied):
         guess = result.ratio
         # exactly one other common unit giving a plausible footprint is the suggestion: the user confirms it once
         fits = [n for n, mm in UNIT_MM.items() if mm != k and lo <= _span(judged) * mm <= hi]

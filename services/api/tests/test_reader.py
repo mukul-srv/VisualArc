@@ -260,15 +260,15 @@ def _hdr(tmp_path: Path, raw: str) -> Path:
 
 
 @pytest.mark.parametrize("code", [21, 22, 99, -1, 10**6])
-def test_unsupported_insunits_blocks_cleanly(tmp_path: Path, code):
+def test_an_unknown_unit_code_is_asked_like_a_missing_one(tmp_path: Path, code):
     p = read_dxf(_dxf(tmp_path, code, [((0, 0), (1, 0))]), 3000, ceiling_height=3000)
-    assert [i.code for i in p.issues] == ["units_unsupported"] and p.buildings == []
+    assert [i.code for i in p.issues] == ["units_missing"] and p.buildings == []
     assert p.issues[0].severity == "blocking" and str(code) in p.issues[0].message
 
 
-def test_unsupported_insunits_with_units_flag_is_conflict(tmp_path: Path):
-    p = read_dxf(_dxf(tmp_path, 21, [((0, 0), (1, 0))]), 3000, ceiling_height=3000, user_units="m")
-    assert [i.code for i in p.issues] == ["units_conflict"]
+def test_the_users_units_replace_an_unknown_unit_code(tmp_path: Path):
+    p = read_dxf(_dxf(tmp_path, 21, [((0, 0), (1, 0)), ((0, 0.2), (1, 0.2))]), 3000, ceiling_height=3000, user_units="m")
+    assert _eq_walls(p).thickness.value == pytest.approx(200) and "21" in _by_code(p, "units_user_provided")[0].message
 
 
 @pytest.mark.parametrize("raw", ["abc", "", "9" * 40])
@@ -278,7 +278,7 @@ def test_malformed_insunits_never_tracebacks(tmp_path: Path, raw):
         p = read_dxf(path, 3000, ceiling_height=3000)
     except InputError:
         return  # rejected at load: clean exit 3
-    assert [i.code for i in p.issues] == ["units_unsupported"]
+    assert [i.code for i in p.issues] == ["units_missing"]
 
 
 def test_unsupported_insunits_cli_exit_1(tmp_path: Path, capsys):
@@ -288,7 +288,7 @@ def test_unsupported_insunits_cli_exit_1(tmp_path: Path, capsys):
         with pytest.raises(SystemExit) as e:
             main([cmd, str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
         assert e.value.code == 1
-    assert "units_unsupported" in capsys.readouterr().err
+    assert "units_missing" in capsys.readouterr().err
     with pytest.raises(SystemExit) as e:
         main(["interpret", str(_hdr(tmp_path, "abc")), "--wall-height", "3000", "--ceiling-height", "3000"])
     assert e.value.code in (1, 3)

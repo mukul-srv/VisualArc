@@ -301,6 +301,11 @@ class Settings:
     infer_floor_boundary: bool = True
     floor_repair_rel_tol: float = 0.01  # a crossed floor outline is repaired when its area changes by at most this share
 
+    # Hidden layers that are versions of one plan (content.py): this share of the shorter one's lines lies on the
+    # other's, within this share of its size. PROVISIONAL.
+    hidden_version_share: float = 0.3
+    hidden_version_reach: float = 0.001
+
     # The plan overlay (source linework under the model) sends at most this many segments; a longer drawing is
     # cut, wall layers kept first, and the response says it was cut.
     plan_overlay_max_segments: int = 6000
