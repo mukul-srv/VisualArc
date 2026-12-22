@@ -521,3 +521,49 @@ def test_a_window_drawn_against_a_door_is_not_part_of_the_door(read):
     doc.modelspace().add_lwpolyline(_box(4000, 2915, 4100, 3900), close=True, dxfattribs={"layer": "A-DOOR"})
     p = read(doc, alter=lambda f: {"openings": [o for o in f.openings if o.kind == "window" or o.span.start[1] < 2500]})
     assert _near(p, "symbol_without_opening", 4050, 3400)
+
+
+# ---- edits excuse only what they changed ---------------------------------------------------------------------------------
+def _ops(p, op, **more):
+    """One edit of the inner wall, of its door, or of a room of the model `p`."""
+    f = _floor(p)
+    if op == "rename_room":
+        return EditsRequest.model_validate({"edits": [{"op": op, "id": "e1", "point": [2000, 2500], "name": "Study"}]}).edits
+    wall = next(w for w in f.walls if w.centreline.start[0] == w.centreline.end[0] == 4050)
+    door = next((o for o in f.openings if o.kind == "door"), None)
+    x = {"start": wall.centreline.start, "end": wall.centreline.end, "thickness": wall.thickness.value,
+         "handles": [s.entity_handle for s in wall.sources]} if "wall" in op else {
+        "kind": "door", "start": door.span.start, "end": door.span.end, "handles": [s.entity_handle for s in door.sources]}
+    new = {k: v for k, v in x.items() if k != "handles"} if op.startswith("set") else {}
+    return EditsRequest.model_validate({"edits": [{"op": op, "id": "e1", "target": x, **new, **more}]}).edits
+
+
+def test_a_new_door_height_does_not_excuse_its_place_or_kind(read):
+    doc = _hung(_draw())
+    ops = _ops(read(doc), "set_opening", height=2200)
+    ok = read(doc, edits=ops)
+    assert any(s.format == "edit" for o in _floor(ok).openings for s in o.sources) and ok.check.status == "checked"
+    assert _near(read(doc, edits=ops, alter=_span(0, 150)), "opening_size_differs", 4050, 2450)
+    assert _near(read(doc, edits=ops, alter=_with(lambda o: {"kind": "window", "swing": None})), "opening_type_differs", 4050, 2450)
+
+
+@pytest.mark.parametrize("t", [60, 150])
+def test_a_new_thickness_does_not_excuse_a_lost_door_or_another_place(read, t):
+    doc = _draw()
+    ops = _ops(read(doc), "set_wall", thickness=t)
+    ok = read(doc, edits=ops)
+    assert t in {w.thickness.value for w in _floor(ok).walls} and ok.check.findings == []
+    shut = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.kind != "door"]})
+    assert _near(shut, "symbol_without_opening", 4050, 2450)
+    aside = lambda f: {"walls": [w.model_copy(update={"centreline": w.centreline.model_copy(update={
+        "start": (4350, w.centreline.start[1]), "end": (4350, w.centreline.end[1])})}) if w.centreline.start[0] == 4050 ==
+        w.centreline.end[0] else w for w in f.walls]}
+    assert {"built_not_drawn", "drawn_not_built"} <= _codes(read(doc, edits=ops, alter=aside))
+
+
+def test_a_new_room_name_does_not_excuse_two_rooms_in_one(read):
+    doc = _draw()
+    ops = _ops(read(doc), "rename_room")
+    assert read(doc, edits=ops).check.findings == []
+    whole = lambda f: {"rooms": [f.rooms[0].model_copy(update={"polygon": [(200, 200), (7800, 200), (7800, 4800), (200, 4800)]})]}
+    assert "rooms_joined" in _codes(read(doc, edits=ops, alter=whole))

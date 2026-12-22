@@ -303,7 +303,7 @@ class _Run:
         # closed over gaps no wider than the tolerance, which are not spaces but rounding
         self.body = shut.buffer(-self.tol, join_style="mitre").simplify(self.c.outline_tol_mm)
         self.place_openings()
-        self.excused = self.edit_zones()
+        self.edit_zones()
         self.trust_notes()
         for step in (self.not_built, self.not_drawn, self.symbols, self.rooms, self.floors, self.scale,
                      self.left_over):
@@ -486,20 +486,57 @@ class _Run:
             d.dims.append((length, text, self.mm(((a.x + b.x) / 2, (a.y + b.y) / 2)), ref))
 
     # ---- the user's own edits and other context ----------------------------------------------------------------------
-    def edit_zones(self):
-        """Where the user changed the model: a difference there is their decision, not a reading error."""
-        zones = []
+    def edit_zones(self) -> None:
+        """Where the user changed the model: a difference there is their decision, not a reading error. Only the place and
+        the property they changed; the rest of the same wall or opening is still compared."""
+        def zone(x, t=None):
+            return LineString([x.start, x.end]).buffer((t or getattr(x, "thickness", self.t)) / 2 + self.tol, cap_style="square")
+
+        made, gone, shaped = [], [], []  # built by the user; taken away by them; walls with another thickness or length
         for e in self.edits.values():
-            for x in (e, getattr(e, "target", None)):
-                if x is None or not hasattr(x, "start"):
-                    continue
-                t = getattr(x, "thickness", None) or getattr(getattr(e, "target", None), "thickness", None) or self.t
-                zones.append(LineString([x.start, x.end]).buffer(t / 2 + self.tol, cap_style="square"))
-        zones += [w.body(self.tol) for w in self.walls if w.edited]
-        return unary_union(zones) if zones else Polygon()
+            old = getattr(e, "target", None)
+            if e.op == "add_wall":
+                made.append(zone(e))
+            elif e.op in ("remove_wall", "remove_opening"):
+                gone.append(zone(old))
+            elif e.op in ("set_wall", "set_opening"):
+                before, after = zone(old), zone(e)
+                gone.append(before.difference(after))
+                if e.op == "set_wall":
+                    shaped.append(after)
+                    aside = max(abs(_rel(old.start, old.end, p)[1])
+                                for p in (e.start, e.end))
+                    made.append(after if aside > self.c.outline_tol_mm else after.difference(before))
+        self.gone, self.made = unary_union(gone), unary_union(made)
+        self.shaped = unary_union(shaped)
+        self.own: dict[int, list[Span]] = {}  # the stretches of a wall that the user drew
+        self.was: dict[int, float] = {}  # the thickness a wall had before the user changed it
+        for i, w in enumerate(self.walls):
+            ops = [self.edits[r.entity_handle] for r in w.refs if r.format == "edit" and r.entity_handle in self.edits]
+            if any(e.op in ("add_wall", "set_wall") for e in ops):
+                hit = LineString([w.at(0), w.at(w.length)]).intersection(self.made)
+                self.own[i] = _merge(tuple(sorted(w.to(q)[0] for q in (g.coords[0], g.coords[-1]))) for g in _lines(hit))
+            for e in ops:
+                if e.op == "set_wall":
+                    self.was[i] = self.history(e)[-1].target.thickness
+            whole = sum(b - a for a, b in _minus((0.0, w.length), self.own.get(i, []))) <= self.c.bare_mm
+            self.walls[i] = replace(w, edited=whole)
+
+    def history(self, op) -> list:
+        """An edit and the earlier ones whose result it changed, newest first."""
+        out, ids = [op], list(self.edits)
+        for e in (self.edits[n] for n in reversed(ids[:ids.index(op.id)])):
+            old = getattr(out[-1], "target", None)
+            if old and e.op == op.op and (e.start, e.end) == (old.start, old.end):
+                out.append(e)
+        return out
 
     def excuse(self, p: Pt) -> bool:
-        return not self.excused.is_empty and self.excused.intersects(Point(p))
+        return self.gone.intersects(Point(p)) or self.made.intersects(Point(p))
+
+    def users(self, i: int, s: float) -> bool:
+        """Whether the user drew wall `i` at `s`, or took away what stood there."""
+        return any(a <= s <= b for a, b in self.own.get(i, [])) or self.gone.intersects(Point(self.walls[i].at(s)))
 
     def trust_notes(self) -> None:
         if self.read_by_shape:
@@ -525,7 +562,7 @@ class _Run:
     # ---- 1. drawn but not built --------------------------------------------------------------------------------------
     def not_built(self) -> None:
         zones = [p.buffer(self.tol, join_style="mitre") for p, _ in self.solids if p.is_valid]
-        self.built = unary_union(zones + ([self.excused] if not self.excused.is_empty else []))
+        self.built = unary_union([*zones, self.gone])
         columns = [s for s in self.d.segs if s.layer in self.s.column_layers and self.role(s.layer) != "wall"]
         # what may prove a built solid; an arc like a door's is proof too, but alone it is no sign of a wall
         self.proof = self.wall_segs + columns + [
@@ -615,7 +652,7 @@ class _Run:
         # many drawings leave the end of a wall open; a wall that is too long shows on its faces
         free += [LineString([w.at(s, -w.t / 2), w.at(s, w.t / 2)]).buffer(self.tol, cap_style="square")
                  for w in self.walls for s in (0.0, w.length)]
-        free = unary_union([*free, self.excused])
+        free = unary_union([*free, self.gone, self.made, self.shaped])
         faces: dict[int, list[Span]] = {}
         bare: dict[int, list[Span]] = {}
         other: list[LineString] = []
@@ -627,12 +664,19 @@ class _Run:
             if w.edited:
                 continue
             opened = [s for n, s, _ in self.openings if n == i]
+            if i in self.was:  # the drawing has it as it was before the user's change
+                t = self.was[i]
+                sides = [self.face(w, v, self.wall_tol(t)) for v in (t / 2, -t / 2)]
+                solid = _minus((0.0, w.length), [*self.crossed(i), *opened, *self.own.get(i, [])])
+                bare[i] = [p for s in solid for f in sides for p in _minus(s, f) if p[1] - p[0] > self.c.bare_mm]
             seen = [p for s in _merge(faces.get(i, [])) for p in _minus(s, opened)]
             spans = _merge(bare.get(i, []), self.s.tolerance_mm)
             axis = self.face(w, 0.0, self.wall_tol(w.t)) if spans else []
             most = self.c.single_line_ratio
             if spans and all(sum(_overlap(p, a) for a in axis) >= most * (p[1] - p[0]) for p in spans) and sum(
                     b - a for a, b in spans) > most * sum(b - a for a, b in seen):
+                if i in self.was:
+                    continue  # one line, and the user gave its thickness
                 self.guessed.append(w)  # a wall drawn as one line: there, but its thickness is not in the drawing
                 continue
             for a, b in spans:
@@ -654,7 +698,8 @@ class _Run:
         for i, w in enumerate(self.walls):
             self.tick()
             if not w.edited:
-                self.cross_lines(i, _minus((0.0, w.length), [*self.crossed(i), *(s for n, s, _ in self.openings if n == i)]))
+                self.cross_lines(i, _minus((0.0, w.length), [*self.crossed(i), *(s for n, s, _ in self.openings if n == i),
+                                                             *self.own.get(i, [])]))
                 self.opening_edges(i)
         for near in _near([w.body().bounds for w in self.guessed], self.c.group_mm, self.c.group_max_mm):
             guessed = [self.guessed[n] for n in near]
@@ -702,14 +747,15 @@ class _Run:
 
     def opening_edges(self, i: int) -> None:
         w = self.walls[i]
-        tol = self.wall_tol(w.t)
-        faces = [self.face(w, v, tol) for v in (w.t / 2, -w.t / 2)]
+        t = self.was.get(i, w.t)
+        tol = self.wall_tol(t)
+        faces = [self.face(w, v, tol) for v in (t / 2, -t / 2)]
         for span, o in ((s, o) for n, s, o in self.openings if n == i):
             # wall lines that run into an opening from one side: it is wider than the gap in the drawing
             mid = (span[0] + self.c.near_tols * tol, span[1] - self.c.near_tols * tol)
             for f in faces:
                 drawn = sum(_overlap(mid, p) for p in f)
-                if self.c.bare_mm < drawn < mid[1] - mid[0] - self.c.bare_mm and not self.edited(o):
+                if self.c.bare_mm < drawn < mid[1] - mid[0] - self.c.bare_mm and "place" not in self.edited(o, i, sum(span) / 2):
                     self.add("opening_edge_differs", f"This {o.kind} is not as wide as the gap in the drawing.",
                              w.at(sum(span) / 2), o.sources)
                     break
@@ -735,7 +781,7 @@ class _Run:
                     any(p[0] + self.c.near_tols * self.tol < mid < p[1] - self.c.near_tols * self.tol for p in solid) or self.runs_on(w, mid)):
                 at.append(mid)
                 refs.append(s.ref)
-        places = [p for p in _merge([(a, a) for a in at], self.c.symbol_gap_mm) if not self.excuse(w.at(p[0]))]
+        places = [p for p in _merge([(a, a) for a in at], self.c.symbol_gap_mm) if not self.users(i, p[0])]
         if places:
             self.add("closed_stretch_in_wall", f"The drawing has {len(places)} line{'s' if len(places) > 1 else ''} across this wall. "
                      "A door or window may be missing here.", w.at((places[0][0] + places[-1][1]) / 2), refs)
@@ -754,22 +800,32 @@ class _Run:
         return True
 
     # ---- 3. openings by symbol ---------------------------------------------------------------------------------------
-    def edited(self, o) -> bool:
-        return any(r.format == "edit" for r in o.sources) or self.excuse(
-            ((o.span.start[0] + o.span.end[0]) / 2, (o.span.start[1] + o.span.end[1]) / 2))
+    def edited(self, o, i: int, s: float) -> set[str]:
+        """What the user decided about an opening at `s` of wall `i`: its kind, its place, its swing."""
+        ops = [e for r in o.sources if r.format == "edit" and r.entity_handle in self.edits for e in self.history(self.edits[r.entity_handle])]
+        if any(e.op == "add_opening" for e in ops) or any(a <= s <= b for a, b in self.own.get(i, [])):
+            return {"kind", "place", "swing"}
+        ops = [e for e in ops if e.op == "set_opening"]
+        return ({"kind"} if any(e.kind != e.target.kind for e in ops) else set()) | (
+            {"place"} if any(max(math.dist(e.start, e.target.start), math.dist(e.end, e.target.end)) > self.c.outline_tol_mm for e in ops)
+            else set()) | ({"swing"} if any(e.swing for e in ops) else set())
 
     def on_walls(self, a: Pt, b: Pt, reach: float, inside: bool = False) -> list[tuple[int, Span, float]]:
         """Walls the line a-b runs along, nearest first: (wall, stretch, distance from the wall's body)."""
         out = []
-        for i in sorted(int(n) for n in self.wall_tree.query(LineString([a, b]), predicate="dwithin", distance=reach + self.tol)):
+        thinner = max((t - self.walls[i].t for i, t in self.was.items()), default=0.0)  # by the user; the drawing has the old faces
+        for i in sorted(int(n) for n in self.wall_tree.query(
+                LineString([a, b]), predicate="dwithin", distance=reach + self.tol + max(0.0, thinner) / 2)):
             w = self.walls[i]
+            was = self.was.get(i, w.t)
+            half = (was if inside else max(w.t, was)) / 2  # in a wall made thicker the old faces are no glass
             (sa, va), (sb, vb) = w.to(a), w.to(b)
             if abs(va - vb) > self.c.turned_ratio * abs(sa - sb):
                 continue
             v = abs(va + vb) / 2
-            if v > (w.t / 2 - self.tol if inside else w.t / 2 + reach):
+            if v > (half - self.tol if inside else half + reach):
                 continue
-            out.append((i, tuple(sorted((sa, sb))), max(0.0, v - w.t / 2) + v * 1e-6))
+            out.append((i, tuple(sorted((sa, sb))), max(0.0, v - half) + v * 1e-6))
         return sorted(out, key=lambda x: (x[2], x[0]))
 
     def swing_symbols(self) -> list[_Symbol]:
@@ -922,24 +978,24 @@ class _Run:
                 taken.add(j)
         for i, (w, span, o) in enumerate(self.openings):
             at = self.walls[w].at(sum(span) / 2)
-            if self.edited(o):
-                continue
+            by = self.edited(o, w, sum(span) / 2)
             if i not in got:
-                self.add("opening_without_symbol", f"The model has a {o.kind} here, but the drawing shows only a gap.", at, o.sources)
+                if not by & {"kind", "place"}:
+                    self.add("opening_without_symbol", f"The model has a {o.kind} here, but the drawing shows only a gap.", at, o.sources)
                 continue
             j, p = got[i]
             s, width = found[j], span[1] - span[0]
-            if s.kind != o.kind:
+            if s.kind != o.kind and "kind" not in by:
                 known = s.kind in ("door", "window")
                 self.add("opening_type_differs", f"The drawing shows a {s.kind} here, the model has a {o.kind}." if known else
                          f"The drawing does not say whether this is a door or a window; the model has a {o.kind}.", at, s.refs)
             loose = max(self.c.opening_tol_mm, self.c.opening_tol_ratio * width) if s.swing else max(self.tol, self.c.symbol_gap_mm)
             # a frame on one side only moves the middle by half of what it takes from the width
             shift, wide = (loose / 2, loose) if s.swing else (loose, 2 * loose)
-            if abs(sum(span) - sum(p)) / 2 > shift or abs(width - (p[1] - p[0])) > wide:
+            if "place" not in by and (abs(sum(span) - sum(p)) / 2 > shift or abs(width - (p[1] - p[0])) > wide):
                 self.add("opening_size_differs", f"This {o.kind} is {width:.0f} mm wide in the model and {p[1] - p[0]:.0f} mm in the "
                          f"drawing, {abs(sum(span) - sum(p)) / 2:.0f} mm apart.", at, s.refs)
-            if o.kind == "door" and s.leaves:
+            if o.kind == "door" and s.leaves and not by & {"kind", "swing"}:
                 if o.swing is None:
                     unhung.append((at, s.refs))
                 elif not self.hung_as(o, w, span, *s.leaves[s.places.index((w, p))]):
@@ -948,7 +1004,7 @@ class _Run:
             self.add("door_swing_missing", f"The drawing shows which way {len(unhung)} door{'s open' if len(unhung) > 1 else ' opens'}, "
                      "but the model does not.", unhung[0][0], [r for _, refs in unhung for r in refs])
         for j, s in enumerate(found):
-            if j not in taken and not self.excuse(s.at):
+            if j not in taken and not (any(self.users(w, sum(p) / 2) for w, p in s.places) if s.places else self.excuse(s.at)):
                 what = {"door": "a door", "window": "a window"}.get(s.kind or "", "a door or window")
                 self.add("symbol_without_opening", f"The drawing shows {what} here, but the model has none.", s.at, s.refs)
 
@@ -973,7 +1029,7 @@ class _Run:
 
     def named_openings(self) -> None:
         """A note such as SLIDING DOOR next to a wall names what is there."""
-        spots = [(self.walls[w].at(sum(p) / 2), o) for w, p, o in self.openings]
+        spots = [(self.walls[w].at(sum(p) / 2), o, self.edited(o, w, sum(p) / 2)) for w, p, o in self.openings]
         for t in self.d.texts:
             words = set(re.findall(r"[^\W\d_]+", t.text.upper()))
             kinds = {k for w, k in (*self.s.block_name_hints, *self.s.layer_name_hints) if w in words and k in ("door", "window")}
@@ -982,8 +1038,8 @@ class _Run:
                     self.wall_tree.query(at, predicate="dwithin", distance=self.c.note_reach_mm)):
                 continue
             kind = kinds.pop()
-            near = sorted((d, n) for n, (q, _) in enumerate(spots) if (d := math.dist(q, t.at)) <= self.c.note_reach_mm)
-            if not any(spots[n][1].kind == kind or self.edited(spots[n][1]) for _, n in near):
+            near = sorted((d, n) for n, (q, *_) in enumerate(spots) if (d := math.dist(q, t.at)) <= self.c.note_reach_mm)
+            if not any(spots[n][1].kind == kind or "kind" in spots[n][2] for _, n in near):
                 self.add("opening_note_differs", f"\"{t.text}\" is written here, but the model has no {kind} nearby.",
                          spots[near[0][1]][0] if near else t.at, [t.ref])
 
@@ -1010,12 +1066,12 @@ class _Run:
         for i, (r, p) in enumerate(rooms):
             at = p.representative_point().coords[0]
             here = inside.get(i, [])
-            if any(p.covers(q) for q in renamed):
-                continue
             names = {frozenset(w): t for t, w in reversed(here)}
             if len(here) > 1 and (len(names) > 1 or len({t.text for t, _ in here}) > 1 or self.far([t.at for t, _ in here])):
                 self.add("rooms_joined", f"One room in the model holds {len(here)} room names: "
                          f"{', '.join(t.text for t, _ in here)}. A wall between them may be missing.", at, [t.ref for t, _ in here])
+            if any(p.covers(q) for q in renamed):
+                continue  # the user chose the name, not the walls
             named = r.name_source == "source_extracted"
             if here and not any(t.text in r.name or r.name in t.text for t, _ in here) and not self.words(r.name) & {
                     x for _, w in here for x in w}:
