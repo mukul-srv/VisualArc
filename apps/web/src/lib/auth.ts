@@ -1,7 +1,7 @@
 import { send, type Result } from "./api";
 
 type Fetch = typeof fetch;
-export type User = { id: string; email: string; display_name: string; has_password: boolean };
+export type User = { id: string; email: string; display_name: string; has_password: boolean; consent_current?: boolean };
 export type Providers = { github: boolean; google: boolean };
 export const MIN_PASSWORD = 10; // mirrors the API rule; the API is the authority
 
@@ -82,6 +82,9 @@ export const me = async (f: Fetch = fetch): Promise<Result<User>> => {
   const r = await send<User>(() => f("/api/v1/auth/me", { credentials: "include" }));
   return r.ok && !r.id ? { ok: false, kind: "unauthorized", message: "not authenticated", issues: [] } : r;
 };
+
+// Records consent to the notice version the API holds now (asked again after the notice changes).
+export const acceptConsent = (f: Fetch = fetch) => send<User>(() => call("/consent", "POST", { consent: true }, f));
 
 export const logout = async (f: Fetch = fetch) => {
   try {

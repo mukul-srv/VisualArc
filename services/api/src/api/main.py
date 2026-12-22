@@ -45,7 +45,7 @@ def is_production() -> bool:
 
 
 def check_secrets() -> None:
-    auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
+    hops = auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
     if is_production():
         if not os.environ.get("SESSION_SECRET"):
             raise RuntimeError("SESSION_SECRET must be set (ENV=production)")
@@ -53,6 +53,9 @@ def check_secrets() -> None:
             raise RuntimeError("AUTH_COOKIE_SECURE must be true (ENV=production)")
         if verification.required() and not mail.configured():
             raise RuntimeError("SMTP_HOST must be set while email verification is required (ENV=production)")
+        if hops == 0 and os.environ.get("ALLOW_NO_PROXY") != "1":
+            raise RuntimeError("TRUSTED_PROXY_HOPS must be set (ENV=production): 0 collapses every client onto the proxy's "
+                               "address and breaks per-client rate limits; set ALLOW_NO_PROXY=1 only when no proxy is in front")
     if os.environ.get("SESSION_SECRET"):
         return
     if verification.required() or any(auth.configured_providers().values()):
@@ -126,13 +129,6 @@ app.add_middleware(logs.RequestLog)  # added first = innermost: CORS and session
 _ORIGINS = os.environ.get(
     "API_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
 )
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_ORIGINS.split(","),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
-)
 # signed cookie that only carries OAuth state/next across the provider redirect
 # shortcut: random per-process secret; set SESSION_SECRET when running several workers
 app.add_middleware(
@@ -142,6 +138,14 @@ app.add_middleware(
     max_age=600,
     same_site="lax",
     https_only=auth.cookie_secure(),
+)
+# last added = outermost, so CORS headers also land on session and error responses
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_ORIGINS.split(","),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type"],
 )
 app.include_router(auth_router)
 app.include_router(account_router)

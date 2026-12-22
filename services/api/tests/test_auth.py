@@ -1,4 +1,6 @@
 import re
+import time
+from collections import deque
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -508,3 +510,57 @@ def test_login_rehashes_an_outdated_hash(client, monkeypatch):
     with session() as db:
         new = db.scalar(select(UserRow.password_hash).where(UserRow.email == "rh@example.com"))
     assert new != old and not auth._hasher.check_needs_rehash(new)
+
+
+def test_email_backstop_lets_the_right_password_through_from_a_clean_ip(monkeypatch):
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "1000")
+    auth._fails.clear()
+    c = TestClient(app)
+    _register(c, "bs@example.com")
+    auth._fails["bs@example.com"] = deque([time.monotonic()] * auth._FAIL_LIMIT_EMAIL)
+    assert c.post(f"{A}/login", json={"email": "bs@example.com", "password": PW}).status_code == 200
+    assert c.post(f"{A}/login", json={"email": "bs@example.com", "password": "wrong password!"}).status_code == 429
+    auth._fails.clear()
+
+
+def test_register_over_a_verified_account_looks_like_a_new_one_and_notifies_the_owner(monkeypatch):
+    from api import verification
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "0")
+    c = TestClient(app)
+    _register(c, "owned@example.com")
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
+    notices = []
+    monkeypatch.setattr(verification, "send_notice", notices.append)
+    monkeypatch.setattr(verification, "send_code", lambda *a, **k: True)
+    r = _register(TestClient(app), "owned@example.com")
+    assert r.status_code == 202 and r.json()["verify"] is True
+    assert notices == ["owned@example.com"]
+
+
+def test_me_reports_stale_consent_and_consent_endpoint_renews_it(client):
+    _register(client, "cons@example.com")
+    assert client.get(f"{A}/me").json()["consent_current"] is True
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.email == "cons@example.com").values(consent_version="2020-01-01"))
+        db.commit()
+    assert client.get(f"{A}/me").json()["consent_current"] is False
+    assert client.post(f"{A}/consent", json={"consent": False}).status_code == 422
+    assert client.post(f"{A}/consent", json={"consent": True}).json()["consent_current"] is True
+    assert client.get(f"{A}/me").json()["consent_current"] is True
+
+
+def test_production_refuses_zero_proxy_hops_unless_allowed(monkeypatch):
+    from api.main import check_secrets
+
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("SESSION_SECRET", "x" * 32)
+    monkeypatch.setenv("AUTH_COOKIE_SECURE", "true")
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "0")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "0")
+    with pytest.raises(RuntimeError, match="TRUSTED_PROXY_HOPS"):
+        check_secrets()
+    monkeypatch.setenv("ALLOW_NO_PROXY", "1")
+    check_secrets()
+    monkeypatch.delenv("ALLOW_NO_PROXY")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
+    check_secrets()

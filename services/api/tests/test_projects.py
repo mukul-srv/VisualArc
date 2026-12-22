@@ -258,3 +258,11 @@ def test_project_list_is_paged_in_sql_newest_first(client):
     assert [p["id"] for p in first] == [full[0]["id"]]
     assert [p["id"] for p in client.get(f"{P}?limit=1&offset=1").json()] == [full[1]["id"]]
     assert client.get(f"{P}?limit=0").status_code == 422 and client.get(f"{P}?limit=501").status_code == 422
+
+
+def test_pinned_versions_have_a_hard_cap(client, monkeypatch):
+    monkeypatch.setenv("MAX_PINNED_VERSIONS", "2")
+    pid = _pid(client)
+    assert _add(client, pid, floor="G").status_code == 201
+    r = _add(client, pid, floor="First", elev=3000)
+    assert r.status_code == 422 and "floor-set versions" in r.text

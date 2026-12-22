@@ -102,3 +102,18 @@ def test_validation_message_has_no_pydantic_prefix(client):
     r = client.post(f"{A}/register", json={"email": "v@example.com", "password": "short"})
     assert r.status_code == 422
     assert not any(e["msg"].startswith("Value error") for e in r.json()["detail"])
+
+
+def test_reset_clears_the_login_lock_and_verifies_the_address(client, sent):
+    from api import auth
+    from api.db import UserRow
+    _user(client, "r9@reset.example")
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.email == "r9@reset.example").values(email_verified_at=None))
+        db.commit()
+    auth._record_fail("r9@reset.example", "1.1.1.1")
+    client.post(f"{A}/reset/request", json={"email": "r9@reset.example"})
+    assert client.post(f"{A}/reset", json={"email": "r9@reset.example", "code": _code(sent), "new_password": NEW}).status_code == 204
+    assert not [k for k in auth._fails if k.startswith("r9@reset.example")]
+    with session() as db:
+        assert db.scalar(select(UserRow.email_verified_at).where(UserRow.email == "r9@reset.example")) is not None
