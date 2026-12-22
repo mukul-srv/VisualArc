@@ -109,6 +109,61 @@ TEXT = TextSettings()
 
 
 @dataclass(frozen=True)
+class CheckThresholds:
+    """The drawing check (engine/check_drawing.py). PROVISIONAL: round values, tried on 14 real plans.
+    A looser value can hide a wrong wall or door; a tighter one only asks the user to look once more."""
+
+    max_seconds: float = 10.0  # the check's own budget; past it the model is `not checked`
+    max_block_depth: int = 8  # blocks in blocks; deeper is reported, not read
+    # A drawn face and the built face are the same line within this (over the 5 mm chord error of a drawn curve).
+    face_tol_mm: float = 6.0
+    face_tol_ratio: float = 0.04  # of the wall thickness
+    parallel_ratio: float = 0.01  # sideways per length: about half a degree
+    turned_ratio: float = 0.2  # the same for a door symbol, which may be drawn with its leaf slightly turned
+    bare_mm: float = 40.0  # a shorter stretch of face without a line is a pen gap
+    stub_mm: float = 60.0  # wall lines shorter than this in all, outside every wall, are an overshoot
+    group_mm: float = 300.0  # loose wall lines this close are one finding,
+    group_max_mm: float = 2000.0  # which covers at most this much of the plan, so its place still tells where to look
+    # Doors and windows
+    symbol_gap_mm: float = 25.0  # lines of one symbol are this close; also the play of a drawn rectangle in its gap
+    opening_min_mm: float = 300.0  # a narrower line in a wall is no door or window
+    opening_mm: tuple[float, float] = (400.0, 4000.0)  # a possible median width of the doors and windows of a plan
+    swing_radius_mm: tuple[float, float] = (400.0, 2000.0)  # one door leaf
+    swing_reach_ratio: float = 0.75  # of the wall thickness: a hinge this far from the wall's face still belongs to it
+    leaf_meet_ratio: float = 0.15  # of the leaf: two leaves that end this close are one double door
+    opening_tol_mm: float = 60.0  # a swing is drawn from the frame, so it is a little narrower than the gap
+    opening_tol_ratio: float = 0.07  # of the opening's width
+    # Rooms
+    space_min_mm: float = 500.0  # a closed space narrower than this is a shaft or a wall cavity
+    # Words that name a room in a label, with Settings.room_words. A label outside this list is only ever "unsure".
+    room_words: tuple[str, ...] = (
+        "BED", "MASTER", "GUEST", "STAIR", "STAIRS", "STORAGE", "UTILITY", "WC", "WARDROBE", "ENTRY", "ENTRANCE", "CORRIDOR",
+        "PASSAGE", "FAMILY", "POWDER", "MAJLIS", "MAID", "PRAYER", "GYM", "DEN", "MUDROOM", "VERANDA", "VERANDAH", "PATIO",
+        "DECK", "GARDEN", "ROOM", "DRESSING", "SHOWER",
+        "ZIMMER", "WOHNEN", "WOHNZIMMER", "SCHLAFEN", "SCHLAFZIMMER", "KINDERZIMMER", "KIND", "KÜCHE", "BAD", "FLUR", "DIELE",
+        "ESSEN", "ABSTELLRAUM", "HWR", "GARDEROBE", "BÜRO", "EINGANG", "TERRASSE", "BALKON", "WINDFANG", "KELLER",
+        "SALA", "QUARTO", "SUITE", "SUÍTE", "COZINHA", "BANHEIRO", "BANHO", "LAVABO", "VARANDA", "GARAGEM", "ESCRITÓRIO",
+        "DORMITORIO", "COCINA", "BAÑO", "COMEDOR", "ESTAR", "PASILLO", "TERRAZA", "LAVANDERIA",
+        "CHAMBRE", "CUISINE", "SALON", "SÉJOUR", "COULOIR", "TOILETTES",
+        "КУХНЯ", "СПАЛЬНЯ", "ГОСТИНАЯ", "КОРИДОР", "ВАННАЯ", "САНУЗЕЛ", "ВЕРАНДА", "ТЕРРАСА", "БАЛКОН", "ПРИХОЖАЯ", "ТУАЛЕТ",
+        "ХОЛЛ", "ДЕТСКАЯ", "СПАЛНЯ", "БАНЯ", "ХОЛ", "АНТРЕ", "ТРАПЕЗАРИЯ", "ДНЕВНА", "МОКРО", "КИЛЕР", "ТЕРАСА", "КОМНАТА", "ГАРАЖ", "ТАМБУР", "КЛАДОВАЯ",
+    )
+    garden_words: tuple[str, ...] = ("GARDEN", "PATIO", "YARD")  # never built, so their label outside every room is right
+    label_max_chars: int = 40  # longer text is a note, not a name
+    note_reach_mm: float = 1200.0  # a note such as SLIDING DOOR stands this close to what it names
+    # Scale
+    scale_min_dimensions: int = 2  # one written length may be a slip; two that agree prove the scale
+    scale_tol_ratio: float = 0.01  # rounding of a written length
+    building_mm: tuple[float, float] = (2000.0, 100_000.0)  # the longest side of one floor
+    # Left over: double lines at least this long and at most this far apart, on a layer nobody read
+    pair_min_mm: float = 1500.0
+    pair_max_mm: float = 400.0
+
+
+CHECK = CheckThresholds()
+
+
+@dataclass(frozen=True)
 class Settings:
     # Layer names of the MVP-0 convention. Matched case-insensitively (the reader
     # upper-cases the entity's layer), so these must be written in upper case.

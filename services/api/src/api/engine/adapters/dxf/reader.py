@@ -59,6 +59,7 @@ from api.engine.canonical.model import (
     Suggestion,
     Wall,
 )
+from api.engine.check_drawing import check_drawing
 from api.engine.conventions import layer_hint, layer_hint_role
 from api.engine.edits import (
     COORD_MAX,
@@ -2061,11 +2062,19 @@ def read_dxf(
         issues += build_facade(floor, True, settings).issues  # a floor read alone is its building's lowest, as the GLB export sees it
     if inferred_walls or reading.source:  # a drawing read as drawn keeps one issue per finding
         issues = _aggregate(issues, settings)
+    frame = [CheckFloor(floor_id=floor.id, scale=drawing_scale, offset=(ox, oy))]
+    if blank:
+        check = Check(floors=frame, reason="This floor was traced by hand, so there is no drawing to compare it with.")
+    elif scale_from_user:  # the document is our own conversion: it cannot disprove what the conversion lost
+        check = Check(floors=frame, reason="A PDF or picture has no wall layers to compare the model with.")
+    else:
+        check = check_drawing(
+            doc, floor, scale=drawing_scale, offset=(ox, oy), handles=only, read_by_shape=inferred_walls,
+            wall_layers={strip_floor_prefix(s.layer, settings) for s in auto.segments} if inferred_walls else wall_layers,
+            opening_layers=opening_kind, scale_proven=from_user, scoped=scope is not None, issues=issues, edits=edits,
+            edit_ids=edit_ids, settings=settings)
     return Project(
         **project, buildings=[Building(id="bldg-0", floors=[floor])], issues=issues,
         parameters=parameters,
-        check=Check(
-            reason="The drawing check is not available yet, so this model has not been compared with its drawing.",
-            floors=[CheckFloor(floor_id=floor.id, scale=drawing_scale, offset=(ox, oy))],
-        ),
+        check=check,
     )

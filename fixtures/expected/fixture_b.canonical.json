@@ -668,9 +668,17 @@
     }
   },
   "check": {
-    "completed": false,
-    "findings": [],
-    "reason": "The drawing check is not available yet, so this model has not been compared with its drawing.",
+    "completed": true,
+    "findings": [
+      {
+        "code": "scale_not_proven",
+        "message": "Nothing in the drawing proves its real size. Confirm one length.",
+        "floor_id": "floor-0",
+        "position": null,
+        "sources": []
+      }
+    ],
+    "reason": null,
     "floors": [
       {
         "floor_id": "floor-0",
@@ -681,6 +689,6 @@
         ]
       }
     ],
-    "status": "not_checked"
+    "status": "to_check"
   }
 }
