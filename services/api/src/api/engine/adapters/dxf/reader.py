@@ -2089,7 +2089,8 @@ def read_dxf(
         check = Check(floors=frame, reason="A PDF or picture has no wall layers to compare the model with.")
     else:
         check = check_drawing(
-            doc, floor, scale=drawing_scale, offset=(ox, oy), handles=only, read_by_shape=inferred_walls,
+            doc, floor, scale=drawing_scale, offset=(ox, oy), handles=only, elsewhere=scope.others if scope else (),
+            read_by_shape=inferred_walls,
             wall_layers={strip_floor_prefix(s.layer, settings) for s in auto.segments} if inferred_walls else wall_layers,
             opening_layers=opening_kind, scale_proven=from_user, slabs_wanted=bool(slab_param), issues=issues, edits=edits,
             settings=settings)

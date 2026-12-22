@@ -567,3 +567,17 @@ def test_a_new_room_name_does_not_excuse_two_rooms_in_one(read):
     assert read(doc, edits=ops).check.findings == []
     whole = lambda f: {"rooms": [f.rooms[0].model_copy(update={"polygon": [(200, 200), (7800, 200), (7800, 4800), (200, 4800)]})]}
     assert "rooms_joined" in _codes(read(doc, edits=ops, alter=whole))
+
+
+def test_another_built_floor_of_the_file_is_not_left_out(read):
+    doc = _draw()
+    msp = doc.modelspace()
+    own = frozenset(e.dxf.handle for e in msp)
+    for r in (0, 200):
+        msp.add_lwpolyline(_box(30000 + r, r, 36000 - r, 5000 - r), close=True, dxfattribs={"layer": "A-WALL"})
+    first = frozenset(e.dxf.handle for e in msp) - own
+    p = read(doc, scope=FloorScope(own, (0, 0), (), first))
+    assert p.check.findings == [] and p.check.status == "checked"
+    msp.add_lwpolyline(_box(50000, 0, 50100, 4000), close=True, dxfattribs={"layer": "A-WALL"})  # in no floor
+    p = read(doc, scope=FloorScope(own, (0, 0), (), first))
+    assert _near(p, "outside_floors", 50000, 2000, 3000)

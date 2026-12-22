@@ -135,13 +135,14 @@ class _Symbol:
 def check_drawing(
     doc, floor: Floor, *, scale: float, offset: Pt, handles: Collection[str] | None, wall_layers: Collection[str],
     opening_layers: dict[str, str], read_by_shape: bool, scale_proven: bool, slabs_wanted: bool, issues: Sequence[Issue] = (),
-    edits: Sequence = (), settings: Settings = DEFAULTS, limits: CheckThresholds = CHECK,
+    edits: Sequence = (), elsewhere: Collection[str] = (), settings: Settings = DEFAULTS, limits: CheckThresholds = CHECK,
 ) -> Check:
-    """Compare `floor` with the raw entities of `doc`. Never raises and never passes for lack of evidence."""
+    """Compare `floor` with the raw entities of `doc`. Never raises and never passes for lack of evidence.
+    `elsewhere`: entities that belong to other built floors, each with a check of its own."""
     floors = [CheckFloor(floor_id=floor.id, scale=scale, offset=offset)]
     try:
         run = _Run(doc, floor, scale, offset, handles, {w.upper() for w in wall_layers}, opening_layers, read_by_shape,
-                   scale_proven, slabs_wanted, issues, edits, settings, limits)
+                   scale_proven, slabs_wanted, issues, edits, elsewhere, settings, limits)
         reason = run.all()
     except _OutOfTime:
         return Check(floors=floors, reason="The drawing check took too long, so the model was not compared with its drawing.")
@@ -248,8 +249,8 @@ def _near(boxes: Sequence[tuple[float, float, float, float]], reach: float, size
 
 class _Run:
     def __init__(self, doc, floor, scale, offset, handles, wall_layers, opening_layers, read_by_shape, scale_proven,
-                 slabs_wanted, issues, edits, settings, limits):
-        self.doc, self.floor, self.k, self.offset, self.handles = doc, floor, scale, offset, handles
+                 slabs_wanted, issues, edits, elsewhere, settings, limits):
+        self.doc, self.floor, self.k, self.offset, self.handles, self.elsewhere = doc, floor, scale, offset, handles, elsewhere
         self.wall_layers, self.opening_layers, self.read_by_shape = wall_layers, opening_layers, read_by_shape
         self.scale_proven, self.slabs_wanted, self.issues = scale_proven, slabs_wanted, issues
         missed = {r.entity_handle for i in issues if i.code in ("edit_target_missing", "edit_wall_not_built") for r in i.sources}
@@ -1198,8 +1199,8 @@ class _Run:
                      "or columns but were not read as such.", _on(far.a, far.b, far.length / 2), [s.ref for s in lost])
         if self.handles is None:
             return
-        # The rest of the file. It may be another floor of the same building, which its own check looks at, but this one cannot know.
-        rest = self.read(lambda h: h not in self.handles)
+        # The rest of the file, without the floors that are built from it too.
+        rest = self.read(lambda h: h not in self.handles and h not in self.elsewhere)
         lost = [s for s in rest.segs if self.role(s.layer) == "wall"] + [s for _, group in self.unread(rest) for s in group]
         if lost:
             self.add("outside_floors", f"{len(lost)} wall lines of the drawing are not part of this floor. Check that nothing "

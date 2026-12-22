@@ -325,7 +325,7 @@ def _add_floor(
                 **_scale_entry(gid),
                 "scope": None if scope is None else {
                     "handles": sorted(scope.handles), "offset": list(scope.offset),
-                    "notes": [i.model_dump(mode="json") for i in scope.notes]},
+                    "notes": [i.model_dump(mode="json") for i in scope.notes], "others": sorted(scope.others)},
             }
             if detached:
                 row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=True, need="editor")
@@ -822,7 +822,7 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
     sc = f.get("scope")
     scope = None if sc is None else FloorScope(
         frozenset(sc["handles"]), tuple(sc["offset"]),
-        tuple(Issue.model_validate(i) for i in sc["notes"]))
+        tuple(Issue.model_validate(i) for i in sc["notes"]), frozenset(sc.get("others", ())))
     stairs = _stairs_below(db, list(floors), f)
     if detached:
         db.rollback()

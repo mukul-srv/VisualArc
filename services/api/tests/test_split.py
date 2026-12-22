@@ -403,3 +403,18 @@ def test_block_inserted_with_zero_scale_does_not_crash_the_reader(tmp_path):
     assert result.buildings
     (note,) = [i for i in result.issues if i.code == "insert_zero_scale"]
     assert note.severity == "warning" and "TITLE" in note.message and note.sources
+
+
+def test_the_check_of_a_floor_knows_the_other_built_floors(client):
+    """Also after the project is built again: the floors a split built are not left out, an excluded one is."""
+    def outside(out):
+        return ["outside_floors" in {f["code"] for f in client.get(x["artifacts"]["canonical"]).json()["check"]["findings"]}
+                for x in out["floors"]]
+
+    pre = _upload(client)
+    both = _post(client, pre, _body(pre))
+    assert both.status_code == 201 and outside(both.json()) == [False, False]
+    body = _body(pre)
+    body["floors"][1]["exclude"] = True
+    one = _post(client, pre, body)
+    assert one.status_code == 201 and outside(one.json()) == [True]
