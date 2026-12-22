@@ -13,13 +13,13 @@ from typing import Literal, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from api.access import owned
 from api.auth import CurrentUser, current_user, user_rate_limit
-from api.db import GenerationRow, UploadRow, session
+from api.db import GenerationRow, JobRow, UploadRow, session
 from api.engine.adapters.dwg.convert import convert_in_place, is_dwg
 from api.engine.adapters.dxf.inspect import build_inventory
 from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf, read_scale
@@ -40,18 +40,24 @@ from api.generations import (
 from api.layer_conventions import preflight, save_conventions
 from api.pipeline import has_blocking
 from api.projects import FloorRequest, add_floor, create_project, record_version
-from api.storage import new_id, upload_key, upload_path
+from api.storage import data_dir, new_id, upload_key, upload_path
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(current_user)])
 
 
 
-async def _save(request: Request, limit: int) -> int:
-    """Stream the body to disk; reject as soon as it exceeds `limit` bytes."""
+def _kind(path) -> str:
+    return "pdf" if is_pdf(path) else "dwg" if is_dwg(path) else "ifc" if is_ifc(path) else "dxf"
+
+
+async def _save(request: Request, limit: int, caps: dict[str, int] | None = None) -> int:
+    """Stream the body to disk; reject as soon as it exceeds `limit` bytes. With `caps` (cap per kind) the limit
+    drops to the kind's own cap once the first KB shows what the file is: no streaming 50 MB of junk to a 20 MB kind."""
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit:
         raise HTTPException(413, f"file exceeds the {limit / 2**20:g} MB limit")
     size = 0
+    sniffed = caps is None
     path = request.state.path
     with path.open("wb") as f:
         async for chunk in request.stream():
@@ -59,6 +65,12 @@ async def _save(request: Request, limit: int) -> int:
             if size > limit:
                 raise HTTPException(413, f"file exceeds the {limit / 2**20:g} MB limit")
             f.write(chunk)
+            if not sniffed and size >= 1024:  # every sniff reads at most 1 KB
+                f.flush()
+                kind = _kind(path)
+                sniffed, limit = True, min(limit, caps[kind])
+                if size > limit:
+                    raise HTTPException(413, f"a {kind.upper()} file is limited to {limit / 2**20:g} MB")
     return size
 
 
@@ -115,10 +127,36 @@ def _split_result(v: dict) -> dict:
 def _check_quota(user_id: str) -> None:
     with session() as db:
         # only uploads no model was built from yet: used ones are history, not a lifetime cap
-        used = select(1).where(GenerationRow.request["upload_id"].astext == UploadRow.id)
-        if db.scalar(select(func.count()).select_from(UploadRow).where(
-                UploadRow.owner_id == user_id, ~used.exists())) >= int(os.environ.get("MAX_USER_UPLOADS", "100")):
+        if db.scalar(select(func.count()).select_from(UploadRow).where(_unused(user_id))) >= int(os.environ.get("MAX_USER_UPLOADS", "100")):
             raise HTTPException(429, "too many uploads stored for this account")
+
+
+def _unused(user_id: str):
+    """Uploads no model was built from yet: the ones that count towards the quota."""
+    used = select(1).where(GenerationRow.request["upload_id"].astext == UploadRow.id)
+    return (UploadRow.owner_id == user_id) & ~used.exists()
+
+
+@router.get("/uploads")
+def list_uploads(user: CurrentUser) -> dict:
+    """The caller's stored uploads that still count towards the quota, newest first."""
+    with session() as db:
+        rows = db.scalars(select(UploadRow).where(_unused(user.id)).order_by(UploadRow.created_at.desc()))
+        return {"uploads": [{"id": r.id, "filename": r.filename, "created_at": r.created_at.isoformat()} for r in rows]}
+
+
+@router.delete("/uploads/{upload_id}", status_code=204)
+def delete_upload(upload_id: str, user: CurrentUser) -> Response:
+    """Free a quota slot: remove the upload row and its files (the DXF/PDF and sidecars)."""
+    with session() as db, db.begin():
+        owned(db, UploadRow, upload_id, user.id, "unknown upload_id")
+        if db.scalar(select(func.count()).select_from(JobRow).where(
+                JobRow.request["upload_id"].astext == upload_id, JobRow.status.in_(("queued", "running")))):
+            raise HTTPException(409, "this upload is being used by a running job")
+        db.execute(delete(UploadRow).where(UploadRow.id == upload_id))
+    for f in data_dir().glob(f"{upload_id}.dxf*"):
+        f.unlink(missing_ok=True)
+    return Response(status_code=204)
 
 
 def _record_upload(upload_id: str, user_id: str, filename: str | None) -> None:
@@ -176,11 +214,11 @@ async def create_upload(request: Request, user: CurrentUser, filename: str | Non
         # kind is known only from the content: stream to the largest cap, then hold the file to its own kind's cap
         caps = {"dxf": DEFAULTS.max_dxf_bytes, "dwg": DEFAULTS.max_dwg_bytes,
                 "pdf": DEFAULTS.max_pdf_bytes, "ifc": DEFAULTS.max_ifc_bytes}
-        size = await _save(request, max(caps.values()))
+        size = await _save(request, max(caps.values()), caps)
         if not size:
             raise HTTPException(422, "empty upload: send the file as the request body")
         _refuse_containers(path)
-        kind = "pdf" if is_pdf(path) else "dwg" if is_dwg(path) else "ifc" if is_ifc(path) else "dxf"
+        kind = _kind(path)
         if size > caps[kind]:
             raise HTTPException(413, f"a {kind.upper()} file is limited to {caps[kind] / 2**20:g} MB; "
                                      f"this one is {size / 2**20:.1f} MB")
