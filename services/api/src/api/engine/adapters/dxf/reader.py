@@ -1373,16 +1373,17 @@ def read_dxf(
         with_swing = {a.ref.entity_handle for a in arcs_drawn}
         firm = [m for m in markers if m.ref.entity_handle not in with_swing]
         _, first, _ = resolve(segments, firm)
-        found, symbol_issues = read_symbols(first.walls, first.openings, lines, arcs_drawn, settings)
-        drawn_markers = markers
-        while True:  # a symbol that makes no opening on its wall must not leave the wall cut
-            read = {m.ref.entity_handle for m in found}
-            markers = [m for m in drawn_markers if m.ref.entity_handle not in read] + found
+        found, symbol_issues = read_symbols(first, lines, arcs_drawn, settings)
+        drawn_markers, drawn_segments = markers, segments
+        while True:  # a symbol that makes no opening must leave the walls and the other markers as they were
+            read = {m.ref.entity_handle for m, _ in found}
+            markers = [m for m in drawn_markers if m.ref.entity_handle not in read] + [m for m, _ in found]
+            segments = drawn_segments + [s for _, own in found for s in own]
             made = {id(o.marker) for o in resolve(segments, markers)[1].openings} if found else set()
-            if all(id(m) in made for m in found):
+            if all(id(m) in made for m, _ in found):
                 break
-            lost_symbols += [m.ref for m in found if id(m) not in made]
-            found = [m for m in found if id(m) in made]
+            lost_symbols += [m.ref for m, _ in found if id(m) not in made]
+            found = [f for f in found if id(f[0]) in made]
         issues += symbol_issues
         if lost_symbols:
             issues.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=lost_symbols[:ref_cap],
