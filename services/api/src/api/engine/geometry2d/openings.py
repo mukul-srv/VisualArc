@@ -422,10 +422,11 @@ def cut_walls_at_markers(
     marker bounds, leaving the gap the marker then fills. Reported as a warning with the wall that was cut.
     A marker that only partly overlaps the wall, sits off the faces, or is at a wall end is left alone
     (the usual issues apply), and so are two lines shorter than they are apart: the jambs of a gap, not the faces
-    of a wall. Nothing else is changed. A `guessed` marker (one put back `as_built`) needs no cut: it is placed again."""
+    of a wall. Nothing else is changed. A `guessed` marker (one put back `as_built`) needs no cut: it is placed again,
+    and a `placed` one lies in the wall as it is."""
     tol, issues, segs = settings.tolerance_mm, [], list(segments)
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
-    for m in sorted((m for m in markers if not m.guessed), key=_rank):
+    for m in sorted((m for m in markers if not (m.guessed or m.placed)), key=_rank):
         x0, y0, x1, y1 = m.rect
         hits = []
         for axis, (c0, c1), (lo, hi) in (("h", (y0, y1), (x0, x1)), ("v", (x0, x1), (y0, y1))):
@@ -908,7 +909,7 @@ def cut_walls_at_turned_markers(
     tol = settings.diagonal_tol_mm
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
     segs, issues = list(segments), []
-    for m in sorted((m for m in markers if m.quad is not None and not m.guessed), key=_rank):
+    for m in sorted((m for m in markers if m.quad is not None and not (m.guessed or m.placed)), key=_rank):
         q = m.quad
         edges = [math.dist(q[i], q[(i + 1) % 4]) for i in (0, 1)]
         fits = [k for k in (0, 1) if thk_min - tol <= edges[1 - k] <= thk_max + tol]  # k: the edge along the wall
@@ -1168,7 +1169,7 @@ def as_built(markers: list[Marker], res: Resolution, new_walls: bool = False) ->
     moves a wall) a marker on no wall stays: that wall may be its own."""
     built: dict[SourceRef, list[Marker]] = {}
     for m in (o.marker for o in res.openings):
-        if (m.placed or m.guessed) and not m.pane:
+        if (m.placed or m.guessed) and not (m.pane or m.inferred):  # one read from a symbol is in its place as it is
             built.setdefault(m.ref, []).append(replace(m, placed=False, guessed=True))
     made = {o.marker.ref for o in res.openings}
     code = {r: i.code for i in reversed(res.issues) for r in i.sources[1:]} | {i.sources[0]: i.code for i in reversed(res.issues) if i.sources}

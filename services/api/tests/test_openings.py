@@ -400,8 +400,9 @@ def test_8_door_swing_arc_at_the_gap_makes_it_a_door(tmp_path):
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     (o,) = _floor(p).openings
     assert o.kind == "door" and (o.sill_height.value, o.sill_height.source) == (0, "defaulted")
-    note = _issue(p, "unmarked_gap_bridged")
-    assert "door opening" in note.message and "door-swing arc is centred at" in note.message
+    note = _issue(p, "opening_from_symbol")  # the gap is named once, by what its symbol says
+    assert note.severity == "warning" and "door" in note.message and "swing arc" in note.message
+    assert "unmarked_gap_bridged" not in _codes(p) and o.width.source == "inferred"
     assert "orphan_door_swing" not in _codes(p)  # the arc now sits on the opening it belongs to
 
 
