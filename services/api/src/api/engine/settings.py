@@ -109,6 +109,132 @@ TEXT = TextSettings()
 
 
 @dataclass(frozen=True)
+class CheckThresholds:
+    """The drawing check (engine/check_drawing.py). PROVISIONAL: round values, tried on 14 real plans.
+    A looser value can hide a wrong wall or door; a tighter one only asks the user to look once more."""
+
+    max_seconds: float = 10.0  # the check's own budget; past it the model is `not checked`
+    max_block_depth: int = 8  # blocks in blocks; deeper is reported, not read
+    # A drawn face and the built face are the same line within this (over the 5 mm chord error of a drawn curve).
+    face_tol_mm: float = 6.0
+    face_tol_ratio: float = 0.04  # of the wall thickness
+    parallel_ratio: float = 0.01  # sideways per length: about half a degree
+    turned_ratio: float = 0.2  # the same for a door symbol, which may be drawn with its leaf slightly turned
+    near_tols: float = 2.0  # tolerances: a line this close to the end of a stretch is that end
+    beyond_tols: float = 4.0  # tolerances: where to look for faces that run on past the end of a wall
+    half_ratio: float = 0.5  # of the smaller: two stretches that share this much are about the same thing
+    single_line_ratio: float = 0.9  # of a wall: one line along its middle is all that is drawn of it
+    same_wall_ratio: float = 0.9  # of the smaller wall: two walls that share this much area are one wall twice
+    outline_tol_mm: float = 1.0  # jogs of the built outline up to this are rounding
+    smooth_turn_deg: float = 30.0  # pieces of a line that turn less than this go on as one curve
+    tick_every: int = 200  # items between two looks at the clock
+    bare_mm: float = 40.0  # a shorter stretch of face without a line is a pen gap
+    treads_min: int = 4  # this many equal lines at the steps of a stair (Settings.tread_spacing_mm) are treads, not walls
+    stub_mm: float = 60.0  # wall lines shorter than this in all, outside every wall, are an overshoot
+    group_mm: float = 300.0  # loose wall lines this close are one finding,
+    group_max_mm: float = 2000.0  # which covers at most this much of the plan, so its place still tells where to look
+    # Doors and windows
+    symbol_gap_mm: float = 25.0  # lines of one symbol are this close; also the play of a drawn rectangle in its gap
+    opening_min_mm: float = 300.0  # a narrower line in a wall is no door or window
+    opening_mm: tuple[float, float] = (400.0, 4000.0)  # a possible median width of the doors and windows of a plan
+    swing_radius_mm: tuple[float, float] = (400.0, 2000.0)  # one door leaf
+    # An arc of another turn or size is a door only with its leaf drawn: a line from its centre to its open end.
+    loose_swing_span_deg: tuple[float, float] = (20.0, 200.0)
+    loose_swing_radius_mm: tuple[float, float] = (250.0, 2500.0)
+    swing_reach_ratio: float = 0.75  # of the wall thickness: a hinge this far from the wall's face still belongs to it
+    leaf_meet_ratio: float = 0.15  # of the leaf: two leaves that end this close are one double door
+    opening_tol_mm: float = 60.0  # a swing is drawn from the frame, so it is a little narrower than the gap
+    opening_tol_ratio: float = 0.07  # of the opening's width
+    # Rooms
+    floor_gap_mm: float = 200.0  # a strip without floor narrower than this is a threshold or a wall face
+    space_min_mm: float = 500.0  # a closed space narrower than this is a shaft or a wall cavity
+    # Words that name a room in a label, with Settings.room_words. A label outside this list is only ever "unsure".
+    room_words: tuple[str, ...] = (
+        "BED", "MASTER", "GUEST", "STAIR", "STAIRS", "STORAGE", "UTILITY", "WC", "WARDROBE", "ENTRY", "ENTRANCE", "CORRIDOR",
+        "PASSAGE", "FAMILY", "POWDER", "MAJLIS", "MAID", "PRAYER", "GYM", "DEN", "MUDROOM", "VERANDA", "VERANDAH", "PATIO",
+        "DECK", "GARDEN", "ROOM", "DRESSING", "SHOWER",
+        "ZIMMER", "WOHNEN", "WOHNZIMMER", "SCHLAFEN", "SCHLAFZIMMER", "KINDERZIMMER", "KIND", "KÜCHE", "BAD", "FLUR", "DIELE",
+        "ESSEN", "ABSTELLRAUM", "HWR", "GARDEROBE", "BÜRO", "EINGANG", "TERRASSE", "BALKON", "WINDFANG", "KELLER",
+        "SALA", "QUARTO", "SUITE", "SUÍTE", "COZINHA", "BANHEIRO", "BANHO", "LAVABO", "VARANDA", "GARAGEM", "ESCRITÓRIO",
+        "DORMITORIO", "COCINA", "BAÑO", "COMEDOR", "ESTAR", "PASILLO", "TERRAZA", "LAVANDERIA",
+        "CHAMBRE", "CUISINE", "SALON", "SÉJOUR", "COULOIR", "TOILETTES",
+        "КУХНЯ", "СПАЛЬНЯ", "ГОСТИНАЯ", "КОРИДОР", "ВАННАЯ", "САНУЗЕЛ", "ВЕРАНДА", "ТЕРРАСА", "БАЛКОН", "ПРИХОЖАЯ", "ТУАЛЕТ",
+        "ХОЛЛ", "ДЕТСКАЯ", "СПАЛНЯ", "БАНЯ", "ХОЛ", "ТРАПЕЗАРИЯ", "ТЕРАСА", "КОМНАТА", "ГАРАЖ", "ТАМБУР", "КЛАДОВАЯ",
+    )
+    garden_words: tuple[str, ...] = ("GARDEN", "PATIO", "YARD")  # never built, so their label outside every room is right
+    label_max_chars: int = 40  # longer text is a note, not a name
+    name_max_words: int = 3  # a text of more words that holds no room word is a note
+    title_words: tuple[str, ...] = (  # of the drawing or its surroundings, not of a room
+        "PLAN", "FLOOR", "LEVEL", "SCALE", "SECTION", "ELEVATION", "NOTES", "DRAWING", "FFL", "SSL", "STREET", "ENTRANCE",
+        "GRUNDRISS", "GESCHOSS", "ERDGESCHOSS", "OBERGESCHOSS", "MASSSTAB", "SCHNITT", "ANSICHT", "PLANTA", "ESCALA", "CORTE",
+        "ПЛАН", "ЭТАЖ", "ЕТАЖ", "МАСШТАБ", "МАЩАБ",
+    )
+    letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
+    machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
+    note_reach_mm: float = 1200.0  # a note such as SLIDING DOOR stands this close to what it names
+    # Scale
+    scale_min_dimensions: int = 2  # one written length may be a slip; two that agree prove the scale
+    scale_tol_ratio: float = 0.01  # rounding of a written length
+    # A number with other words (9000 TYP) contradicts what it measures only between these: 3 STEPS is no length.
+    loose_number_ratio: tuple[float, float] = (0.2, 5.0)
+    building_mm: tuple[float, float] = (2000.0, 100_000.0)  # the longest side of one floor
+    # Left over: double lines as far apart as the faces of a wall, on a layer nobody read as walls
+    pair_min_mm: float = 1500.0
+    lone_space_mm: float = 1500.0  # a space this wide, closed by double lines on a notes layer beside the plan, is a building
+    door_gap_mm: float = 1200.0  # a door gap this wide leaves such a space closed
+    pair_joined_min_mm: float = 1000.0  # the same where the line starts at a wall that was built
+    sill_mm: float = 300.0  # the sill or the opened sash of a window reaches this far from its wall
+    axis_linetypes: tuple[str, ...] = ("*CENTER*", "*DASHDOT*", "*DASH_DOT*", "*MITTE*", "*EIXO*")
+    # How a word of a layer or block name starts that says its lines are no part of the building. Everything else that the
+    # model does not show is reported (`drawn_not_used`), so a word belongs here only if no wall, opening or stair is drawn under it.
+    harmless_words: tuple[str, ...] = (
+        "FURN", "MOEB", "MÖB", "MOB", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "TABLE", "DESK", "CARPET", "RUG",
+        "FIXT", "SANI", "SANR", "PLUMB", "PFIX", "LOUCA", "LOUÇA", "САНТЕХ", "TOILET", "SINK", "BATHTUB", "SHOWER", "BASIN",
+        "EQPM", "EQUIP", "APPL", "KITCHEN", "KÜCHE", "CASE", "ELEC", "LITE", "LIGHT", "POWR", "HVAC", "MECH",
+        "AXIS", "AXES", "ACHSE", "EIXO", "EJE", "ОСИ", "GRID", "ANNO", "NOTE", "TEXT", "SYMB", "TAG", "LEGEND", "COTA", "BEMASS",
+        "TITLE", "TTLB", "BORDER", "SHEET", "LOGO", "SCHRIFTFELD", "CARIMBO", "MARGEN", "MARGEM", "NORTH", "VIEWPORT", "VPORT",
+        "AREA", "FLOR", "FINISH", "TILE", "PAVE", "PISO", "CLNG", "CEILING",
+        "SITE", "KERB", "CURB", "ROAD", "PLOT", "PROPERTY", "PLANTS", "PLANTING", "TREE", "LANDSC", "GRASS", "VEGET", "CARS", "PEOPLE",
+    )
+    harmless_blocks: tuple[str, ...] = ("BED", "WC", "TUB", "COUCH", "STOVE", "FRIDGE", "LAVATORY", "WARDROBE", "ARMCHAIR")
+    stair_words: tuple[str, ...] = ("STAIR", "STRS", "TREPP", "ESCAL", "ESCAD", "SCALA", "STEP", "TREAD", "ЛЕСТН", "TUER", "TÜR",
+                                    "FENST", "PUERTA", "PORTE", "FENETRE", "GLAS", "GLAZ", "VIDR", "ДВЕР", "ОКН")
+    # Words in a layer name that say walls or columns, with the "wall" words of Settings.layer_name_hints
+    solid_words: tuple[str, ...] = (
+        "PARTITION", "PARTICION", "PARTICIÓN", "TABIQUE", "WAND", "WÄNDE", "WAENDE", "MAUER", "MUR", "CLOISON", "PARETE", "PARETI",
+        "СТЕН", "ПЕРЕГОРОД", "COLUMN", "COLS", "PILLAR", "PILAR", "COLUMNA", "COLUNA", "STÜTZE", "STUETZE", "POTEAU", "КОЛОНН",
+    )
+
+    # Notes of the reader that leave a model `checked`; every other code, a new one too, keeps it from that until it is answered.
+    harmless_notes: tuple[str, ...] = (
+        # heights, roofs and looks: no plan shows them, so there is nothing to compare
+        "elevation_defaulted", "ceiling_height_defaulted", "ceiling_above_walls", "walls_above_ceiling", "wall_height_defaulted",
+        "wall_height_below_standard", "slab_thickness_defaulted", "opening_dimension_defaulted", "opening_detail_skipped",
+        "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed",
+        "facade_entrance_inferred", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
+        # what the check compares itself, on its own evidence
+        "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred",
+        "floor_boundary_not_inferred", "unpaired_segment", "noise_segments_skipped", "overlapping_wall_lines", "wall_gap_healed",
+        "wall_end_caps_consumed", "wall_fragments_merged", "corner_square_inferred", "single_line_walls_used", "polyline_width_ignored",
+        "arc_tessellated", "arc_treated_straight", "arc_unpaired", "block_exploded", "block_element_inferred", "block_symbol_recognised",
+        "opening_from_block", "opening_cut_into_wall", "unmarked_gap_bridged", "opening_symbol_ignored", "window_from_inner_lines",
+        "door_swing_not_found", "room_name_defaulted", "room_names_from_text", "room_label_unplaced", "room_name_ambiguous",
+        "dimension_text_unreadable", "dimension_unit_interpreted",
+        # nothing of the plan is lost
+        "duplicates_counted_once", "hidden_content_not_built", "cad_tags_ignored", "degenerate_segment",
+        # the user's own choice
+        "units_user_provided", "units_overridden", "scale_user_provided", "layer_ignored_by_user",
+    )
+    # notes about a mark on a door or window layer: harmless only when the check found the opening of that mark in the model
+    opening_mark_notes: tuple[str, ...] = (
+        "opening_marker_outside_wall", "opening_marker_without_gap", "unsupported_opening_block", "orphan_door_swing", "door_swing_ambiguous",
+    )
+
+
+CHECK = CheckThresholds()
+
+
+@dataclass(frozen=True)
 class Settings:
     # Layer names of the MVP-0 convention. Matched case-insensitively (the reader
     # upper-cases the entity's layer), so these must be written in upper case.

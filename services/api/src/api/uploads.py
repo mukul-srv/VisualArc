@@ -319,11 +319,12 @@ def split_plan(upload_id: str, req: GenerationRequest, rows: list[FloorConfirm],
         raise HTTPException(422, "floor elevations must be unique")
     notes = (*split.issues, *(excluded_issue(cands[f.key]) for f in rows if f.exclude))
     params = req.model_dump(exclude={"upload_id", "project_name", "floors"})
+    built = frozenset().union(*(cands[f.key].handles for f in kept))
     jobs = [
         (
             f.key,
             FloorRequest(upload_id=upload_id, floor_name=f.name, elevation=elev[f.key], **params),
-            FloorScope(cands[f.key].handles, (f.offset_x, f.offset_y), notes),
+            FloorScope(cands[f.key].handles, (f.offset_x, f.offset_y), notes, built - cands[f.key].handles),
             assumed.get(f.key),
         )
         for f in kept
