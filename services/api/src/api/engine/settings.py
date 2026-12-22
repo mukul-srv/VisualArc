@@ -400,6 +400,14 @@ class Settings:
     bridge_unmarked_gaps: bool = True
     bridged_opening_width_mm: tuple[float, float] = (400.0, 2400.0)
 
+    # A drawn opening marker that lies beside the walls is moved onto the one wall line parallel to it within
+    # opening_marker_reach_mm: a door leaf or window symbol is drawn against the wall's face, off it by up to
+    # about one wall thickness (100-300 mm is usual), while the far side of a corridor or closet is 600 mm or
+    # more away. A marker turned up to opening_marker_turn_deg off the wall beside it is a drawing slip, not
+    # another direction. PROVISIONAL: round values.
+    opening_marker_reach_mm: float = 300.0
+    opening_marker_turn_deg: float = 5.0
+
     # Non-orthogonal ("diagonal") walls: wall lines that are not horizontal or vertical are grouped by direction
     # (angles within diagonal_angle_tol_deg, mod 180) and each group is paired in its own rotated frame, where
     # the lines count as parallel/collinear within diagonal_tol_mm. Off = such lines are reported and not read.

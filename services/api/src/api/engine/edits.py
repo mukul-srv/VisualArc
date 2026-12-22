@@ -746,9 +746,9 @@ def apply_geometry_edits(
 
     def marker_of(t) -> Marker | None:
         """The marker an opening op targets: the first with a target handle. The panes of a faceted window share
-        one, so among panes the nearest."""
+        one, as do the openings of one marker over several gaps: of those the nearest."""
         hits = [m for m in mks if m.ref.entity_handle in t.handles]
-        if not hits or not hits[0].pane:
+        if len(hits) < 2:
             return hits[0] if hits else None
         mid = ((t.start[0] + t.end[0]) / 2, (t.start[1] + t.end[1]) / 2)
         return min(hits, key=lambda m: math.dist(centre(m), mid))
@@ -808,7 +808,7 @@ def apply_geometry_edits(
                     if a < -tol or b > new.length + tol:
                         issues.append(_gone(op, m, "it no longer fits the edited wall"))
                         continue
-                    mks.append(_marker_at(m.kind, m.ref, new, a, b, -h, h, m.inferred, m.pane))
+                    mks.append(replace(_marker_at(m.kind, m.ref, new, a, b, -h, h, m.inferred, m.pane), guessed=m.guessed))
             elif op.op == "add_opening":
                 w = op.wall
                 if not _clip_diag(segs, w, tol)[2]:
@@ -862,7 +862,7 @@ def apply_geometry_edits(
                     continue
                 a, b = m_lo + shift, m_hi + shift
                 moved = (a, n_rect[1], b, n_rect[3]) if n_axis == "h" else (n_rect[0], a, n_rect[2], b)
-                mks.append(Marker(m.kind, m.ref, moved, m.inferred, pane=m.pane))
+                mks.append(replace(m, rect=moved, quad=None))
         elif op.op == "add_wall":
             segs += (faces_of if _axis(op.start, op.end, tol) else _faces_any)(op.id, wall_layer, op.start, op.end, op.thickness)
         elif op.op == "add_opening":

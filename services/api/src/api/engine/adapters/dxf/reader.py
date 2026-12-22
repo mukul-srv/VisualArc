@@ -77,6 +77,8 @@ from api.engine.geometry2d.openings import (
     Marker,
     SwingArc,
     _bbox,
+    as_built,
+    bounding_marker,
     build_openings,
     cut_walls_at_markers,
     cut_walls_at_turned_markers,
@@ -995,14 +997,16 @@ def read_dxf(
                 if quad is not None:  # a rectangle turned to a diagonal wall
                     markers.append(Marker(opening_kind[layer], _ref(e), _bbox(quad), quad=quad))
                 elif rect is None:
+                    if around := bounding_marker(pts, settings):
+                        markers.append(Marker(opening_kind[layer], _ref(e), around[0], quad=around[1], guessed=True))
                     issues.append(
                         Issue(
                             code="invalid_opening_marker",
-                            severity="blocking",
+                            severity="warning",
                             message=f"closed LWPOLYLINE {e.dxf.handle} on "
-                            f"{e.dxf.layer} is not an opening marker: needs exactly "
-                            "4 distinct vertices, axis-aligned edges, no bulges, "
-                            "extrusion parallel to Z",
+                            f"{e.dxf.layer} is not a plain rectangle; "
+                            + ("read as the rectangle around its corners" if around
+                               else "its corners enclose no usable area, so no opening was made from it"),
                             sources=[_ref(e)],
                         )
                     )
@@ -1327,9 +1331,13 @@ def read_dxf(
     if edits:
         segs0, res0, _ = resolve(copy.deepcopy(segments), copy.deepcopy(markers))
         keep_singles = fallback_gain(res0, segs0)[1] is not None
+        markers, read_as = as_built(markers, res0)  # an edit acts on the opening the user saw
         segments, markers, edit_issues = apply_geometry_edits(segments, markers, edits, settings)
         issues += edit_issues
     segments, res, more_issues = resolve(segments, markers)
+    if edits:  # what was assumed for the markers no edit replaced is still said
+        said, left = {(i.code, r.entity_handle) for i in res.issues for r in i.sources[:1]}, {m.ref for m in markers}
+        res.issues += [i for i in read_as if i.sources[0] in left and (i.code, i.sources[0].entity_handle) not in said]
     issues += more_issues
     paired, pieces = _thickness_from_radii(res.walls, curves, settings), res.junctions
     if any(a is not b for a, b in zip(paired, res.walls, strict=True)):  # the joints fill what the corrected walls leave
@@ -1362,7 +1370,7 @@ def read_dxf(
         issues += completion_issues
     for e in swings:
         centre = mm(e.ocs().to_wcs(e.dxf.center))
-        if not on_marker_boundary(centre, [*markers, *(o.marker for o in res.openings if o.marker.inferred)], settings.tolerance_mm):
+        if not on_marker_boundary(centre, [*markers, *(o.marker for o in res.openings if o.marker.inferred or o.marker.placed)], settings.tolerance_mm):
             issues.append(
                 Issue(
                     code="orphan_door_swing",
@@ -1374,7 +1382,6 @@ def read_dxf(
                 )
             )
 
-    from_block = {r.entity_handle for refs in block_markers.values() for r in refs}
     for name, refs in block_markers.items():
         issues.append(
             Issue(
@@ -1389,16 +1396,6 @@ def read_dxf(
     for i in res.issues:
         if i.code == "short_cross_pair_unexplained" and i.sources and all(r.entity_handle in curved for r in i.sources):
             continue  # the short pier an opening on a curve leaves beside its chord: said by opening_snapped_to_chord
-        # a block that does not fit its wall gap is not placed: reported, not blocking
-        if i.severity == "blocking" and i.sources and i.sources[0].entity_handle in from_block:
-            i = i.model_copy(update={
-                "severity": "warning",
-                "message": f"{i.message} (the marker is a block's bounding box: no opening made from it)"})
-        # walls inferred from unmapped layers are a partial build: an unclear gap is flagged, not blocking
-        if inferred_walls and (i.code in ("gap_closed_by_jamb_pair", "partial_wall_gap")
-                               or any(m.inferred and m.ref in i.sources for m in auto.markers)):
-            i = i.model_copy(update={"severity": "warning",
-                                     "message": f"{i.message} (inferred walls: built as the lines read; check it)"})
         issues.append(i)
     roles, role_issues = resolve_roles(paired, pieces, settings)
     if segments:  # the extent of every wall line, so a drawing whose walls could not be paired is checked too
