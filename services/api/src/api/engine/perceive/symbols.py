@@ -1,7 +1,7 @@
 """Door and window symbols read by their shape, on any layer or in a block, and put on the wall they are drawn on.
 
 Runs after the walls are read once. A symbol in a wall gap says what the gap is; one drawn over a wall that runs
-through says where the wall is to be cut. Everything read here is `inferred`, and `read_symbols` says what it did.
+through says where an opening is in it. Everything read here is `inferred`, and `read_symbols` says what it did.
 A layer or block name is not needed; it only decides between a sliding door and a sliding window."""
 
 import math
@@ -487,19 +487,23 @@ def read_symbols(
             if _inside(lo, hi, h.solid, slack):
                 placed.append((h, Found("window", lo, hi, refs, "lines between the wall faces"), "wall"))
     kept: list[tuple[Host, Found, str]] = []
+    unlike: list[SourceRef] = []
     for h, f, how in sorted(placed, key=lambda x: (list(_WHERE).index(x[2]), x[1].kind != "door", x[1].lo - x[1].hi)):
         at = h.world((f.lo + f.hi) / 2, 0)
-        if not any((k is h and min(f.hi, g.hi) - max(f.lo, g.lo) > slack)
-                   or (how != "gap" and math.dist(at, k.world((g.lo + g.hi) / 2, 0)) <= (g.hi - g.lo) / 4) for k, g, _ in kept):
+        rival = next((g for k, g, _ in kept if (k is h and min(f.hi, g.hi) - max(f.lo, g.lo) > slack)
+                   or (how != "gap" and math.dist(at, k.world((g.lo + g.hi) / 2, 0)) <= (g.hi - g.lo) / 4)), None)
+        if rival is None:
             kept.append((h, f, how))
-    return [_marker(*k, settings) for k in kept], _notes(kept, unsure, [a for a in swings if a not in used], index, settings)
+        elif rival.kind != f.kind:
+            unlike.append(f.refs[0])
+    return [_marker(*k, settings) for k in kept], _notes(kept, unsure, unlike, [a for a in swings if a not in used], index, settings)
 
 
 _WHERE = {"gap": "in a wall gap", "corner": "between the end of a wall and the wall across it, up to which it was run on",
           "wall": "on a wall that runs through"}
 
 
-def _notes(kept, unsure: list[SourceRef], loose: list[Swing], index: _Lines, settings: Settings) -> list[Issue]:
+def _notes(kept, unsure: list[SourceRef], unlike: list[SourceRef], loose: list[Swing], index: _Lines, settings: Settings) -> list[Issue]:
     cap, out = settings.unmapped_ref_cap, []
     for how, where in _WHERE.items():
         for kind, why in sorted({(f.kind, f.why) for _, f, g in kept if g == how}):
@@ -509,6 +513,10 @@ def _notes(kept, unsure: list[SourceRef], loose: list[Swing], index: _Lines, set
     if unsure:
         out.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=unsure[:cap],
                          message=f"{len(unsure)} door swing(s) fit two walls equally well; put on the first, check them"))
+    if unlike:
+        out.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=unlike[:cap],
+                         message=f"{len(unlike)} door or window symbol(s) lie where one of the other kind is drawn too; "
+                         "that one was built, check them"))
     left = [a.ref for a in loose if len(index.spokes(a, settings.block_rel_tolerance / 2 * a.radius)) == 1]
     if left:
         out.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=left[:cap],
