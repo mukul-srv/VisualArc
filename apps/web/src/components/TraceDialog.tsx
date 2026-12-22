@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createProject } from "../lib/api";
+import { discardEmptyProject } from "../lib/discard-project";
 import { emitProjectsChanged } from "../lib/shell-events";
 import { leaveDialog } from "../lib/leave-dialog";
 import { TraceFloorForm } from "./TraceFloorForm";
@@ -13,6 +14,8 @@ export function TraceDialog({ file, projectId, onCreated, onClose }: { file: Fil
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const made = useRef<string | null>(null); // the project this dialog created, if any
+  const floorAdded = useRef(false);
   useEffect(() => {
     const d = ref.current;
     d?.showModal();
@@ -29,16 +32,22 @@ export function TraceDialog({ file, projectId, onCreated, onClose }: { file: Fil
     setBusy(false);
     if (!r.ok) return setError(r.message);
     emitProjectsChanged();
+    made.current = r.project_id;
     setPid(r.project_id);
   }
+  function closed() {
+    if (ref.current?.open) return;
+    void discardEmptyProject(made.current, floorAdded.current).then((gone) => gone && emitProjectsChanged());
+    onClose();
+  }
   return (
-    <dialog ref={ref} aria-label="Trace a floor" style={{ width: "min(520px, calc(100vw - 24px))" }} onCancel={(e) => busy && e.preventDefault()} onClose={() => !ref.current?.open && onClose()}>
+    <dialog ref={ref} aria-label="Trace a floor" style={{ width: "min(520px, calc(100vw - 24px))" }} onCancel={(e) => busy && e.preventDefault()} onClose={closed}>
       {pid ? (
-        <TraceFloorForm projectId={pid} initialFile={file} onCreated={(f) => onCreated(pid, f)} />
+        <TraceFloorForm projectId={pid} initialFile={file} onCreated={(f) => { floorAdded.current = true; onCreated(pid, f); }} />
       ) : (
-        <form onSubmit={(e) => { e.preventDefault(); start(); }} aria-label="New project">
-          <label>Project name <input value={name} maxLength={100} disabled={busy} autoFocus onChange={(e) => setName(e.target.value)} /></label>{" "}
-          <button disabled={busy} data-variant="primary">Next</button>
+        <form onSubmit={(e) => { e.preventDefault(); void start(); }} aria-label="New project">
+          <label>Project name <input value={name} maxLength={100} disabled={busy} autoFocus /* NOSONAR S9379: the dialog just opened */ onChange={(e) => setName(e.target.value)} /></label>{" "}
+          <button type="submit" disabled={busy} data-variant="primary">Next</button>
           {error && <p role="alert" className="error-text">{error}</p>}
         </form>
       )}
