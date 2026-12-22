@@ -111,7 +111,7 @@ try {
     if (f % 100 === 0) console.log(`frame ${f}/${total}`);
   }
   mkdirSync(dirname(out), { recursive: true });
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-framerate", String(FPS), "-i", join(frames, "f%04d.jpg"), "-c:v", "libx264", "-crf", "18", "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out], { stdio: "inherit" });
+  execFileSync("ffmpeg", /* NOSONAR S4036: local dev script, ffmpeg comes from the operator's own PATH */ ["-y", "-loglevel", "error", "-framerate", String(FPS), "-i", join(frames, "f%04d.jpg"), "-c:v", "libx264", "-crf", "18", "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out], { stdio: "inherit" });
   console.log("clip:", out, "\nframes:", frames);
 } finally {
   await browser.close();

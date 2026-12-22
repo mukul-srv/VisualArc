@@ -34,7 +34,7 @@ type Props = {
 function ProjectPicker({ proj, setProj }: { proj: ProjectTarget; setProj: (p: ProjectTarget) => void }) {
   const [items, setItems] = useState<ProjectSummary[]>([]);
   useEffect(() => {
-    listProjects().then((r) => r.ok && setItems(r.items.filter((i) => (i.role ?? "owner") !== "viewer")));
+    void listProjects().then((r) => r.ok && setItems(r.items.filter((i) => (i.role ?? "owner") !== "viewer")));
   }, []);
   const id = existingProjectId(proj.target);
   return (

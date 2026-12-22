@@ -26,8 +26,8 @@ export function Dashboard({ onSaved }: { onSaved?: (generationId: string, projec
     const mine = ++seq.current;
     setListFailed(false);
     setRecentFailed(false);
-    listProjects().then((r) => mine === seq.current && (r.ok ? setProjects(r.items) : (setListFailed(true), setProjects(null))));
-    recentGenerations().then((r) => mine === seq.current && (r.ok ? setRecent(r.items) : setRecentFailed(true)));
+    void listProjects().then((r) => mine === seq.current && (r.ok ? setProjects(r.items) : (setListFailed(true), setProjects(null))));
+    void recentGenerations().then((r) => mine === seq.current && (r.ok ? setRecent(r.items) : setRecentFailed(true)));
   };
   useEffect(() => {
     queueMicrotask(reload);

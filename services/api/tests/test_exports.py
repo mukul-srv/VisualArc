@@ -128,3 +128,12 @@ def test_anonymous_export_rate_limited(client, monkeypatch):
     codes = [anon.get(f"/api/v1/projects/{pid}/export/obj", params={"share": tok}).status_code for _ in range(3)]
     assert codes == [200, 200, 429]
     assert client.get(f"/api/v1/projects/{pid}/export/obj").status_code == 200  # signed-in not limited
+
+
+def test_export_version_is_part_of_the_cache_key(client, monkeypatch):
+    import api.exports as ex
+    pid = _project_id(client)
+    a = client.get(f"/api/v1/projects/{pid}/export/obj")
+    monkeypatch.setattr(ex, "EXPORT_VERSION", ex.EXPORT_VERSION + 1)
+    b = client.get(f"/api/v1/projects/{pid}/export/obj")
+    assert a.headers["etag"] != b.headers["etag"]  # a fixed exporter is never answered from the old cache

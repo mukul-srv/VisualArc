@@ -11,7 +11,8 @@ pytestmark = pytest.mark.anon
 
 def _prod(monkeypatch, **env):
     base = {"ENV": "production", "SESSION_SECRET": "s", "AUTH_COOKIE_SECURE": "true",
-            "SMTP_HOST": "smtp.example", "REQUIRE_EMAIL_VERIFICATION": "1"}
+            "SMTP_HOST": "smtp.example", "REQUIRE_EMAIL_VERIFICATION": "1",
+            "TRUSTED_PROXY_HOPS": "1", "DATABASE_URL": "postgresql+psycopg://u:p@db/x"}
     for k, v in {**base, **env}.items():
         if v is None:
             monkeypatch.delenv(k, raising=False)
@@ -34,8 +35,18 @@ def test_production_refuses_verification_without_smtp(monkeypatch):
     _prod(monkeypatch, SMTP_HOST=None)
     with pytest.raises(RuntimeError, match="SMTP_HOST"):
         check_secrets()
-    _prod(monkeypatch, SMTP_HOST=None, REQUIRE_EMAIL_VERIFICATION="0")
-    check_secrets()  # verification off: no SMTP needed
+
+
+def test_production_refuses_verification_off(monkeypatch):
+    _prod(monkeypatch, REQUIRE_EMAIL_VERIFICATION="0")
+    with pytest.raises(RuntimeError, match="REQUIRE_EMAIL_VERIFICATION"):
+        check_secrets()
+
+
+def test_production_refuses_missing_database_url(monkeypatch):
+    _prod(monkeypatch, DATABASE_URL=None)
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        check_secrets()
 
 
 def test_auth_responses_are_nosniff_and_no_store():

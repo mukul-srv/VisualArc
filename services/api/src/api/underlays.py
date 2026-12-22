@@ -10,6 +10,7 @@ Pixel (px, py) (origin top-left, y down) is plan (px * m, (height_px - py) * m),
 
 import io
 import math
+import os
 import threading
 from functools import lru_cache
 from typing import Annotated
@@ -20,12 +21,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from api.access import owned
-from api.auth import CurrentUser, user_rate_limit
+from api.auth import CurrentUser, _hit, user_rate_limit
 from api.bakes import revalidated
 from api.db import ProjectRow, UploadRow, session
 from api.engine.adapters.dxf.reader import make_blank_dxf
 from api.engine.adapters.pdf.reader import render_first_page
 from api.engine.isolate import isolated
+from api.engine.limits import Busy, parser_slot
 from api.engine.perceive.raster import detect
 from api.engine.settings import DEFAULTS
 from api.projects import (
@@ -54,6 +56,7 @@ def calibration(p1, p2, distance_mm: float) -> dict:
             "source": "user_provided"}
 
 
+@parser_slot  # the decode runs in this process: it shares the parser cap, so only a few run at once
 def normalize(data: bytes) -> tuple[bytes, int, int]:
     """(PNG bytes, width, height) of a PNG/JPEG image or page 1 of a PDF, judged by content. ValueError = rejected."""
     s = DEFAULTS
@@ -225,8 +228,13 @@ def get_suggestions(pid: str, floor_id: str, who: Principal):
         raise HTTPException(409, "Set the scale of the picture first (two points and their real distance), then suggestions can be made.")
     if not blob_path(f"underlays/{u['blob']}.png").is_file():
         raise HTTPException(404, "the underlay image is missing")
+    _hit(f"suggest:{who.user_id or who.link_project}", int(os.environ.get("SUGGEST_RATE_LIMIT_PER_MIN", "20")),
+         "too many requests; try again in a minute")
+    if not _suggest_lock.acquire(timeout=DEFAULTS.parser_wait_s):  # others are detecting: wait a little, then refuse
+        raise Busy("the server is busy making suggestions; try again in a minute")
     try:
-        with _suggest_lock:
-            return _suggest(u["blob"], float(u["calibration"]["mm_per_px"]))
+        return _suggest(u["blob"], float(u["calibration"]["mm_per_px"]))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    finally:
+        _suggest_lock.release()

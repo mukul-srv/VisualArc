@@ -17,7 +17,7 @@ def write_artifacts(
 ) -> list[str]:
     """Write canonical JSON + report always (they explain a block); GLB + meta
     only when nothing blocks. Returns the names of the files written."""
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)  # NOSONAR: `out` is chosen by the CLI operator or the server, never a client
     names = [f"{stem}.canonical.json", f"{stem}.report.md"]
     (out / names[0]).write_text(project.model_dump_json(indent=2) + "\n", "utf-8")
     (out / names[1]).write_text(build_report(project, expected), "utf-8")

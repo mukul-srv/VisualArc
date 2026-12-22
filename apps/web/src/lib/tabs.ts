@@ -1,6 +1,7 @@
 // Pure tab store for the workspace shell, plus the URL <-> tab mapping. No React, no storage access
 // except through the strings that serialize/restore exchange.
 
+import { trimTrailingSlashes } from "./slashes";
 export type TabKind = "welcome" | "project" | "plan" | "model" | "new" | "profile" | "keys";
 export type Tab = { key: string; kind: TabKind; title: string; href: string; pinned?: boolean };
 export type TabState = { tabs: Tab[]; active: string | null };
@@ -36,7 +37,7 @@ export const hrefs = {
 
 /** Tab for an app URL, or null when the URL is not a tab (unknown path, malformed). */
 export function tabFromUrl(pathname: string, search = ""): Tab | null {
-  const parts = pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+  const parts = trimTrailingSlashes(pathname).split("/").filter(Boolean);
   if (parts[0] !== "app") return null;
   const q = new URLSearchParams(search);
   const rest = parts.slice(1);

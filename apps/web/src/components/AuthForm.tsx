@@ -6,6 +6,7 @@ import { MIN_PASSWORD, NOT_VERIFIED, credentialErrors, getProviders, confirmRese
 import styles from "./auth.module.css";
 import { LegalLinks } from "./LegalLinks";
 import Wordmark from "./Wordmark";
+import { Hint } from "./Hint";
 
 // OAuth callback error codes (?error=) -> text; unknown codes get OAUTH_GENERIC (never echo the URL).
 export const OAUTH_ERRORS: Record<string, string> = {
@@ -20,6 +21,25 @@ const LABEL = { github: "GitHub", google: "Google" } as const;
 
 const DEFAULT_NEXT = "/app";
 const afterLogin = (n: string | null) => (n ? safeNext(n) : DEFAULT_NEXT);
+
+/** A password input with its own show/hide toggle; `rule` puts the length rule behind a "?". */
+function PasswordField({ name, label, autoComplete, minLength, value, onChange, rule }: { name: string; label: string; autoComplete: string; minLength?: number; value: string; onChange: (v: string) => void; rule?: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <label>
+      {label}
+      {rule && <Hint text={rule} />}
+      <span className={styles.pw}>
+        <input name={name} aria-label={label} type={show ? "text" : "password"} autoComplete={autoComplete} required minLength={minLength} value={value} onChange={(e) => onChange(e.target.value)} />
+        <button type="button" data-variant="icon" aria-pressed={show} aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)}>
+          <svg className="icon" aria-hidden="true">
+            <use href={show ? "#i-eye-off" : "#i-eye"} />
+          </svg>
+        </button>
+      </span>
+    </label>
+  );
+}
 
 // Presentational: provider buttons only for configured providers.
 export function AuthFormView(props: {
@@ -44,7 +64,6 @@ export function AuthFormView(props: {
   const { mode, providers, next, errors, busy, onSubmit, embedded, onSwitch, pendingEmail, onVerify, onResend, notice, resetStage, onForgot, onResetRequest, onResetConfirm, onResetCancel } = props;
   const [v, setV] = useState({ email: "", password: "", name: "", consent: false });
   const [code, setCode] = useState("");
-  const [showPw, setShowPw] = useState(false);
   const alertRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (errors.length > 0) alertRef.current?.focus(); // keyboard and screen-reader users land on the message
@@ -73,22 +92,21 @@ export function AuthFormView(props: {
             {resetStage === "ask" ? (
               <label>
                 Email
-                <input name="email" type="email" autoComplete="email" autoFocus required value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} />
+                <input name="email" type="email" autoComplete="email" autoFocus /* NOSONAR S9379: the step opens on the user's own action */ required value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} />
               </label>
             ) : (
               <>
                 <label>
                   6-digit code sent to {v.email.trim()}
-                  <input name="code" autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />
+                  <input name="code" autoFocus /* NOSONAR S9379: the step opens on the user's own action */ inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />
                 </label>
-                <label>
-                  New password
-                  <input name="new-password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} value={v.password} onChange={(e) => setV({ ...v, password: e.target.value })} />
-                </label>
+                <PasswordField name="new-password" label="New password" autoComplete="new-password" minLength={MIN_PASSWORD} value={v.password} onChange={(password) => setV({ ...v, password })} rule={`At least ${MIN_PASSWORD} characters.`} />
               </>
             )}
             <button type="submit" disabled={busy}>{busy ? "Please wait…" : resetStage === "ask" ? "Send code" : "Reset password"}</button>
           </form>
+          {resetStage === "code" && notice && <p role="status">{notice}</p>}
+          {resetStage === "code" && <button type="button" data-variant="ghost" disabled={busy} onClick={() => onResetRequest?.(v.email.trim())}>Send a new code</button>}
           <button type="button" data-variant="ghost" onClick={onResetCancel}>Back to log in</button>
         </>
       ) : pendingEmail ? (
@@ -101,7 +119,7 @@ export function AuthFormView(props: {
           >
             <label>
               6-digit code sent to {pendingEmail}
-              <input name="code" autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />
+              <input name="code" autoFocus /* NOSONAR S9379: the step opens on the user's own action */ inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />
             </label>
             <button type="submit" disabled={busy}>{busy ? "Please wait…" : "Verify"}</button>
           </form>
@@ -126,28 +144,7 @@ export function AuthFormView(props: {
           Email
           <input name="email" type="email" autoComplete="email" required value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} />
         </label>
-        <label>
-          Password
-          <span className={styles.pw}>
-            <input
-              name="password"
-              aria-label="Password"
-              type={showPw ? "text" : "password"}
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              required
-              minLength={mode === "register" ? 10 : undefined}
-              aria-describedby={mode === "register" ? "password-rule" : undefined}
-              value={v.password}
-              onChange={(e) => setV({ ...v, password: e.target.value })}
-            />
-            <button type="button" data-variant="icon" aria-pressed={showPw} aria-label={showPw ? "Hide password" : "Show password"} onClick={() => setShowPw(!showPw)}>
-              <svg className="icon" aria-hidden="true">
-                <use href={showPw ? "#i-eye-off" : "#i-eye"} />
-              </svg>
-            </button>
-          </span>
-        </label>
-        {mode === "register" && <small id="password-rule">At least 10 characters.</small>}
+        <PasswordField name="password" label="Password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "register" ? MIN_PASSWORD : undefined} value={v.password} onChange={(password) => setV({ ...v, password })} rule={mode === "register" ? `At least ${MIN_PASSWORD} characters.` : undefined} />
         {mode === "register" && (
           <label className={styles.consent}>
             <input name="consent" type="checkbox" required checked={v.consent} onChange={(e) => setV({ ...v, consent: e.target.checked })} />
@@ -222,7 +219,7 @@ export function useAuthForm(mode: "login" | "register", next: string, onDone: (n
   const [resetEmail, setResetEmail] = useState("");
 
   useEffect(() => {
-    getProviders().then(setProviders);
+    void getProviders().then(setProviders);
   }, []);
 
   async function submit({ email, password, name, consent }: Credentials) {
@@ -273,6 +270,7 @@ export function useAuthForm(mode: "login" | "register", next: string, onDone: (n
     setBusy(false);
     if (!ok) return setErrors(["Could not send. Try again."]);
     setResetEmail(email.toLowerCase());
+    setNotice("If the address is registered, a new code is on its way.");
     setResetStage("code");
   }
 

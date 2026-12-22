@@ -110,7 +110,10 @@ def test_expired_signup_can_be_retaken_verified_cannot(client, sent):
     _expire_code("e@verify.example")
     assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": "another long password", "consent": True}).status_code == 202
     client.post(f"{A}/verify", json={"email": "e@verify.example", "code": _code(sent)})
-    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": PW, "consent": True}).status_code == 409
+    before = len(sent)
+    # uniform reply (S7): no 409 that would reveal the account; the owner gets a notice, no code
+    assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": PW, "consent": True}).status_code == 202
+    assert [to for to, _ in sent[before:]] == ["e@verify.example"] and "already has one" in sent[-1][1]
     client.post(f"{A}/logout")
     assert client.post(f"{A}/login", json={"email": "e@verify.example", "password": "another long password"}).status_code == 200
 

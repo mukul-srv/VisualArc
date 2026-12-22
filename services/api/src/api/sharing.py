@@ -65,9 +65,11 @@ def _view(db, pid: str) -> dict:
                          .order_by(ProjectInviteRow.email)).all()
     link = db.get(ShareLinkRow, pid)
     return {
-        "collaborators": [{"user_id": u.id, "email": u.email, "display_name": u.display_name,
-                           "role": role, "can_comment": can} for role, can, u in grants],
-        "invites": [{"email": i.email, "role": i.role, "can_comment": i.can_comment} for i in invites],
+        # one list in one shape: the owner must not learn whether an address has a verified account
+        "collaborators": sorted(
+            [{"email": u.email, "role": role, "can_comment": can} for role, can, u in grants]
+            + [{"email": i.email, "role": i.role, "can_comment": i.can_comment} for i in invites],
+            key=lambda c: c["email"]),
         "comments_enabled": db.get(ProjectRow, pid).comments_enabled,
         "link_token": link.token if link else None,
         "max_collaborators": MAX_COLLABORATORS,

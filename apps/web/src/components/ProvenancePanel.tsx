@@ -14,7 +14,7 @@ export function useCanonical(url: string | null): Canonical | null | undefined {
   useEffect(() => {
     if (!url) return;
     let live = true;
-    fetchCanonical(url)
+    void fetchCanonical(url)
       .then((c) => {
         const floor = c?.buildings?.[0]?.floors?.[0];
         return floor ? { floor, issues: c.issues ?? [] } : null;

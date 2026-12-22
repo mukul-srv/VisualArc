@@ -484,3 +484,8 @@ test("a 1200 mm door keeps its whole swing clear of solid pieces", () => {
   expect(solid.length).toBe(13);
   for (let x = 2000; x <= 3200; x += 200) for (let n = 0; n <= 1100; n += 150) for (const p of solid) expect(hits(p, [x, n]), `${p.id} at ${x},${n}`).toBe(false);
 });
+
+test("a room too large for the walkway grid is furnished without allocating one", () => {
+  const f: FloorIn = { rooms: [room("Living", rect(0, 0, 120_000, 120_000))], openings: [door([1000, 0], [1900, 0])] };
+  expect(() => furnish(f)).not.toThrow();
+});

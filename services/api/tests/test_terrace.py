@@ -87,7 +87,8 @@ def test_terrace_is_a_flat_deck_with_a_kerb_and_inferred_stair(plan):
 
 
 def test_read_is_deterministic(plan):
-    assert read(plan) == read(plan)
+    first, second = read(plan), read(plan)
+    assert first == second
 
 
 def test_stair_reaches_the_deck_with_the_stair_rules(plan):

@@ -9,3 +9,13 @@
 ```
 
 SMTP settings are the API's (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS`). Check with `--dry-run` first. To trace one error, grep its `request_id` in the log.
+
+## Retention sweep
+
+`api sweep` is a dry run; `--apply` deletes orphan files, expired sessions and codes, purged projects, abandoned uploads (no model, over 30 days) and stale export cache files. Run it daily once a host exists (wrap in `ci-lock`-free cron, same user as the API so it sees `API_DATA_DIR`):
+
+```
+30 3 * * * cd /app/services/api && uv run api sweep --apply
+```
+
+Read the dry run once first; counts are logged as `sweep applied`.

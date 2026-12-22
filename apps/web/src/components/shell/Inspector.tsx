@@ -25,7 +25,7 @@ export function Inspector({ tab, onTab, rootRef, provenanceRef, projectId = null
   const panel = (t: InspectorTab) => ({ role: "tabpanel", id: `inspector-panel-${t}`, "aria-labelledby": `inspector-tab-${t}`, hidden: tab !== t });
   return (
     <>
-      <div role="tablist" aria-label="Inspector sections" data-segmented className={styles.inspectorTabs} onKeyDown={onKeyDown}>
+      <div role="tablist" tabIndex={-1} aria-label="Inspector sections" data-segmented className={styles.inspectorTabs} onKeyDown={onKeyDown}>
         {TABS.map((t) => (
           <button key={t} type="button" role="tab" id={`inspector-tab-${t}`} aria-selected={tab === t} aria-controls={`inspector-panel-${t}`} tabIndex={tab === t ? 0 : -1} onClick={() => onTab(t)}>
             {t}
@@ -36,14 +36,14 @@ export function Inspector({ tab, onTab, rootRef, provenanceRef, projectId = null
         <div ref={rootRef} className={styles.slot} />
         <p>No properties for this view.</p>
       </div>
-      <div {...panel("Provenance")} tabIndex={0}>
+      <div {...panel("Provenance")} tabIndex={0} /* NOSONAR S6845: a scrollable panel must be keyboard focusable */>
         <div ref={provenanceRef} className={styles.slot} />
         <p>No element can be selected in this view.</p>
       </div>
-      <div {...panel("Versions")} tabIndex={0}>
+      <div {...panel("Versions")} tabIndex={0} /* NOSONAR S6845: a scrollable panel must be keyboard focusable */>
         {tab === "Versions" && (projectId ? <VersionDiffPanel key={projectId} projectId={projectId} /> : <p>No project in this view.</p>)}
       </div>
-      <div {...panel("Comments")} tabIndex={0}>
+      <div {...panel("Comments")} tabIndex={0} /* NOSONAR S6845: a scrollable panel must be keyboard focusable */>
         {tab === "Comments" && (projectId ? <CommentsPanel key={projectId} projectId={projectId} anchor={anchor} choice={choices[projectId]} setChoice={(f) => setChoices((all) => ({ ...all, [projectId]: f(all[projectId]) }))} drafts={drafts} setDrafts={setDrafts} /> : <p>No project in this view.</p>)}
       </div>
     </>

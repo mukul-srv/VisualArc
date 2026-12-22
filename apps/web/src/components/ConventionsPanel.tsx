@@ -36,7 +36,7 @@ export function ConventionsPanel(p: {
   // (the server's role, not a name match, decides what the preset knows: floor prefixes are stripped)
   const names = [...new Set([...layers.filter((l) => l.role === null || l.layer in spec.mapping).map((l) => l.layer), ...Object.keys(spec.mapping)])]
     .filter((n) => !known.has(n.toUpperCase()))
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
   const count = (n: string) => layers.find((l) => l.layer === n)?.entities;
   const hint = (n: string) => (n in spec.mapping ? null : layers.find((l) => l.layer === n)?.hint); // only while unmapped
   const setRole = (layer: string, role: string) => {

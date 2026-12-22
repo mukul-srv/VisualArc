@@ -123,8 +123,13 @@ def test_delete_removes_rows_files_sessions_and_share_link(caplog):
         ups = db.scalars(select(UploadRow.id).where(UploadRow.owner_id == me.uid)).all()
     assert all(upload_path(u).is_file() for u in ups)
 
+    gid = floor["generation_id"]
+    assert me.get(f"/api/v1/generations/{gid}/export/obj").status_code == 200
+    assert any((data_dir() / "exports" / gid).iterdir())  # cached export of the model
+
     caplog.set_level("INFO", logger="uvicorn.error")
     assert me.request("DELETE", f"{A}/account", json=PWBODY).status_code == 204
+    assert not (data_dir() / "exports" / gid).exists()
 
     with session() as db:
         assert db.get(UserRow, me.uid) is None

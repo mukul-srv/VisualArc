@@ -71,10 +71,9 @@ export const deleteProject = (pid: string, f: Fetch = fetch) => call("DELETE", `
 export const shortDate = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 // Sharing (owner only; the link token opens `/viewer?project=<id>&share=<token>` read-only).
-export type Collaborator = { user_id: string; email: string; display_name: string; role: "viewer" | "editor"; can_comment: boolean };
+export type Collaborator = { email: string; role: "viewer" | "editor"; can_comment: boolean };
 export type AccessInfo = {
   collaborators: Collaborator[];
-  invites: { email: string; role: "viewer" | "editor"; can_comment: boolean }[];
   comments_enabled: boolean;
   link_token: string | null;
   max_collaborators: number;

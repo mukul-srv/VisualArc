@@ -190,7 +190,7 @@ def _create(db, user, kind: str, pid: str | None, request: dict) -> JobRow:
 
 def _start(user, kind: str, pid: str | None, req) -> JSONResponse:
     with session() as db, db.begin():
-        owned(db, UploadRow, req.upload_id, user.id, "unknown upload_id")
+        owned(db, UploadRow, req.upload_id, user.id, "unknown upload_id", lock=True)  # pairs with delete_upload
         if pid is not None:
             owned(db, ProjectRow, pid, user.id, "unknown project", need="editor")
         # exclude_unset: which fields the caller set matters (project parameters fill the rest)
@@ -306,7 +306,8 @@ def get_job(job_id: str, user: CurrentUser):
         if not ok:
             raise HTTPException(404, "unknown job")
         ahead = db.scalar(select(func.count()).select_from(JobRow).where(
-            JobRow.status.in_(("queued", "running")), JobRow.created_at < job.created_at)) if job.status == "queued" else None
+            JobRow.status.in_(("queued", "running")), JobRow.created_at < job.created_at,
+            (JobRow.kind == "bake") if job.kind == "bake" else (JobRow.kind != "bake"))) if job.status == "queued" else None
         return {"id": job.id, "kind": job.kind, "project_id": job.project_id, "status": job.status, "ahead": ahead,
                 "stage": job.stage, "progress": job.progress, "error": job.error,
                 "result": job.result, "created_at": job.created_at.isoformat(),

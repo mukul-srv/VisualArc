@@ -145,9 +145,9 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
       {adding && edit && <AddFloorDialog projectId={id} onClose={() => setAdding(false)} onAdded={(fid) => { setAdding(false); load().then(() => { emitProjectsChanged(); if (fid) nav.openModel(fid); }); }} />}
       {error && <p role="alert" className={styles.error}>Error: {error}</p>}
       {renaming && (
-        <form className={styles.row} onSubmit={(e) => { e.preventDefault(); run(() => renameProject(id, name.trim()), () => { setRenaming(false); return load(); }); }}>
-          <label>Project name <input autoFocus value={name} maxLength={100} onChange={(e) => setName(e.target.value)} /></label>
-          <button disabled={busy || !name.trim() || name.trim() === manifest.name} title={name.trim() === manifest.name ? "Change the name first" : undefined}>Save name</button>
+        <form className={styles.row} onSubmit={(e) => { e.preventDefault(); void run(() => renameProject(id, name.trim()), () => { setRenaming(false); return load(); }); }}>
+          <label>Project name <input autoFocus /* NOSONAR S9379: the field opens on the user's own action */ value={name} maxLength={100} onChange={(e) => setName(e.target.value)} /></label>
+          <button type="submit" disabled={busy || !name.trim() || name.trim() === manifest.name} title={name.trim() === manifest.name ? "Change the name first" : undefined}>Save name</button>
           <button type="button" onClick={() => { setRenaming(false); setName(manifest.name); }}>Cancel</button>
         </form>
       )}
@@ -166,7 +166,7 @@ export function ProjectView({ id, section, nav }: { id: string; section?: TabId;
             <ProjectDetected projectId={id} floors={manifest.floors} canEdit={edit} unsavedPlans={nav.unsavedPlans} onChanged={load} />
             <FloorList projectId={id} floors={manifest.floors} role={role} busy={busy}
               onRename={(fid, n) => run(() => renameFloor(id, fid, n), load)}
-              onRemove={(fid) => { run(() => removeFloor(id, fid), load); }}
+              onRemove={(fid) => { void run(() => removeFloor(id, fid), load); }}
               onAddFloor={() => setAdding(true)} onEditPlan={nav.openPlan} onOpenModel={nav.openModel} />
             {edit && (
               <details>

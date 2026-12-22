@@ -7,7 +7,7 @@ export function Hint({ text }: { text: string }) {
   const id = useId();
   return (
     <span className={styles.hintWrap}>
-      <span className={styles.hint} tabIndex={0} role="note" aria-label="Help" aria-describedby={id}>?</span>
+      <span className={styles.hint} tabIndex={0} /* NOSONAR S6845: keyboard focus reveals the help text */ role="note" aria-label="Help" aria-describedby={id}>?</span>
       <span id={id} role="tooltip" className={styles.hintText}>{text}</span>
     </span>
   );

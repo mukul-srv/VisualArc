@@ -7,7 +7,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,6 +35,7 @@ from api.layer_conventions import router as conventions_router
 from api.projects import public_router as projects_public
 from api.projects import router as projects_router
 from api.sharing import router as sharing_router
+from api.slot_owner import bind_slot_owner
 from api.storage import data_dir
 from api.uploads import router as uploads_router
 
@@ -44,7 +45,7 @@ def is_production() -> bool:
 
 
 def check_secrets() -> None:
-    auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
+    hops = auth.proxy_hops()  # a bad TRUSTED_PROXY_HOPS stops startup, not each request
     if is_production():
         if not os.environ.get("SESSION_SECRET"):
             raise RuntimeError("SESSION_SECRET must be set (ENV=production)")
@@ -52,6 +53,14 @@ def check_secrets() -> None:
             raise RuntimeError("AUTH_COOKIE_SECURE must be true (ENV=production)")
         if verification.required() and not mail.configured():
             raise RuntimeError("SMTP_HOST must be set while email verification is required (ENV=production)")
+        if not verification.required():
+            raise RuntimeError("REQUIRE_EMAIL_VERIFICATION=0 is not allowed (ENV=production): register would answer 409 "
+                               "for an existing email and reveal accounts")
+        if not os.environ.get("DATABASE_URL"):
+            raise RuntimeError("DATABASE_URL must be set (ENV=production): the default is a dev credential")
+        if hops == 0 and os.environ.get("ALLOW_NO_PROXY") != "1":
+            raise RuntimeError("TRUSTED_PROXY_HOPS must be set (ENV=production): 0 collapses every client onto the proxy's "
+                               "address and breaks per-client rate limits; set ALLOW_NO_PROXY=1 only when no proxy is in front")
     if os.environ.get("SESSION_SECRET"):
         return
     if verification.required() or any(auth.configured_providers().values()):
@@ -86,7 +95,7 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 _docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if is_production() else {}
-app = FastAPI(title="Edifeye API", lifespan=_lifespan, **_docs)
+app = FastAPI(title="Edifeye API", lifespan=_lifespan, dependencies=[Depends(bind_slot_owner)], **_docs)
 
 
 @app.middleware("http")
@@ -125,13 +134,6 @@ app.add_middleware(logs.RequestLog)  # added first = innermost: CORS and session
 _ORIGINS = os.environ.get(
     "API_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
 )
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_ORIGINS.split(","),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
-)
 # signed cookie that only carries OAuth state/next across the provider redirect
 # shortcut: random per-process secret; set SESSION_SECRET when running several workers
 app.add_middleware(
@@ -141,6 +143,14 @@ app.add_middleware(
     max_age=600,
     same_site="lax",
     https_only=auth.cookie_secure(),
+)
+# last added = outermost, so CORS headers also land on session and error responses
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_ORIGINS.split(","),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type"],
 )
 app.include_router(auth_router)
 app.include_router(account_router)

@@ -523,6 +523,7 @@ class Settings:
     # Parsers (DWG convert, IFC read, PDF inspect/convert) running at once, PROVISIONAL: the VM has 2 cores. A request
     # that cannot get a slot within parser_wait_s is refused as busy (429), not queued without end.
     max_parsers: int = 2
+    max_parsers_per_user: int = 1  # of those, one signed-in user may hold this many, so one user cannot take them all
     parser_wait_s: float = 5.0
     max_entities: int = 20000  # all modelspace entities; backstop (PROVISIONAL: the 3 vector PDFs of 5.7k-14k read in 7-25 s)
     max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer. Kept: after the EC-11 STRtree fixture_d reads in 0.7 s (1.1 s before) but a 2x tiling took 3.0 s read, so growth is still superlinear (pairing), not safe to lift
@@ -531,6 +532,8 @@ class Settings:
     # INSERTs expand to, and the nesting depth. A block that nests blocks can otherwise expand to millions.
     max_block_expansion: int = 100_000
     max_block_depth: int = 8
+    max_risers: int = 200  # a stair of more risers is a wrong rise or a wrong unit: no steps built, reported
+    terrace_max_cells: int = 40_000  # positions tried per direction by the inside-stair search; a larger floor gets a coarser step
     # A curved wall of a larger radius (or a bulge whose sagitta is within tolerance_mm) is read as straight and
     # reported (`arc_treated_straight`): its chord count would otherwise be a division by ~0. 1000 km.
     arc_max_radius_mm: float = 1e9

@@ -43,7 +43,7 @@ export default function LandingAuth() {
       dialog.current?.showModal(); // reopened while still fading out: it is mounted, so the effect will not run
     };
     link.addEventListener("click", click);
-    me((url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(3000) }))
+    void me((url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(3000) }))
       .then((r) => r.ok)
       .catch(() => false)
       .then((signedIn) => {
@@ -108,7 +108,7 @@ export default function LandingAuth() {
             <use href="#i-close" />
           </svg>
         </button>
-        <div role="tablist" aria-label="Account" data-segmented className={styles.tabs} onKeyDown={keys}>
+        <div role="tablist" tabIndex={-1} aria-label="Account" data-segmented className={styles.tabs} onKeyDown={keys}>
           {MODES.map(([m, label]) => (
             <button key={m} type="button" role="tab" id={`account-tab-${m}`} aria-selected={mode === m} aria-controls="account-panel" tabIndex={mode === m ? 0 : -1} onClick={() => setMode(m)}>
               {label}

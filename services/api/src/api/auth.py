@@ -48,7 +48,7 @@ SESSION_DAYS = 30  # cookie lifetime; the server cuts a session idle for IDLE_DA
 IDLE_DAYS = 14
 MIN_PASSWORD = 10
 NOTICE_VERSION = "2026-12-18"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")  # dot-free labels: no backtracking blow-up
 _hasher = PasswordHasher()
 # verified against when the email is unknown, so timing does not reveal whether it exists
 _DUMMY_HASH = _hasher.hash("not-a-real-password")
@@ -184,10 +184,18 @@ def _recent_fails(key: str) -> deque[float]:
     return d
 
 
-def _check_login_lock(email: str, ip: str) -> None:
-    # shortcut: in-process like _hit; each worker counts separately. Move to a shared store with several workers.
-    if len(_recent_fails(f"{email}|{ip}")) >= _FAIL_LIMIT or len(_recent_fails(email)) >= _FAIL_LIMIT_EMAIL:
+def _check_login_lock(email: str, ip: str) -> bool:
+    """429 while this (email, ip) is locked. True when only the any-IP email backstop is hit: the caller then
+    lets a correct password through, so a stranger spreading failures over many IPs cannot lock the owner out.
+    shortcut: in-process like _hit; each worker counts separately. Move to a shared store with several workers."""
+    if len(_recent_fails(f"{email}|{ip}")) >= _FAIL_LIMIT:
         raise HTTPException(429, "too many failed sign-ins; try again later")
+    return len(_recent_fails(email)) >= _FAIL_LIMIT_EMAIL
+
+
+def _clear_fails(email: str) -> None:
+    for k in [k for k in _fails if k == email or k.startswith(f"{email}|")]:
+        _fails.pop(k, None)
 
 
 def _record_fail(email: str, ip: str) -> None:
@@ -305,6 +313,7 @@ def _user_out(u: UserRow) -> dict:
         "email": u.email,
         "display_name": u.display_name,
         "has_password": u.password_hash is not None,
+        "consent_current": u.consent_version == NOTICE_VERSION,  # false: the web asks again (DPDP consent record)
     }
 
 
@@ -322,7 +331,7 @@ def register(req: RegisterRequest):
     need = verification.required()
     now = datetime.now(UTC)
     name = (req.display_name or req.email.split("@")[0]).strip()
-    send = True
+    send, notify = True, False
     with session() as db:
         user = db.scalar(select(UserRow).where(UserRow.email == req.email))
         if user is None:
@@ -341,6 +350,9 @@ def register(req: RegisterRequest):
                 user.consent_at, user.consent_version = now, NOTICE_VERSION
             else:
                 send = False  # same 202, nothing changed; /resend covers a lost mail
+        elif need:
+            send = False  # a verified (or OAuth) account: same 202, the owner gets a notice instead
+            notify = True
         else:
             raise HTTPException(409, "an account with this email already exists")
         db.commit()
@@ -348,6 +360,8 @@ def register(req: RegisterRequest):
     if need:
         if send:
             verification.send_code(user.email)
+        elif notify:
+            verification.send_notice(user.email)
         # one message for every 202, so it cannot tell a new address from a pending one
         return JSONResponse({"verify": True, "email": user.email,
                              "message": "A code was sent to this email. If you registered recently, use that code or ask for a new one."},
@@ -372,7 +386,7 @@ def verify(req: VerifyRequest):
     if user is None:
         raise HTTPException(400, "that code is wrong or has expired")
     with session() as db:
-        claim_invites(db, db.merge(user))  # the address is now proven, so pending invites may convert
+        claim_invites(db, db.get(UserRow, user.id))  # fresh row: merge() would write the stale hash back  # the address is now proven, so pending invites may convert
         db.commit()
     return _login_response(user)
 
@@ -414,16 +428,20 @@ def reset_password(req: ResetRequest):
     if user is None:
         raise HTTPException(400, "that code is wrong or has expired")
     with session() as db:
-        db.execute(update(UserRow).where(UserRow.id == user.id).values(password_hash=_hasher.hash(req.new_password)))
+        # the emailed code proves the mailbox, so the account counts as verified and pending invites convert
+        db.execute(update(UserRow).where(UserRow.id == user.id).values(
+            password_hash=_hasher.hash(req.new_password), email_verified_at=user.email_verified_at or datetime.now(UTC)))
         db.execute(delete(SessionRow).where(SessionRow.user_id == user.id))  # every device signs out
+        claim_invites(db, db.get(UserRow, user.id))  # fresh row: merge() would write the stale hash back
         db.commit()
+    _clear_fails(user.email)  # the new password must not hit the old lock
     return Response(status_code=204)
 
 
 @router.post("/login", dependencies=[Depends(rate_limit)])
 def login(req: Credentials, request: Request):
     ip = _client_ip(request)
-    _check_login_lock(req.email, ip)
+    backstop = _check_login_lock(req.email, ip)
     with session() as db:
         user = db.scalar(select(UserRow).where(UserRow.email == req.email))
     # one generic failure for unknown email, OAuth-only account and wrong password
@@ -434,6 +452,8 @@ def login(req: Credentials, request: Request):
         ok = False
     if not ok or user is None:
         _record_fail(req.email, ip)
+        if backstop:
+            raise HTTPException(429, "too many failed sign-ins; try again later")
         raise HTTPException(401, "Wrong email or password.")
     _fails.pop(f"{req.email}|{ip}", None)
     if _hasher.check_needs_rehash(stored):  # parameters changed since the hash was made
@@ -463,6 +483,21 @@ def me(request: Request):
     """Anonymous visitors get 200 null (no console 401 on public pages)."""
     user = optional_user(request)
     return _user_out(user) if user else None
+
+
+class ConsentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    consent: Literal[True]
+
+
+@router.post("/consent", dependencies=[Depends(rate_limit)])
+def accept_consent(_: ConsentRequest, user: CurrentUser):
+    """Record consent to the current notice version (asked again after NOTICE_VERSION changes)."""
+    with session() as db:
+        db.execute(update(UserRow).where(UserRow.id == user.id).values(
+            consent_at=datetime.now(UTC), consent_version=NOTICE_VERSION))
+        db.commit()
+        return _user_out(db.get(UserRow, user.id))
 
 
 @router.post("/reauth/code", status_code=204,
@@ -665,7 +700,7 @@ async def oauth_callback(provider: str, request: Request):
     try:
         profile = await fetch_profile(provider, request)
     except Exception:
-        logging.getLogger("uvicorn.error").exception("%s oauth callback failed", provider)
+        logging.getLogger("uvicorn.error").exception("%s oauth callback failed", re.sub(r"\W", "", provider))
         return _fail("oauth_failed")
     user = await run_in_threadpool(user_for_profile, provider, profile)
     if isinstance(user, str):
