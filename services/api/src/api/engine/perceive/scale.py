@@ -188,7 +188,7 @@ def _wall_cue(segments: list[Segment], unit_mm: float, treads: set[tuple]) -> li
         for i, (c, lo, hi) in enumerate(lines):
             for other, a, b in lines[i + 1:i + 1 + T.max_scan]:  # the nearest line facing this one
                 d, shared = other - c, min(hi, b) - max(lo, a)
-                if d > reach:
+                if d > reach * (1 + 1e-9):  # rounding must not decide a wall at the limit: it differs per drawing unit
                     break
                 if d > 0 and shared >= T.wall_overlap_per_thickness * d:
                     pairs.append((d, shared))
