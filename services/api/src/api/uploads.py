@@ -149,7 +149,9 @@ def list_uploads(user: CurrentUser) -> dict:
 def delete_upload(upload_id: str, user: CurrentUser) -> Response:
     """Free a quota slot: remove the upload row and its files (the DXF/PDF and sidecars)."""
     with session() as db, db.begin():
-        owned(db, UploadRow, upload_id, user.id, "unknown upload_id")
+        owned(db, UploadRow, upload_id, user.id, "unknown upload_id", lock=True)  # a job start waits for this row
+        if db.scalar(select(1).where(GenerationRow.request["upload_id"].astext == upload_id).limit(1)):
+            raise HTTPException(409, "a model was built from this upload")
         if db.scalar(select(func.count()).select_from(JobRow).where(
                 JobRow.request["upload_id"].astext == upload_id, JobRow.status.in_(("queued", "running")))):
             raise HTTPException(409, "this upload is being used by a running job")

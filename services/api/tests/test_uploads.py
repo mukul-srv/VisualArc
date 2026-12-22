@@ -214,6 +214,16 @@ def test_delete_upload_frees_the_quota_slot_and_files(client, tmp_path, monkeypa
     assert TestClient(app).delete(f"{URL}/{uid}").status_code in (401, 404)  # another account cannot
 
 
+def test_delete_of_an_upload_behind_a_built_model_is_409_and_keeps_files(client, tmp_path):
+    from api.db import GenerationRow, session
+    from api.storage import new_id
+    uid = client.post(URL, content=FIXTURE_A.read_bytes()).json()["upload_id"]
+    with session() as db, db.begin():
+        db.add(GenerationRow(id=new_id(), blob_prefix="generations/x", request={"upload_id": uid}))
+    assert client.delete(f"{URL}/{uid}").status_code == 409
+    assert (tmp_path / f"{uid}.dxf").is_file()
+
+
 def test_content_length_over_the_kind_cap_stops_streaming(client, monkeypatch):
     from api.engine.settings import DEFAULTS
     body = b"%PDF-1.4\n" + b"0" * 5000

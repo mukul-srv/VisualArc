@@ -190,7 +190,7 @@ def _create(db, user, kind: str, pid: str | None, request: dict) -> JobRow:
 
 def _start(user, kind: str, pid: str | None, req) -> JSONResponse:
     with session() as db, db.begin():
-        owned(db, UploadRow, req.upload_id, user.id, "unknown upload_id")
+        owned(db, UploadRow, req.upload_id, user.id, "unknown upload_id", lock=True)  # pairs with delete_upload
         if pid is not None:
             owned(db, ProjectRow, pid, user.id, "unknown project", need="editor")
         # exclude_unset: which fields the caller set matters (project parameters fill the rest)

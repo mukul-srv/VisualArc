@@ -555,7 +555,9 @@ def test_production_refuses_zero_proxy_hops_unless_allowed(monkeypatch):
     monkeypatch.setenv("ENV", "production")
     monkeypatch.setenv("SESSION_SECRET", "x" * 32)
     monkeypatch.setenv("AUTH_COOKIE_SECURE", "true")
-    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "0")
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@db/x")
     monkeypatch.setenv("TRUSTED_PROXY_HOPS", "0")
     with pytest.raises(RuntimeError, match="TRUSTED_PROXY_HOPS"):
         check_secrets()
