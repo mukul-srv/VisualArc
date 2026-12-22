@@ -2,7 +2,8 @@
 document what the drawing hides and what it holds twice, so every reader (inventory, floor split, scale, walls,
 overlay) sees the same content. Everything taken out is recorded and reported by `content_issues`.
 A drawing that shows no walls is not refused while the file holds them: hidden wall layers are brought back, and with
-nothing in the modelspace the plan is taken from its paper layout. Both are reported.
+nothing in the modelspace the plan is taken from its paper layout. A plan that is one block on layer 0 is opened, in
+either space. All are reported.
 
 Visibility: an entity marked invisible, or on a layer that is off or frozen, is not drawn. In a block a layer-0
 entity takes the layer of the INSERT. An INSERT on a frozen layer hides all its content; on a layer that is only
@@ -15,14 +16,14 @@ from dataclasses import dataclass, field
 from pathlib import PureWindowsPath
 
 import shapely
-from ezdxf import bbox, units
+from ezdxf import DXFError, bbox, units
 from ezdxf.lldxf.tagwriter import TagCollector
 
 from api.engine.adapters.dxf.interpret import UNIT_MM
 from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue, SourceRef
 from api.engine.conventions import known_roles, layer_hint_role
-from api.engine.perceive.primitives import edges
+from api.engine.perceive.primitives import _flatten, edges
 from api.engine.perceive.scale import estimate_scale
 from api.engine.perceive.walls import _states, find_walls
 from api.engine.settings import SCALE, Settings
@@ -46,6 +47,7 @@ class SetAside:
     page: str | None = None  # the paper layout the plan was taken from
     sheet_size: bool = False  # its lines would fit on a sheet of paper: they are not at real size
     other_pages: list[str] = field(default_factory=list)  # paper layouts with lines that were not read
+    opened: dict[str, tuple[int, SourceRef]] = field(default_factory=dict)  # plan block on layer 0 -> its pieces, its INSERT
 
 
 @dataclass
@@ -272,6 +274,46 @@ def _set_paper_units(doc, page: str, entities: list) -> bool:
     return fits
 
 
+def _pieces(insert, flat: bool, settings: Settings) -> list:
+    try:
+        return _flatten(insert, settings.max_block_depth if flat else 1)
+    except (ValueError, TypeError, AttributeError, ZeroDivisionError, DXFError):  # the reader reports it
+        return []
+
+
+def _open_plan_blocks(entities: list, aside: SetAside, settings: Settings) -> list:
+    """Layer 0 says nothing about an INSERT, so a whole plan may sit in one. Where no wall is drawn outside such blocks,
+    each one that shows walls (a wall layer, or more wall-like pairs of lines than the rest has) gives way to its
+    content, one level deep, so the doors in it stay blocks. Piece handles: "<insert>/<number>"."""
+    for _ in range(settings.max_block_depth):
+        blocks = [e for e in entities if e.dxftype() == "INSERT" and e.dxf.layer == "0" and e.mcount == 1]
+        plain = [e for e in entities if e not in blocks and e.dxftype() in _LINEWORK]
+        if not blocks or any(_is_wall(e.dxf.layer, settings) for e in plain):
+            break
+        rest, lines_max = _edges(plain, settings), settings.perception_max_segments
+        least = _wall_pairs(rest) if len(rest) <= lines_max else lines_max
+        opened: dict[int, list] = {}
+        for e in blocks:
+            flat = [v for v in _pieces(e, True, settings) if v.dxftype() in _LINEWORK]
+            lines = _edges(flat, settings)
+            if any(_is_wall(v.dxf.layer, settings) for v in flat) or len(lines) <= lines_max and _wall_pairs(lines) > least:
+                opened[id(e)] = _pieces(e, False, settings)
+        if not opened:
+            break
+        out = []
+        for e in entities:
+            if id(e) not in opened:
+                out.append(e)
+                continue
+            for n, v in enumerate(opened[id(e)]):
+                v.dxf.handle = f"{e.dxf.handle}/{n}"
+                out.append(v)
+            count, ref = aside.opened.get(e.dxf.name, (0, SourceRef(layer="0", entity_handle=e.dxf.handle)))
+            aside.opened[e.dxf.name] = count + len(opened[id(e)]), ref
+        entities = out
+    return entities
+
+
 def keep_drawn(doc, settings: Settings) -> None:
     """Leave only what the drawing shows, once, in the modelspace and the blocks it uses. Needs blocks that end
     (`reader._check_blocks`)."""
@@ -305,7 +347,7 @@ def keep_drawn(doc, settings: Settings) -> None:
         (doc.blocks.get(name) if name in doc.blocks else doc.blocks.new(name)).entity_space.entities[:] = content
     for e, name in look.renamed:
         e.dxf.name = name
-    msp.entity_space.entities[:] = look.kept
+    msp.entity_space.entities[:] = _open_plan_blocks(look.kept, look.aside, settings)
 
 
 def _refs(entities, settings: Settings) -> list[SourceRef]:
@@ -335,6 +377,11 @@ def content_issues(doc, settings: Settings) -> list[Issue]:
             code="plan_read_from_paper", severity="warning",
             message=f"the model space of the drawing has no lines, so the plan was read from the paper layout "
             f"{aside.page}{more}. Check its size"))
+    for name, (count, ref) in aside.opened.items():
+        out.append(Issue(
+            code="block_exploded", severity="warning",
+            message=f"block {name} on layer 0 holds the plan, so it was read through its contents ({count} entities, "
+            f"first INSERT handle {ref.entity_handle}); each source is <insert handle>/<entity number>", sources=[ref]))
     if aside.hidden or aside.hidden_in_blocks:
         groups: dict[tuple[str, str], list[str]] = {}
         for e, why in aside.hidden:
