@@ -1,8 +1,8 @@
 """Wall role (exterior | interior): layer first, geometry as the fallback.
 
 Layer: a wall whose source lines sit on role layers takes that role
-(`source_extracted`); lines on conflicting role layers are blocking, never guessed.
-Fallback (`inferred`): a wall is exterior when one of its long faces lies on an
+(`source_extracted`). Fallback, also for a wall whose lines sit on conflicting role layers (`inferred`):
+a wall is exterior when one of its long faces lies on an
 exterior ring of the union of all wall and junction footprints, else interior.
 Limitation: walls bounding only an interior courtyard (a hole of the union) read
 as interior, indistinguishable from a partition without more information.
@@ -45,12 +45,12 @@ def resolve_roles(
     walls: list[PairedWall],
     junctions: list[JunctionPiece],
     settings: Settings = DEFAULTS,
-) -> tuple[dict[str, Role | None], list[Issue]]:
-    """Role per wall id (None = conflicting layers) plus issues."""
+) -> tuple[dict[str, Role], list[Issue]]:
+    """Role per wall id plus issues."""
     layer_role = dict(settings.wall_role_layers)
-    roles: dict[str, Role | None] = {}
+    roles: dict[str, Role] = {}
     issues: list[Issue] = []
-    pending = []
+    pending, torn = [], []
     for w in walls:
         found = {
             layer_role[strip_floor_prefix(s.layer, settings).upper()]
@@ -58,22 +58,24 @@ def resolve_roles(
             if strip_floor_prefix(s.layer, settings).upper() in layer_role
         }
         if len(found) > 1:
-            roles[w.id] = None
-            issues.append(
-                Issue(
-                    code="wall_role_conflict",
-                    severity="blocking",
-                    message=f"{w.id} is drawn on conflicting role layers "
-                    f"({', '.join(sorted(found))}); fix the drawing",
-                    sources=[s.ref for s in w.sources],
-                )
-            )
+            torn.append((w, sorted(found)))
         elif found:
             roles[w.id] = (found.pop(), "source_extracted")
         else:
             pending.append(w)
+    inferred = _inferred(walls, junctions, settings) if pending or torn else {}
+    for w, found in torn:
+        roles[w.id] = (inferred[w.id], "inferred")
+        issues.append(
+            Issue(
+                code="wall_role_conflict",
+                severity="warning",
+                message=f"{w.id} is drawn on conflicting role layers ({', '.join(found)}); read as "
+                f"{inferred[w.id]} from its position (inferred)",
+                sources=[s.ref for s in w.sources],
+            )
+        )
     if pending:
-        inferred = _inferred(walls, junctions, settings)
         for w in pending:
             roles[w.id] = (inferred[w.id], "inferred")
         issues.append(

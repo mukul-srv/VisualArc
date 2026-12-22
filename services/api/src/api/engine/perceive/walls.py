@@ -16,7 +16,7 @@ from api.engine.conventions import known_roles, layer_hint_role
 from api.engine.geometry2d.floor import closed_outer_perimeter
 from api.engine.geometry2d.openings import Marker, resolve_openings
 from api.engine.geometry2d.rooms import find_rooms
-from api.engine.geometry2d.walls import Segment
+from api.engine.geometry2d.walls import Segment, drawn_outlines
 from api.engine.perceive.classify import hatched_lines, separate
 from api.engine.perceive.complete import (
     complete,
@@ -38,6 +38,7 @@ class Found:
     handles: frozenset[str] = frozenset()  # entities accounted for here: the reader leaves them alone
     issues: tuple[Issue, ...] = ()
     markers: tuple[Marker, ...] = ()  # windows read from lines inside a wall
+    outlines: frozenset = frozenset()  # (line handle, outline id) of walls drawn as closed outlines
     swings: tuple = ()  # arc centres of curved polyline edges (mm): evidence of a door
 
 
@@ -52,6 +53,7 @@ class _Hypothesis:
     built: tuple  # (walls, junctions + virtual edges, openings, rooms)
     unread: list[Marker]  # window candidates left out because the openings never settled
     strips: int = 0  # read by the drawing's wall hatching: how many hatched strips
+    outlines: frozenset = frozenset()  # read with the closed outlines as finished walls
 
 
 def _read(wall_like: list[Segment], noise: dict, strips: int, settings: Settings) -> _Hypothesis | None:
@@ -87,7 +89,8 @@ def _read(wall_like: list[Segment], noise: dict, strips: int, settings: Settings
     fills, virtual, _ = complete(walls, junctions, settings)
     pieces = [*junctions, *fills, *virtual]
     rooms, _ = find_rooms(walls, pieces, [], settings)
-    return _Hypothesis(0.0, wall_like, markers, noise, [], 0.0, (walls, pieces, res.openings, rooms), unread, strips)
+    return _Hypothesis(0.0, wall_like, markers, noise, [], 0.0, (walls, pieces, res.openings, rooms), unread, strips,
+                       settings.drawn_outlines)
 
 
 def _swatches(walls, settings: Settings) -> set[str]:
@@ -120,8 +123,10 @@ def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothe
         if not jitter and (got := hatched_lines(lines, wall_like, settings)):
             kept, left, strips = got
             readings.append((kept, {**noise, _OUTSIDE: left} if left else noise, strips))
-        for wall_like, noise, strips in readings:
-            if h := _read(wall_like, noise, strips, settings):
+        if not jitter and (outlines := drawn_outlines(lines, settings)):  # first: it wins a tie
+            readings = [(*r, o) for o in (outlines, frozenset()) for r in readings]
+        for wall_like, noise, strips, *how in readings:
+            if h := _read(wall_like, noise, strips, replace(settings, drawn_outlines=how[0]) if how else settings):
                 out.append(replace(h, jitter=jitter, changed=changed, shift=shift))
     return out, over
 
@@ -295,4 +300,5 @@ def find_walls(entities, mm, settings: Settings) -> Found:
             sources=[m.ref for m in best.unread][:cap]))
     swings = tuple(mm(a.ocs().to_wcs(a.dxf.center)) for e, _, n, _ in used if n
                    for a in e.virtual_entities() if a.dxftype() == "ARC")
-    return Found(tuple(wall_like), frozenset(r[0].dxf.handle for r in used), tuple(issues), tuple(best.markers), swings)
+    return Found(tuple(wall_like), frozenset(r[0].dxf.handle for r in used), tuple(issues), tuple(best.markers), best.outlines,
+                 swings)

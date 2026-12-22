@@ -98,6 +98,7 @@ def test_defaults_match_document_08():
         "frame_min_segments": 5,
         "auto_walls_max_floor_prefixes": 1,
         "merge_across_layers": False,
+        "drawn_outlines": frozenset(),  # set by the reader for walls drawn as closed outlines
         "trace_jitter_share": 0.2,
         "trace_axis_tol_deg": 2.0,
         "trace_jitter_mm": (15.0, 30.0),

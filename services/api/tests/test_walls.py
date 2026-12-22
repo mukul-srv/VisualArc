@@ -170,17 +170,34 @@ def test_non_orthogonal_and_degenerate_segments_warn():
     assert codes(issues) == ["degenerate_segment", "non_orthogonal_segment"]  # diagonals off: reported, not read
 
 
-def test_overlapping_lines_on_different_layers_are_not_merged():
-    # the layer carries the wall role: the same line on an exterior and an interior layer is a conflict
+def test_a_line_drawn_on_two_layers_is_counted_once():
+    # an exterior face drawn again on the interior layer, 500 mm longer: the longer line keeps the shared stretch
     segs = [
         Segment("H0", "A-WALL-EXTR", (0, 0), (1000, 0)),
-        Segment("H1", "A-WALL-EXTR", (0, 200), (1000, 200)),
-        Segment("H2", "A-WALL-INTR", (0, 0), (1000, 0)),
+        Segment("H1", "A-WALL-EXTR", (0, 200), (1500, 200)),
+        Segment("H2", "A-WALL-INTR", (0, 0), (1500, 0)),
     ]
-    _, issues = pair_walls(segs)
-    assert [(i.code, i.severity) for i in issues if i.code == "overlapping_wall_lines"] == [
-        ("overlapping_wall_lines", "blocking")
+    for order in (segs, segs[::-1]):
+        walls, issues = pair_walls(order)
+        assert [(w.start, w.end, w.thickness) for w in walls] == [((0, 100), (1500, 100), 200)]
+        assert _overlaps(issues) == [("warning", ["H0", "H2"])]
+
+
+def test_the_rest_of_a_line_that_runs_past_its_twin_still_makes_wall():
+    segs = [
+        Segment("H0", "A-WALL-EXTR", (0, 0), (3000, 0)),
+        Segment("H1", "A-WALL-INTR", (2000, 0), (4000, 0)),
+        Segment("H2", "A-WALL", (0, 200), (4000, 200)),
     ]
+    walls, _ = pair_walls(segs)
+    assert [(w.start[0], w.end[0]) for w in walls] == [(0, 3000), (3000, 4000)]
+
+
+def test_lines_on_two_layers_that_only_touch_are_two_lines():
+    segs = [Segment("H0", "A-WALL-EXTR", (0, 0), (1000, 0)), Segment("H1", "A-WALL-INTR", (1000, 0), (2000, 0)),
+            Segment("H2", "A-WALL", (0, 200), (2000, 200))]
+    walls, issues = pair_walls(segs)
+    assert len(walls) == 2 and not _overlaps(issues)
 
 
 def test_dominant_partner_resolves_ambiguity_and_lists_the_rejected():

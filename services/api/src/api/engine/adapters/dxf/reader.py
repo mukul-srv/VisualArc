@@ -102,7 +102,13 @@ from api.engine.geometry2d.singles import single_line_walls
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.stairwell import stairwell_holes
 from api.engine.geometry2d.terrace import infer_inside, plan_terrace
-from api.engine.geometry2d.walls import Segment, find_junctions, heal_gaps, pair_walls
+from api.engine.geometry2d.walls import (
+    Segment,
+    drawn_outlines,
+    find_junctions,
+    heal_gaps,
+    pair_walls,
+)
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
@@ -981,7 +987,8 @@ def read_dxf(
     inferred_walls = bool(auto and auto.segments)
     if inferred_walls:
         settings = replace(settings, merge_across_layers=True,
-                           merge_wall_fragments_handles=frozenset(s.handle for s in auto.segments))
+                           merge_wall_fragments_handles=frozenset(s.handle for s in auto.segments),
+                           drawn_outlines=auto.outlines)
     segments: list[Segment] = list(auto.segments) if auto else []
     curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
@@ -1357,6 +1364,8 @@ def read_dxf(
         why = f"the wall layers ({', '.join(sorted(no_pairs))}) hold no lines that make walls, so"
         issues = [i.model_copy(update={"message": i.message.replace("nothing is on a mapped wall or floor layer, so", why)})
                   if i.code == "layers_auto_mapped" else i for i in issues]
+    if not inferred_walls:
+        settings = replace(settings, drawn_outlines=drawn_outlines(segments, settings))
     edit_ids = {e.id for e in edits}
     thickness_edits = modified_thickness(edits, settings)
     confirmed = confirmed_walls(edits)
@@ -1456,7 +1465,7 @@ def read_dxf(
                   if i.code == "unmapped_layer" and i.sources and on[i.sources[0].layer] else i for i in issues]
     if inferred_walls:
         doors_from_jambs(res, markers)
-        fills, virtual, completion_issues = complete(paired, pieces, settings)
+        fills, virtual, completion_issues = complete(paired, pieces, settings, _drawn_lines(entities, mm, settings))
         pieces = [*pieces, *fills]
         issues += completion_issues
     for e in swings:
@@ -1630,8 +1639,8 @@ def read_dxf(
             ),
             height=height,
             sources=[edit_ref(s.ref, edit_ids) for s in w.sources],
-            role=(roles[w.id] or (None, None))[0],
-            role_source=(roles[w.id] or (None, None))[1],
+            role=roles[w.id][0],
+            role_source=roles[w.id][1],
         )
         for w in paired
     ]

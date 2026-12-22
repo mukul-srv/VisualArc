@@ -275,7 +275,7 @@ const CATALOG: Record<string, Entry> = {
   wall_height_below_standard: { title: "Walls are lower than standard", help: "The wall height is below the usual minimum, so tall furniture is lowered or left out to stay under the walls. The height is kept as given. Raise it in the project parameters; 2700 mm is the standard." },
   wall_height_defaulted: { title: "Wall height assumed", help: "The drawing gives none, so the preset value was used. Enter your own to replace it.", info: true },
   wall_height_missing: { title: "Wall height needed", help: "Enter the wall height in the form before generating." },
-  wall_role_conflict: { title: "Wall on conflicting role layers", help: "A wall is drawn on both the exterior and interior layers. Fix it in the drawing." },
+  wall_role_conflict: { title: "Wall on conflicting role layers", help: "A wall is drawn on both the exterior and interior layers, so its position decided: a wall on the outside of the building is exterior. Check it if it looks wrong." },
   wall_role_inferred: { title: "Wall roles inferred", help: "No role layer was found, so exterior/interior was worked out from the geometry. Use role layers to be exact.", info: true },
   wall_without_length: { title: "Wall lines barely overlap", help: "Two wall lines face each other over almost no length, so no wall was built there. If a wall was meant, draw both lines over the same run." },
   block_exploded: { title: "Block read through its parts", help: "A block on a wall or floor layer was read by its contents, not as one object. Each source is listed by its insert handle and entity number. Check the walls and floors it made." },
