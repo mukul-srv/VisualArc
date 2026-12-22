@@ -79,24 +79,46 @@ def find_converter() -> Path | None:
     return None
 
 
-def _run(argv: list[str], timeout: float, **kw) -> subprocess.CompletedProcess:
+_OUT_TAIL = 64 * 1024  # what is kept of a child's stdout and stderr; the rest is dropped
+# POSIX only: run `argv` after setting a CPU-time and a written-file-size limit (the converter's output)
+_LIMITS = ("import os,resource,sys;t,f,*a=sys.argv[1:];"
+           "resource.setrlimit(resource.RLIMIT_CPU,(int(t),int(t)));"
+           "resource.setrlimit(resource.RLIMIT_FSIZE,(int(f),int(f)));os.execv(a[0],a)")
+
+
+def _limited(argv: list[str], timeout: float, max_file: int) -> list[str]:
+    return [sys.executable, "-I", "-c", _LIMITS, str(int(timeout) + 5), str(max_file), *argv]
+
+
+def _tail(f) -> str:
+    f.seek(0, os.SEEK_END)
+    f.seek(max(0, f.tell() - _OUT_TAIL))
+    return f.read().decode("utf-8", "replace")
+
+
+def _run(argv: list[str], timeout: float, max_file: int | None = None, **kw) -> subprocess.CompletedProcess:
     """subprocess.run, but on POSIX the converter gets its own process group and a timeout kills the whole
-    group (the converter's helper processes included), not just the converter."""
+    group (the converter's helper processes included), not just the converter. Output goes to temp files, of
+    which only the last `_OUT_TAIL` bytes are read (a pipe would buffer all of it in memory). `max_file`
+    (POSIX): the child gets a CPU limit and may not write a file larger than this."""
     group = os.name == "posix"
-    # false positive: the rule is about Python < 3.6
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",  # nosemgrep: python.lang.compatibility.python36.python36-compatibility-Popen1
-                          start_new_session=group, **kw) as proc:
-        try:
-            out, err = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            if group:
-                os.killpg(proc.pid, signal.SIGKILL)
-            else:  # Windows: the whole tree, or a helper holding the pipes keeps communicate() waiting
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
-                proc.kill()
-            proc.communicate()
-            raise
-        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+    if max_file is not None and group:
+        argv = _limited(argv, timeout, max_file)
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        # false positive: the rule is about Python < 3.6
+        with subprocess.Popen(argv, stdout=out, stderr=err,  # nosemgrep: python.lang.compatibility.python36.python36-compatibility-Popen1  # NOSONAR: argv is the configured converter or this interpreter plus fixed names; no client string
+                              start_new_session=group, **kw) as proc:
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                if group:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:  # Windows: the whole tree, or a helper holding the files keeps running
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+                    proc.kill()
+                proc.wait()
+                raise
+        return subprocess.CompletedProcess(argv, proc.returncode, _tail(out), _tail(err))
 
 
 @parser_slot
@@ -124,7 +146,8 @@ def convert_in_place(path: Path) -> None:
                 else [str(exe), str(src_dir), str(out_dir), OUTPUT_VERSION, "DXF", "0", "1", "drawing.dwg"])
         try:
             r = _run(argv,
-                     timeout=DEFAULTS.dwg_convert_timeout_s, shell=False, env=env, cwd=tmp)
+                     timeout=DEFAULTS.dwg_convert_timeout_s, max_file=DEFAULTS.max_dxf_bytes * 4,
+                     shell=False, env=env, cwd=tmp)
         except subprocess.TimeoutExpired as e:
             raise InputError(f"the DWG conversion took longer than {DEFAULTS.dwg_convert_timeout_s:g} s and was "
                              "stopped; save the drawing as DXF and upload that") from e

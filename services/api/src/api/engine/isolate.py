@@ -133,7 +133,7 @@ def _out_of_memory(e: BaseException | None) -> bool:
 def _child(tmp: str, limit: int) -> None:
     _limit_memory(limit)
     try:
-        fn, args = pickle.loads(Path(tmp, "in").read_bytes())  # imports the parser, under the limit  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
+        fn, args = pickle.loads(Path(tmp, "in").read_bytes())  # NOSONAR: the parent wrote this file in a private temp dir; imports the parser, under the limit  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
         value = fn(*args)
         if isinstance(value, Image.Image):
             value.save(Path(tmp, "out.png"), "PNG")
@@ -148,7 +148,7 @@ def _child(tmp: str, limit: int) -> None:
         else:  # a bug, not bad input: the parent raises it as one
             kind, message = "bug", f"{type(e).__name__}: {e}"
         result = json.dumps({"kind": kind, "message": message})
-    Path(tmp, "out.json").write_text(result, "ascii")
+    Path(tmp, "out.json").write_text(result, "ascii")  # NOSONAR: `tmp` is the private temp dir the parent made
 
 
 if __name__ == "__main__":
