@@ -10,10 +10,12 @@ was assumed; a marker with no reading is not built and a warning says so.
 """
 
 import math
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
+from shapely.affinity import rotate as rotated
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -138,6 +140,23 @@ def _coincide(s: Segment, edge: tuple[Point2, Point2], tol: float) -> bool:
     )
 
 
+def _on(s: Segment, edge: tuple[Point2, Point2], tol: float) -> bool:
+    """The segment lies on the edge, inside its length (the whole of it, or a piece of a line drawn in several)."""
+    (ax, ay), (bx, by) = edge
+    length = math.dist(*edge)
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    return all(abs((y - ay) * ux - (x - ax) * uy) <= tol and -tol <= (x - ax) * ux + (y - ay) * uy <= length + tol
+               for x, y in (s.start, s.end))
+
+
+def _rank(m: Marker) -> tuple:
+    """The order markers are read in, from the drawing's geometry and not from the order it was drawn in: the longer
+    first, then a door (a room needs one), then by place."""
+    x0, y0, x1, y1 = m.rect
+    a, b, c = m.quad[:3] if m.quad else ((x0, y0), (x1, y0), (x1, y1))
+    return -round(max(math.dist(a, b), math.dist(b, c)), 3), m.kind != "door", m.rect
+
+
 def _geom(w: PairedWall) -> tuple[str, float, float, float]:
     """(axis, centreline coordinate, lo, hi), same axis test as PairedWall.rect."""
     (x0, y0), (x1, y1) = w.start, w.end
@@ -186,7 +205,15 @@ def _touches(r: Polygon, other: Polygon, tol: float) -> bool:
     return inter.area > tol or inter.length > tol
 
 
-def _gaps(walls: list[PairedWall], tol: float, host_tol: float | None = None) -> list[_Gap]:
+def _crossed(axis: str, lo: float, hi: float, c0: float, c1: float, across: Sequence[Polygon], tol: float) -> bool:
+    """A wall of another direction runs through or up to the space. One that lies wholly inside it is no wall but the
+    space's own jambs paired up."""
+    space = _box(axis, lo + tol, hi - tol, c0 - 2 * tol, c1 + 2 * tol)
+    whole = _box(axis, lo - 2 * tol, hi + 2 * tol, c0 - 2 * tol, c1 + 2 * tol)
+    return any(p.intersects(space) and p.intersection(space).area > tol and not whole.covers(p) for p in across)
+
+
+def _gaps(walls: list[PairedWall], tol: float, host_tol: float | None = None, across: Sequence[Polygon] = ()) -> list[_Gap]:
     """Spaces between consecutive collinear walls (ADR-002 §4.2, §4.4).
 
     A space touched by any other wall rectangle (a perpendicular wall at a T or
@@ -194,6 +221,7 @@ def _gaps(walls: list[PairedWall], tol: float, host_tol: float | None = None) ->
     Collinear neighbours with different thickness/centreline are kept with
     host_ok=False so a marker there reports opening_host_mismatch. Pieces of one wall whose centreline or
     thickness differ by at most `host_tol` (default `tol`; drawing rounding, not two walls) have one host.
+    `across`: the walls of other directions, which are not in `walls`.
     """
     host_tol = tol if host_tol is None else host_tol
     rects = {id(w): w.rect() for w in walls}
@@ -213,7 +241,7 @@ def _gaps(walls: list[PairedWall], tol: float, host_tol: float | None = None) ->
                 _touches(rects[id(w)], strip, tol)
                 for w in walls
                 if w is not wa and w is not wb
-            ):
+            ) or (across and _crossed(ax, hi_a, lo_b, c0, c1, across, tol)):
                 continue
             host_ok = abs(ca - cb) <= host_tol and abs(wa.thickness - wb.thickness) <= host_tol
             region = (
@@ -248,21 +276,56 @@ def _plugs(
             (ax, ca, _, hi_a), (bx, cb, lo_b, _) = _geom(wa), _geom(wb)
             if ax == bx and abs(ca - cb) <= tol and abs(wa.thickness - wb.thickness) <= tol and lo_b - hi_a > tol:
                 pairs.append((wa, wb, _caps(wa)[1], _caps(wb)[0]))
-    for p in walls:
+
+    def closes(p: PairedWall, end_a, start_b) -> bool:
         s1, s2 = p.sources[:2]
+        return (_on(s1, end_a, tol) and _on(s2, start_b, tol)) or (_on(s2, end_a, tol) and _on(s1, start_b, tol))
+
+    for p in walls:
         for wa, wb, end_a, start_b in pairs:
-            if p is wa or p is wb:
+            if _geom(p)[0] == _geom(wa)[0]:  # jambs run across the wall
                 continue
-            if (_coincide(s1, end_a, tol) and _coincide(s2, start_b, tol)) or (
-                _coincide(s2, end_a, tol) and _coincide(s1, start_b, tol)
-            ):
+            if closes(p, end_a, start_b):
                 ax, _, _, lo = _geom(wa)
                 hi = _geom(wb)[2]
                 g = _Gap(wa, wb, ax, lo, hi, True, _box(ax, lo, hi, *_faces_of(wa)))
-                solid = any(_touches(w.rect(), g.region, tol) for w in walls if w not in (p, wa, wb)) or (
+                solid = any(_touches(w.rect(), g.region, tol) for w in walls
+                            if w not in (p, wa, wb) and not closes(w, end_a, start_b)) or (
                     bool(_faces(g, pair_in, tol))
                     and not any(box(*m.rect).intersection(g.region).area > tol for m in markers))
                 out.append((p, g, solid))
+    return out
+
+
+def _facing_jambs(segments: list[Segment], axis: str, settings: Settings, tol: float, free) -> list[tuple[set[int], Rect]]:
+    """The lines that close the ends of two wall pieces facing each other on one line along `axis`, and the space
+    between them: the sides of an opening, never the faces of a wall. A wall's two face lines end together there, on
+    one side of the space one of them is at least as long as they are apart, and `free(space)` says no other line touches the space."""
+    thk_max, widest = settings.wall_thickness_max_mm, settings.bridged_opening_width_mm[1]
+    axial = [(i, a) for i, s in enumerate(segments) if (a := _axial(s, tol))]
+    sides = sorted(((a.c, i) for i, a in axial if a.axis != axis and a.hi - a.lo <= thk_max + tol))
+    at = [c for c, _ in sides]
+    ends: tuple[list, list] = ([], [])  # (where, face, face, longer than thick, the lines closing it): of a wall before a gap, after one
+    for n in (0, 1):
+        tips = sorted((a.lo if n else a.hi, a.c, a.hi - a.lo) for _, a in axial if a.axis == axis)
+        for j, (x, c, length) in enumerate(tips):
+            for x2, c2, length2 in tips[j + 1 :]:
+                if x2 - x > tol:
+                    break
+                if not settings.wall_thickness_min_mm - tol <= abs(c2 - c) <= thk_max + tol:
+                    continue
+                c0, c1 = min(c, c2), max(c, c2)
+                cap = ((x, c0), (x, c1)) if axis == "h" else ((c0, x), (c1, x))
+                ends[n].append((x, c0, c1, max(length, length2) >= c1 - c0 - tol, {i for _, i in sides[bisect_left(at, x - tol) : bisect_right(at, x + tol)]
+                                            if _on(segments[i], cap, tol)}))
+    out = []
+    for x, c0, c1, long, own in ends[0]:
+        for x2, d0, d1, long2, own2 in ends[1]:
+            if (
+                (own or own2) and (long or long2) and tol < x2 - x <= widest and abs(c0 - d0) <= tol and abs(c1 - d1) <= tol
+                and free(_box(axis, x + 2 * tol, x2 - 2 * tol, c0 - tol, c1 + tol))
+            ):
+                out.append((own | own2, _side_rect(axis, x, x2, c0, c1)))
     return out
 
 
@@ -332,13 +395,14 @@ class Resolution:
     unmarked: list = field(default_factory=list)  # gaps with no marker at all and nothing across them
     closures: list = field(default_factory=list)  # marker edges that close wall-line loops (for junctions)
     junction_issues: list = field(default_factory=list)  # kept apart so lanes can be re-joined
+    fills: list = field(default_factory=list)  # the face lines of gap space beside its openings that was taken as wall
 
 
-def _analyse(segments, markers, consumed, dropped, settings):
+def _analyse(segments, markers, consumed, dropped, settings, across=()):
     tol = settings.tolerance_mm
     pair_in = [s for i, s in enumerate(segments) if i not in consumed and i not in dropped]
     walls, issues = pair_walls(pair_in, settings, [m.rect for m in markers])
-    gaps = _gaps(walls, tol, settings.diagonal_tol_mm)
+    gaps = _gaps(walls, tol, settings.diagonal_tol_mm, across)
     assoc = [_associate(m, gaps, walls, tol) for m in markers]
     confirmed = {
         i
@@ -357,10 +421,11 @@ def cut_walls_at_markers(
     face lines, which run on past both of its ends) cuts the wall there: each face line is split at the
     marker bounds, leaving the gap the marker then fills. Reported as a warning with the wall that was cut.
     A marker that only partly overlaps the wall, sits off the faces, or is at a wall end is left alone
-    (the usual issues apply). Nothing else is changed."""
+    (the usual issues apply), and so are two lines shorter than they are apart: the jambs of a gap, not the faces
+    of a wall. Nothing else is changed. A `guessed` marker (one put back `as_built`) needs no cut: it is placed again."""
     tol, issues, segs = settings.tolerance_mm, [], list(segments)
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
-    for m in markers:
+    for m in sorted((m for m in markers if not m.guessed), key=_rank):
         x0, y0, x1, y1 = m.rect
         hits = []
         for axis, (c0, c1), (lo, hi) in (("h", (y0, y1), (x0, x1)), ("v", (x0, x1), (y0, y1))):
@@ -375,6 +440,7 @@ def cut_walls_at_markers(
                     and abs(a.c - c) <= tol
                     and a.lo < lo - tol
                     and a.hi > hi + tol
+                    and a.hi - a.lo >= c1 - c0
                 ]
                 for c in (c0, c1)
             ]
@@ -424,21 +490,27 @@ class _State:
     jambs: set[int]  # indices of the segments that are opening outlines, not wall faces
     dropped: set[int]  # those of them that would pair into a false wall in a gap
     plugs: dict[tuple, Issue]
+    across: Sequence[Polygon] = ()  # the walls of other directions
 
 
-def _settle(segments: list[Segment], markers: list[Marker], settings: Settings, before: _State | None = None) -> _State:
+def _settle(segments: list[Segment], markers: list[Marker], settings: Settings, before: _State | None = None,
+            across: Sequence[Polygon] = ()) -> _State:
     """§3: consume segments on any marker edge, then keep only the jambs of markers that fill a gap (edges
     perpendicular to the host); shrinks to a fixpoint. Jamb pairs that would wall a gap up are taken out as well."""
     tol = settings.tolerance_mm
     dropped, plugs = (set(before.dropped), dict(before.plugs)) if before else (set(), {})
+    across = before.across if before else across
+    tree = STRtree([LineString([s.start, s.end]) for s in segments])
+    jambs = set() if before else {i for axis in "hv" for own, _ in _facing_jambs(
+        segments, axis, settings, tol, lambda space: not len(tree.query(space, predicate="intersects"))) for i in own}
     while True:
         consumed = _on_edges(segments, markers, tol)
         while True:
-            pair_in, walls, issues, gaps, assoc, confirmed = _analyse(segments, markers, consumed, dropped, settings)
+            pair_in, walls, issues, gaps, assoc, confirmed = _analyse(segments, markers, consumed, dropped, settings, across)
             if confirmed == consumed:
                 break
             consumed = confirmed
-        more: set[int] = set()
+        more = set(jambs)
         for p, g, solid in _plugs(walls, pair_in, markers, tol):
             s1, s2 = p.sources[:2]
             plugs[s1.handle, s2.handle, g.lo] = Issue(
@@ -451,9 +523,9 @@ def _settle(segments: list[Segment], markers: list[Marker], settings: Settings, 
                 sources=_refs([p, g.a, g.b]))
             if not solid:
                 caps = (_caps(g.a)[1], _caps(g.b)[0])
-                more |= {i for i, s in enumerate(segments) if any(_coincide(s, e, tol) for e in caps)}
+                more |= {i for i, s in enumerate(segments) if any(_on(s, e, tol) for e in caps)}
         if more <= dropped:
-            return _State(pair_in, walls, issues, gaps, assoc, consumed | dropped, dropped, plugs)
+            return _State(pair_in, walls, issues, gaps, assoc, consumed | dropped, dropped, plugs, across)
         dropped |= more
 
 
@@ -492,7 +564,7 @@ def _wall_under(rect: Rect, walls: list[PairedWall], tol: float) -> PairedWall |
         if area > tol and (hi - lo >= c1 - c0 - tol or c1 - c0 <= w.thickness + tol):
             hits.append((area, (min(hi, whi) - max(lo, wlo)) / (hi - lo), w))
     hits.sort(key=lambda h: -h[0])
-    if not hits or (len(hits) > 1 and hits[0][1] <= 0.5 + tol):
+    if not hits or (len(hits) > 1 and hits[0][1] <= 0.5 + 1e-6):
         return None
     return hits[0][2]
 
@@ -521,6 +593,15 @@ def _nearby(rect: Rect, gaps: list[_Gap], walls: list[PairedWall], settings: Set
         return None
     axis, *_, faces = lines[0]
     return _side_rect(axis, *_sides(rect, axis)[:2], *faces)
+
+
+def _end_on(rect: Rect, st: _State, settings: Settings) -> bool:
+    """A long outline whose short end stands against a wall or gap running across it: how an open door leaf is drawn."""
+    axis = "h" if rect[2] - rect[0] >= rect[3] - rect[1] else "v"
+    lo, hi, c0, c1 = _sides(rect, axis)
+    ends = [LineString([(x, c0), (x, c1)] if axis == "h" else [(c0, x), (c1, x)]) for x in (lo, hi)]
+    lines = [*(w.rect() for w in st.walls if _geom(w)[0] != axis), *(g.region for g in st.gaps if g.axis != axis), *st.across]
+    return any(e.distance(p) <= settings.heal_gap_max_mm for e in ends for p in lines)
 
 
 def _name(m: Marker) -> str:
@@ -561,6 +642,7 @@ def _repair(
     on_wall: list[tuple[int, PairedWall]] = []
     taken: list[tuple[str, float, float, float, int]] = []  # openings so far: (axis, centreline, lo, hi, marker)
     lost: list[int] = []
+    leaves: list[int] = []
     for k, (m, a) in enumerate(zip(markers, st.assoc, strict=True)):
         if m.placed:
             w = a.wall or (a.gaps and _host(a.gaps[0], m.rect, settings.diagonal_tol_mm))
@@ -571,6 +653,9 @@ def _repair(
         for rect in (m.rect, _nearby(m.rect, gaps, st.walls, settings)):
             if rect is None:
                 continue
+            if rect != m.rect and _end_on(m.rect, st, settings):
+                leaves.append(k)
+                break
             outline[k] = rect
             if hit := a.gaps if a.result == "match" else _claimed_gaps(rect, gaps, tol):
                 mine[k] = hit
@@ -583,9 +668,23 @@ def _repair(
         else:
             lost.append(k)
 
+    # a gap nobody claims is where a marker that reaches into it belongs, before solid wall is cut for it
+    free = [g for g in gaps if id(g) not in claims and not any(m.placed and g in a.gaps for m, a in zip(markers, st.assoc, strict=True))]
+    into = []
+    for i, (k, w) in enumerate(on_wall):
+        for j, g in enumerate(free):
+            lo, hi = _sides(outline[k], g.axis)[:2]
+            over = min(hi, g.hi) - max(lo, g.lo)
+            if g.axis == _geom(w)[0] and over > slip and box(*outline[k]).intersection(g.region).area > tol:
+                into.append((-round(over, 6), k, j, i))
+    for _, k, j, _ in sorted(into):
+        if k not in mine and id(free[j]) not in claims:
+            mine[k], claims[id(free[j])] = [free[j]], [k]
+    on_wall = [(k, w) for k, w in on_wall if k not in mine]
+
     new: dict[int, list[Marker]] = {}
     keep: set[int] = set()  # drawn markers that stay as they are
-    out: set[int] = set()
+    out: set[int] = {*leaves}
     notes: list[tuple[list[Marker], Issue]] = []
 
     def note(code: str, message: str, about: list[Marker], marks: list[int], walls=()) -> None:
@@ -596,6 +695,10 @@ def _repair(
         m = replace(markers[k], rect=_side_rect(axis, lo, hi, f0, f1), placed=True)
         new.setdefault(k, []).append(m)
         return m
+
+    for k in leaves:
+        note("opening_marker_outside_wall", f"{_name(markers[k])} stands with its end against a wall that runs across it, as an "
+             "open door leaf is drawn; no opening made from it", [], [k])
 
     def beside(m: int) -> str:
         return (f"{_name(markers[m])} does not lie on a wall; moved onto the one wall line beside it "
@@ -684,7 +787,15 @@ def _repair(
         lo, hi = _sides(outline[k], ax)[:2]
         return min(hi, whi) - max(lo, wlo)
 
-    for k, w in sorted(on_wall, key=lambda i: (-round(reach(i), 6), markers[i[0]].kind != "door", i[0])):
+    def drawn_across(item) -> bool:
+        """The outline runs from face to face inside the wall, as `cut_walls_at_markers` asks: it goes first here too."""
+        k, w = item
+        lo, hi, *sides = _sides(outline[k], ax := _geom(w)[0])
+        *_, wlo, whi = _geom(w)
+        return (outline[k] == markers[k].rect and wlo < lo - tol and hi < whi - tol
+                and all(abs(p - q) <= tol for p, q in zip(sides, _sides(w.rect().bounds, ax)[2:], strict=True)))
+
+    for k, w in sorted(on_wall, key=lambda i: (not drawn_across(i), -round(reach(i), 6), markers[i[0]].kind != "door", i[0])):
         ax, c, wlo, whi = _geom(w)
         a, b = _sides(outline[k], ax)[:2]
         line = [t for t in taken if t[0] == ax and abs(t[1] - c) <= w.thickness / 2]
@@ -692,8 +803,8 @@ def _repair(
         if clash:
             out.add(k)
             note("multiple_opening_markers",
-                 f"{_name(markers[k])} overlaps {', '.join(_name(markers[t[4]]) for t in clash)} on one wall; the one that "
-                 f"fits the wall better was kept and {_name(markers[k])} was not built", [], [k, *(t[4] for t in clash)], [w])
+                 f"{_name(markers[k])} overlaps {', '.join(_name(markers[t[4]]) for t in clash)} on one wall, where "
+                 f"only one can be; {_name(markers[k])} was not built", [], [k, *(t[4] for t in clash)], [w])
             continue
         lo = max([a, wlo, *(t[3] for t in line if a < t[3] < b and t[2] < a)])
         hi = min([b, whi, *(t[2] for t in line if a < t[2] < b and t[3] > b)])
@@ -726,13 +837,15 @@ def _lane(
     settings: Settings = DEFAULTS,
     door_hints: tuple[Point2, ...] = (),
     id_start: int = 1,
+    across: Sequence[Polygon] = (),
 ) -> Resolution:
     """The walls settled around the markers (`_repair` gives the drawn ones that do not fit their best reading) and
     resolved, then each unmarked gap of a plausible width becomes an opening and the walls are resolved
     again with it. Kind: a door when a door-swing arc is centred at the gap (`door_hints`: arc centres, mm),
     otherwise a window (default sill), and the report says which and why. Gaps outside the width range stay
     unmarked gaps; nothing is bridged that has a face line across it or differing walls either side."""
-    st = _settle(segments, markers, settings)
+    markers = drawn = sorted(markers, key=_rank)
+    st = _settle(segments, markers, settings, across=across)
     notes: list[tuple[list[Marker], Issue]] = []
     lost: list[Marker] = []
     for _ in range(3):  # placing a marker frees its jamb lines, which can open the gap of another one
@@ -776,6 +889,11 @@ def _lane(
         )
     built = {id(o.marker) for o in res.openings}
     res.issues += [i for about, i in notes if not about or any(id(m) in built for m in about)]
+    said = {o.marker.ref for o in res.openings} | {r for i in res.issues for r in i.sources}
+    res.issues += [Issue(
+        code="opening_marker_without_gap", severity="warning",
+        message=f"{_name(m)} has no gap or wall left to itself beside the other openings; no opening made from it",
+        sources=[m.ref]) for m in drawn if m.ref not in said]
     return res
 
 
@@ -790,7 +908,7 @@ def cut_walls_at_turned_markers(
     tol = settings.diagonal_tol_mm
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
     segs, issues = list(segments), []
-    for m in (m for m in markers if m.quad is not None):
+    for m in sorted((m for m in markers if m.quad is not None and not m.guessed), key=_rank):
         q = m.quad
         edges = [math.dist(q[i], q[(i + 1) % 4]) for i in (0, 1)]
         fits = [k for k in (0, 1) if thk_min - tol <= edges[1 - k] <= thk_max + tol]  # k: the edge along the wall
@@ -852,21 +970,45 @@ def resolve_openings(
     horizontal, with the turned markers (`Marker.quad`) that fit it, and the results are turned back. Junction
     fills are then found once over all lanes, so a diagonal wall meeting an orthogonal one is joined."""
     ortho, groups = skewed_groups(segments, settings)
+    if groups and (found := _turned_jambs(segments, groups, settings)):
+        sides = {id(s) for own, *_ in found for s in own}
+        res = resolve_openings([s for s in segments if id(s) not in sides], markers, settings, door_hints)
+        res.issues += [Issue(
+            code="gap_closed_by_jamb_pair", severity="warning",
+            message=f"jamb lines {', '.join(s.handle for s in own)} close the {width:g} mm gap between two walls on one line; "
+            "read as the sides of an opening, not as a wall. Draw the wall lines through if it is solid",
+            sources=[s.ref for s in own]) for own, width, space in found
+            if width <= settings.wall_thickness_max_mm and not any(
+                Polygon(m.quad or box(*m.rect).exterior.coords).intersection(space).area > settings.diagonal_tol_mm for m in markers)]
+        return res
     plain = [m for m in markers if m.quad is None]
     turned = [m for m in markers if m.quad is not None]
     local = replace(settings, tolerance_mm=settings.diagonal_tol_mm, diagonal_walls=False)
-    lines = [unary_union([LineString([g.start, g.end]) for g in group]) for _, group in groups]
+    lines = [[LineString([g.start, g.end]) for g in group] for _, group in groups]
+    every = [(math.atan2(w.end[1] - w.start[1], w.end[0] - w.start[0]), _strip(w.start, w.end, w.thickness))
+             for w in pair_walls(segments, settings, [m.rect for m in markers])[0]] if groups else []
+
+    def across(angle: float) -> list[Polygon]:
+        """The walls of every other direction, in the frame turned by `angle`."""
+        return [rotated(p, -angle, origin=(0, 0), use_radians=True) for a, p in every
+                if abs(math.sin(a - angle)) > math.sin(math.radians(settings.diagonal_angle_tol_deg))]
     fits: list[list[tuple[Marker, Marker]]] = [[] for _ in groups]  # per group: (marker in its frame, the drawn one)
 
     def assign(m: Marker) -> bool:
-        """Give the marker to the one group it belongs to: touching its lines, then lying along them, then nearest
-        (curved walls hold many directions side by side, and a corner has a group each way)."""
+        """Give the marker to the one group it belongs to: both its faces on the group's lines, then lying along them,
+        then nearest (curved walls hold many directions side by side, and a corner has a group each way). For a
+        marker standing across, lines shorter than it is deep are the jambs of its gap: they count last."""
         ways = []
         for n, (angle, _) in enumerate(groups):
             rect = marker_rect([rotate(p, -angle) for p in m.quad], local.tolerance_mm)
-            if rect is None or (d := Polygon(m.quad).distance(lines[n])) > settings.wall_thickness_max_mm:
+            if rect is None or min(map(Polygon(m.quad).distance, lines[n])) > settings.wall_thickness_max_mm:
                 continue
-            ways.append((d > local.tolerance_mm, rect[2] - rect[0] < rect[3] - rect[1], d, n, rect))
+            x0, y0, x1, y1 = rect
+            stands = x1 - x0 < y1 - y0
+            walls_ = [s for s in lines[n] if not stands or s.length >= y1 - y0]
+            sides = [LineString([rotate((x0, y), angle), rotate((x1, y), angle)]) for y in (y0, y1)]
+            d = max(min(map(s.distance, walls_ or lines[n])) for s in sides)
+            ways.append((not walls_, d > local.tolerance_mm, stands, d, n, rect))
         if ways:
             *_, n, rect = min(ways)
             fits[n].append((replace(m, rect=rect, quad=None), m))
@@ -884,12 +1026,12 @@ def resolve_openings(
             plain.append(way[0])
         elif not assign(way[0]):
             stray.append(m)
-    res = _lane(ortho, plain, settings, door_hints)
+    res = _lane(ortho, plain, settings, door_hints, across=across(0.0))
     if not groups and not turned:
         res.issues += res.junction_issues
         return res
     walls, openings, segs, closures = list(res.walls), list(res.openings), list(res.segments), list(res.closures)
-    issues, unmarked = list(res.issues), list(res.unmarked)
+    issues, unmarked, fills = list(res.issues), list(res.unmarked), list(res.fills)
     spots: list[tuple[Polygon, bool]] = []  # (the space of an opening or a gap in a turned wall, a drawn marker names it)
 
     def back(seg: Segment, a: float) -> Segment:
@@ -907,7 +1049,7 @@ def resolve_openings(
             return orig.get(id(x)) or back(x, a)
 
         lres = _lane(local_in, [mine for mine, _ in own],
-                     local, tuple(rotate(p, -angle) for p in door_hints), len(walls) + 1)
+                     local, tuple(rotate(p, -angle) for p in door_hints), len(walls) + 1, across(angle))
         walls += [PairedWall(w.id, rotate(w.start, angle), rotate(w.end, angle), w.thickness,
                              tuple(drawn(x) for x in w.sources), w.cavity) for w in lres.walls]
         for o in lres.openings:
@@ -919,12 +1061,14 @@ def resolve_openings(
                 spots.append((_strip(*ends, next(w.thickness for w in walls if w.id == o.wall_id)), not o.marker.inferred))
         spots += [(Polygon([rotate(p, angle) for p in g.region.exterior.coords]), False) for g in lres.unmarked]
         segs += [drawn(x) for x in lres.segments]
+        fills += [back(x, angle) for x in lres.fills]
         issues += lres.issues + lres.junction_issues  # the turned wall pairs' own junction checks included
         unmarked += lres.unmarked
     if outline := _turned_plugs(walls[len(res.walls):], spots, settings):
         # the jambs of a turned gap run in another direction, so they paired in another lane: read again without them
-        jambs = {id(s) for w, _ in outline for s in w.sources}
-        again = resolve_openings([s for s in segments if id(s) not in jambs], markers, settings, door_hints)
+        jambs = [(s.start, s.end) for w, _ in outline for s in w.sources[:2]]
+        again = resolve_openings([s for s in segments if not any(_on(s, j, local.tolerance_mm) for j in jambs)],
+                                 markers, settings, door_hints)
         again.issues += [Issue(
             code="gap_closed_by_jamb_pair", severity="warning",
             message=f"jamb lines {w.sources[0].handle} and {w.sources[1].handle} close the {w.thickness:g} mm gap between "
@@ -943,7 +1087,26 @@ def resolve_openings(
             message=f"{_name(m)} is turned off the axes and not along any wall near it; no opening made from it",
             sources=[m.ref]))
     junctions, jissues = find_junctions(segs + closures, walls, settings)
-    return Resolution(walls, junctions, openings, segs, issues + jissues, unmarked, closures)
+    return Resolution(walls, junctions, openings, segs, issues + jissues, unmarked, closures, fills=fills)
+
+
+def _turned_jambs(
+    segments: list[Segment], groups: list[tuple[float, list[Segment]]], settings: Settings
+) -> list[tuple[list[Segment], float, Polygon]]:
+    """`_facing_jambs` over the diagonal walls: (the jamb lines, the width of their gap, its space). They run in another
+    direction than the wall, so they would pair in a lane that knows nothing of the gap."""
+    out, tree = [], STRtree([LineString([s.start, s.end]) for s in segments])
+    for angle, group in groups:
+        lines = [*group, *(s for a, g in groups if abs(math.cos(a - angle)) <= math.sin(math.radians(settings.diagonal_angle_tol_deg))
+                           for s in g)]
+        if len(lines) == len(group):
+            continue
+        plan = lambda p, a=angle: rotated(p, a, origin=(0, 0), use_radians=True)
+        own = [replace(s, start=rotate(s.start, -angle), end=rotate(s.end, -angle)) for s in lines]
+        for idx, rect in _facing_jambs(own, "h", settings, settings.diagonal_tol_mm,
+                                       lambda space, plan=plan: not len(tree.query(plan(space), predicate="intersects"))):
+            out.append(([lines[i] for i in sorted(idx)], round(rect[2] - rect[0], 3), plan(box(*rect))))
+    return out
 
 
 def _strip(a: Point2, b: Point2, thickness: float) -> Polygon:
@@ -953,20 +1116,21 @@ def _strip(a: Point2, b: Point2, thickness: float) -> Polygon:
 def _turned_plugs(
     walls: list[PairedWall], spots: list[tuple[Polygon, bool]], settings: Settings
 ) -> list[tuple[PairedWall, bool]]:
-    """`_plugs` over the turned lanes: the walls that fill exactly the space of an opening or gap in a wall of another
-    direction, unless a wall on their own line runs into that space (a crossing drawn in pieces)."""
+    """`_plugs` over the turned lanes: the walls that lie in the space of an opening or gap in a wall of another
+    direction and reach from end to end of it, unless a wall on their own line runs into that space (a crossing drawn in pieces)."""
     tol, out = settings.diagonal_tol_mm, []
     short = [w for w in walls if math.dist(w.start, w.end) <= settings.wall_thickness_max_mm + tol]
     for w in short if spots else []:
         body = _strip(w.start, w.end, w.thickness)
+        ux, uy = w.end[0] - w.start[0], w.end[1] - w.start[1]
+        wide = lambda s, ux=ux, uy=uy: max(v := [(x * uy - y * ux) / math.hypot(ux, uy) for x, y in s.exterior.coords]) - min(v)
         hit = next(((s, marked) for s, marked in spots
-                    if s.buffer(tol).covers(body) and body.buffer(tol).covers(s)), None)
+                    if s.buffer(tol).covers(body) and wide(s) - w.thickness <= 2 * tol), None)
         if hit is None:
             continue
-        ux, uy = w.end[0] - w.start[0], w.end[1] - w.start[1]
         near = hit[0].buffer(tol)
         if not any(
-            v is not w
+            v is not w and not near.covers(_strip(v.start, v.end, v.thickness))
             and abs((v.end[0] - v.start[0]) * uy - (v.end[1] - v.start[1]) * ux) <= tol * math.dist(v.start, v.end)
             and _strip(v.start, v.end, v.thickness).intersection(near).area > tol * settings.wall_thickness_min_mm / 2
             for v in walls
@@ -1155,7 +1319,7 @@ def _resolve(
     }
     out_walls = [final[id(m)] for m in merged]
 
-    found, closures = [], []
+    found, closures, fills = [], [], []
     for g in gaps:
         if id(g) not in valid:
             continue
@@ -1166,10 +1330,16 @@ def _resolve(
             jambs = tuple(
                 segments[i]
                 for i in sorted(st.jambs)
-                if any(_coincide(segments[i], e, tol) for e in m.edges(ax))
+                if any(_on(segments[i], e, tol) for e in m.edges(ax))
             )
             lo, hi = (g.lo, g.hi) if len(mine) == 1 and not m.placed else _sides(m.rect, ax)[:2]
             found.append(FoundOpening(m.kind, host.id, ax, c, lo, hi, lo - wlo, m, jambs))
+        ends = [g.lo, *(v for o in sorted(found[-len(mine):], key=lambda o: o.lo) for v in (o.lo, o.hi)), g.hi]
+        for lo, hi in zip(ends[::2], ends[1::2], strict=True):
+            if hi - lo > tol:
+                for s in side[id(g)].sources[:2]:
+                    at = _axial(s, tol).c
+                    fills.append(Segment(s.handle, s.layer, *(((v, at) if ax == "h" else (at, v)) for v in (lo, hi))))
         # the marker's edges on the face lines close the wall-line loops for junctions (from end to end of the gap)
         m = mine[0]
         whole = replace(m, rect=_side_rect(ax, g.lo, g.hi, *_sides(m.rect, ax)[2:])) if len(mine) > 1 else m
@@ -1201,7 +1371,7 @@ def _resolve(
         if code:
             issues.append(Issue(code=code, severity="warning", message=f"{_name(m)} {why}; no opening made from it",
                                 sources=[m.ref] + _refs(gwalls)))
-    return Resolution(out_walls, junctions, found, pair_in, issues, unmarked, closures, junction_issues)
+    return Resolution(out_walls, junctions, found, pair_in, issues, unmarked, closures, junction_issues, fills)
 
 
 def build_openings(

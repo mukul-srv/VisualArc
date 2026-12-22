@@ -16,16 +16,21 @@ DOOR = [("A-DOOR", (2000, 0, 2900, 200))]
 GAP = [(2000, 2900)]
 
 
-def _house(tmp_path, gaps, markers, *, name, outer=None, inner=None, extra=(), turn=0.0):
+def _house(tmp_path, gaps, markers, *, name, outer=None, inner=None, extra=(), turn=0.0, flip=False):
     """A 6 x 5 m house, 200 mm walls, a window in the top wall and a door in the left one. `gaps` break both faces of
-    the bottom wall unless `outer`/`inner` give the pieces of one; `turn` (degrees) turns the whole drawing."""
+    the bottom wall unless `outer`/`inner` give the pieces of one; `turn` (degrees) turns the whole drawing;
+    `flip` draws the same entities in the opposite order."""
+    todo = []
     d, (c, s) = Drawing(), (math.cos(math.radians(turn)), math.sin(math.radians(turn)))
     at = lambda x, y: (x * c - y * s, x * s + y * c)
-    line = lambda x0, y0, x1, y1: d.msp.add_line(at(x0, y0), at(x1, y1), dxfattribs={"layer": "A-WALL"})
+    line = lambda x0, y0, x1, y1: todo.append(
+        lambda: d.msp.add_line(at(x0, y0), at(x1, y1), dxfattribs={"layer": "A-WALL"}))
 
     def marker(layer, rect):
-        x0, y0, x1, y1 = rect
-        return d.msp.add_lwpolyline([at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)], close=True, dxfattribs={"layer": layer})
+        if len(rect) == 4:
+            x0, y0, x1, y1 = rect
+            rect = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+        todo.append(lambda: d.msp.add_lwpolyline([at(*p) for p in rect], close=True, dxfattribs={"layer": layer}))
 
     for y, x0, x1 in ((5000, 0, 6000), (4800, 200, 5800)):  # top, with a window gap
         line(x0, y, 2000, y)
@@ -45,8 +50,9 @@ def _house(tmp_path, gaps, markers, *, name, outer=None, inner=None, extra=(), t
     for piece in extra:
         line(*piece)
     for layer, rect in markers:
-        marker(layer, rect) if len(rect) == 4 else d.msp.add_lwpolyline(
-            [at(*p) for p in rect], close=True, dxfattribs={"layer": layer})
+        marker(layer, rect)
+    for draw in todo[::-1] if flip else todo:
+        draw()
     return d.save(tmp_path, f"{name}.dxf")
 
 
@@ -199,3 +205,98 @@ def test_an_assumed_opening_can_be_removed_and_resized(tmp_path, code, turn):
     assert got.width.value == pytest.approx(450, abs=0.5) and math.dist(got.span.start, new[0]) < 0.5
     assert (len(_floor(q).openings), len(_floor(q).walls)) == (n, walls) and not _codes(q, "blocking")
     _no_difference(q)
+
+
+# --- reviewed defects: each one on the house as drawn and turned 30 degrees --------------------
+
+
+def _jambs(a, b, how="whole"):
+    """The two jamb lines of a gap, each drawn in the pieces `how` names."""
+    pieces = {"none": (), "whole": ((0, 200),), "split": ((0, 100), (100, 200)), "overlapping": ((0, 120), (80, 200))}[how]
+    return [(x, y0, x, y1) for x in (a, b) for y0, y1 in pieces]
+
+
+def _plan(p, turn):
+    """Every opening as (kind, x0, y0, x1, y1) in the frame of the house, whole mm."""
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    back = lambda q: (round(q[0] * c + q[1] * s), round(-q[0] * s + q[1] * c))
+    return sorted((o.kind, *(v for q in sorted((back(o.span.start), back(o.span.end))) for v in q)) for o in _floor(p).openings)
+
+
+def _low(p, turn):
+    return [(k, x0, x1) for k, x0, y0, x1, y1 in _plan(p, turn) if y0 == y1 == 100]
+
+
+def _named(p):
+    return {r.entity_handle for i in p.issues for r in i.sources}
+
+
+def _target(o):
+    return {"kind": o.kind, "start": o.span.start, "end": o.span.end, "handles": [x.entity_handle for x in o.sources]}
+
+
+turned = pytest.mark.parametrize("turn", [0, 30])
+
+
+@turned
+@pytest.mark.parametrize("how", ["split", "overlapping"])
+@pytest.mark.parametrize("marked", [False, True])
+def test_jambs_drawn_in_pieces_are_the_sides_of_the_opening(tmp_path, turn, how, marked):
+    p = _read(_house(tmp_path, [(2000, 2500)], [("A-GLAZ", (2000, 0, 2500, 200))] if marked else [], name="split",
+                     extra=_jambs(2000, 2500, how), turn=turn))
+    assert _low(p, turn) == [("window", 2000, 2500)] and len(_floor(p).walls) == 4
+    (o,) = [o for o in _floor(p).openings if o.width.value == pytest.approx(500, abs=0.5)]
+    assert o.width.source == ("source_extracted" if marked else "inferred")
+
+
+@turned
+def test_jambs_are_no_wall_faces_to_cut(tmp_path, turn):
+    p = _read(_house(tmp_path, [(2000, 2500)], [("A-GLAZ", (2000, 20, 2500, 180))], name="inset",
+                     extra=_jambs(2000, 2500), turn=turn))
+    assert _low(p, turn) == [("window", 2000, 2500)] and len(_floor(p).walls) == 4
+    assert "opening_cut_into_wall" not in _codes(p) and "opening_marker_mismatch" in _codes(p, "warning")
+
+
+@turned
+def test_a_marker_that_is_not_built_is_always_named(tmp_path, turn):
+    p = _read(_house(tmp_path, [(400, 700), (1000, 1500)], [
+        ("A-DOOR", (440, 0, 700, 200)), ("A-DOOR", (1000, 20, 1500, 180)), ("A-DOOR", (970, -150, 1500, -50))],
+        name="lost", extra=[*_jambs(400, 700), *_jambs(1000, 1500), (3300, 200, 3300, 4800), (3400, 200, 3400, 4800)],
+        inner=[(200, 200, 400, 200), (700, 200, 1000, 200), (1500, 200, 3300, 200), (3400, 200, 5800, 200)], turn=turn))
+    assert _low(p, turn) == [("door", 400, 700), ("door", 1000, 1500)]
+    assert "multiple_opening_markers" in _codes(p, "warning")
+
+
+@turned
+def test_a_marker_that_touches_its_jambs_belongs_to_its_wall(tmp_path, turn):
+    p = _read(_house(tmp_path, GAP, [("A-DOOR", (2000, 20, 2900, 180))], name="touch", extra=_jambs(2000, 2900), turn=turn))
+    assert _low(p, turn) == [("door", 2000, 2900)] and "opening_marker_outside_wall" not in _codes(p)
+
+
+@turned
+def test_an_open_door_leaf_is_no_second_door(tmp_path, turn):
+    p = _read(_house(tmp_path, [(300, 1200)], [("A-DOOR", (300, 0, 1200, 200)), ("A-DOOR", (300, 200, 340, 1100))],
+                     name="leaf", turn=turn))
+    assert _low(p, turn) == [("door", 300, 1200)] and len(_floor(p).openings) == 3
+    assert "opening_marker_outside_wall" in _codes(p, "warning")
+
+
+@turned
+def test_one_marker_beside_its_gap_makes_one_opening(tmp_path, turn):
+    p = _read(_house(tmp_path, GAP, [("A-DOOR", (2500, 0, 3400, 200))], name="shifted", turn=turn))
+    assert _low(p, turn) == [("door", 2000, 2900)] and "opening_marker_mismatch" in _codes(p, "warning")
+
+
+@turned
+def test_no_opening_is_built_inside_a_crossing_wall(tmp_path, turn):
+    p = _read(_house(tmp_path, [(3000, 3100)], [("A-DOOR", (2300, 0, 3200, 200))], name="cross",
+                     extra=[(3000, -1000, 3000, 4800), (3100, -1000, 3100, 4800)], turn=turn))
+    assert _low(p, turn) == [("door", 2300, 3000)]
+
+
+@turned
+def test_the_order_of_the_entities_does_not_choose_the_opening(tmp_path, turn):
+    two = [("A-DOOR", (1000, 0, 1900, 200)), ("A-DOOR", (1500, 0, 2400, 200))]
+    a, b = (_read(_house(tmp_path, [], ms, name=f"order{n}", turn=turn)) for n, ms in enumerate((two, two[::-1])))
+    assert _low(a, turn) == _low(b, turn) == [("door", 1000, 1900)]
+    assert not any("better" in i.message for i in a.issues) and "multiple_opening_markers" in _codes(a, "warning")
