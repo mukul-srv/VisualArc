@@ -21,7 +21,7 @@ from api.engine.settings import DEFAULTS, Settings
 UNIT_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
 
 
-_TEXT = re.compile(r"""^\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|m|in|ft|"|')?\s*$""", re.IGNORECASE)
+_TEXT = re.compile(r"""^\s*(\d+(?:[.,]\d+)?)(?:\s*(mm|cm|m|in|ft|"|'))?\s*$""", re.IGNORECASE)
 _SUFFIX = {"mm": "mm", "cm": "cm", "m": "m", "in": "in", '"': "in", "ft": "ft", "'": "ft"}
 _TEXT_UNITS = ((10.0, "cm"), (25.4, "in"), (304.8, "ft"), (1000.0, "m"))
 
@@ -29,7 +29,7 @@ _TEXT_UNITS = ((10.0, "cm"), (25.4, "in"), (304.8, "ft"), (1000.0, "m"))
 def _parse(text: str) -> tuple[float, str | None] | None:
     """Dimension text -> (number, unit suffix or None), or None when it is not a plain number with an
     optional unit (feet-inches, fractions, prefixes and the like are not read)."""
-    m = _TEXT.match(text)
+    m = _TEXT.match(text) if len(text) <= 100 else None  # a longer text is no dimension; bounds the regex
     return None if m is None else (float(m.group(1).replace(",", ".")), _SUFFIX[m.group(2).lower()] if m.group(2) else None)
 
 

@@ -44,6 +44,8 @@ def _notes(texts: list[dict]) -> list[ScaleCandidate]:
     out = []
     for t in texts:
         s = t["text"]
+        if len(s) > 200:  # a scale note is short; bounds the regexes below
+            continue
         if m := _IMPERIAL.search(s):
             inches = int(m[1]) / int(m[2]) if m[2] and int(m[2]) else float(m[3] or 0)
             if inches and int(m[4]):

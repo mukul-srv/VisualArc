@@ -35,10 +35,10 @@ def _measured(project: Project) -> Iterator[tuple[str, str, Measured, list[Sourc
                     yield c.id, "radius", c.radius, c.sources
                 if c.height is not None:
                     yield c.id, "height", c.height, c.sources
-            for b in f.balconies:
+            for bal in f.balconies:
                 for name in ("thickness", "railing_height", "railing_thickness"):
-                    if (m := getattr(b, name)) is not None:
-                        yield b.id, name, m, b.sources
+                    if (m := getattr(bal, name)) is not None:
+                        yield bal.id, name, m, bal.sources
             for rf in f.roofs:
                 for name in ("base_elevation", "thickness", "overhang", "ridge_height"):
                     if (m := getattr(rf, name)) is not None:
