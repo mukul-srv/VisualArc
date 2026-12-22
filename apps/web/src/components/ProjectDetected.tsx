@@ -36,14 +36,14 @@ export function ProjectDetected({ projectId, floors, canEdit, unsavedPlans, onCh
   }, []);
   useEffect(() => {
     let live = true;
-    Promise.all([getParameters(projectId), ...floors.map((f) => fetchCanonical(canonicalUrl(glbUrl(f.generation_id))))]).then(([p, ...all]) => {
+    void Promise.all([getParameters(projectId), ...floors.map((f) => fetchCanonical(canonicalUrl(glbUrl(f.generation_id))))]).then(([p, ...all]) => {
       if (!live) return;
       const walls = all.map((c) => c?.buildings?.[0]?.floors?.[0]?.walls as { sources?: { format: string }[] }[] | undefined);
       const ifc = new Set(floors.filter((_, i) => walls[i]?.some((w) => w.sources?.[0]?.format === "ifc")).map((f) => f.id));
       const params = p.ok ? (p as unknown as Record<string, ProjectParam>) : null;
       const rooms = Object.fromEntries(floors.map((f, i) => [f.id, (all[i]?.buildings?.[0]?.floors?.[0]?.rooms ?? []) as CanonicalRoom[]]));
       setRead({ key, ifc, rooms, params, walls: walls.every(Boolean) ? walls.reduce((n, w) => n + w!.length, 0) : undefined });
-    });
+    }).catch(() => {}); // a failed read leaves the panel as it was; the retry control reads again
     return () => {
       live = false;
     };

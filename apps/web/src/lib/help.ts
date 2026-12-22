@@ -13,7 +13,7 @@ export const HELP = {
   exportIfc: "Download the model as IFC4 (millimetres) with typed elements and provenance properties.",
   exportGlb: "Download the model as GLB (binary glTF, all floors).",
   provenance: "Where a value comes from: read from your drawing, given by you, or a typical value we used because your drawing did not say.",
-  walk: "Walk through the building: move with W A S D or the arrow keys (on a touch screen, the on-screen stick); drag to look; click or tap the floor to walk straight there, or a nearby door to open it.",
+  walk: "Walk through the building: move with W A S D or the arrows, turn with Q and R (touch: the on-screen stick); drag to look; click the floor to walk there, or a door to open it.",
   record: "Record up to 20 seconds of the view (orbit or walk) as a video file. It stays on your device; press again to stop early.",
   roof: "Show or hide the roof to see inside.",
   ceiling: "Show or hide the ceilings while walking. The view from above never draws them.",

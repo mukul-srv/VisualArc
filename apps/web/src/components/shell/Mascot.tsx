@@ -135,7 +135,7 @@ export function MascotPopover({ ctx, issues, element, onClose }: { ctx: CmdCtx; 
         }}
         onKeyDown={onInputKey}
       />
-      <div ref={answerBox} role="region" aria-label="Answer" aria-live="polite" tabIndex={answer ? 0 : -1} className={styles.answer}>
+      <div ref={answerBox} role="region" aria-label="Answer" aria-live="polite" tabIndex={answer ? 0 : -1} /* NOSONAR S6845: the answer is focused to be read */ className={styles.answer}>
         {answer?.answer.map((line, i) => <p key={i}>{line}</p>)}
       </div>
       <ul role="listbox" id="mascot-list" aria-label="Questions and commands">

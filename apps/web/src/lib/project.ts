@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "./slashes";
 import { parseFurnishAs, type FurnishMap } from "./furnish-as";
 import { parseFurniture, type FurnitureMap } from "./furniture-edits";
 import { parseMaterials } from "./material-library";
@@ -71,4 +72,4 @@ export const pickFloor = (m: Manifest, floorId: string | null): Floor | null =>
 export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** The full read-only share URL: nothing after the token, so a pasted link never picks up punctuation. */
-export const shareLink = (origin: string, projectId: string, token: string) => `${origin.replace(/\/+$/, "")}${viewerUrl(projectId, undefined, undefined, token)}`;
+export const shareLink = (origin: string, projectId: string, token: string) => `${trimTrailingSlashes(origin)}${viewerUrl(projectId, undefined, undefined, token)}`;

@@ -33,7 +33,7 @@ export function addEdges(root: THREE.Object3D): void {
     const p = new THREE.EdgesGeometry(m.geometry, 25).applyMatrix4(toRoot.clone().multiply(m.matrixWorld)).getAttribute("position");
     for (let i = 0; i < p.count; i += 2) {
       const a = [p.getX(i), p.getY(i), p.getZ(i)], b = [p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1)];
-      const key = [a, b].map((v) => v.map((x) => Math.round(x * 1000)).join()).sort().join("|");
+      const key = [a, b].map((v) => v.map((x) => Math.round(x * 1000)).join()).sort((p, q) => p.localeCompare(q)).join("|");
       const got = seen.get(key);
       if (got) got.n++;
       else seen.set(key, { n: 1, seg: [...a, ...b] });

@@ -17,7 +17,7 @@ const files = [];
 const walk = (p) => {
   if (!existsSync(p)) return;
   if (statSync(p).isDirectory()) {
-    if (/node_modules|\.auth$/.test(p)) return;
+    if (/node_modules|(?:\.auth$)/.test(p)) return;
     for (const f of readdirSync(p)) walk(join(p, f));
   } else if (/\.(ts|tsx|js|mjs)$/.test(p) && !/check-selectors/.test(p)) files.push(p);
 };

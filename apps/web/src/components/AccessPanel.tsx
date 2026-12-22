@@ -50,7 +50,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
     } else setError(r.message);
   }, []);
   useEffect(() => {
-    getAccess(projectId).then(apply);
+    void getAccess(projectId).then(apply);
   }, [projectId, apply]);
 
   async function act(call: () => ReturnType<typeof getAccess>, after?: () => void) {
@@ -105,7 +105,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
               </li>
             ))}
           </ul>
-          <form className={styles.row} onSubmit={(e) => { e.preventDefault(); act(() => grantAccess(projectId, email.trim(), role, undefined, role === "viewer" && !known ? canComment : undefined), () => { setNotice(`Invited ${email.trim()}. They will see this project when they sign in.`); setEmail(""); setCanComment(true); }); }}>
+          <form className={styles.row} onSubmit={(e) => { e.preventDefault(); void act(() => grantAccess(projectId, email.trim(), role, undefined, role === "viewer" && !known ? canComment : undefined), () => { setNotice(`Invited ${email.trim()}. They will see this project when they sign in.`); setEmail(""); setCanComment(true); }); }}>
             <label>Email <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
             <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
               <option value="viewer">viewer</option>
@@ -116,7 +116,7 @@ export function AccessPanel({ projectId }: { projectId: string }) {
                 <input type="checkbox" checked={canComment} onChange={(e) => setCanComment(e.target.checked)} /> New viewer can comment
               </label>
             )}
-            <button disabled={busy || !email.trim() || blocked !== null} title={blocked ?? (email.trim() ? undefined : "Enter an email first")}>Add</button>
+            <button type="submit" disabled={busy || !email.trim() || blocked !== null} title={blocked ?? (email.trim() ? undefined : "Enter an email first")}>Add</button>
           </form>
           <details>
             <summary>About invites to people without an account</summary>
@@ -142,8 +142,8 @@ export function AccessPanel({ projectId }: { projectId: string }) {
             onConfirm={() => {
               const p = pending;
               setPending(null);
-              if (p.kind === "remove") act(() => removeAccess(projectId, p.email), () => setNotice(`Removed access for ${p.email}.`));
-              else act(() => revokeLink(projectId));
+              if (p.kind === "remove") void act(() => removeAccess(projectId, p.email), () => setNotice(`Removed access for ${p.email}.`));
+              else void act(() => revokeLink(projectId));
             }}>
             {c.text}
           </ConfirmDialog>

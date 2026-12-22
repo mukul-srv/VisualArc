@@ -86,7 +86,7 @@ test.describe("register rule", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
   test("register states the password rule", async ({ page }) => {
     await page.goto("/register");
-    await expect(page.getByText("At least 10 characters.")).toBeVisible();
+    await expect(page.getByRole("tooltip").filter({ hasText: "At least 10 characters." })).toBeAttached(); // behind the "?"
     await expectNoA11yViolations(page);
   });
 });

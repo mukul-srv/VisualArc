@@ -115,7 +115,7 @@ export function plantingOf(plot: Rect, foot: Rect, e: Entrance | null, path: Rec
   ];
   const pathBox = path && { x0: path.x0 - SITE.pathClear, x1: path.x1 + SITE.pathClear, z0: path.z0 - SITE.pathClear, z1: path.z1 + SITE.pathClear };
   const seen = new Set<string>();
-  let k = rnd() * 3 | 0; // the first tree's species; the next ones follow round, so all three show on a plot with 3+ trees
+  let k = Math.trunc(rnd() * 3); // the first tree's species; the next ones follow round, so all three show on a plot with 3+ trees
   return cand
     .filter((c) => inside(plot, c.x, c.z) && !inside(foot, c.x, c.z, SITE.clear) && !(pathBox && inside(pathBox, c.x, c.z)))
     .filter((c) => !seen.has(`${c.x.toFixed(2)},${c.z.toFixed(2)}`) && seen.add(`${c.x.toFixed(2)},${c.z.toFixed(2)}`))
@@ -197,7 +197,7 @@ export function bedsOf(plot: Rect, foot: Rect, e: Entrance | null, path: Rect | 
     if (rect.x0 < foot.x1 && rect.x1 > foot.x0 && rect.z0 < foot.z1 && rect.z1 > foot.z0) continue;
     if (path && rect.x0 < path.x1 && rect.x1 > path.x0 && rect.z0 < path.z1 && rect.z1 > path.z0) continue;
     const flowers: Flower[] = [];
-    for (let i = 0; i < 16; i++) flowers.push({ x: rect.x0 + 0.08 + rnd() * (rect.x1 - rect.x0 - 0.16), z: rect.z0 + 0.08 + rnd() * (rect.z1 - rect.z0 - 0.16), tint: (rnd() * 4) | 0, scale: 0.7 + rnd() * 0.6 });
+    for (let i = 0; i < 16; i++) flowers.push({ x: rect.x0 + 0.08 + rnd() * (rect.x1 - rect.x0 - 0.16), z: rect.z0 + 0.08 + rnd() * (rect.z1 - rect.z0 - 0.16), tint: Math.trunc(rnd() * 4), scale: 0.7 + rnd() * 0.6 });
     beds.push({ rect, flowers });
   }
   return beds;

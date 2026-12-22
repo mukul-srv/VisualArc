@@ -139,7 +139,7 @@ export const getProviders = async (f: Fetch = fetch): Promise<Providers> => {
 // Client-side form checks (instant feedback only; the API re-validates).
 export const credentialErrors = (email: string, password: string, mode: "login" | "register"): string[] => {
   const errors: string[] = [];
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) errors.push("Enter a valid email address.");
+  if (!/^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$/.test(email.trim())) errors.push("Enter a valid email address.");
   if (!password) errors.push("Enter your password.");
   else if (mode === "register" && password.length < MIN_PASSWORD)
     errors.push(`Password must be at least ${MIN_PASSWORD} characters.`);

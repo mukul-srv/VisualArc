@@ -35,20 +35,20 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
   const loadFloors = useCallback((id: string) => {
     loaded.current.add(id);
     setData((d) => ({ ...d, floors: { ...d.floors, [id]: d.floors[id] ?? "loading" } }));
-    getProject(id).then((r) => {
+    void getProject(id).then((r) => {
       const m = r.ok ? parseManifest(r.manifest) : null;
       setData((d) => ({ ...d, floors: { ...d.floors, [id]: m ? m.floors : "error" } }));
     });
   }, []);
   const reload = useCallback(() => {
-    listProjects().then((r) => {
+    void listProjects().then((r) => {
       if (!r.ok) return setListFailed(true);
       setListFailed(false);
       setData((d) => ({ ...d, projects: r.items }));
       const ids = new Set(r.items.map((p) => p.id));
       loaded.current.forEach((id) => (ids.has(id) ? loadFloors(id) : loaded.current.delete(id))); // refresh loaded floors; forget deleted projects
     });
-    recentGenerations().then((r) => r.ok && setData((d) => ({ ...d, unsaved: r.items })));
+    void recentGenerations().then((r) => r.ok && setData((d) => ({ ...d, unsaved: r.items })));
   }, [loadFloors]);
   useEffect(() => {
     queueMicrotask(reload);
@@ -168,9 +168,9 @@ export function Explorer({ onOpen, onProjectDeleted, unsavedPlans, stars, visits
         <div>
           {adding && <AddFloorDialog projectId={project.id} onClose={() => setAdding(false)} onAdded={(f) => { setAdding(false); emitProjectsChanged(); onOpen(f ? hrefs.model(project.id, f) : hrefs.project(project.id)); }} />}
           {renaming !== null && renaming.id === project.id && (
-            <form onSubmit={(e) => { e.preventDefault(); run(() => renameProject(renaming.id, renaming.name.trim()), () => setRenaming(null)); }}>
-              <label>Project name <input autoFocus value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: renaming.id, name: e.target.value })} /></label>
-              <button disabled={busy || !renaming.name.trim() || renaming.name.trim() === project.name}>Save name</button>
+            <form onSubmit={(e) => { e.preventDefault(); void run(() => renameProject(renaming.id, renaming.name.trim()), () => setRenaming(null)); }}>
+              <label>Project name <input autoFocus /* NOSONAR S9379: the field opens on the user's own action */ value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: renaming.id, name: e.target.value })} /></label>
+              <button type="submit" disabled={busy || !renaming.name.trim() || renaming.name.trim() === project.name}>Save name</button>
               <button type="button" onClick={() => setRenaming(null)}>Cancel</button>
             </form>
           )}

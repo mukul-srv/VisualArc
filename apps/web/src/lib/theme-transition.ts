@@ -36,5 +36,5 @@ export function transitionTheme(change: () => void, at?: Point): void {
   vt.ready
     .then(() => root.animate({ clipPath: [`circle(0px at ${from.x}px ${from.y}px)`, `circle(${r}px at ${from.x}px ${from.y}px)`] }, { duration: THEME_MS, easing: EASE, pseudoElement: "::view-transition-new(root)" }))
     .catch(() => {}); // skipped transition (hidden tab): the change already happened
-  vt.finished.finally(clear);
+  vt.finished.finally(clear).catch(() => {}); // a skipped transition rejects; clear still ran
 }

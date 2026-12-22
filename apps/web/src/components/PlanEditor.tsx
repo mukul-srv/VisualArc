@@ -444,7 +444,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     const r = acceptPlan(list, found, allOps, existing.length + hist.done.length, EDIT.maxEdits);
     if (!r.ok) return setError(r.error);
     setError(null);
-    setHist(r.ops.reduce(push, hist));
+    setHist(r.ops.reduce((h, o) => push(h, o), hist));
     setGhosts(r.rest);
     if (track) setReview(r.ops.map((o) => o.id));
   }

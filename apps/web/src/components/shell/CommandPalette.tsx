@@ -24,7 +24,7 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
   useEffect(() => {
     if (!search) return;
     let live = true;
-    listProjects().then((r) => {
+    void listProjects().then((r) => {
       if (!live) return;
       if (r.ok) setProjects(r.items);
       else setListError(r.kind === "unauthorized" ? SESSION_ENDED : r.message);
@@ -39,7 +39,7 @@ export function CommandPalette({ ctx, search, onClose }: { ctx: CmdCtx; search: 
     let live = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a new run is not finished yet
     setDone(false);
-    search.fill(projects, (id, data) => setIndex((i) => ({ ...i, [id]: data })), () => live).then(() => live && setDone(true));
+    void search.fill(projects, (id, data) => setIndex((i) => ({ ...i, [id]: data })), () => live).then(() => live && setDone(true));
     return () => {
       live = false;
     };

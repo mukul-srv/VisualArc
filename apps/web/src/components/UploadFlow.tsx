@@ -71,8 +71,8 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     return () => window.removeEventListener("pageshow", onShow);
   }, []);
   useEffect(() => {
-    getPresets().then((r) => r.ok && setPresets(r.presets)); // placeholders only; the backend applies them
-    listConventions().then((r) => r.ok && setConvInfo({ presets: r.presets, roles: r.roles }));
+    void getPresets().then((r) => r.ok && setPresets(r.presets)); // placeholders only; the backend applies them
+    void listConventions().then((r) => r.ok && setConvInfo({ presets: r.presets, roles: r.roles }));
   }, []);
 
   // /new?project=<id> (Add floor on the project page or dashboard): add to that project
@@ -84,7 +84,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     if (!id) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- URL read once on mount
     if (!isGenerationId(id)) return setMissing(true);
-    getProject(id).then((r) => {
+    void getProject(id).then((r) => {
       if (!r.ok && r.kind === "not_found") return setMissing(true);
       const m = r.ok ? parseManifest(r.manifest) : null;
       if (!m) return setFailure(r.ok ? { ok: false, kind: "error", message: "Malformed project.", issues: [] } : r);
@@ -99,8 +99,8 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
   useEffect(() => {
     const t = proj.target.trim();
     if (proj.on && isGenerationId(t))
-      getProjectConventions(t).then((r) => {
-        if (r.ok) applyConventions({ preset: r.preset, mapping: r.mapping }, uploadId);
+      void getProjectConventions(t).then((r) => {
+        if (r.ok) void applyConventions({ preset: r.preset, mapping: r.mapping }, uploadId);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when the target or file changes
   }, [proj.on, proj.target, uploadId]);
@@ -115,13 +115,13 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     formRef.current = form;
   });
   useEffect(() => {
-    if (uploadId) applyConventions(conv, uploadId, true);
+    if (uploadId) void applyConventions(conv, uploadId, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the unit or scale changes
   }, [form.units, form.scaleRatio]);
   useEffect(() => {
     if (reading || !rerun.current) return;
     rerun.current = false;
-    onReview();
+    void onReview();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the re-read has arrived
   }, [reading]);
 
@@ -130,7 +130,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     const r = changeTarget(proj, next);
     setProj(r.proj);
     setErrors([]);
-    if (r.resetConventions) applyConventions(DEFAULT_CONVENTIONS);
+    if (r.resetConventions) void applyConventions(DEFAULT_CONVENTIONS);
   }
   // Re-run the preflight under the chosen conventions: the mapping can resolve blocking issues.
   const abort = useRef<AbortController | null>(null); // detaches this view's progress callback when it goes away; the job keeps running and finishes in the job store
@@ -174,7 +174,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     if (!/\.(dxf|dwg|ifc|pdf)$/i.test(file.name)) return setFailure({ ok: false, issues: [], kind: "rejected", message: "Choose a .dxf, .dwg, .ifc or .pdf file." });
     setFileName(file.name);
     setFileSize(file.size);
-    onFile(file);
+    void onFile(file);
   }
 
   async function onFile(file: File | undefined) {
@@ -201,7 +201,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
       setRows(initialRows(r.floor_candidates ?? []));
       setConv(DEFAULT_CONVENTIONS);
       // an existing project's conventions are loaded by the effect above instead
-      if (r.kind !== "ifc" && !(fresh.proj.on && isGenerationId(fresh.proj.target.trim()))) applyConventions(DEFAULT_CONVENTIONS, r.upload_id);
+      if (r.kind !== "ifc" && !(fresh.proj.on && isGenerationId(fresh.proj.target.trim()))) void applyConventions(DEFAULT_CONVENTIONS, r.upload_id);
     } else {
       setFailure(r);
       setFileName(undefined); // the zone must not keep showing a file that was not accepted
@@ -237,7 +237,7 @@ export function UploadFlow({ shell }: { shell?: UploadShell }) {
     setForm(formRef.current);
     setRows(initialRows(r.floor_candidates ?? []));
     setConv(DEFAULT_CONVENTIONS);
-    applyConventions(DEFAULT_CONVENTIONS, r.upload_id);
+    void applyConventions(DEFAULT_CONVENTIONS, r.upload_id);
   }
 
   async function onImportIfc() {

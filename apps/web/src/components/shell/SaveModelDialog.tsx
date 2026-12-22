@@ -24,7 +24,7 @@ export function SaveModelDialog({ generationId, onSaved, onClose }: { generation
   }, []);
   useEffect(() => {
     let live = true;
-    recentGenerations().then((r) => {
+    void recentGenerations().then((r) => {
       const n = r.ok ? r.items.find((g) => g.generation_id === generationId)?.name?.trim() : "";
       if (live && n && !typed.current) setName(n);
     });
@@ -42,12 +42,12 @@ export function SaveModelDialog({ generationId, onSaved, onClose }: { generation
   }
   return (
     <dialog ref={ref} aria-label="Save as project" onClose={() => !ref.current?.open && onClose()}>
-      <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <p><input autoFocus aria-label="Project name" placeholder="Project name" value={name} maxLength={100} readOnly={pending}
           onChange={(e) => { typed.current = true; setName(e.target.value); }} /></p>
         {error && <p role="alert">{error}</p>}
         <button type="button" disabled={pending} onClick={onClose}>Cancel</button>{" "}
-        <button data-variant="primary" disabled={pending || !name.trim()}>{pending ? "Saving…" : "Save"}</button>
+        <button type="submit" data-variant="primary" disabled={pending || !name.trim()}>{pending ? "Saving…" : "Save"}</button>
       </form>
     </dialog>
   );

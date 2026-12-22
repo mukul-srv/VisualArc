@@ -57,7 +57,7 @@ export function applyCutaway(root: THREE.Object3D, plane: THREE.Plane | null, ca
     const skin = mesh.userData?.type === "facade_part" && mesh.userData.part === "skin";
     if (solid && (CAPPED.has(mesh.userData.type) || skin)) {
       let cap = mesh.userData.cap as THREE.Mesh | null | undefined;
-      if (plane && (cap === undefined || (cap && cap.userData.y !== capY - CAP_LOWER))) {
+      if (plane && (cap === undefined || (cap && Math.abs(cap.userData.y - (capY - CAP_LOWER)) > 1e-9))) {
         cap?.geometry.dispose();
         (cap?.material as THREE.Material | undefined)?.dispose();
         cap?.removeFromParent();

@@ -281,7 +281,7 @@ function planLines(y) {
 // shortcut: collinear partial overlaps (T-junctions) are not merged, only edges with the same two ends.
 function penStrokes(stroke, doors) {
   const key = (q) => `${Math.round(q[0] / 10)},${Math.round(q[1] / 10)}`;
-  const edge = (a, b) => [key(a), key(b)].sort().join('|');
+  const edge = (a, b) => [key(a), key(b)].sort((p, q) => p.localeCompare(q)).join('|');
   const drawn = new Set();
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const shapes = (SET ? PLAN.faces : PLAN.boundaries).map((s) => (key(s[0]) === key(s.at(-1)) ? s.slice(0, -1) : s));
@@ -680,7 +680,7 @@ async function buildViewer(renderer, canvas, { rect, accent = 0x8a4b12, onProgre
     plan.groups.forEach((g) => {
       const s = toScreen(g.mid);
       const edges = [[s.x, -80, s.y, 0], [w - s.x, w + 80, s.y, 1], [s.y, s.x, -80, 2], [h - s.y, s.x, h + 80, 3]];
-      const [dist, ex, ey, side] = edges.reduce((m, e) => (e[0] < m[0] ? e : m));
+      const [dist, ex, ey, side] = edges.reduce((m, e) => (e[0] < m[0] ? e : m), edges[0]);
       const away = (v) => { const q = toScreen(v); return [q.x, w - q.x, q.y, h - q.y][side]; };
       Object.assign(g, { dist, off: onPlane(ex, ey, g.mid.y).sub(g.mid), lead: away(g.B) < away(g.A) ? 1 : 0 });
     });

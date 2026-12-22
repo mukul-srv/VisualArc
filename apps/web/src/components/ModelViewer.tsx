@@ -1292,7 +1292,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   pieceEditor.current?.select(selectAfter.current.floor, selectAfter.current.id);
                   selectAfter.current = null;
                 }
-                f.ready.then(() => mine === round && settled(l.id));
+                void f.ready.then(() => mine === round && settled(l.id));
               };
               stagers.push(stage);
               stage();
@@ -1484,7 +1484,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const onWinFocus = () => {
       if (Date.now() - last < 1000) return; // focus and visibilitychange fire together; at most one pass a second
       last = Date.now();
-      onVisible();
+      void onVisible();
     };
     if (wasHidden.current) {
       wasHidden.current = false;
@@ -1633,7 +1633,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     pinRoom.current = null;
     if (!pinned || !manifest || !floorId) return;
     let live = true;
-    getPlanOverlay(manifest.id, floorId, fetch, shareToken).then((r) => {
+    void getPlanOverlay(manifest.id, floorId, fetch, shareToken).then((r) => {
       const p = r.ok ? r.overlay.model.rooms?.find((x) => x.id === pinned.id)?.label_point : undefined;
       if (live && p) pinRoom.current = { floor: floorId, x: p[0], y: p[1], elevationMm: manifest.floors.find((f) => f.id === floorId)?.elevation.value ?? 0 };
     });
@@ -1679,7 +1679,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   useEffect(() => {
     if (!generationId) return;
     let live = true;
-    recentGenerations().then((r) => live && r.ok && setGenName(r.items.find((g) => g.generation_id === generationId)?.name ?? null));
+    void recentGenerations().then((r) => live && r.ok && setGenName(r.items.find((g) => g.generation_id === generationId)?.name ?? null));
     return () => { live = false; };
   }, [generationId]);
   useTabTitle(manifest ? `${manifest.name}${current ? ` / ${current.name}` : ""} (3D)` : genName);
@@ -1805,7 +1805,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     ) : null;
   return (
     <div className={bake.available && bake.light === "eve" ? "viewer-root eve" : "viewer-root"} data-walking={walking || undefined} style={{ position: embedded ? "absolute" : "fixed", inset: 0 }}>
-      <div ref={mount} className="viewer-stage" tabIndex={0} role="application" aria-label={walking ? "3D model, arrow keys turn, W A S D move" : "3D model, arrow keys orbit, plus and minus zoom, Home resets"} style={{ width: "100%", height: "100%" }} />
+      <div ref={mount} className="viewer-stage" tabIndex={0} /* NOSONAR S6845: the 3D stage takes the keyboard (role application) */ role="application" aria-label={walking ? "3D model, arrow keys or Q and R turn, W A S D move" : "3D model, arrow keys orbit, plus and minus zoom, Home resets"} style={{ width: "100%", height: "100%" }} />
       {live && status.startsWith("loading") && (
         <div className="viewer-loading" aria-hidden="true">
           <BuildMark />

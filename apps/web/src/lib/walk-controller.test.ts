@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import * as THREE from "three";
-import { createFpsMeter, createWalker, walkFov } from "./walk-controller";
+import { createFpsMeter, createWalker, turnDirection, walkFov } from "./walk-controller";
 import { animate, buildDoors, DOOR } from "./doors";
 import { WALK } from "./walk";
 import { buildPiece } from "./furniture";
@@ -357,4 +357,13 @@ test("left and right arrows turn in place, A and D strafe", () => {
   walker.keyDown("d");
   run(0.5);
   expect(walker.pos!.distanceTo(p)).toBeGreaterThan(0.1);
+});
+
+test("Q and the left arrow turn left; R and the right arrow turn right; both cancel", () => {
+  expect(turnDirection(new Set(["q"]))).toBe(1);
+  expect(turnDirection(new Set(["arrowleft"]))).toBe(1);
+  expect(turnDirection(new Set(["r"]))).toBe(-1);
+  expect(turnDirection(new Set(["arrowright"]))).toBe(-1);
+  expect(turnDirection(new Set(["q", "r"]))).toBe(0);
+  expect(turnDirection(new Set(["e"]))).toBe(0); // E opens doors
 });

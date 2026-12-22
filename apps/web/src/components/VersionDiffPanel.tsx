@@ -18,7 +18,7 @@ export function VersionDiffPanel({ projectId }: { projectId: string }) {
   useEffect(() => onProjectsChanged(() => setTick((t) => t + 1)), []);
   useEffect(() => {
     let live = true;
-    listVersions(projectId).then((r) => live && setList(r.ok ? r.items : { error: r.message }));
+    void listVersions(projectId).then((r) => live && setList(r.ok ? r.items : { error: r.message }));
     return () => {
       live = false;
     };
@@ -32,7 +32,7 @@ export function VersionDiffPanel({ projectId }: { projectId: string }) {
     if (!key) return;
     let live = true;
     const [x, y] = key.split(":").map(Number);
-    Promise.all([diffVersions(projectId, x, y), getVersion(projectId, x), getVersion(projectId, y)]).then(([d, va, vb]) => {
+    void Promise.all([diffVersions(projectId, x, y), getVersion(projectId, x), getVersion(projectId, y)]).then(([d, va, vb]) => {
       if (!live) return;
       if (d.ok && va.ok && vb.ok) setDiff({ key, changes: d.changes, names: floorNames(va.snapshot, vb.snapshot) });
       else setDiff({ key, error: [d, va, vb].flatMap((r) => (r.ok ? [] : [r.message]))[0] });
