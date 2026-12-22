@@ -22,5 +22,6 @@ def test_split_and_build_paths_agree(tmp_path, header, user, override):
     k = resolve_scale(ezdxf.readfile(p), user, override)
     assert (k is None) == bool(codes & BLOCKING)
     if k is not None:
+        header = 0 if header in (21, 99) else header  # no unit that can be converted: the same as none
         assert ("units_overridden" in codes) == bool(header and user and USER_UNITS[user] != header and override)
         assert ("units_user_provided" in codes) == (not header)

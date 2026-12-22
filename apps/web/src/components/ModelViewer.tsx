@@ -37,6 +37,7 @@ import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manif
 import { resolveStem } from "@/lib/model-stem";
 import { recentGenerations } from "@/lib/projects";
 import { ViewerNav } from "@/components/ViewerNav";
+import { canonicalCheck, type CheckState } from "@/lib/findings";
 import { MetadataPanel } from "@/components/MetadataPanel";
 import { ProvenancePanel, useCanonical } from "@/components/ProvenancePanel";
 import { MaterialPicker } from "@/components/MaterialPicker";
@@ -49,7 +50,7 @@ import Icon from "@/components/Icon";
 import { orbitLimits, planFrustum } from "@/lib/camera";
 import { openingFrame, pickElement } from "@/lib/pick";
 import { createFpsMeter, createWalker, walkFov } from "@/lib/walk-controller";
-import { animate as animateDoors, buildDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
+import { animate as animateDoors, canClose, DOOR, distanceToOpening, doorFor, nearestDoor, toggle as toggleDoor, whyNoToggle, type Door } from "@/lib/doors";
 import { groundLevel } from "@/lib/ground";
 import { createSurroundings, exteriorDoors } from "@/lib/surroundings";
 import { hasCeiling, hasRoof, setCeilingVisible, setRoofVisible } from "@/lib/roof";
@@ -68,6 +69,7 @@ import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, us
 import { LightingPanel } from "@/components/LightingPanel";
 import { createFrameBudget, DEFAULT_QUALITY, QUALITY, startQuality, stepDown, type QualityId } from "@/lib/quality";
 import { applyWarmPalette } from "@/lib/warm-palette";
+import { mountFloor } from "@/lib/mount-floor";
 import { addRelief, setReliefVisible } from "@/lib/relief";
 import { getPlanOverlay } from "@/lib/overlay";
 import { createRig } from "@/lib/rig";
@@ -77,7 +79,7 @@ import { cancelToken, CANCELLED } from "@/lib/pathtrace";
 import { clampTrace, DEFAULT_TRACE, outputSize, stillName, type ResolutionId, type TraceSettings } from "@/lib/render-settings";
 import { daylight, sunDirection, sunPosition } from "@/lib/solar";
 import { NO_LIGHTING, putLighting, type SiteLighting } from "@/lib/site-lighting";
-import { CEILING_LAYER, layerCeilings, modelBox, spawnPoint } from "@/lib/walk";
+import { CEILING_LAYER, modelBox, spawnPoint } from "@/lib/walk";
 import { measure, snapPoint, type Measurement, type SnapKind } from "@/lib/measure";
 import { describeElement, describeOpening, describeRoom, m2, PROVENANCE_LABEL, type ElementData, type OpeningData, type Panel, type RoomData } from "@/lib/selection";
 import { themeColor } from "@/lib/theme-color";
@@ -233,6 +235,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [result, setResult] = useState<{ m: Measurement; a: SnapKind; b: SnapKind } | null>(null);
 
   const [manifest, setManifest] = useState<Manifest | null>(null);
+  const [check, setCheck] = useState<CheckState>(); // the drawing check of the whole project; apart from the manifest, so an answer never reloads the models
+  const [soloCheck, setSoloCheck] = useState<CheckState>(); // the same for a standalone model
   const [generationId, setGenerationId] = useState<string | null>(null); // a standalone model (?generation=)
   const [materials, setMaterials] = useState<MaterialMap>({}); // "<floor>/<element>" -> library id
   const materialsRef = useRef<MaterialMap>({});
@@ -313,6 +317,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (!f) return setStatus("error: project has no floors yet");
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
         setManifest(m);
+        setCheck(m.check);
         setMaterials(m.materials ?? {});
         choices.reset(m.furnish_as ?? {});
         m.floors.forEach((f) => editsFor(f.id).reset(m.furniture?.[f.id] ?? []));
@@ -342,7 +347,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     if (!roomsUrl || !roomsUrl.includes("/artifacts/glb")) return queueMicrotask(() => setRooms([]));
     let live = true;
     fetchCanonical(canonicalUrl(roomsUrl))
-      .then((c) => live && setRooms(c?.buildings?.[0]?.floors?.[0]?.rooms ?? []))
+      .then((c) => {
+        if (!live) return;
+        setRooms(c?.buildings?.[0]?.floors?.[0]?.rooms ?? []);
+        setSoloCheck(canonicalCheck(c));
+      })
       .catch(() => live && setRooms([]));
     return () => {
       live = false;
@@ -1132,13 +1141,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         results.forEach((r, i) => {
           if (!r.ok) return;
           const root = r.value.scene;
-          root.userData.floorRoot = true;
-          root.userData.floorId = loads[i].id;
-          group.add(root);
           roots.set(loads[i].id, root);
-          layerCeilings(root);
-          rig.prepare(root);
-          doors.push(...buildDoors(root));
+          doors.push(...mountFloor(group, root, loads[i].id, rig.prepare));
         });
         addRelief([...roots.values()]); // after the doors are rigged, while the floors sit at the origin
         setRoofPresent([...roots.values()].some(hasRoof)); // only the top floor has one
@@ -1472,6 +1476,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         choices.reset(m.furnish_as ?? {});
         m.floors.forEach((f) => editsFor(f.id).reset(m.furniture?.[f.id] ?? []));
         views.reset(m.id, m.viewpoints ?? []);
+        setCheck((old) => (JSON.stringify(old) === JSON.stringify(m.check) ? old : m.check));
         if (key(m) === key(manifest)) return;
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
         setManifest(m);
@@ -1825,7 +1830,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           name={name}
           walking={walking}
           info={dims !== null ? <ModelInfo dims={dims} floors={floors} notes={viewerNotes({ surroundings: true, staged, skipped: stagedSkipped, limited: stagedLimited, untrimmed: trimSkipped, droppedEdits })} onSheet={openSheet} /> : null}
-          sub={<ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} onSave={saveModel && generationId ? () => saveModel(generationId) : undefined} />}
+          sub={<ViewerNav shared={shared} manifest={manifest} check={manifest ? check : soloCheck} viewing={viewing} standalone={generationId !== null} onSave={saveModel && generationId ? () => saveModel(generationId) : undefined} />}
           shareProject={manifest?.role === "owner" && shared === false && viewing === null ? manifest.id : null}
         />
       )}

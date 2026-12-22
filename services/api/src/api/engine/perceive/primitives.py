@@ -19,6 +19,17 @@ def _poly(e) -> tuple[list[tuple[float, float]], list[float], bool]:
     return [(p.x, p.y) for p in e.points_in_wcs()], [v.dxf.bulge for v in e.vertices], bool(e.is_closed)
 
 
+def _flatten(insert, depth: int) -> list:
+    """The virtual entities of an INSERT with nested INSERTs expanded too (depth bounded by `_check_blocks`)."""
+    out = []
+    for v in insert.virtual_entities():
+        if v.dxftype() == "INSERT" and depth > 1:
+            out += _flatten(v, depth - 1)
+        else:
+            out.append(v)
+    return out
+
+
 def floor_prefixes(entities, settings: Settings) -> set[str]:
     return {m.group(1).upper() for e in entities
             if (m := re.match(settings.floor_prefix_pattern, e.dxf.layer, re.IGNORECASE))}

@@ -1,5 +1,6 @@
-"""Floor boundary validity: a floor we cannot trust is blocking, never repaired."""
+"""Floor boundary validity: a small defect is repaired, an outline that means nothing is left out. Both are reported."""
 
+import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 from shapely.validation import explain_validity
@@ -52,22 +53,26 @@ def closed_outer_perimeter(walls, junctions, settings: Settings = DEFAULTS) -> P
     return unary_union(holes) if holes else None
 
 
-def floor_issue(
+def usable_ring(
     pts: list[Point2], ref: SourceRef, settings: Settings = DEFAULTS
-) -> Issue | None:
-    """Blocking issue if the ring self-intersects or has no area; winding is irrelevant."""
+) -> tuple[list[Point2] | None, Issue | None]:
+    """The ring to build a floor from, and the warning when it is not the one drawn. A ring that crosses itself is
+    replaced by its largest valid part only when that is the same area as drawn; else None. Winding is irrelevant."""
     poly = Polygon(pts)
     if poly.is_valid and poly.area > settings.tolerance_mm:
-        return None
-    reason = (
-        explain_validity(poly)
-        if not poly.is_valid
-        else f"area {poly.area:.3f} mm2 is not positive"
-    )
-    return Issue(
-        code="invalid_floor_boundary",
-        severity="blocking",
-        message=f"floor polyline {ref.entity_handle} is not a valid polygon "
-        f"({reason}); excluded",
-        sources=[ref],
-    )
+        return pts, None
+    reason = explain_validity(poly) if not poly.is_valid else f"area {poly.area:.3f} mm2 is not positive"
+    parts = [g for g in shapely.get_parts(shapely.get_parts(shapely.make_valid(poly))) if isinstance(g, Polygon)]
+    best = max(parts, key=lambda g: g.area, default=None)
+    if best is not None and best.area > settings.tolerance_mm and max(
+            abs(poly.area - best.area), sum(g.area for g in parts) - best.area) <= settings.floor_repair_rel_tol * best.area:
+        return [(x, y) for x, y in best.exterior.coords[:-1]], Issue(
+            code="floor_boundary_repaired", severity="warning",
+            message=f"floor polyline {ref.entity_handle} is not a valid polygon ({reason}); it was repaired, which "
+            f"changes its area by {abs(poly.area - best.area) / 1e6:.3g} m2",
+            sources=[ref])
+    return None, Issue(
+        code="invalid_floor_boundary", severity="warning",
+        message=f"floor polyline {ref.entity_handle} is not a valid polygon ({reason}), so it was not used; without "
+        "another outline the floor follows the walls",
+        sources=[ref])

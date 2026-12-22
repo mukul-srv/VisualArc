@@ -398,6 +398,12 @@ class Settings:
     # A floor drawn without any floor-outline entity gets one inferred from the closed wall perimeter
     # (the interior faces of the walls around each enclosed space), reported as a warning.
     infer_floor_boundary: bool = True
+    floor_repair_rel_tol: float = 0.01  # a crossed floor outline is repaired when its area changes by at most this share
+
+    # Hidden layers that are versions of one plan (content.py): this share of the shorter one's lines lies on the
+    # other's, within this share of its size. PROVISIONAL.
+    hidden_version_share: float = 0.3
+    hidden_version_reach: float = 0.001
 
     # The plan overlay (source linework under the model) sends at most this many segments; a longer drawing is
     # cut, wall layers kept first, and the response says it was cut.
@@ -498,6 +504,14 @@ class Settings:
     # gap, kind decided by a documented rule, never silent. PROVISIONAL: round numbers, not a standard.
     bridge_unmarked_gaps: bool = True
     bridged_opening_width_mm: tuple[float, float] = (400.0, 2400.0)
+
+    # A drawn opening marker that lies beside the walls is moved onto the one wall line parallel to it within
+    # opening_marker_reach_mm: a door leaf or window symbol is drawn against the wall's face, off it by up to
+    # about one wall thickness (100-300 mm is usual), while the far side of a corridor or closet is 600 mm or
+    # more away. A marker turned up to opening_marker_turn_deg off the wall beside it is a drawing slip, not
+    # another direction. PROVISIONAL: round values.
+    opening_marker_reach_mm: float = 300.0
+    opening_marker_turn_deg: float = 5.0
 
     # Non-orthogonal ("diagonal") walls: wall lines that are not horizontal or vertical are grouped by direction
     # (angles within diagonal_angle_tol_deg, mod 180) and each group is paired in its own rotated frame, where

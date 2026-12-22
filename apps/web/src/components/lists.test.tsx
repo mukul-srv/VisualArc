@@ -13,6 +13,9 @@ test("dashboard lists my projects with floors, version and updated", () => {
   expect(html).toContain("2 floors");
   expect(html).toContain("v3");
   expect(html).toContain("2026-05-01 10:20 UTC");
+  expect(html).toContain(">Not checked<");
+  expect(renderToStaticMarkup(<ProjectList projects={[{ ...project, check: { status: "to_check", open: 4, confirmed: 1 } }]} />)).toMatch(/>4 to check<.*1 confirmed by hand/);
+  expect(renderToStaticMarkup(<ProjectList projects={[{ ...project, floor_count: 0 }]} />)).not.toContain("check-mark");
 });
 
 test("no projects: empty state links to /app/new", () => {

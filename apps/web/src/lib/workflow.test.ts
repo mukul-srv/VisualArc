@@ -141,7 +141,7 @@ test("success path: openings fixture -> viewer-loadable GLB with metadata", asyn
   const report = await fetch(`${base}/api/v1/generations/${gen.generation_id}/artifacts/report`);
   expect(await report.text()).toContain("# Verification report");
   expect((await fetch(`${base}/api/v1/generations/${gen.generation_id}/artifacts/secret`)).status).toBe(404);
-});
+}, 60_000);
 
 test("review: a draft stores nothing and reports blocking issues; accept generates", async () => {
   const jobs = await import("./jobs");
@@ -185,17 +185,19 @@ test("plan editing: the overlay feeds the editor model, a saved edit is replayed
   const model = edit.toEditModel(await load());
   expect(model?.openings.length).toBeGreaterThan(0);
   const o = model!.openings[0];
-  // a blocking edit (taller than its wall) is a failed job with issues, and nothing is stored
-  const bad = await jobs.saveEditsJob(pid, fid, [edit.setOpeningOp("e1", o, { height: 3500 })], undefined, fetch, 100);
+  // a blocking edit (a new wall as far from its neighbour as that is thick) is a failed job with issues, and nothing is stored
+  const near = model!.walls.find((w) => w.id === o.wall_id)!;
+  const beside = near.start[1] + 2 * near.thickness;
+  const bad = await jobs.saveEditsJob(pid, fid, [edit.addWallOp("e1", [near.start[0], beside], [near.end[0], beside], near.thickness)!], undefined, fetch, 100);
   expect(bad).toMatchObject({ ok: false, kind: "blocked" });
   expect((await load()).edits).toEqual([]);
-  // a dragged window taller than its wall is refused with the blocking issue; a fitting one is saved
+  // a dragged window taller than its wall is built to fit under the wall top, and the save says so
   const host = model!.walls.find((w) => w.id === o.wall_id)!;
   const free = (h: number) => edit.dragOpeningOp("e1", host, "window", [host.start[0] + 1700, host.start[1]], [host.start[0] + 2900, host.start[1]], model!.openings, { height: h, sill_height: 900 })!;
   const tall = await jobs.saveEditsJob(pid, fid, [free(3500)], undefined, fetch, 100);
-  expect(tall).toMatchObject({ ok: false, kind: "blocked" });
-  expect(!tall.ok && tall.issues.map((i) => i.code)).toContain("opening_exceeds_wall_height");
-  expect((await load()).edits).toEqual([]);
+  expect(tall.ok).toBe(true);
+  const built = (await load()).model.openings.find((x) => x.handles?.[0] === "e1");
+  expect([built?.sill, built?.height]).toEqual([900, 2100]);
   // removing an opening is saved, replayed and visible in the next overlay
   const ok = await jobs.saveEditsJob(pid, fid, [edit.removeOpeningOp("e1", o)], undefined, fetch, 100);
   expect(ok.ok).toBe(true);

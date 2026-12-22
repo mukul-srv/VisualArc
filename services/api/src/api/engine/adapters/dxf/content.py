@@ -1,22 +1,31 @@
 """What counts as part of the drawing. `keep_drawn` runs once, when a file is loaded, and takes out of the loaded
 document what the drawing hides and what it holds twice, so every reader (inventory, floor split, scale, walls,
 overlay) sees the same content. Everything taken out is recorded and reported by `content_issues`.
+A drawing that shows no walls is not refused while the file holds them: hidden wall layers are brought back, and with
+nothing in the modelspace the plan is taken from its paper layout. Both are reported.
 
 Visibility: an entity marked invisible, or on a layer that is off or frozen, is not drawn. In a block a layer-0
 entity takes the layer of the INSERT. An INSERT on a frozen layer hides all its content; on a layer that is only
 off it hides the content that is itself on an off layer (AutoCAD's rule; the ezdxf drawing add-on differs only in
 that it also draws the content of an INSERT on a frozen layer)."""
 
-from collections import Counter
+import math
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import PureWindowsPath
 
+import shapely
+from ezdxf import bbox, units
 from ezdxf.lldxf.tagwriter import TagCollector
 
+from api.engine.adapters.dxf.interpret import UNIT_MM
 from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue, SourceRef
 from api.engine.conventions import known_roles, layer_hint_role
-from api.engine.settings import Settings
+from api.engine.perceive.primitives import edges
+from api.engine.perceive.scale import estimate_scale
+from api.engine.perceive.walls import _states, find_walls
+from api.engine.settings import SCALE, Settings
 
 _LINEWORK = {"LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "ELLIPSE", "SPLINE", "INSERT", "MLINE"}
 # handle, owner, colour, true colour, colour name, line weight, transparency, line type scale: not type, geometry or layer
@@ -32,6 +41,36 @@ class SetAside:
     duplicates: list = field(default_factory=list)  # modelspace entities
     duplicates_in_blocks: dict[str, object] = field(default_factory=dict)  # handle -> entity
     xrefs: dict[str, list] = field(default_factory=dict)  # wanted file -> the modelspace INSERTs that show it
+    brought_back: dict[str, str] = field(default_factory=dict)  # hidden layer read because no visible one has walls -> why it was hidden
+    versions: list[str] = field(default_factory=list)  # hidden layers left out: another version of the plan brought back
+    page: str | None = None  # the paper layout the plan was taken from
+    sheet_size: bool = False  # its lines would fit on a sheet of paper: they are not at real size
+    other_pages: list[str] = field(default_factory=list)  # paper layouts with lines that were not read
+
+
+@dataclass
+class _Look:
+    """What a list of entities shows. Nothing in the document is changed yet."""
+    kept: list
+    aside: SetAside
+    blocks: dict[str, list]  # block name -> its content as seen
+    renamed: list[tuple]  # (INSERT, the block it shows)
+
+    def linework(self) -> list[tuple[str, object]]:
+        """(layer, entity) of the visible linework, block content included (once per block)."""
+        out, seen, todo = [], set(), [(e.dxf.layer, e) for e in self.kept]
+        names = {id(e): n for e, n in self.renamed}
+        while todo:
+            layer, e = todo.pop()
+            if e.dxftype() != "INSERT":
+                if e.dxftype() in _LINEWORK:
+                    out.append((layer, e))
+                continue
+            name = names.get(id(e), e.dxf.name)
+            if (name.lower(), layer.lower()) not in seen:
+                seen.add((name.lower(), layer.lower()))
+                todo += [(layer if x.dxf.layer == "0" else x.dxf.layer, x) for x in self.blocks.get(name.lower(), ())]
+        return out
 
 
 def _hidden_layers(doc) -> dict[str, str]:
@@ -65,14 +104,9 @@ def _once(entities: list) -> tuple[list, list]:
     return kept, copies
 
 
-def keep_drawn(doc, settings: Settings) -> None:
-    """Leave only what the drawing shows, once, in the modelspace and the blocks it uses. Needs blocks that end
-    (`reader._check_blocks`)."""
-    msp = doc.modelspace()
-    aside = doc.set_aside = SetAside()
-    if len(msp) > settings.max_entities:  # refused by check_complexity: no work on it
-        return
-    layers = _hidden_layers(doc)
+def _look(doc, entities: list, layers: dict[str, str]) -> _Look:
+    """`layers` = the hidden ones (`_hidden_layers`)."""
+    aside = SetAside()
     done: dict[tuple[str, str | None], tuple[str, list, frozenset]] = {}
 
     def shown(e, off: str | None, inside: bool) -> tuple[str | None, str | None, frozenset]:
@@ -120,21 +154,158 @@ def keep_drawn(doc, settings: Settings) -> None:
         done[key] = new, kept, frozenset(wants)
         return done[key]
 
-    kept = []
-    for e in list(msp):
+    kept, renamed = [], []
+    for e in entities:
         why, sub, wants = shown(e, None, False)
         if why:
             aside.hidden.append((e, why))
             continue
-        if sub:
-            e.dxf.name = sub
+        if sub and sub != e.dxf.name:
+            renamed.append((e, sub))
         for file in wants:
             aside.xrefs.setdefault(file, []).append(e)
         kept.append(e)
     kept, aside.duplicates = _once(kept)
-    for name, content, _ in list(done.values()):  # applied last: a block is judged by its full content
+    return _Look(kept, aside, {name.lower(): content for name, content, _ in done.values()}, renamed)
+
+
+def _is_wall(layer: str, settings: Settings) -> bool:
+    role = known_roles(settings).get(strip_floor_prefix(layer, settings).upper()) or layer_hint_role(layer, settings)
+    return (role or "").startswith("wall")
+
+
+def _edges(entities, settings: Settings) -> list:
+    return [s for e in entities if (got := edges(e, lambda p: (p[0], p[1]), settings)) for s in got[0]]
+
+
+def _wall_pairs(segments: list) -> int:
+    return max((c.count for c in estimate_scale(segments).candidates if c.source == "wall"), default=0)
+
+
+def _shows_walls(doc, entities: list, settings: Settings) -> bool:
+    """The automatic wall reading finds walls in these, in the header's units or (without any) in a common one."""
+    try:
+        ks = [units.conversion_factor(doc.header.get("$INSUNITS", 0) or None, units.MM)]
+    except (TypeError, ValueError):
+        ks = UNIT_MM.values()
+    return any(find_walls(entities, lambda p, k=k: (p[0] * k, p[1] * k), settings).segments for k in ks)
+
+
+def _hidden_plan(doc, look: _Look, layers: dict[str, str], settings: Settings) -> tuple[set[str], set[str]] | None:
+    """(the hidden layers to read, those left out as another version of the same plan), names in lower case, when no
+    visible layer holds walls but hidden ones do. Without any visible line, all that is hidden the same way comes back."""
+    content: dict[str, list] = defaultdict(list)  # hidden layer -> its entities
+    for e, why in look.aside.hidden:
+        if why != _INVISIBLE:
+            content[e.dxf.layer.lower()].append(e)
+    for handle, (layer, _, why) in look.aside.hidden_in_blocks.items():
+        if why != _INVISIBLE and (e := doc.entitydb.get(handle)) is not None:
+            content[layer.lower()].append(e)
+    content = {n: es for n, es in content.items() if n in layers}
+    lined = {n for n, es in content.items() if any(e.dxftype() in _LINEWORK for e in es)}
+    named = {n for n in lined if _is_wall(n, settings)}
+    visible = look.linework()
+    if not lined or visible and (
+            not named or any(_is_wall(layer, settings) for layer, _ in visible) or _shows_walls(doc, look.kept, settings)):
+        return None
+    lines = {n: _edges(content[n], settings) for n in lined}
+    size = {n: sum(math.dist(s.start, s.end) for s in lines[n]) for n in lined}
+    pool = set(named)
+    if not visible:
+        by_state = Counter()
+        for n in lined:
+            by_state[layers[n]] += size[n]
+        states = {layers[n] for n in named} or {max(sorted(by_state), key=lambda w: by_state[w])}
+        pool |= {n for n in content if layers[n] in states}
+    out: set[str] = set()
+    if words := _states(pool, settings):  # before / after layers: the state with the most wall linework
+        best = max(words, key=lambda w: sum(size.get(n, 0) for n in words[w] & (named or lined)))
+        out = pool - words[best]
+
+    def prefix(n: str) -> str:  # two floors may lie on each other: they are no versions of one plan
+        return n[:len(n) - len(strip_floor_prefix(n, settings))]
+
+    def strokes(n: str):  # shortcut: the 2000 longest lines are compared, raise it if versions on dense layers are missed
+        longest = sorted(lines[n], key=lambda s: -math.dist(s.start, s.end))[:2000]
+        return shapely.union_all([shapely.LineString([s.start, s.end]) for s in longest])
+
+    chosen: list[str] = []
+    for n in sorted((named or lined) & pool - out, key=lambda n: (-size[n], n)):
+        if not lines[n] or not (named or _wall_pairs(lines[n])):
+            continue
+        mine = strokes(n)
+        reach = settings.hidden_version_reach * max(mine.bounds[2] - mine.bounds[0], mine.bounds[3] - mine.bounds[1])
+        if any(prefix(n) == prefix(m) and mine.length and
+               mine.intersection(strokes(m).buffer(reach)).length >= settings.hidden_version_share * mine.length
+               for m in chosen):
+            out.add(n)
+        else:
+            chosen.append(n)
+    return pool - out, out
+
+
+def paper_only(doc) -> bool:
+    """The modelspace has no lines at all, in blocks and hidden ones included: a plan can only be on a paper layout."""
+    todo, seen = list(doc.modelspace()), set()
+    while todo:
+        e = todo.pop()
+        if e.dxftype() in _LINEWORK:
+            return False
+        if e.dxftype() == "INSERT" and e.dxf.name.lower() not in seen:
+            seen.add(e.dxf.name.lower())
+            todo += doc.blocks.get(e.dxf.name) or ()
+    return True
+
+
+def _pages(doc) -> dict[str, list]:
+    return {p.name: [e for e in p if e.dxftype() != "VIEWPORT"] for p in doc.layouts if not p.is_modelspace}
+
+
+def _set_paper_units(doc, page: str, entities: list) -> bool:
+    """Lines that fit on a sheet are in the layout's paper units, whatever the header says of the modelspace."""
+    box = bbox.extents(entities, fast=True)
+    if not box.has_data:
+        return False
+    code, mm = (units.IN, 25.4) if doc.layouts.get(page).dxf.get("plot_paper_units", 1) == 0 else (units.MM, 1.0)
+    if fits := max(box.size.x, box.size.y) * mm <= SCALE.paper_max_mm:
+        doc.header["$INSUNITS"] = code
+    return fits
+
+
+def keep_drawn(doc, settings: Settings) -> None:
+    """Leave only what the drawing shows, once, in the modelspace and the blocks it uses. Needs blocks that end
+    (`reader._check_blocks`)."""
+    msp = doc.modelspace()
+    doc.set_aside = SetAside()
+    if len(msp) > settings.max_entities:  # refused by check_complexity: no work on it
+        return
+    layers, entities = _hidden_layers(doc), list(msp)
+    look = _look(doc, entities, layers)
+    if plan := _hidden_plan(doc, look, layers, settings):
+        back, versions = ({doc.layers.get(n).dxf.name: layers[n] for n in sorted(names)} for names in plan)
+        look = _look(doc, entities, {n: why for n, why in layers.items() if n not in plan[0]})
+        look.aside.brought_back, look.aside.versions = back, list(versions)
+    elif paper_only(doc):
+        pages = {name: es for name, es in _pages(doc).items() if len(es) + len(msp) <= settings.max_entities}
+
+        def evidence(name: str) -> tuple[int, int, int]:
+            drawn = _look(doc, pages[name], layers).linework()
+            return (sum(_is_wall(layer, settings) for layer, _ in drawn),
+                    _wall_pairs(_edges([e for _, e in drawn], settings)), len(drawn))
+
+        found = {name: n for name in pages if (n := evidence(name))[2]}
+        if found:
+            best = max(found, key=lambda name: found[name])
+            look = _look(doc, [*entities, *pages[best]], layers)
+            look.aside.page, look.aside.other_pages = best, sorted(set(found) - {best})
+            look.aside.sheet_size = _set_paper_units(
+                doc, best, [e for e in look.kept if e.dxftype() in _LINEWORK or e.dxftype() == "INSERT"])
+    doc.set_aside = look.aside
+    for name, content in look.blocks.items():  # applied last: a block is judged by its full content
         (doc.blocks.get(name) if name in doc.blocks else doc.blocks.new(name)).entity_space.entities[:] = content
-    msp.entity_space.entities[:] = kept
+    for e, name in look.renamed:
+        e.dxf.name = name
+    msp.entity_space.entities[:] = look.kept
 
 
 def _refs(entities, settings: Settings) -> list[SourceRef]:
@@ -148,6 +319,22 @@ def _kinds(kinds) -> str:
 def content_issues(doc, settings: Settings) -> list[Issue]:
     """What `keep_drawn` set aside, one warning per reason."""
     aside, out = getattr(doc, "set_aside", None) or SetAside(), []
+    if aside.brought_back:
+        more = (f". Also hidden, another version of the same plan, not read: {', '.join(aside.versions)}"
+                if aside.versions else "")
+        out.append(Issue(
+            code="hidden_walls_built", severity="warning",
+            message="the drawing shows no walls, so its hidden layers were read: "
+            + ", ".join(f"{n} ({why})" for n, why in aside.brought_back.items()) + more
+            + ". If this is not the plan you want, make the right layers visible in the CAD file and upload it again",
+            sources=_refs([e for e in doc.modelspace() if e.dxf.layer.lower() in {n.lower() for n in aside.brought_back}],
+                          settings)))
+    if aside.page:
+        more = f". Other layouts with lines, not read: {', '.join(aside.other_pages)}" if aside.other_pages else ""
+        out.append(Issue(
+            code="plan_read_from_paper", severity="warning",
+            message=f"the model space of the drawing has no lines, so the plan was read from the paper layout "
+            f"{aside.page}{more}. Check its size"))
     if aside.hidden or aside.hidden_in_blocks:
         groups: dict[tuple[str, str], list[str]] = {}
         for e, why in aside.hidden:
@@ -178,31 +365,13 @@ def content_issues(doc, settings: Settings) -> list[Issue]:
 
 
 def why_no_plan(doc, settings: Settings) -> Issue | None:
-    """The blocking reason when a drawing gives no walls because its plan is hidden or only on a paper layout."""
+    """The blocking reason when a drawing gives no walls because all it holds is marked invisible, object by object."""
     aside = getattr(doc, "set_aside", None) or SetAside()
-    roles = known_roles(settings)
-
-    def walls(names) -> list[str]:
-        return sorted(n for n in set(names) if (roles.get(strip_floor_prefix(n, settings).upper())
-                                                or layer_hint_role(n, settings) or "").startswith("wall"))
-
-    visible = [e for e in doc.modelspace() if e.dxftype() in _LINEWORK]
-    hidden = [(e.dxf.layer, e.dxftype(), why) for e, why in aside.hidden]
-    hidden = [(layer, why) for layer, kind, why in [*hidden, *aside.hidden_in_blocks.values()] if kind in _LINEWORK]
-    names = walls(layer for layer, _ in hidden)
-    if hidden and (not visible or (names and not walls(e.dxf.layer for e in visible))):
-        said = ", ".join(f"{n} ({'; '.join(sorted({w for l, w in hidden if l == n}))})"
-                         for n in names or sorted({layer for layer, _ in hidden}))
-        return Issue(code="wall_layers_hidden", severity="blocking",
-                     message=f"the walls are hidden in the drawing, so there is nothing to build: {said}. "
-                     "Make them visible in the CAD file and upload it again")
-    if visible:
+    if any(e.dxftype() in _LINEWORK for e in doc.modelspace()):
         return None
-    states = _hidden_layers(doc)
-    pages = {p.name: n for p in doc.layouts if not p.is_modelspace
-             if (n := sum(e.dxftype() in _LINEWORK and not e.dxf.get("invisible", 0)
-                          and e.dxf.layer.lower() not in states for e in p))}
-    return Issue(code="plan_only_in_paper_space", severity="blocking",
-                 message="the model space of the drawing has no lines; they are only on the paper layout(s) "
-                 + ", ".join(f"{name} ({n} entities)" for name, n in pages.items())
-                 + ", which are not read. Copy the plan into model space at real size and upload it again") if pages else None
+    hidden = [e for e, why in aside.hidden if why == _INVISIBLE and e.dxftype() in _LINEWORK]
+    return Issue(code="wall_layers_hidden", severity="blocking",
+                 message="every line of the drawing is marked invisible, so there is nothing to build: "
+                 + ", ".join(sorted({e.dxf.layer for e in hidden}))
+                 + ". Make them visible in the CAD file and upload it again",
+                 sources=_refs(hidden, settings)) if hidden else None

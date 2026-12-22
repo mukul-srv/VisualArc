@@ -7,7 +7,7 @@ radius and the largest sagitta are reported, and a count held back by a limit sa
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 
 from api.engine.canonical.model import Issue, Point2, SourceRef
@@ -135,7 +135,7 @@ def _pane(m: Marker, centre: Point2, radius: float, angle: float, length: float,
     quad = tuple((c[0] - n[1] * s + n[0] * t, c[1] + n[0] * s + n[1] * t)
                  for s, t in ((-length / 2, -width / 2), (length / 2, -width / 2), (length / 2, width / 2), (-length / 2, width / 2)))
     xs, ys = [p[0] for p in quad], [p[1] for p in quad]
-    return Marker(m.kind, m.ref, (min(xs), min(ys), max(xs), max(ys)), m.inferred, quad, pane=True)
+    return replace(m, rect=(min(xs), min(ys), max(xs), max(ys)), quad=quad, pane=True)
 
 
 def tessellate(arcs: list[Arc], settings: Settings, markers=()) -> tuple[list[Segment], list[Issue], list]:
@@ -350,7 +350,7 @@ def snap_markers(markers: list, chords: list[Segment], settings: Settings) -> tu
                         for t, v in ((-length / 2, lo_v), (length / 2, lo_v), (length / 2, hi_v), (-length / 2, hi_v)))
         xs, ys = [p[0] for p in corners], [p[1] for p in corners]
         axial = min(abs(u[0]), abs(u[1])) <= math.sin(near)
-        out.append(Marker(m.kind, m.ref, (min(xs), min(ys), max(xs), max(ys)), m.inferred, None if axial else corners, m.pane))
+        out.append(replace(m, rect=(min(xs), min(ys), max(xs), max(ys)), quad=None if axial else corners))
         if m.pane:
             continue
         issues.append(Issue(
