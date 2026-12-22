@@ -426,7 +426,7 @@ def test_one_length_written_twice_does_not_prove_the_scale(read):
 
 
 @pytest.mark.parametrize(("text", "found"), [
-    ("9000 TYP", True), ("9000 mm TYP", True), ("29'-6\" TYP.", True), ("8000 TYP", False), ("8000 (MIN)", False), ("3 STEPS", False)])
+    ("9000 TYP", True), ("9000 mm TYP", True), ("29'-6\" TYP.", True), ("8000 TYP", False), ("8000 (MIN)", False), ("3 STEPS", False), ("1/2 TYP", False)])
 def test_a_number_among_words_may_contradict_the_scale(read, text, found):
     doc = _draw()
     _dimension(doc, (0, H + 900), (W, H + 900), text)
@@ -446,3 +446,78 @@ def test_unreadable_dimension_of_the_sheet_is_a_finding(read, monkeypatch):
         real(self, d, e, ref)
     monkeypatch.setattr(cd._Run, "dimension", dimension)
     assert "unread_objects" in _codes(read(doc, scope=scope))
+
+
+# ---- the way a door opens ------------------------------------------------------------------------------------------------
+def _hung(doc, turn=90, layer="A-DOOR", leaf=900, y0=2000, x=4100, ellipse=False):
+    """A leaf and its arc on the inner wall's right side, with the hinge at the lower end of the opening."""
+    msp, at = doc.modelspace(), {"layer": layer}
+    end = math.radians(90 - turn)
+    msp.add_line((x, y0), (x + leaf * math.cos(end), y0 + leaf * math.sin(end)), dxfattribs=at)
+    if ellipse:
+        msp.add_ellipse((x, y0), (leaf, 0), 1.0, end, math.pi / 2, dxfattribs=at)
+    else:
+        msp.add_arc((x, y0), leaf, 90 - turn, 90, dxfattribs=at)
+    return doc
+
+
+def _with(change, kind="door"):
+    return lambda f: {"openings": [o.model_copy(update=change(o)) if o.kind == kind else o for o in f.openings]}
+
+
+def _swing(**change):
+    return _with(lambda o: {"swing": o.swing.model_copy(update=change)})
+
+
+def _span(lo, hi):
+    return _with(lambda o: {"span": o.span.model_copy(update={
+        "start": (o.span.start[0], o.span.start[1] + lo), "end": (o.span.end[0], o.span.end[1] + hi)})})
+
+
+@pytest.mark.parametrize(("alter", "code"), [
+    (_swing(hinge="end"), "door_swing_differs"),
+    (_swing(opens_toward="-x"), "door_swing_differs"),
+    (_with(lambda o: {"swing": None}), "door_swing_missing"),
+])
+def test_a_door_that_opens_another_way_is_found(read, alter, code):
+    doc = _hung(_draw())
+    p = read(doc)
+    door = next(o for o in _floor(p).openings if o.kind == "door")
+    assert (door.swing.hinge, door.swing.opens_toward) == ("start", "+x")
+    assert p.check.findings == [] and p.check.status == "checked"
+    assert _near(read(doc, alter=alter), code, 4050, 2450)
+
+
+@pytest.mark.parametrize("arc", [
+    {"turn": 45, "layer": "0"}, {"turn": 60, "layer": "DR"}, {"turn": 110, "layer": "0"}, {"ellipse": True, "layer": "0"},
+    {"leaf": 390, "layer": "XYZ"}])
+def test_an_unusual_door_arc_in_a_closed_wall_is_found(read, arc):
+    p = read(_hung(_draw(door=None), **arc))
+    assert _near(p, "symbol_without_opening", 4050, 2450)
+
+
+def test_arcs_without_a_leaf_at_a_wall_are_no_doors(read):
+    doc = _draw()
+    doc.modelspace().add_arc((4100, 3500), 500, 45, 90, dxfattribs={"layer": "FURNITURE"})  # no leaf
+    _hung(doc, turn=60, layer="FURNITURE", leaf=500, x=5000, y0=3000)  # no wall
+    p = read(doc)
+    assert p.check.findings == [] and p.check.status == "checked"
+
+
+def test_a_door_cut_at_the_wrong_place_of_a_whole_wall_is_found(read):
+    door = lambda f: f.openings[0].model_copy(update={
+        "id": "cut", "kind": "door", "wall_id": next(w.id for w in f.walls if w.thickness.value == 100),
+        "span": f.openings[0].span.model_copy(update={"start": (4050, 2000), "end": (4050, 2900)})})
+    doc = _hung(_draw(door=None), layer="0")  # the wall is drawn through: only the arc says where the door is
+    cut = lambda f: {"openings": [o for o in f.openings if o.kind == "window"] + [door(f)]}
+    assert "opening_size_differs" not in _codes(read(doc, alter=cut))
+    for by in ((60, 60), (-60, -60), (0, 100), (0, -100), (-60, 60), (60, -60)):
+        moved = lambda f, by=by: _span(*by)(f.model_copy(update=cut(f)))
+        assert _near(read(doc, alter=moved), "opening_size_differs", 4050, 2450), by
+
+
+def test_a_window_drawn_against_a_door_is_not_part_of_the_door(read):
+    doc = _hung(_draw())
+    doc.modelspace().add_lwpolyline(_box(4000, 2915, 4100, 3900), close=True, dxfattribs={"layer": "A-DOOR"})
+    p = read(doc, alter=lambda f: {"openings": [o for o in f.openings if o.kind == "window" or o.span.start[1] < 2500]})
+    assert _near(p, "symbol_without_opening", 4050, 3400)

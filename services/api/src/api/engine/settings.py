@@ -137,6 +137,9 @@ class CheckThresholds:
     opening_min_mm: float = 300.0  # a narrower line in a wall is no door or window
     opening_mm: tuple[float, float] = (400.0, 4000.0)  # a possible median width of the doors and windows of a plan
     swing_radius_mm: tuple[float, float] = (400.0, 2000.0)  # one door leaf
+    # An arc of another turn or size is a door only with its leaf drawn: a line from its centre to its open end.
+    loose_swing_span_deg: tuple[float, float] = (20.0, 200.0)
+    loose_swing_radius_mm: tuple[float, float] = (250.0, 2500.0)
     swing_reach_ratio: float = 0.75  # of the wall thickness: a hinge this far from the wall's face still belongs to it
     leaf_meet_ratio: float = 0.15  # of the leaf: two leaves that end this close are one double door
     opening_tol_mm: float = 60.0  # a swing is drawn from the frame, so it is a little narrower than the gap

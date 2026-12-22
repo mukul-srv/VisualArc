@@ -75,6 +75,7 @@ class _Swing:
     kind: str | None  # what its layer or block says
     ref: SourceRef
     group: int
+    loose: bool = False  # of an unusual turn or size: a door only with its leaf
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,7 @@ class _Symbol:
     at: Pt
     refs: tuple[SourceRef, ...]
     swing: bool = False
+    leaves: tuple[tuple[float, float], ...] = ()  # per place of one leaf: its hinge along the wall, the side it opens to
 
 
 def check_drawing(
@@ -408,7 +410,7 @@ class _Run:
                 d.texts.append(_Text(text, self.mm(at if kind == "MTEXT" else e.ocs().to_wcs(at)), ref))
         elif kind == "DIMENSION":
             self.dimension(d, e, ref)
-        elif kind == "ARC":
+        elif kind in ("ARC", "ELLIPSE"):
             self.arc(d, e, layer, ref, group)
         elif (width := self.width(e)) >= self.s.wall_thickness_min_mm:
             self.path(d, e, layer, ref, group, width=width)
@@ -454,16 +456,18 @@ class _Run:
                 to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1) for a, b in run]
 
     def arc(self, d: _Drawing, e, layer, ref, group) -> None:
-        turn = (e.dxf.end_angle - e.dxf.start_angle) % 360
-        r = abs(e.dxf.radius) * self.k
-        lo, hi = self.s.block_swing_span_deg
-        if lo <= turn <= hi and self.c.swing_radius_mm[0] <= r <= self.c.swing_radius_mm[1]:
-            kind = self.role(layer) or d.group_kind.get(group)
-            d.swings.append(_Swing(self.mm(e.ocs().to_wcs(e.dxf.center)), (self.mm(e.start_point), self.mm(e.end_point)), r,
-                                   kind if kind != "wall" else None, ref, group))
-            self.path(d, e, layer, ref, group, to=d.arcs)
-        else:
-            self.path(d, e, layer, ref, group)
+        true = e.dxftype() == "ARC"
+        turn = (e.dxf.end_angle - e.dxf.start_angle if true else math.degrees(e.dxf.end_param - e.dxf.start_param)) % 360
+        centre = self.mm(e.ocs().to_wcs(e.dxf.center) if true else e.dxf.center)
+        ends = self.mm(e.start_point), self.mm(e.end_point)
+        r = math.dist(centre, ends[0])
+        (lo, hi), (small, large) = self.s.block_swing_span_deg, self.c.swing_radius_mm
+        usual = true and lo <= turn <= hi and small <= r <= large
+        (lo, hi), (small, large) = self.c.loose_swing_span_deg, self.c.loose_swing_radius_mm
+        kind = self.role(layer) or d.group_kind.get(group)
+        if usual or lo <= turn <= hi and small <= r <= large and kind != "wall":
+            d.swings.append(_Swing(centre, ends, r, kind if kind != "wall" else None, ref, group, not usual))
+        self.path(d, e, layer, ref, group, to=d.arcs if usual else None)
 
     def dimension(self, d: _Drawing, e, ref) -> None:
         if e.dimtype & 7 not in (0, 1) or not (e.dxf.hasattr("defpoint2") and e.dxf.hasattr("defpoint3")):
@@ -771,6 +775,7 @@ class _Run:
     def swing_symbols(self) -> list[_Symbol]:
         out, used = [], set()
         reads = []
+        self.d.swings = [s for s in self.d.swings if not s.loose or self.has_leaf(s)]
         for s in self.d.swings:
             places = []
             for end in s.ends:
@@ -798,19 +803,39 @@ class _Run:
                 continue
             leaf = any(g.group == s.group or self.role(g.layer) in ("door", "either") for g in self.leaf_lines(s))
             if reads[i]:
+                leaves = []
+                for n, _, end in reads[i]:
+                    free = next(e for e in s.ends if e != end)
+                    leaves.append((self.walls[n].to(s.centre)[0], self.walls[n].to(free)[1] - self.walls[n].to(s.centre)[1]))
                 out.append(_Symbol("door", tuple((p[0], p[1]) for p in reads[i]),
-                                   self.walls[reads[i][0][0]].at(sum(reads[i][0][1]) / 2), (s.ref,), True))
+                                   self.walls[reads[i][0][0]].at(sum(reads[i][0][1]) / 2), (s.ref,), True, tuple(leaves)))
+            elif s.loose and any(math.dist(s.centre, self.walls[n].at(sum(p) / 2)) <= s.radius for n, p, _ in self.openings):
+                continue  # it belongs to this door, which its other lines place
             elif s.kind in ("door", "either") or leaf and s.kind is None and not self.annotation(s.ref.layer.upper()):
                 out.append(_Symbol("door", (), s.centre, (s.ref,), True))
         return out
+
+    def has_leaf(self, s: _Swing) -> bool:
+        """Whether an unusual arc starts at a wall and a leaf that is no wall line runs from its centre to its other end."""
+        gap, reach = self.c.symbol_gap_mm, self.c.swing_reach_ratio * self.t + self.tol
+        if not len(self.wall_tree.query(Point(s.centre), predicate="dwithin", distance=reach)):
+            return False
+        return any(self.role(g.layer) != "wall" and any(
+            math.dist(p, s.centre) <= gap and math.dist(q, e) <= gap for p, q in ((g.a, g.b), (g.b, g.a)) for e in s.ends)
+            for g in self.leaf_lines(s))
 
     def leaf_lines(self, s: _Swing) -> list[_Seg]:
         near = self.all_tree.query(Point(s.centre), predicate="dwithin", distance=self.c.symbol_gap_mm)
         return [g for g in (self.d.segs[int(n)] for n in sorted(near))
                 if any(LineString([g.a, g.b]).distance(Point(e)) <= self.c.symbol_gap_mm for e in s.ends)]
 
-    def line_symbols(self) -> list[_Symbol]:
+    def line_symbols(self, swings: Sequence[_Symbol]) -> list[_Symbol]:
         """Doors and windows drawn with lines: anything on their layers or in their blocks, and lines inside a wall."""
+        known: dict[int, list[Span]] = {}  # the stretches of wall that the doors with a swing fill, with their frames
+        for s in swings:
+            for w, (a, b) in s.places:
+                frame = max(self.c.opening_tol_mm, self.c.opening_tol_ratio * (b - a)) + self.c.symbol_gap_mm
+                known.setdefault(w, []).append((a - frame, b + frame))
         swinging = {s.group for s in self.d.swings if s.kind in ("door", "either") or self.d.group_kind.get(s.group) == "door"}
         by_kind: dict[str, list[_Seg]] = {}
         inner: list[_Seg] = []
@@ -839,7 +864,10 @@ class _Run:
                 found = [(w, p) for w, ss in sorted(spans.items()) for p in _merge(ss, self.c.symbol_gap_mm)
                          if p[1] - p[0] >= self.c.opening_min_mm]
                 if near_swing or any(s.group in swinging for s in part):
-                    continue  # the leaf and frame of a door already known from its swing
+                    # the leaf and frame of a door already known from its swing; a window drawn against them is more than that
+                    out += [_Symbol(kind, ((w, q),), self.walls[w].at(sum(q) / 2), refs) for w, p in found if w in known
+                            for q in _minus(p, known[w]) if q[1] - q[0] >= self.c.opening_min_mm]
+                    continue
                 out += [_Symbol(kind, ((w, p),), self.walls[w].at(sum(p) / 2), refs) for w, p in found]
                 if not found:
                     c = MultiPoint([q for s in part for q in (s.a, s.b)]).envelope.centroid
@@ -863,7 +891,8 @@ class _Run:
     def symbols(self) -> None:
         self.all_tree = STRtree([LineString([s.a, s.b]) for s in self.d.segs])
         found: list[_Symbol] = []
-        for s in self.swing_symbols() + self.line_symbols():  # swings first: they say most
+        swings = self.swing_symbols()
+        for s in swings + self.line_symbols(swings):  # swings first: they say most
             same = None
             for n, f in enumerate(found):
                 if any(w == v and _overlap(p, q) >= self.c.half_ratio * min(p[1] - p[0], q[1] - q[0]) for w, p in s.places[:1] for v, q in f.places):
@@ -885,6 +914,7 @@ class _Run:
                     if v == w and _overlap(span, p) > 0:
                         pairs.append((abs(sum(span) - sum(p)) / 2, i, j, p))
         got: dict[int, tuple[int, Span]] = {}
+        unhung: list[tuple[Pt, tuple[SourceRef, ...]]] = []
         taken: set[int] = set()
         for _, i, j, p in sorted(pairs, key=lambda x: x[:3]):
             if i not in got and j not in taken:
@@ -904,15 +934,42 @@ class _Run:
                 self.add("opening_type_differs", f"The drawing shows a {s.kind} here, the model has a {o.kind}." if known else
                          f"The drawing does not say whether this is a door or a window; the model has a {o.kind}.", at, s.refs)
             loose = max(self.c.opening_tol_mm, self.c.opening_tol_ratio * width) if s.swing else max(self.tol, self.c.symbol_gap_mm)
-            if abs(sum(span) - sum(p)) / 2 > loose or abs(width - (p[1] - p[0])) > 2 * loose:
+            # a frame on one side only moves the middle by half of what it takes from the width
+            shift, wide = (loose / 2, loose) if s.swing else (loose, 2 * loose)
+            if abs(sum(span) - sum(p)) / 2 > shift or abs(width - (p[1] - p[0])) > wide:
                 self.add("opening_size_differs", f"This {o.kind} is {width:.0f} mm wide in the model and {p[1] - p[0]:.0f} mm in the "
                          f"drawing, {abs(sum(span) - sum(p)) / 2:.0f} mm apart.", at, s.refs)
+            if o.kind == "door" and s.leaves:
+                if o.swing is None:
+                    unhung.append((at, s.refs))
+                elif not self.hung_as(o, w, span, *s.leaves[s.places.index((w, p))]):
+                    self.add("door_swing_differs", "This door opens another way in the drawing than in the model.", at, s.refs)
+        if unhung:
+            self.add("door_swing_missing", f"The drawing shows which way {len(unhung)} door{'s open' if len(unhung) > 1 else ' opens'}, "
+                     "but the model does not.", unhung[0][0], [r for _, refs in unhung for r in refs])
         for j, s in enumerate(found):
             if j not in taken and not self.excuse(s.at):
                 what = {"door": "a door", "window": "a window"}.get(s.kind or "", "a door or window")
                 self.add("symbol_without_opening", f"The drawing shows {what} here, but the model has none.", s.at, s.refs)
 
         self.named_openings()
+
+    def hung_as(self, o, w: int, span: Span, hinge: float, side: float) -> bool:
+        """Whether the door of the model has its hinge and its leaf where the arc has them."""
+        a, b = o.span.start, o.span.end
+        built = self.walls[w].to(a if o.swing.hinge == "start" else b)[0]
+        if (abs(built - span[0]) < abs(built - span[1])) != (abs(hinge - span[0]) < abs(hinge - span[1])):
+            return False
+        u = self.walls[w].u
+        if o.swing.opens_toward:
+            sign = 1 if o.swing.opens_toward[0] == "+" else -1
+            built = sign * (-u[1] if o.swing.opens_toward[1] == "x" else u[0])
+        elif o.swing.side:
+            along = (b[0] - a[0]) * u[0] + (b[1] - a[1]) * u[1]
+            built = along if o.swing.side == "left" else -along
+        else:
+            return False
+        return built * side > 0
 
     def named_openings(self) -> None:
         """A note such as SLIDING DOOR next to a wall names what is there."""
