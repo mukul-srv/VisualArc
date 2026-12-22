@@ -253,7 +253,7 @@ def test_project_list_is_paged_in_sql_newest_first(client):
     full = client.get(P).json()
     mine = [p["id"] for p in full if p["id"] in ids]
     assert mine == ids[::-1]  # newest first
-    assert all({"id", "role", "name", "floor_count", "version", "updated_at", "thumbnail"} == set(p) for p in full)
+    assert all({"id", "role", "name", "floor_count", "version", "updated_at", "thumbnail", "check"} == set(p) for p in full)
     first = client.get(f"{P}?limit=1").json()
     assert [p["id"] for p in first] == [full[0]["id"]]
     assert [p["id"] for p in client.get(f"{P}?limit=1&offset=1").json()] == [full[1]["id"]]
