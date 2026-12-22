@@ -489,12 +489,15 @@ def _wall(start: Pt, end: Pt, t: float):
 
 def _drop_across(segs: list[Segment], axis: str, rect: Rect, tol: float) -> list[Segment]:
     """Remove the lines running across a wall from one face to the other inside `rect` (jambs, end caps): what
-    they closed is gone. A crossing wall's own lines are longer than that or run along the wall, so they stay."""
+    they closed is gone. One drawn in pieces has them on the end of `rect`. A crossing
+    wall's own lines are longer than that or run along the wall, so they stay."""
     cross = (rect[3] - rect[1]) if axis == "h" else (rect[2] - rect[0])
+    ends = (rect[0], rect[2]) if axis == "h" else (rect[1], rect[3])
 
     def across(s: Segment) -> bool:
         a = _seg(s, tol)
-        return (a is not None and a[0] != axis and a[3] - a[2] >= cross - tol
+        return (a is not None and a[0] != axis
+                and (a[3] - a[2] >= cross - tol or min(abs(a[1] - e) for e in ends) <= tol)
                 and inside(rect, s.start, tol) and inside(rect, s.end, tol))
 
     return [s for s in segs if not across(s)]
@@ -595,10 +598,13 @@ def _clip_diag(segs: list[Segment], ref: WallRef, tol: float):
 
 def _drop_across_diag(segs: list[Segment], poly: Polygon, fr: _Frame, across: float, tol: float) -> list[Segment]:
     """_drop_across for a turned rectangle: lines not along it, as long as it is wide, lying inside it."""
-    box = poly.buffer(tol)
+    box, at = poly.buffer(tol), [fr.to(p)[0] for p in poly.exterior.coords]
+
+    def on_end(sg: Segment) -> bool:
+        return any(all(abs(fr.to(p)[0] - e) <= tol for p in (sg.start, sg.end)) for e in (min(at), max(at)))
 
     def crossing(sg: Segment) -> bool:
-        return (_par(sg, fr, tol) is None and math.dist(sg.start, sg.end) >= across - tol
+        return (_par(sg, fr, tol) is None and (math.dist(sg.start, sg.end) >= across - tol or on_end(sg))
                 and box.contains(Point(sg.start)) and box.contains(Point(sg.end)))
 
     return [sg for sg in segs if not crossing(sg)]
