@@ -1169,7 +1169,7 @@ def as_built(markers: list[Marker], res: Resolution, new_walls: bool = False) ->
     moves a wall) a marker on no wall stays: that wall may be its own."""
     built: dict[SourceRef, list[Marker]] = {}
     for m in (o.marker for o in res.openings):
-        if (m.placed or m.guessed) and not m.pane:
+        if (m.placed or m.guessed) and not (m.pane or m.inferred):  # one read from a symbol is in its place as it is
             built.setdefault(m.ref, []).append(replace(m, placed=False, guessed=True))
     made = {o.marker.ref for o in res.openings}
     code = {r: i.code for i in reversed(res.issues) for r in i.sources[1:]} | {i.sources[0]: i.code for i in reversed(res.issues) if i.sources}

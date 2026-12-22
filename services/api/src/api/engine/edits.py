@@ -825,7 +825,8 @@ def apply_geometry_edits(
                     if a < -tol or b > new.length + tol:
                         issues.append(_gone(op, m, "it no longer fits the edited wall"))
                         continue
-                    mks.append(replace(_marker_at(m.kind, m.ref, new, a, b, -h, h, m.inferred, m.pane), guessed=m.guessed))
+                    mks.append(replace(_marker_at(m.kind, m.ref, new, a, b, -h, h, m.inferred, m.pane), guessed=m.guessed,
+                                       placed=m.placed))
             elif op.op == "add_opening":
                 w = op.wall
                 if not _clip_diag(segs, w, tol)[2]:
