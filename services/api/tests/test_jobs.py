@@ -6,10 +6,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 
 from api import jobs
 from api.db import JobRow, session
 from api.main import app
+from api.storage import new_id
 
 INPUT = Path(__file__).resolve().parents[3] / "fixtures" / "input"
 P = "/api/v1/projects"
@@ -198,10 +200,13 @@ def test_fourth_concurrent_job_is_429_while_another_user_still_queues():
 
 def test_ahead_counts_only_the_jobs_own_pool():
     c = TestClient(app)
+    # ahead is global: settle queued leftovers of earlier tests (the test DB is shared and never reset)
+    with session() as db, db.begin():
+        db.execute(update(JobRow).where(JobRow.status.in_(("queued", "running"))).values(status="failed"))
     first = _start(c).json()["job_id"]
     with session() as db, db.begin():
         mine = db.get(JobRow, first)
-        db.add(JobRow(id="b" * 32, owner_id=mine.owner_id, project_id=None, kind="bake", status="queued",
+        db.add(JobRow(id=new_id(), owner_id=mine.owner_id, project_id=None, kind="bake", status="queued",
                       stage="queued", progress=0, request={}, created_at=mine.created_at - timedelta(seconds=5)))
     second = _start(c).json()["job_id"]
     assert _status(c, second).json()["ahead"] == 1  # the first floor job; the older bake runs in its own pool
