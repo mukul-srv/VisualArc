@@ -29,6 +29,7 @@ from api.sharing import Principal
 from api.storage import blob_path, put_blob
 
 Format = Literal["obj", "ifc"]
+EXPORT_VERSION = 1  # bump when an exporter fix must reach files already cached (part of the cache key)
 MEDIA = {"obj": "model/obj", "ifc": "application/x-step"}
 
 
@@ -51,17 +52,17 @@ def _build(fmt: Format, floors) -> bytes:
     return build_obj(floors)[0].encode() if fmt == "obj" else build_ifc(floors)[0]
 
 
-def _export(request: Request, fmt: Format, prefixes: list[str], key_parts: list, load, name: str) -> Response:
+def _export(request: Request, fmt: Format, prefixes: list[str], key_parts: list, load, name: str, gid: str) -> Response:
     """Serve from the disk cache (keyed by what the bytes depend on) with an ETag; build once otherwise."""
     if not all(blob_path(f"{p}/model.canonical.json").is_file() for p in prefixes):
         raise HTTPException(404, "not found")  # a cached export never outlives its stored model
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")[:60] or "model"
-    key = hashlib.sha256(json.dumps([fmt, key_parts], sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([EXPORT_VERSION, fmt, key_parts], sort_keys=True).encode()).hexdigest()
     etag = f'"{key[:32]}"'
     cache = {"ETag": etag, "Cache-Control": "private, max-age=300"}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=cache)
-    blob = f"exports/{key}.{fmt}"
+    blob = f"exports/{gid}/{key}.{fmt}"  # under the first model: sweep and account erasure remove it with that model
     try:
         body = blob_path(blob).read_bytes()
     except OSError:
@@ -91,7 +92,7 @@ def export_project(pid: str, fmt: Format, who: Principal, request: Request):
             spec.append((g.id, g.blob_prefix, (o.get("x", 0.0), o.get("y", 0.0))))
         name = row.data["name"]
     return _export(request, fmt, [p for _, p, _ in spec], [[i, list(off)] for i, _, off in spec],
-                   lambda: [(_canonical(prefix), off) for _, prefix, off in spec], name)
+                   lambda: [(_canonical(prefix), off) for _, prefix, off in spec], name, spec[0][0] if spec else "none")
 
 
 @generations_public.get("/generations/{generation_id}/export/{fmt}")
@@ -100,4 +101,4 @@ def export_generation(generation_id: str, fmt: Format, who: Principal, request: 
     with session() as db:
         g = owned(db, GenerationRow, generation_id, who, "not found", need="viewer")
         prefix, name, gid = g.blob_prefix, g.name or generation_id, g.id
-    return _export(request, fmt, [prefix], [[gid, [0.0, 0.0]]], lambda: [(_canonical(prefix), (0.0, 0.0))], name)
+    return _export(request, fmt, [prefix], [[gid, [0.0, 0.0]]], lambda: [(_canonical(prefix), (0.0, 0.0))], name, gid)

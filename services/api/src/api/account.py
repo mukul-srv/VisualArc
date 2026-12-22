@@ -203,6 +203,8 @@ def delete_account(user: CurrentUser, req: ReauthRequest | None = None) -> Respo
     for gid in gens:
         shutil.rmtree(blob_path(f"generations/{gid}"), ignore_errors=True)
     delete_bakes(gens)
+    for gid in gens:
+        shutil.rmtree(blob_path(f"exports/{gid}"), ignore_errors=True)  # cached OBJ/IFC of the erased models
     for blob in underlays:
         blob_path(f"underlays/{blob}.png").unlink(missing_ok=True)
     # the erasure record carries no id, email or name
