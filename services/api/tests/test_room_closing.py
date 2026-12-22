@@ -1,0 +1,59 @@
+"""Room outlines closed over the gaps of an inferred plan: alcoves, closets, glazing. Nothing solid is built there."""
+
+import ezdxf
+
+from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.geometry2d.walls import Segment, pair_walls
+from api.engine.perceive.complete import complete
+from api.engine.settings import DEFAULTS
+
+
+def _plan(tmp_path, *boxes, glazing=()):
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for x0, y0, x1, y1 in boxes:
+        msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "WALLS"})
+    for a, b in glazing:
+        msp.add_line(a, b, dxfattribs={"layer": "GLASS"})
+    doc.saveas(tmp_path / "p.dxf")
+    p = read_dxf(tmp_path / "p.dxf", 3000, ceiling_height=3000)
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    return p.buildings[0].floors[0]
+
+
+SHELL = [(0, 0, 8000, 300), (0, 5700, 8000, 6000), (0, 300, 300, 5700), (7700, 300, 8000, 5700)]
+
+
+def test_a_shower_beside_a_nib_wall_stays_in_its_room(tmp_path):
+    wall = (300, 2000, 8000, 2100)
+    assert len(_plan(tmp_path, *SHELL, wall, (1100, 300, 1200, 1200)).rooms) == 2  # a 0.8 m wide recess
+    assert len(_plan(tmp_path, *SHELL, wall, (3100, 300, 3200, 1200)).rooms) == 3  # a room behind the same gap
+
+
+def test_a_wall_end_inside_another_wall_is_filled_no_further_than_its_far_face():
+    lines = [((0, 0), (4000, 0)), ((0, 300), (4000, 300)), ((1000, 290), (1000, 3000)), ((1200, 290), (1200, 3000))]
+    walls, _ = pair_walls([Segment(f"H{n}", "A-WALL", a, b) for n, (a, b) in enumerate(lines)])
+    fills, _, _ = complete(walls, [], DEFAULTS)
+    assert len(walls) == 2 and all(y >= 0 for f in fills for _, y in f.polygon)
+
+
+def _closet(tmp_path, *boxes):
+    return _plan(tmp_path, *SHELL, (300, 3000, 1200, 3100), *boxes)
+
+
+def test_an_open_closet_front_closes_its_room_level_with_the_wall_ends(tmp_path):
+    floor = _closet(tmp_path, (300, 4200, 1200, 4300))  # two walls end level, 1.1 m apart
+    assert min(r.area.value for r in floor.rooms) == 800 * 1100 and len(floor.rooms) == 2  # to the wall ends
+
+
+def test_wall_ends_that_make_no_closet_close_nothing(tmp_path):
+    assert len(_closet(tmp_path, (300, 4200, 2600, 4300)).rooms) == 1  # not level
+    assert len(_closet(tmp_path, (300, 4900, 1200, 5000)).rooms) == 1  # 1.8 m apart: wider than a doorway
+
+
+def test_glazing_drawn_from_a_corner_to_a_wall_end_closes_a_wide_gap(tmp_path):
+    boxes = [*SHELL[:3], (7700, 3000, 8000, 5700)]  # 2.7 m of the right wall is glass
+    panes = [((x, 300), (x, 3000)) for x in (7800, 7850, 7900)]
+    assert len(_plan(tmp_path, *boxes, glazing=panes).rooms) == 1
+    assert not _plan(tmp_path, *boxes).rooms
