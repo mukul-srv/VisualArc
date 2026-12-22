@@ -6,6 +6,7 @@ import { deleteAccount, EXPORT_URL, logout, me, MIN_PASSWORD, sendReauthCode, up
 import { RetryNotice } from "./RequireAuth";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Hint } from "./Hint";
+import { StoredUploads } from "./StoredUploads";
 import styles from "./profile.module.css";
 
 type Msg = { ok: boolean; text: string };
@@ -149,6 +150,7 @@ export function ProfileForm() {
             <Hint text="Also withdraws your consent. Drawings you added to other people's projects stay with those projects." />
           </span>
         </section>
+        <StoredUploads />
         <section className={styles.end}>
           <h2>This session</h2>
           <button

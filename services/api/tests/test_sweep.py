@@ -210,3 +210,39 @@ def test_project_with_a_running_job_is_not_purged(_data):
     assert pid not in found["projects"]
     with session() as db:
         assert db.get(ProjectRow, pid) is not None
+
+
+def test_export_cache_goes_with_its_model_or_after_a_month(_data):
+    from api.db import GenerationRow
+    gone, kept = new_id(), new_id()
+    with session() as db, db.begin():
+        db.add(GenerationRow(id=kept, blob_prefix=f"generations/{kept}", request={}))
+    ex = _data / "exports"
+    for d, name in ((gone, "a.obj"), (kept, "new.obj"), (kept, "old.obj")):
+        (ex / d).mkdir(parents=True, exist_ok=True)
+        (ex / d / name).write_bytes(b"x")
+    (ex / "flat.obj").write_bytes(b"x")  # the old flat layout
+    for p in (ex / gone, ex / "flat.obj"):
+        _age(p, 3)
+    _age(ex / kept / "old.obj", 40)
+    got = sweep()["export_files"]
+    assert sorted(got) == sorted([gone, "flat.obj", f"{kept}/old.obj"])
+    assert (ex / gone / "a.obj").exists()  # dry run
+    sweep(apply=True)
+    assert _files(ex) == {f"{kept}/new.obj"}
+
+
+def test_abandoned_uploads_are_swept_after_30_days_used_ones_stay(_data):
+    from api.db import GenerationRow
+    old, young, used = new_id(), new_id(), new_id()
+    with session() as db, db.begin():
+        for u, days in ((old, 31), (young, 5), (used, 31)):
+            db.add(UploadRow(id=u, blob_key=f"{u}.dxf", filename="a", created_at=datetime.now(UTC) - timedelta(days=days)))
+        db.add(GenerationRow(id=new_id(), blob_prefix="generations/x", request={"upload_id": used}))
+    for u in (old, young, used):
+        f = _data / f"{u}.dxf"
+        f.write_bytes(b"x")
+        _age(f, 40)
+    assert sweep()["uploads"] == [old]
+    sweep(apply=True)
+    assert _files(_data) == {f"{young}.dxf", f"{used}.dxf"}

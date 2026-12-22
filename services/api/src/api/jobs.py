@@ -306,7 +306,8 @@ def get_job(job_id: str, user: CurrentUser):
         if not ok:
             raise HTTPException(404, "unknown job")
         ahead = db.scalar(select(func.count()).select_from(JobRow).where(
-            JobRow.status.in_(("queued", "running")), JobRow.created_at < job.created_at)) if job.status == "queued" else None
+            JobRow.status.in_(("queued", "running")), JobRow.created_at < job.created_at,
+            (JobRow.kind == "bake") if job.kind == "bake" else (JobRow.kind != "bake"))) if job.status == "queued" else None
         return {"id": job.id, "kind": job.kind, "project_id": job.project_id, "status": job.status, "ahead": ahead,
                 "stage": job.stage, "progress": job.progress, "error": job.error,
                 "result": job.result, "created_at": job.created_at.isoformat(),
