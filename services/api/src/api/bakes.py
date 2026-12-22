@@ -288,7 +288,7 @@ def revalidated(request: Request, path: Path, media: str) -> Response:
     headers = {"Cache-Control": "private, no-cache", "ETag": etag}
     if etag in request.headers.get("if-none-match", ""):
         return Response(status_code=304, headers=headers)
-    return FileResponse(path, media_type=media, headers=headers)
+    return FileResponse(path, media_type=media, headers=headers)  # NOSONAR: `path` comes from storage.blob_path, which rejects ".." and separators
 
 
 @public_router.get("/{generation_id}/bakes/{key}/{name}")

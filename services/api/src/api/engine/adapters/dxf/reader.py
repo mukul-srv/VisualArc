@@ -267,6 +267,11 @@ def _coord_max(entities) -> float:
     return most
 
 
+def _cells(insert) -> int:
+    """How many times a MINSERT repeats its block (columns x rows); 1 for a plain INSERT."""
+    return max(1, insert.dxf.get("column_count", 1)) * max(1, insert.dxf.get("row_count", 1))
+
+
 def _check_blocks(doc, settings: Settings) -> None:
     """Bound what the modelspace INSERTs expand to, before anything walks them (inventory, floor split, read):
     the nesting depth, and the virtual entities in total. A self-referencing block is nesting without end."""
@@ -287,7 +292,7 @@ def _check_blocks(doc, settings: Settings) -> None:
             for e in doc.blocks.get(name) or ():
                 if e.dxftype() == "INSERT":
                     n, h = expanded(e.dxf.name, (*path, name))
-                    total, height = total + max(1, n), max(height, h + 1)
+                    total, height = total + max(1, n) * _cells(e), max(height, h + 1)
                 else:
                     total += 1
                 if total > settings.max_block_expansion:
@@ -299,7 +304,7 @@ def _check_blocks(doc, settings: Settings) -> None:
 
     total = 0
     for e in msp_inserts:
-        total += max(1, expanded(e.dxf.name, ())[0])
+        total += max(1, expanded(e.dxf.name, ())[0]) * _cells(e)
         if total > settings.max_block_expansion:
             raise InputError(f"blocks expand to over {settings.max_block_expansion} entities, limit is "
                              f"{settings.max_block_expansion} (provisional; see the T21 benchmark report)")
@@ -366,12 +371,12 @@ def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
 
 def _read_tolerantly(path: Path):
     """Read a DXF whose LWPOLYLINEs lack subclass markers; None when that is not the problem."""
-    fixed_bytes, fixed = _add_polyline_subclasses(path.read_bytes())
+    fixed_bytes, fixed = _add_polyline_subclasses(path.read_bytes())  # NOSONAR: `path` is a stored upload or a CLI argument
     if not fixed:
         return None
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp, path.name)
-        copy.write_bytes(fixed_bytes)
+        copy.write_bytes(fixed_bytes)  # NOSONAR: `copy` is inside our own temp dir; only the file name of `path` is reused
         doc = ezdxf.readfile(copy)
     doc.read_note = f"{fixed} polyline(s) had no subclass markers; the file was read tolerantly"
     return doc
@@ -1750,7 +1755,13 @@ def read_dxf(
                     sources=srcs))
             if total is not None and f.direction is not None and rise_p:
                 n = round(total.value / rise_p)
-                if n < 2:
+                if n > settings.max_risers:
+                    issues.append(Issue(
+                        code="stair_too_many_risers", severity="warning",
+                        message=f"{f.id}: total rise {total.value:g} mm over {rise_p:g} mm risers is {n} risers, "
+                        f"more than the limit of {settings.max_risers}; check the units and the stair rise "
+                        "parameter; no steps built", sources=srcs))
+                elif n < 2:
                     issues.append(Issue(
                         code="stair_too_low", severity="warning",
                         message=f"{f.id}: total rise {total.value:g} mm is under 1.5 risers of "

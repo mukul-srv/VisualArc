@@ -7,7 +7,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,6 +35,7 @@ from api.layer_conventions import router as conventions_router
 from api.projects import public_router as projects_public
 from api.projects import router as projects_router
 from api.sharing import router as sharing_router
+from api.slot_owner import bind_slot_owner
 from api.storage import data_dir
 from api.uploads import router as uploads_router
 
@@ -86,7 +87,7 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 _docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if is_production() else {}
-app = FastAPI(title="Edifeye API", lifespan=_lifespan, **_docs)
+app = FastAPI(title="Edifeye API", lifespan=_lifespan, dependencies=[Depends(bind_slot_owner)], **_docs)
 
 
 @app.middleware("http")

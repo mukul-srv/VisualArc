@@ -368,6 +368,16 @@ def test_suggestions_need_the_scale_and_are_cached(client, monkeypatch):
     assert client.get(f"{P}/nope/floors/{fid}/underlay/suggestions").status_code in (403, 404)
 
 
+def test_suggestions_refuse_when_another_detect_holds_the_lock(client, monkeypatch):
+    body = client.post("/api/v1/trace/floors", params={"floor_name": "G", "project_name": "T"}, content=_plan_picture()).json()
+    pid, fid = body["project_id"], body["floor"]["id"]
+    client.put(f"{P}/{pid}/floors/{fid}/underlay/calibration", json={"p1": [0, 100], "p2": [100, 100], "distance_mm": 1000})
+    monkeypatch.setattr(underlays, "DEFAULTS", dataclasses.replace(DEFAULTS, parser_wait_s=0.1))
+    with underlays._suggest_lock:
+        r = client.get(f"{P}/{pid}/floors/{fid}/underlay/suggestions")
+    assert r.status_code == 429
+
+
 def test_a_confirmed_suggestion_is_user_provided(client):
     body = _trace(client).json()
     pid, fid = body["project_id"], body["floor"]["id"]

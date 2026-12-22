@@ -133,7 +133,7 @@ def _main(argv: list[str] | None) -> None:
         blocking = [i for i in project.issues if i.severity == "blocking"]
 
     if args.out:
-        args.out.write_text(text, encoding="utf-8")
+        args.out.write_text(text, encoding="utf-8")  # NOSONAR: the local operator chose --out
     else:
         print(text, end="")
     _exit_if_blocking(blocking)

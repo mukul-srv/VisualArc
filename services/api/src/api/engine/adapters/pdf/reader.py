@@ -27,7 +27,7 @@ MAX_POINTS = 1_000_000  # path points per page: one curve can hold a million, so
 
 
 def is_pdf(path: Path) -> bool:
-    with path.open("rb") as f:
+    with path.open("rb") as f:  # NOSONAR: callers pass storage.upload_path (blob_path rejects ".." in the key)
         return f.read(1024).lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-")
 
 

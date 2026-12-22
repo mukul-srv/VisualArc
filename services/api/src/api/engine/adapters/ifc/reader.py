@@ -59,7 +59,7 @@ _MM = 1000.0  # IfcOpenShell geometry is metres
 
 def is_ifc(path: Path) -> bool:
     """STEP header sniff (`ISO-10303-21;`), so an upload's kind never depends on its file name."""
-    with path.open("rb") as f:
+    with path.open("rb") as f:  # NOSONAR: callers pass storage.upload_path (blob_path rejects ".." in the key)
         return f.read(64).lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"ISO-10303-21")
 
 
@@ -500,6 +500,10 @@ def _stair(ctx: _Ctx, e) -> Stair | None:
     if not levels:
         ctx.issue("ifc_stair_steps_unreadable", f"IfcStair {e.GlobalId} has no readable steps; imported as "
                   "its footprint only", [e])
+        return base
+    if len(levels) + 1 > DEFAULTS.max_risers:
+        ctx.issue("ifc_stair_steps_unreadable", f"IfcStair {e.GlobalId} has over {DEFAULTS.max_risers} steps; "
+                  "imported as its footprint only", [e])
         return base
     rise = levels[0] - z0
     if any(abs((b - a) - rise) > 2 * tol for a, b in zip([z0, *levels], levels, strict=False)):

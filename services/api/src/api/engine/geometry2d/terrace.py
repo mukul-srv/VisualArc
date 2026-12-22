@@ -119,6 +119,8 @@ def _drawn(roof: Roof, stairs: list[Stair], deck: Polygon, top: float, z_floor: 
 def _inferred(roof: Roof, deck: Polygon, top: float, z_floor: float, obstacles: list[Polygon],
               openings: list[Opening], walls: list[Wall], rise_p: Measured, run_p: Measured, s: Settings):
     n = max(s.terrace_stair_min_risers, round((top - z_floor) / rise_p.value))
+    if n > s.max_risers:
+        return None, None
     length, width = (n - 1) * run_p.value, s.terrace_stair_width_mm
     ring = list(orient(deck, 1.0).exterior.coords)[:-1]
     edges = []
@@ -173,6 +175,8 @@ def infer_inside(
     lowest y, x; four directions) whose footprint plus clearance lies on free floor, away from `hard` solids and
     the door and window zones, and that `accept` takes. None when no position is clear."""
     n = max(s.terrace_stair_min_risers, round(total / rise_p.value))
+    if n > s.max_risers:
+        return None
     length, width = (n - 1) * run_p.value, s.terrace_stair_width_mm
     floor_union = unary_union(floors)
     free = floor_union.difference(unary_union(hard).buffer(s.terrace_stair_clearance_mm) if hard else Polygon())
@@ -185,7 +189,8 @@ def infer_inside(
     shapely.prepare(free)  # one test per candidate position, thousands of them
     shapely.prepare(soft)
     x0, y0, x1, y1 = free.bounds
-    step = s.terrace_stair_step_mm
+    # a huge floor gets a coarser step, so the positions tried stay under terrace_max_cells per direction
+    step = max(s.terrace_stair_step_mm, math.sqrt(max(x1 - x0, 0) * max(y1 - y0, 0) / s.terrace_max_cells))
     found = []
     for dirn, (w, h) in (("+x", (length, width)), ("-x", (length, width)), ("+y", (width, length)), ("-y", (width, length))):
         for i in range(int((x1 - x0 - w) // step) + 1):
