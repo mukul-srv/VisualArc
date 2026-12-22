@@ -409,3 +409,40 @@ def test_an_edit_that_was_not_applied_excuses_nothing(read):
         "start": [T, 2550], "end": [4000, 2550], "thickness": 100, "handles": ["FFFF1"]}}]}).edits
     p = read(_draw(), drawn=doc, edits=ops)
     assert {"drawn_not_built", "reader_note"} <= _codes(p)
+
+
+# ---- scale ---------------------------------------------------------------------------------------------------------------
+def _dimension(doc, a, b, text, layer="A-ANNO-DIMS"):
+    doc.modelspace().add_linear_dim(base=(a[0], a[1] + 800), p1=a, p2=b, angle=0, text=text, dxfattribs={"layer": layer}).render()
+
+
+def test_one_length_written_twice_does_not_prove_the_scale(read):
+    doc = _draw(dims=False)
+    for y in (H, H + 300):
+        _dimension(doc, (0, y), (W, y), "8000")
+    assert "scale_not_proven" in _codes(read(doc))
+    _dimension(doc, (0, H), (4000, H), "4000")
+    assert read(doc).check.status == "checked"
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("9000 TYP", True), ("9000 mm TYP", True), ("29'-6\" TYP.", True), ("8000 TYP", False), ("8000 (MIN)", False), ("3 STEPS", False)])
+def test_a_number_among_words_may_contradict_the_scale(read, text, found):
+    doc = _draw()
+    _dimension(doc, (0, H + 900), (W, H + 900), text)
+    assert ("dimension_differs" in _codes(read(doc))) is found
+
+
+def test_unreadable_dimension_of_the_sheet_is_a_finding(read, monkeypatch):
+    doc = _draw()
+    scope = FloorScope(frozenset(e.dxf.handle for e in doc.modelspace()), (0, 0), ())
+    _dimension(doc, (0, H + 900), (W, H + 900), "8000")
+    lost = doc.modelspace().query("DIMENSION")[-1].dxf.handle
+    real = cd._Run.dimension
+
+    def dimension(self, d, e, ref):
+        if e.dxf.handle == lost:
+            raise ValueError("planted")
+        real(self, d, e, ref)
+    monkeypatch.setattr(cd._Run, "dimension", dimension)
+    assert "unread_objects" in _codes(read(doc, scope=scope))

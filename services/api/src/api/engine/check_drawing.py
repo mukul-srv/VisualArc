@@ -1010,27 +1010,42 @@ class _Run:
         dims = self.d.dims
         if self.handles is not None:  # one scale holds for the whole sheet
             dims = self.read_dims()
-        good, bad, plain = [], [], []
+        good, bad, plain, loose = [], [], [], []
         for length, text, at, ref in dims:
+            if length * self.k < self.s.dimension_min_mm:
+                continue
             got = _stated(text)
-            if got is None or length * self.k < self.s.dimension_min_mm:
+            if got is None:
+                if (m := _LOOSE.match(text)) and (got := _stated(m[1])):
+                    loose.append((length, got, text, at, ref))
                 continue
             value, unit = got
             if unit is None:
                 plain.append((length, value, text, at, ref))
             else:
                 (good if self.agrees(value * unit, length) else bad).append((text, at, ref, length))
-        if plain:
-            unit = self.plain_unit(plain)
-            if unit is not None:
-                for length, value, text, at, ref in plain:
-                    (good if self.agrees(value * unit, length) else bad).append((text, at, ref, length))
+        common = self.plain_unit(plain) if plain else None
+        for length, value, text, at, ref in plain if common else ():
+            (good if self.agrees(value * common, length) else bad).append((text, at, ref, length))
+        lo, hi = self.c.loose_number_ratio
+        for length, (value, unit), text, at, ref in loose:  # no proof of the scale, but it may speak against it
+            sizes = [value * u for u in ([unit or common] if unit or common else (1.0, 10.0, 1000.0))]
+            if not any(self.agrees(mm, length) for mm in sizes) and any(lo < mm / (length * self.k) < hi for mm in sizes):
+                bad.append((text, at, ref, length))
         if bad:
             text, at, ref, length = bad[0]
             self.add("dimension_differs", f"{len(bad)} written dimension{'s do' if len(bad) > 1 else ' does'} not match the model: "
                      f"\"{text}\" is {length * self.k / 1000:.2f} m there.", at, [b[2] for b in bad])
-        if not self.scale_proven and (len(good) < self.c.scale_min_dimensions or len(good) <= len(bad)):
+        if not self.scale_proven and (self.lengths(good) < self.c.scale_min_dimensions or self.lengths(good) <= self.lengths(bad)):
             self.add("scale_not_proven", "Nothing in the drawing proves its real size. Confirm one length.")
+
+    def lengths(self, dims) -> int:
+        """How many different lengths were measured: the same one written twice proves no more than once."""
+        out, last = 0, 0.0
+        for length in sorted(d[3] for d in dims):
+            if length > last * (1 + self.c.scale_tol_ratio):
+                out, last = out + 1, length
+        return out
 
     def read_dims(self):
         d = _Drawing()
@@ -1039,6 +1054,9 @@ class _Run:
                 self.dimension(d, e, self.ref(e, None))
             except Exception:  # noqa: BLE001 - as in read()
                 d.unread.append(("DIMENSION", None, self.ref(e, None)))
+        known = {u[2] for u in self.d.unread}
+        if lost := [u[2] for u in d.unread if u[2] not in known]:
+            self.add("unread_objects", f"The drawing holds dimension objects that could not be read ({len(lost)}).", None, lost)
         return d.dims
 
     def agrees(self, mm: float, length: float) -> bool:
@@ -1155,6 +1173,7 @@ def _grouped(items, key) -> dict:
 
 
 _FEET = re.compile(r"""^\s*(?:(\d+(?:\.\d+)?)\s*')?\s*-?\s*(?:(\d+(?:\.\d+)?)?(?:\s*(\d+)/(\d+))?\s*(?:"|''))?\s*$""")
+_LOOSE = re.compile(r"""^\W*?(\d[\d.,/ '"-]*?(?:\s*(?:mm|cm|m)\b)?)[\s(]+[^\W\d_][^\d]*$""", re.IGNORECASE)  # a length, then words
 _METRIC = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\s*$", re.IGNORECASE)
 
 

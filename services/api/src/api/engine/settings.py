@@ -155,7 +155,7 @@ class CheckThresholds:
         "DORMITORIO", "COCINA", "BAÑO", "COMEDOR", "ESTAR", "PASILLO", "TERRAZA", "LAVANDERIA",
         "CHAMBRE", "CUISINE", "SALON", "SÉJOUR", "COULOIR", "TOILETTES",
         "КУХНЯ", "СПАЛЬНЯ", "ГОСТИНАЯ", "КОРИДОР", "ВАННАЯ", "САНУЗЕЛ", "ВЕРАНДА", "ТЕРРАСА", "БАЛКОН", "ПРИХОЖАЯ", "ТУАЛЕТ",
-        "ХОЛЛ", "ДЕТСКАЯ", "СПАЛНЯ", "БАНЯ", "ХОЛ", "АНТРЕ", "ТРАПЕЗАРИЯ", "ДНЕВНА", "МОКРО", "КИЛЕР", "ТЕРАСА", "КОМНАТА", "ГАРАЖ", "ТАМБУР", "КЛАДОВАЯ",
+        "ХОЛЛ", "ДЕТСКАЯ", "СПАЛНЯ", "БАНЯ", "ХОЛ", "ТРАПЕЗАРИЯ", "ТЕРАСА", "КОМНАТА", "ГАРАЖ", "ТАМБУР", "КЛАДОВАЯ",
     )
     garden_words: tuple[str, ...] = ("GARDEN", "PATIO", "YARD")  # never built, so their label outside every room is right
     label_max_chars: int = 40  # longer text is a note, not a name
@@ -163,6 +163,8 @@ class CheckThresholds:
     # Scale
     scale_min_dimensions: int = 2  # one written length may be a slip; two that agree prove the scale
     scale_tol_ratio: float = 0.01  # rounding of a written length
+    # A number with other words (9000 TYP) contradicts what it measures only between these: 3 STEPS is no length.
+    loose_number_ratio: tuple[float, float] = (0.2, 5.0)
     building_mm: tuple[float, float] = (2000.0, 100_000.0)  # the longest side of one floor
     # Left over: double lines as far apart as the faces of a wall, on a layer nobody read as walls
     pair_min_mm: float = 1500.0
