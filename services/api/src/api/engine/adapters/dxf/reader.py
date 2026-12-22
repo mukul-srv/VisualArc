@@ -704,9 +704,9 @@ def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
         Issue(
             code="no_plan_geometry",
             severity="blocking",
-            message="the drawing has no geometry on a wall or floor layer, so it does not look like a "
-            f"floor plan (expected layers: {settings.wall_label}); if it is one, map its layers "
-            "under Layer conventions",
+            message="the drawing has no geometry on a wall or floor layer "
+            f"(expected layers: {settings.wall_label}), and no lines, outlines or hatches on its other layers read as "
+            "walls, so it does not look like a floor plan; if it is one, map its layers under Layer conventions",
         )
     ]
 
@@ -792,7 +792,9 @@ def read_dxf(
     scale_from_user: bool = False,  # the scale is the user's, whatever the header says (a PDF converted at their scale)
     doc=None,  # an already loaded document of `path` (the upload parses once)
     scale_ratio: float | None = None,  # the user's scale (real size / size in the drawing's units): always wins
+    _any_layer: bool = False,  # the second try, when the wall layers give no walls: walls are read from any layer
 ) -> Project:
+    again = dict(locals(), _any_layer=True)
     if building_type is not None and building_type not in dict(settings.building_presets):
         raise ValueError(f"unknown building type {building_type!r}")
     preset = settings.preset(building_type) if building_type else None
@@ -934,8 +936,12 @@ def read_dxf(
             )
         )
     auto = None
-    if settings.auto_walls and not blank and not _on_plan_layer(entities, settings) and (
-            scope or len(floor_prefixes(entities, settings)) <= settings.auto_walls_max_floor_prefixes):
+    can_infer = settings.auto_walls and not blank and (
+        scope or len(floor_prefixes(entities, settings)) <= settings.auto_walls_max_floor_prefixes)
+    if _any_layer:
+        settings = replace(settings, wall_layer="", wall_role_layers=(), wall_extra=())
+        no_pairs, wall_layers = wall_layers, settings.wall_layers
+    if can_infer and (_any_layer or not _on_plan_layer(entities, settings)):
         auto = find_walls(entities, mm, settings)
     inferred_walls = bool(auto and auto.segments)
     if inferred_walls:
@@ -1310,6 +1316,10 @@ def read_dxf(
     if tags:
         issues.append(Issue(code="cad_tags_ignored", severity="warning", sources=tags[:ref_cap],
                             message=f"{len(tags)} text(s) hold data of the CAD program (@NAME=value), which was not read as a room name"))
+    if _any_layer and inferred_walls:  # the note is written for a drawing without mapped layers
+        why = f"the wall layers ({', '.join(sorted(no_pairs))}) hold no lines that make walls, so"
+        issues = [i.model_copy(update={"message": i.message.replace("nothing is on a mapped wall or floor layer, so", why)})
+                  if i.code == "layers_auto_mapped" else i for i in issues]
     edit_ids = {e.id for e in edits}
     thickness_edits = modified_thickness(edits, settings)
     confirmed = confirmed_walls(edits)
@@ -1356,9 +1366,20 @@ def read_dxf(
     # The fallback is decided on the drawing as read, before the user's edits: an edit that closes the rooms must not
     # make the single-line walls vanish on replay (the unbuilt walls would then block the save).
     keep_singles = False
+
+    def from_any_layer() -> Project | None:
+        """The wall layers hold no walls: the same drawing with its walls read from whatever layer has them."""
+        if not can_infer or auto is not None:
+            return None
+        got = read_dxf(**{**again, "doc": doc})
+        return got if any(f.walls for b in got.buildings for f in b.floors) and any(
+            i.code == "layers_auto_mapped" for i in got.issues) else None
+
     if edits:
         segs0, res0, _ = resolve(copy.deepcopy(segments), copy.deepcopy(markers))
         keep_singles = fallback_gain(res0, segs0)[1] is not None
+        if not res0.walls and not keep_singles and (other := from_any_layer()):
+            return other
         segments, markers, edit_issues = apply_geometry_edits(segments, markers, edits, settings)
         issues += edit_issues
     segments, res, more_issues = resolve(segments, markers)
@@ -1368,6 +1389,8 @@ def read_dxf(
         pieces = find_junctions([*res.segments, *res.closures], paired, settings)[0]
     virtual = []  # edges that close a room outline and are not built
     extra, trial = fallback_gain(res, segments)
+    if not edits and not paired and trial is None and (other := from_any_layer()):
+        return other
     if extra and (trial is not None or keep_singles):
         if trial is None:  # replay: the unedited read needed them
             joined_now[0] = joined
@@ -1448,7 +1471,8 @@ def read_dxf(
             Issue(
                 code="no_walls",
                 severity="blocking",
-                message=f"no paired wall lines found on {settings.wall_label}",
+                message=f"no paired wall lines found on {settings.wall_label}"
+                + (", and the lines, outlines and hatches of the other layers do not read as walls either" if can_infer else ""),
                 # every usable segment is unpaired here; polyline pieces share a ref
                 sources=list(dict.fromkeys(s.ref for s in res.segments)),
             )
