@@ -86,8 +86,8 @@ def test_non_finite_bounded_height_rejected_on_generations(client):
 
 def test_blocking_issue_is_409_and_nothing_appended(client):
     pid = _pid(client)
-    r = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_openings.dxf"), "floor_name": "G",
-              "elevation": 0, "door_height": 9000},
+    r = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_f.dxf"), "floor_name": "G",
+              "elevation": 0},  # two plans on one sheet, not split yet
     )
     assert r.status_code == 409 and r.json()["issues"]
     assert client.get(f"{P}/{pid}").json()["floors"] == []
