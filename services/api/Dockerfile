@@ -23,7 +23,7 @@ COPY services/api/src ./src
 COPY services/api/alembic.ini ./
 COPY services/api/alembic ./alembic
 COPY services/api/data ./data
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev # NOSONAR root project is editable (uv_build), --no-build cannot apply; deps are wheel-only
 RUN useradd --system --no-create-home app && mkdir -p /repo/var && chown -R app /repo/services/api /repo/var
 USER app
 EXPOSE 8000

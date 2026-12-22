@@ -49,8 +49,8 @@ jobs:
           python-version: "3.12"
           cache-dependency-glob: services/api/uv.lock
       - run: uv sync --locked # NOSONAR --no-build cannot cover the root project (uv_build editable); deps are wheel-only, verified
-      - run: uv run --locked --no-build ruff check
-      - run: uv run --locked --no-build pytest -q
+      - run: uv run --locked ruff check # NOSONAR root project is editable (uv_build), --no-build cannot apply; synced above
+      - run: uv run --locked pytest -q # NOSONAR as above
       # advisory: pip-audit needs the PyPI advisory feed, so a network blip must not block merges
       - run: uv export --locked --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
       - run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt"
@@ -91,7 +91,7 @@ jobs:
         working-directory: services/api
         run: |
           uv sync --locked # NOSONAR as above
-          uv run --locked --no-build alembic upgrade head
+          uv run --locked alembic upgrade head # NOSONAR as above
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -133,7 +133,7 @@ jobs:
       - working-directory: services/api
         run: |
           uv sync --locked # NOSONAR as above
-          uv run --locked --no-build alembic upgrade head
+          uv run --locked alembic upgrade head # NOSONAR as above
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
