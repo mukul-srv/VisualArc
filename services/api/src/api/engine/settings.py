@@ -133,6 +133,9 @@ class Settings:
     # the wall/slab outline. Per-project additions go in roof_extra. Upper case.
     roof_layer: str = "A-ROOF"
     roof_extra: tuple[str, ...] = ()
+    # model check (engine/check.py): differences from the model thinner than twice this are export rounding
+    check_tolerance_mm: float = 1.0
+    wall_min_size_mm: float = 1.0  # a shorter wall or a thinner junction is float noise: it has no 3D body
     # Roof numbers (mm unless noted). Nominal round values, never read from a drawing, recorded
     # `defaulted`. PROVISIONAL: unverified against any standard.
     roof_thickness_mm: float = 200.0  # flat roof slab
