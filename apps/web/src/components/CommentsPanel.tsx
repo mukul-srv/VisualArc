@@ -16,7 +16,7 @@ export function CommentsPanel({ projectId, anchor, choice, setChoice, drafts, se
   useEffect(() => onCommentsChanged(() => setTick((t) => t + 1)), []);
   useEffect(() => {
     let live = true;
-    listComments(projectId).then((r) => {
+    void listComments(projectId).then((r) => {
       if (!live) return;
       setLoadError(r.ok ? null : r.message);
       if (r.ok) setData(r);
@@ -116,7 +116,7 @@ export function CommentsPanel({ projectId, anchor, choice, setChoice, drafts, se
           className="composer"
           onSubmit={(e) => {
             e.preventDefault();
-            post();
+            void post();
           }}
         >
           <label style={{ display: "block" }}>
@@ -154,7 +154,7 @@ export function CommentsPanel({ projectId, anchor, choice, setChoice, drafts, se
             </p>
           )}
           {draft?.error && <p role="alert">Not posted. {draft.error}</p>}
-          <button disabled={!target || blocked !== null || draft?.sending || length === 0 || length > MAX_BODY}>{draft?.sending ? "Posting…" : "Post comment"}</button>
+          <button type="submit" disabled={!target || blocked !== null || draft?.sending || length === 0 || length > MAX_BODY}>{draft?.sending ? "Posting…" : "Post comment"}</button>
           <p>
             <small>Everyone with access to this project can read comments. Share-link visitors cannot.</small>
           </p>

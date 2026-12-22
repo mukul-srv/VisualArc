@@ -434,7 +434,8 @@ function clearParts(g: G, keep: Caches): void {
 }
 
 /** Swap parametric pieces for scanned models where one fits, and set small props on tables. Any miss leaves the parametric piece. */
-export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[] | null, models: Models, keep: Caches = { mats, geos }): Promise<void> {
+export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[] | null, models: Models, keepArg?: Caches): Promise<void> {
+  const keep = keepArg ?? { mats, geos };
   if (!index || models.dead) return;
   await Promise.all(
     pairs.map(async ([p, g]) => {

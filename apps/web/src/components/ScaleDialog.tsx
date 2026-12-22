@@ -57,7 +57,7 @@ function Measure({ plan, points, setPoints }: { plan: Exclude<MeasurePlan, strin
     const sx = ((e.clientX - r.left) * W) / r.width, sy = ((e.clientY - r.top) * H) / r.height;
     // snap to a line end within 10 px, so a wall or door is measured exactly
     const away = (p: Pt) => Math.hypot(toScreen(f, ...p)[0] - sx, toScreen(f, ...p)[1] - sy);
-    const near = ends.reduce((a, b) => (away(b) < away(a) ? b : a));
+    const near = ends.reduce((a, b) => (away(b) < away(a) ? b : a), ends[0]);
     const at = away(near) <= 10 ? near : toPlan(f, sx, sy);
     setPoints(points.length === 1 ? [points[0], at] : [at]);
   }

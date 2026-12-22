@@ -33,7 +33,7 @@ export function RequireAuth({ children, onUser, allowShare }: { children: ReactN
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (allowShare && isPublicView(window.location.search)) return queueMicrotask(() => setOk(true));
-    me().then((r) => {
+    void me().then((r) => {
       if (r.ok) {
         onUser?.(r);
         setOk(true);

@@ -99,7 +99,7 @@ function start() {
   }
 
   dusk = document.body.dataset.light === 'eve' ? 1 : 0;
-  new IntersectionObserver(([e], io) => { if (e.isIntersecting) { io.disconnect(); load(); } }, { rootMargin: '200% 0px' }).observe(section);
+  new IntersectionObserver(([e], io) => { if (e.isIntersecting) { io.disconnect(); void load(); } }, { rootMargin: '200% 0px' }).observe(section);
   new IntersectionObserver(([e]) => {
     visible = e.isIntersecting;
     if (!visible && held === null) { ps = progress(); vel = 0; }

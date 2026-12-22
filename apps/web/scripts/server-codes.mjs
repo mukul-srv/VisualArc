@@ -20,7 +20,7 @@ const walk = (dir) => {
   }
 };
 walk(root);
-return [...codes].sort();
+return [...codes].sort((a, b) => a.localeCompare(b));
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) console.log(JSON.stringify(serverCodes(), null, 2));

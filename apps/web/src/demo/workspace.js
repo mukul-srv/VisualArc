@@ -365,5 +365,5 @@ async function start() {
   }
 }
 // not before the loader's drawing has finished once (1.2 s)
-start().finally(() => setTimeout(() => document.documentElement.classList.add('booted'), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(0, 1200 - performance.now())));
+start().catch((e) => console.error(e)).finally(() => setTimeout(() => document.documentElement.classList.add('booted'), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(0, 1200 - performance.now())));
 export {};

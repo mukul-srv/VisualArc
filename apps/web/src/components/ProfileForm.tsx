@@ -35,7 +35,7 @@ export function ProfileForm() {
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    me().then((r) => {
+    void me().then((r) => {
       if (!r.ok) return setLoadError(r.message);
       setUser(r);
       setName(r.display_name);
@@ -103,7 +103,7 @@ export function ProfileForm() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save("name", { display_name: name.trim() }, "Name updated.");
+            void save("name", { display_name: name.trim() }, "Name updated.");
           }}
         >
           <h2>Your name</h2>
@@ -117,7 +117,7 @@ export function ProfileForm() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save("pw", { current_password: pw.current || undefined, new_password: pw.next, code: code || undefined }, user.has_password ? "Password changed." : "Password set.");
+            void save("pw", { current_password: pw.current || undefined, new_password: pw.next, code: code || undefined }, user.has_password ? "Password changed." : "Password set.");
           }}
         >
           <h2>{user.has_password ? "Change password" : "Set a password"}</h2>

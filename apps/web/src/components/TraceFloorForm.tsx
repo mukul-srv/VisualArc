@@ -31,12 +31,12 @@ export function TraceFloorForm({ projectId, initialFile, onCreated }: { projectI
     } else setError(r.message);
   }
   return (
-    <form onSubmit={(e) => { e.preventDefault(); submit(); }} aria-label="Trace a floor from an image">
+    <form onSubmit={(e) => { e.preventDefault(); void submit(); }} aria-label="Trace a floor from an image">
       <p><Hint text="For a scan or photo of a plan: it becomes a picture under an empty floor. You set its scale with two points, then accept the walls suggested from the picture or trace them by hand. Nothing is built until you confirm it." /></p>
       <DropZone accept="image/png,image/jpeg,application/pdf" disabled={busy} file={file?.name} onFile={(f) => setFile(f ?? null)} />
       <label>Floor name <input value={name} maxLength={100} disabled={busy} onChange={(e) => setName(e.target.value)} /></label>{" "}
       <label>Elevation (mm) <input inputMode="decimal" size={8} placeholder="default" value={elevation} disabled={busy} onChange={(e) => setElevation(e.target.value)} /></label>{" "}
-      <button disabled={busy}>{busy ? "Adding…" : "Add traced floor"}</button>
+      <button type="submit" disabled={busy}>{busy ? "Adding…" : "Add traced floor"}</button>
       {error && <p role="alert" className="error-text">{error}</p>}
     </form>
   );

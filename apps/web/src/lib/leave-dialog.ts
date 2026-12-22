@@ -14,5 +14,5 @@ export function leaveDialog(dialog: HTMLDialogElement | null) {
   copy.className = "dialog-ghost";
   document.body.append(copy);
   copy.animate([{ opacity: 1, translate: "0 0" }, { opacity: 0, translate: "0 4px" }], { duration: 180, easing: "cubic-bezier(.5, 0, .75, 0)", fill: "forwards" })
-    .finished.finally(() => copy.remove());
+    .finished.catch(() => {}).finally(() => copy.remove()); // a cancelled animation rejects; the ghost goes either way
 }

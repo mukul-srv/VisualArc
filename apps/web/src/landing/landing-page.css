@@ -262,7 +262,7 @@ html.pinwho .who .skip-who { display: inline-flex; position: absolute; right: 40
 .band footer a { display: inline-block; min-height: 24px; line-height: 24px; } /* LQ-18: touch target >= 24 px */
 .band footer .id + * { border-left: 0; }
 .wm-lg { display: block; margin-inline: auto; height: clamp(96px, 16vw, 220px); width: auto; aspect-ratio: 612 / 144; max-width: 100%; --wm-w: 1.25px; color: rgba(244,241,234,.92); }
-.dimline { position: relative; margin-inline: auto; width: min(100%, calc(clamp(96px, 16vw, 220px) * 612 / 144)); margin: 12px auto 0; text-align: center; }
+.dimline { position: relative; width: min(100%, calc(clamp(96px, 16vw, 220px) * 612 / 144)); margin: 12px auto 0; text-align: center; }
 .dimline > svg { display: block; overflow: visible; fill: none; stroke: rgba(244,241,234,.5); stroke-width: 1; }
 .band footer .dimline .lab { display: block; margin-top: 8px; white-space: pre-wrap; }
 .band footer .lab, .band footer dt { font: 400 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: rgba(244,241,234,.6); }

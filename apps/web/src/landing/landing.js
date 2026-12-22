@@ -157,7 +157,7 @@ function start() {
     player.hidden = false;
     setPaused(false);
     showLeft();
-    player.offsetWidth;  // start the entry transition from the hidden state
+    void player.offsetWidth;  // start the entry transition from the hidden state
     player.classList.add('on');
     if (e.detail === 0) playBtn.focus({ preventScroll: true });
     if (idle) requestAnimationFrame(step);
