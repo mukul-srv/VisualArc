@@ -229,7 +229,7 @@ def test_export_cache_goes_with_its_model_or_after_a_month(_data):
     assert sorted(got) == sorted([gone, "flat.obj", f"{kept}/old.obj"])
     assert (ex / gone / "a.obj").exists()  # dry run
     sweep(apply=True)
-    assert _files(ex) == {f"{kept}/new.obj"}
+    assert {f.replace("\\", "/") for f in _files(ex)} == {f"{kept}/new.obj"}
 
 
 def test_abandoned_uploads_are_swept_after_30_days_used_ones_stay(_data):
