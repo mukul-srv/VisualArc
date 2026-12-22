@@ -597,6 +597,13 @@ def pair_walls(
             sources=[s.ref for r in fragments[:cap] for s in r]))
     cavity = [(*r, True) for r in stacks]
     raw = sorted([*raw, *leaves, *cavity], key=lambda r: wall_order(r[0], r[1]))
+    if stubs := [r for r in raw if math.dist(r[0], r[1]) < settings.wall_min_size_mm]:
+        raw = [r for r in raw if math.dist(r[0], r[1]) >= settings.wall_min_size_mm]
+        issues.append(Issue(
+            code="wall_without_length", severity="warning",
+            message=f"{len(stubs)} pair(s) of wall lines face each other over less than "
+            f"{settings.wall_min_size_mm:g} mm; no wall was built there",
+            sources=[s.ref for r in stubs[:settings.unmapped_ref_cap] for s in r[3]]))
     walls = [PairedWall(f"wall-{n:03d}", *r) for n, r in enumerate(raw, 1)]
     if stacks:
         cap = settings.unmapped_ref_cap
@@ -816,7 +823,7 @@ def find_junctions(
     parts = [
         g
         for g in getattr(leftover, "geoms", [leftover])
-        if isinstance(g, Polygon) and g.area > tol
+        if isinstance(g, Polygon) and g.area > tol and _min_side(g) >= settings.wall_min_size_mm
     ]
     parts.sort(key=lambda g: (g.bounds[1], g.bounds[0]))
 

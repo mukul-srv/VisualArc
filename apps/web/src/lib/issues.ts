@@ -267,6 +267,7 @@ const CATALOG: Record<string, Entry> = {
   wall_height_missing: { title: "Wall height needed", help: "Enter the wall height in the form before generating." },
   wall_role_conflict: { title: "Wall on conflicting role layers", help: "A wall is drawn on both the exterior and interior layers. Fix it in the drawing." },
   wall_role_inferred: { title: "Wall roles inferred", help: "No role layer was found, so exterior/interior was worked out from the geometry. Use role layers to be exact.", info: true },
+  wall_without_length: { title: "Wall lines barely overlap", help: "Two wall lines face each other over almost no length, so no wall was built there. If a wall was meant, draw both lines over the same run." },
   block_exploded: { title: "Block read through its parts", help: "A block on a wall or floor layer was read by its contents, not as one object. Each source is listed by its insert handle and entity number. Check the walls and floors it made." },
   line_not_planar: { title: "Sloped wall line flattened", help: "A wall line slopes in height. It was read flat onto the plan, so its slope is not built. Redraw it level if it should be flat." },
   edit_value_out_of_range: { title: "Edit value outside usual range", help: "A saved edit sets a thickness or height outside the usual range. It was applied as saved. Check the value and change it if it is a typo." },

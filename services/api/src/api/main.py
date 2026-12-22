@@ -26,6 +26,7 @@ from api.bakes import blender
 from api.bakes import public_router as bakes_public
 from api.db import session
 from api.engine.canonical.model import ModelTooNew
+from api.engine.check import ModelMismatch
 from api.engine.limits import Busy
 from api.generations import public_router as generations_public
 from api.generations import router as generations_router
@@ -163,6 +164,12 @@ app.include_router(bakes_public)
 app.include_router(sharing_router)
 app.include_router(jobs_router)
 app.include_router(conventions_router)
+
+
+@app.exception_handler(ModelMismatch)
+async def _model_mismatch(request: Request, exc: ModelMismatch):
+    log.error("model check failed: %s", exc.problems[:20])
+    return JSONResponse(status_code=500, content={"detail": exc.message})
 
 
 @app.exception_handler(ModelTooNew)

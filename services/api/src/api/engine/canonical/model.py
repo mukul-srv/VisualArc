@@ -9,7 +9,14 @@ import json
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from api.engine.geom import axis_of
 from api.engine.settings import DEFAULTS
@@ -49,7 +56,9 @@ from api.engine.settings import DEFAULTS
 # 0.18.0: door swings on diagonal hosts. Swing.opens_toward is optional and Swing gains `side` ("left"/"right" of
 # the span direction start -> end, y up): exactly one of the two is set (axis doors keep opens_toward). Swing also
 # gains `provenance` (source_extracted = the arc; user_provided = set in an edit). Older files read unchanged.
-SCHEMA_VERSION = "0.18.0"
+# 0.19.0: Project.check, how far the model is verified against its drawing, and the drawing-to-model transform of
+# each floor. Absent reads as "not checked". Older files read unchanged.
+SCHEMA_VERSION = "0.19.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -498,6 +507,49 @@ class Building(_Model):
     floors: list[Floor] = []
 
 
+class CheckFinding(_Model):
+    code: str
+    message: str
+    floor_id: str
+    position: Point2 | None = None  # model mm
+    sources: list[SourceRef] = []
+
+
+class CheckFloor(_Model):
+    """Drawing to model, per floor: model mm = drawing units * scale - offset."""
+
+    floor_id: str
+    scale: float = Field(gt=0, allow_inf_nan=False)
+    offset: Point2
+
+
+class Check(_Model):
+    """`status` is derived, never set: a stored value is ignored and computed again."""
+
+    completed: bool = False  # every check ran to the end and had evidence to work on
+    findings: list[CheckFinding] = []
+    reason: str | None = None  # why not checked
+    floors: list[CheckFloor] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_status(cls, data):
+        return {k: v for k, v in data.items() if k != "status"} if isinstance(data, dict) else data
+
+    @model_validator(mode="after")
+    def _reason_when_not_completed(self) -> "Check":
+        if not self.completed and not self.reason:
+            raise ValueError("a check that did not complete needs a reason")
+        return self
+
+    @computed_field
+    @property
+    def status(self) -> Literal["checked", "to_check", "not_checked"]:
+        if not self.completed:
+            return "not_checked"
+        return "to_check" if self.findings else "checked"
+
+
 class Project(_Model):
     schema_version: str = SCHEMA_VERSION
     id: str
@@ -506,6 +558,7 @@ class Project(_Model):
     buildings: list[Building] = []
     issues: list[Issue] = []
     parameters: dict[str, Param] = {}
+    check: Check | None = None  # None = not checked (no drawing check, or an older model)
 
 
 class ModelTooNew(Exception):

@@ -34,6 +34,7 @@ from api.db import (
     session,
 )
 from api.draft import DraftRequest, run_draft
+from api.engine.check import ModelMismatch
 from api.engine.edits import EditsRequest
 from api.engine.limits import Busy
 from api.generations import GenerationRequest, result, run_generation
@@ -146,6 +147,9 @@ def execute(job_id: str) -> None:
             _set(job_id, status="succeeded", stage="done", progress=100, result=out)
     except HTTPException as e:
         _fail(job_id, _detail(e))
+    except ModelMismatch as e:
+        log.error("job %s: model check failed: %s", job_id, e.problems[:20])
+        _fail(job_id, e.message)
     except Busy as e:
         _fail(job_id, str(e))
     except Exception:
