@@ -256,12 +256,15 @@ def test_remove_wall_removes_its_openings_with_an_issue():
     assert len(removed) == len(on_host) and "removed wall" in removed[0].message and removed[0].sources[0].format == "edit"
 
 
-def test_bad_opening_edit_is_blocking():
+def test_an_opening_edited_taller_than_its_wall_is_built_to_fit():
     _, f0 = _read(OPENINGS)
     w = _window(f0)
-    p, _ = _read(OPENINGS, [{"op": "set_opening", "id": "e1", "target": _ref(w), "kind": "window",
+    p, f = _read(OPENINGS, [{"op": "set_opening", "id": "e1", "target": _ref(w), "kind": "window",
                              "start": w.span.start, "end": w.span.end, "height": 3500}])
-    assert any(i.code == "opening_exceeds_wall_height" and i.severity == "blocking" for i in p.issues)
+    assert [i.severity for i in p.issues if i.code == "opening_exceeds_wall_height"] == ["warning"]
+    o = next(o for o in f.openings if o.sources[0].entity_handle == "e1")
+    assert (o.sill_height.value, o.height.value, o.height.source) == (900, 2100, "inferred")
+    assert (o.span.start, o.span.end) == (w.span.start, w.span.end)
 
 
 # --- API: job, versions, parameters ------------------------------------------------------------------------
@@ -369,11 +372,11 @@ def test_blocking_edit_saves_nothing(client, tmp_path):
     top = next(w for w in _plan(client, pid, fid)["model"]["walls"] if w["start"][1] == 100)
     ref = {"start": top["start"], "end": top["end"], "thickness": top["thickness"], "handles": top["handles"]}
     op = {"op": "add_opening", "id": "e1", "wall": ref, "kind": "door", "start": [1000, 100], "end": [1900, 100],
-          "height": 3500}
+          "height": 2000}
     manifest, gens = client.get(f"{P}/{pid}").json(), _generations()
-    j = _edit(client, pid, fid, [op])
+    j = _edit(client, pid, fid, [op, _add("e2", 4500)])  # a wall too near the partition: the good door is not saved either
     assert j["status"] == "failed"
-    assert "opening_exceeds_wall_height" in {i["code"] for i in j["result"]["issues"]}
+    assert "blocking" in {i["severity"] for i in j["result"]["issues"]}
     assert _versions(pid) == before and _plan(client, pid, fid)["edits"] == []
     assert client.get(f"{P}/{pid}").json() == manifest and _generations() == gens  # the block rolled everything back
 

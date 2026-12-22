@@ -49,6 +49,8 @@ const CHECK_CODES = new Set([
   "ambiguous_pairing", "unpaired_segment", "partial_wall_gap", "overlapping_wall_lines", "unmarked_wall_gap",
   "gap_closed_by_jamb_pair", "non_orthogonal_segment", "block_symbol_ambiguous", "block_element_inferred",
   "window_from_inner_lines", "unmarked_gap_bridged", "opening_cut_into_wall",
+  "opening_marker_mismatch", "opening_marker_without_gap", "opening_marker_outside_wall", "opening_spans_multiple_gaps",
+  "multiple_opening_markers", "opening_host_mismatch", "invalid_opening_marker",
 ]);
 
 /** Source entity handles worth a look in the plan editor. */

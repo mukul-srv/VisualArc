@@ -82,7 +82,7 @@ def child(dxf: Path, expect_tiles: int) -> dict:
         # the next bottleneck. Output of such a run is not a valid interpretation.
         import api.engine.geometry2d.openings as _o
 
-        _o._plugs = lambda walls, tol: []
+        _o._plugs = lambda *a: []
 
     t = {}
     clock = time.perf_counter

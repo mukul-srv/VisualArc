@@ -85,6 +85,15 @@ def _codes(p, severity=None):
     return Counter(i.code for i in p.issues if severity in (None, i.severity))
 
 
+def _spans(p):
+    """(kind, start, end) of every opening, in order along the plan."""
+    return sorted((o.kind, o.span.start, o.span.end) for o in _floor(p).openings)
+
+
+def _lines(p):
+    return sorted((w.centreline.start, w.centreline.end) for w in _floor(p).walls)
+
+
 def _issue(p, code):
     (i,) = [i for i in p.issues if i.code == code]
     return i
@@ -184,16 +193,17 @@ def test_2_narrow_window_jambs_consumed_no_plug(tmp_path):
     assert not _codes(p, "blocking")
 
 
-def test_2_narrow_jambs_without_marker_block(tmp_path):
+def test_2_narrow_jambs_without_marker_leave_a_gap(tmp_path):
     d = _wall_with_gap(Drawing(), 2000, 2500)
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     issue = _issue(p, "gap_closed_by_jamb_pair")
-    assert issue.severity == "blocking"
+    assert issue.severity == "warning" and not _codes(p, "blocking")
     assert {d.h["j1"], d.h["j2"]} <= set(_handles(issue.sources))
-    assert not _floor(p).openings
+    assert _lines(p) == [((0, 100), (5000, 100))]  # no 500 mm wall across the gap
+    assert _spans(p) == [("window", (2000, 100), (2500, 100))]  # read like any other unmarked gap
 
 
-# --- 3. exact matching only --------------------------------------------------
+# --- 3. a marker that does not fill its gap --------------------------------------------------
 
 GAP = (1000, 0, 1900, 200)
 GAP_PTS = [(1000, 0), (1900, 0), (1900, 200), (1000, 200)]
@@ -213,24 +223,24 @@ def test_3_marker_mismatch(tmp_path, marker):
     d.rect("M", *marker, "A-DOOR")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     issue = _issue(p, "opening_marker_mismatch")
-    assert issue.severity == "blocking" and d.h["M"] in _handles(issue.sources)
-    assert "+0.01 mm" in issue.message or "-0.01 mm" in issue.message
-    assert not _floor(p).openings and len(_floor(p).walls) == 2
+    assert issue.severity == "warning" and d.h["M"] in _handles(issue.sources)
+    assert not _codes(p, "blocking")
+    assert _spans(p) == [("door", (1000, 100), (1900, 100))]  # the gap the wall lines leave, not the marker
+    assert _floor(p).openings[0].width.source == "inferred"
+    assert _lines(p) == [((0, 100), (5000, 100))]
 
 
 @pytest.mark.parametrize(
     "marker",
     [(999.99, 0, 1900, 200), (1000.01, 0, 1900.01, 200)],  # wider; offset along wall
 )
-def test_3_marker_overlapping_wall_is_blocking(tmp_path, marker):
-    # ADR-002 ambiguity: test 3 lists wider/offset as mismatch, while §4.3/§9 say a
-    # marker overlapping wall material is opening_marker_without_gap. The reader
-    # follows §4.3 order (material first). Either way: blocking, no opening.
+def test_3_marker_overlapping_the_wall_beside_its_gap_fills_the_gap(tmp_path, marker):
+    # the marker lies mostly over the gap, so it belongs to the gap: no wall is cut for the 0.01 mm that overlap it
     d = _wall_with_gap(Drawing(), 1000, 1900, jambs=False)
     d.rect("M", *marker, "A-DOOR")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
-    assert _codes(p, "blocking") == {"opening_marker_without_gap": 1}
-    assert not _floor(p).openings and len(_floor(p).walls) == 2
+    assert _issue(p, "opening_marker_mismatch").severity == "warning" and not _codes(p, "blocking")
+    assert _spans(p) == [("door", (1000, 100), (1900, 100))] and _lines(p) == [((0, 100), (5000, 100))]
 
 
 # --- 4. association failures --------------------------------------------------
@@ -252,29 +262,31 @@ def test_4_marker_exactly_across_a_solid_wall_cuts_it_and_says_so(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "marker",
+    "marker, span",
     [
-        (1000, 0, 1900, 100),  # half the wall thickness: sits off the far face
-        (1000, 50, 1900, 250),  # off the wall axis
-        (0, 0, 900, 200),  # at the wall end: no wall beyond it
-        (4500, 0, 5500, 200),  # runs past the wall end
+        ((1000, 0, 1900, 100), (1000, 1900)),  # half the wall thickness: sits off the far face
+        ((1000, 50, 1900, 250), (1000, 1900)),  # off the wall axis
+        ((0, 0, 900, 200), (0, 900)),  # at the wall end: no wall beyond it
+        ((4500, 0, 5500, 200), (4500, 5000)),  # runs past the wall end: only the part in the wall
     ],
 )
-def test_4_marker_only_partly_over_a_solid_wall_is_not_cut(tmp_path, marker):
+def test_4_marker_only_partly_over_a_solid_wall_is_set_into_it(tmp_path, marker, span):
     d = Drawing()
     d.line("b", (0, 0), (5000, 0))
     d.line("t", (0, 200), (5000, 200))
     d.rect("M", *marker, "A-DOOR")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     assert "opening_cut_into_wall" not in _codes(p)
-    assert _codes(p, "blocking") and len(_floor(p).walls) == 1 and not _floor(p).openings
+    assert _issue(p, "opening_marker_without_gap").severity == "warning" and not _codes(p, "blocking")
+    assert _spans(p) == [("door", (span[0], 100), (span[1], 100))] and _lines(p) == [((0, 100), (5000, 100))]
 
 
 def test_4_marker_in_free_space(tmp_path):
     d = _wall_with_gap(Drawing(), 1000, 1900, jambs=False)
     d.rect("M", 1000, 3000, 1900, 3200, "A-GLAZ")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700, settings=NO_BRIDGE)
-    assert _issue(p, "opening_marker_outside_wall").severity == "blocking"
+    assert _issue(p, "opening_marker_outside_wall").severity == "warning" and not _codes(p, "blocking")
+    assert not _floor(p).openings  # 2.8 m from the wall: nothing says which wall it is for
     assert "unmarked_wall_gap" in _codes(p)
 
 
@@ -285,8 +297,9 @@ def test_4_marker_over_two_gaps(tmp_path):
             d.line(f"{x0}-{y}", (x0, y), (x1, y))
     d.rect("M", 1000, 0, 3600, 200, "A-GLAZ")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
-    assert _codes(p, "blocking") == {"opening_spans_multiple_gaps": 1}
-    assert len(_floor(p).walls) == 3 and not _floor(p).openings
+    assert _issue(p, "opening_spans_multiple_gaps").severity == "warning" and not _codes(p, "blocking")
+    assert _spans(p) == [("window", (1000, 100), (1900, 100)), ("window", (3000, 100), (3600, 100))]
+    assert _lines(p) == [((0, 100), (5000, 100))]
 
 
 # --- 5-8. gap checks ----------------------------------------------------------
@@ -298,9 +311,9 @@ def test_5_door_and_window_on_one_gap(tmp_path):
     d.rect("W", *GAP, "A-GLAZ")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     issue = _issue(p, "multiple_opening_markers")
-    assert issue.severity == "blocking"
+    assert issue.severity == "warning" and not _codes(p, "blocking")
     assert {d.h["D"], d.h["W"]} <= set(_handles(issue.sources))
-    assert len(_floor(p).walls) == 2 and not _floor(p).openings
+    assert _spans(p) == [("door", (1000, 100), (1900, 100))] and _lines(p) == [((0, 100), (5000, 100))]
 
 
 def test_6_flanking_walls_differ_in_thickness(tmp_path):
@@ -311,8 +324,12 @@ def test_6_flanking_walls_differ_in_thickness(tmp_path):
     d.line("b1", (1900, 150), (3000, 150))
     d.rect("M", *GAP, "A-DOOR")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
-    assert _codes(p, "blocking") == {"opening_host_mismatch": 1}
-    assert not _floor(p).openings
+    assert _issue(p, "opening_host_mismatch").severity == "warning" and not _codes(p, "blocking")
+    assert _spans(p) == [("door", (1000, 100), (1900, 100))]
+    # the wall as thick as the marker carries the opening; the other keeps its place and thickness
+    assert _lines(p) == [((0, 100), (1900, 100)), ((1900, 75), (3000, 75))]
+    host = next(w for w in _floor(p).walls if w.id == _floor(p).openings[0].wall_id)
+    assert host.thickness.value == 200
 
 
 @pytest.mark.parametrize("marked", [False, True])
@@ -325,20 +342,24 @@ def test_7_one_face_continuous(tmp_path, marked):
         d.rect("M", *GAP, "A-DOOR")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     issue = _issue(p, "partial_wall_gap")
-    assert issue.severity == "blocking" and d.h["long"] in _handles(issue.sources)
-    assert not _floor(p).openings and len(_floor(p).walls) == 2
-    assert ("unmarked_wall_gap" in _codes(p)) is not marked
+    assert issue.severity == "warning" and d.h["long"] in _handles(issue.sources)
+    assert not _codes(p, "blocking") and ("unmarked_wall_gap" in _codes(p)) is not marked
+    if marked:
+        assert _spans(p) == [("door", (1000, 100), (1900, 100))] and _lines(p) == [((0, 100), (5000, 100))]
+    else:
+        assert not _floor(p).openings and _lines(p) == [((0, 100), (1000, 100)), ((1900, 100), (5000, 100))]
 
 
 def test_7_wall_line_on_marker_long_edge_is_not_a_jamb(tmp_path):
-    # a face line exactly on the marker's long edge runs across the gap: it is
-    # restored to pairing (only edges perpendicular to the host are jambs)
+    # a face line exactly on the marker's long edge runs across the gap: it is no jamb (only edges perpendicular to
+    # the host are) but a face drawn through, and the marker still says that the gap is a door
     d = _wall_with_gap(Drawing(), 1000, 1900)
     d.line("across", (1000, 0), (1900, 0))
     d.rect("M", *GAP, "A-DOOR")
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
-    assert _codes(p, "blocking")
-    assert not _floor(p).openings
+    assert _issue(p, "partial_wall_gap").severity == "warning" and not _codes(p, "blocking")
+    assert _spans(p) == [("door", (1000, 100), (1900, 100))]
+    assert d.h["across"] not in _handles(_floor(p).openings[0].sources)
 
 
 def test_8_unmarked_gap_is_a_warning_when_not_bridged(tmp_path):
@@ -399,7 +420,8 @@ def test_8_gap_with_a_face_line_across_it_is_not_bridged(tmp_path):
     d.line("b2", (1900, 0), (5000, 0))
     d.line("t", (0, 200), (5000, 200))  # the top face is not broken
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
-    assert "unmarked_gap_bridged" not in _codes(p) and not _floor(p).openings
+    assert "unmarked_gap_bridged" not in _codes(p) and not _codes(p, "blocking")
+    assert not _floor(p).openings
 
 
 # --- 9-10. opening-layer entities ---------------------------------------------
@@ -436,13 +458,16 @@ def test_insert_block_footprint_is_read_as_the_marker(tmp_path):
     assert "unsupported_opening_block" not in _codes(p)
 
 
-def test_insert_block_not_fitting_a_gap_is_reported_not_blocking(tmp_path):
+def test_insert_block_not_fitting_a_gap_is_set_into_the_wall(tmp_path):
     d = worked_example(Drawing(), glaz_marker=False)
     _window_block(d, (100, 0), t=100)  # half the wall thickness: not across its two faces
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     assert "opening_marker_without_gap" in _codes(p, "warning")
-    assert not [i for i in p.issues if i.code == "opening_marker_without_gap" and i.severity == "blocking"]
-    assert [o.kind for o in _floor(p).openings] == ["door"]  # no window was made from the block
+    assert not _codes(p, "blocking")
+    # the gap at 3000 has jamb lines but no marker: it is read like any other unmarked gap
+    assert _spans(p) == [("door", (1000, 100), (1900, 100)), ("window", (100, 100), (700, 100)),
+                         ("window", (3000, 100), (3600, 100))]
+    assert _lines(p) == [((0, 100), (5000, 100))]
 
 
 @pytest.mark.parametrize(
@@ -452,7 +477,7 @@ def test_insert_block_not_fitting_a_gap_is_reported_not_blocking(tmp_path):
         ([(1000, 0, 0, 0, 0.5), (1900, 0), (1900, 200), (1000, 200)], {}),  # bulge
         ([(1000, 0), (1900, 0), (1000, 200)], {}),  # 3 vertices
         ([(1000, 0), (1450, 0), (1900, 0), (1900, 200), (1000, 200)], {}),  # 5
-        (GAP_PTS, {"extrusion": (0.1, 0, 0.995)}),  # tilted
+        ([(y, -x / 0.995) for x, y in GAP_PTS], {"extrusion": (0.1, 0, 0.995)}),  # tilted; these land on the gap
     ],
 )  # fmt: skip
 def test_9_invalid_marker(tmp_path, pts, kw):
@@ -460,8 +485,18 @@ def test_9_invalid_marker(tmp_path, pts, kw):
     e = d.msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "A-GLAZ", **kw})
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700, settings=NO_BRIDGE)
     issue = _issue(p, "invalid_opening_marker")
-    assert issue.severity == "blocking" and _handles(issue.sources) == [e.dxf.handle]
-    assert not _floor(p).openings
+    assert issue.severity == "warning" and _handles(issue.sources)[0] == e.dxf.handle
+    assert not _codes(p, "blocking")
+    assert _spans(p) == [("window", (1000, 100), (1900, 100))] and _lines(p) == [((0, 100), (5000, 100))]
+
+
+def test_9_tilted_marker_that_lands_beside_the_wall_makes_no_opening(tmp_path):
+    # the same numbers in a tilted plane are another place in the plan: x -199..0, y 1000..1900, on no wall
+    d = _wall_with_gap(Drawing(), 1000, 1900, jambs=False)
+    d.msp.add_lwpolyline(GAP_PTS, close=True, dxfattribs={"layer": "A-GLAZ", "extrusion": (0.1, 0, 0.995)})
+    p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700, settings=NO_BRIDGE)
+    assert {"invalid_opening_marker", "opening_marker_outside_wall"} <= set(_codes(p, "warning"))
+    assert not _codes(p, "blocking") and not _floor(p).openings
 
 
 def test_9_marker_closed_by_repeated_vertex_is_valid(tmp_path):
@@ -522,14 +557,23 @@ def test_10_symbol_refs_capped(tmp_path):
 def test_11_window_exceeds_wall_height(tmp_path):
     path = worked_example(Drawing()).save(tmp_path)
     out = tmp_path / "o.json"
-    with pytest.raises(SystemExit) as exc:
-        main(["interpret", str(path), "--wall-height", "2700", "--ceiling-height", "2700", "--window-sill", "1800",
-              "--window-height", "1200", "--out", str(out)])  # fmt: skip
-    assert exc.value.code == 1
+    main(["interpret", str(path), "--wall-height", "2700", "--ceiling-height", "2700", "--window-sill", "1800",
+          "--window-height", "1200", "--out", str(out)])  # fmt: skip
     p = json.loads(out.read_text())
     (issue,) = [i for i in p["issues"] if i["code"] == "opening_exceeds_wall_height"]
-    assert issue["severity"] == "blocking"
-    assert [o["kind"] for o in p["buildings"][0]["floors"][0]["openings"]] == ["door"]
+    assert issue["severity"] == "warning"
+    door, window = p["buildings"][0]["floors"][0]["openings"]
+    assert door["height"]["value"] == 2100
+    assert (window["sill_height"]["value"], window["sill_height"]["source"]) == (1800, "user_provided")
+    assert (window["height"]["value"], window["height"]["source"]) == (900, "inferred")  # the head comes down
+    assert (window["offset"]["value"], window["width"]["value"]) == (3000, 600)
+
+
+def test_11_sill_at_the_wall_top_comes_down(tmp_path):
+    p = read_dxf(worked_example(Drawing()).save(tmp_path), 2700, ceiling_height=2700, window_sill=2700, window_height=1200)
+    window = _floor(p).openings[1]
+    assert (window.sill_height.value, window.height.value, window.sill_height.source) == (1500, 1200, "inferred")
+    assert "opening_exceeds_wall_height" in _codes(p, "warning") and not _codes(p, "blocking")
 
 
 def test_11_flags_are_user_provided(tmp_path):
@@ -618,7 +662,11 @@ def test_block_exactly_across_a_solid_wall_cuts_it_like_a_marker(tmp_path):
     _window_block(d, (100, 0))  # 600 x 200: exactly across the two faces of the solid wall
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     assert "opening_cut_into_wall" in _codes(p, "warning") and "opening_from_block" in _codes(p)
-    assert sorted(o.kind for o in _floor(p).openings) == ["door", "window"]
+    # the gap at 3000 has jamb lines but no marker: it is read like any other unmarked gap
+    assert _spans(p) == [("door", (1000, 100), (1900, 100)), ("window", (100, 100), (700, 100)),
+                         ("window", (3000, 100), (3600, 100))]
+    assert {o.span.start[0]: o.width.source for o in _floor(p).openings} == {
+        100: "source_extracted", 1000: "source_extracted", 3000: "inferred"}
 
 
 def test_8_wall_halves_that_differ_by_float_noise_merge_into_one_straight_host(tmp_path):

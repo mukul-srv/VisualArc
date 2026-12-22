@@ -59,7 +59,8 @@ A restricted convention; everything else is listed as an issue.
   Corners/T-junctions are filled automatically. Duplicate or ambiguous lines block.
 - **Floors:** layer `A-FLOR`, one closed straight `LWPOLYLINE` per room.
 - **Openings:** a gap in the wall lines plus a closed rectangular `LWPOLYLINE` marker
-  exactly filling it, on `A-DOOR` (door) or `A-GLAZ` (window). Heights come from flags or
+  filling it, on `A-DOOR` (door) or `A-GLAZ` (window). A marker that does not fit is built at its
+  best reading, marked `inferred` and named in a warning. Heights come from flags or
   provisional defaults (door 2100 mm, sill 0; window 1200 mm, sill 900), always flagged.
 - **Wall height** is never in the DXF: supply `--wall-height` (mm). Layer names are
   case-insensitive. One plan per generation; a DXF with several floors is split (see Features).
