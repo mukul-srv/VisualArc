@@ -38,6 +38,8 @@ from api.engine.canonical.model import (
     Balcony,
     Building,
     Ceiling,
+    Check,
+    CheckFloor,
     Column,
     Floor,
     FloorBoundary,
@@ -822,6 +824,7 @@ def read_dxf(
     if not blank and (scale_ratio is not None or not scale_from_user):
         reading = read_drawing(doc, k, settings, scale_ratio, from_user)
         k *= reading.factor
+    drawing_scale = k  # for Project.check: model = drawing * scale - offset (see mm below)
     scaled = reading.source == "inferred"  # lengths then rest on an inference, not on the file alone
 
     # The floor offset is applied here, at the single point where coordinates enter
@@ -2061,4 +2064,8 @@ def read_dxf(
     return Project(
         **project, buildings=[Building(id="bldg-0", floors=[floor])], issues=issues,
         parameters=parameters,
+        check=Check(
+            reason="The drawing check is not available yet, so this model has not been compared with its drawing.",
+            floors=[CheckFloor(floor_id=floor.id, scale=drawing_scale, offset=(ox, oy))],
+        ),
     )

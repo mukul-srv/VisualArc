@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.18.0",
+  "schema_version": "0.19.0",
   "id": "fixture_stairs",
   "units": "mm",
   "source_file": "fixture_stairs.dxf",
@@ -777,5 +777,21 @@
       "unit": "mm",
       "source": "defaulted"
     }
+  },
+  "check": {
+    "completed": false,
+    "findings": [],
+    "reason": "The drawing check is not available yet, so this model has not been compared with its drawing.",
+    "floors": [
+      {
+        "floor_id": "floor-0",
+        "scale": 1.0,
+        "offset": [
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "status": "not_checked"
   }
 }
