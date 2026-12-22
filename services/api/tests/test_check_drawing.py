@@ -581,3 +581,55 @@ def test_another_built_floor_of_the_file_is_not_left_out(read):
     msp.add_lwpolyline(_box(50000, 0, 50100, 4000), close=True, dxfattribs={"layer": "A-WALL"})  # in no floor
     p = read(doc, scope=FloorScope(own, (0, 0), (), first))
     assert _near(p, "outside_floors", 50000, 2000, 3000)
+
+
+# ---- what is no fault ----------------------------------------------------------------------------------------------------
+def test_the_middle_line_of_a_wall_is_no_window(read):
+    doc = _draw(door=None)
+    msp = doc.modelspace()
+    msp.add_line((4050, T), (4050, H - T), dxfattribs={"layer": "0"})
+    assert "symbol_without_opening" not in _codes(read(doc))
+    glass = msp.add_line((4030, T), (4030, H - T), dxfattribs={"layer": "0"})  # beside the middle: glass
+    assert _near(read(doc), "symbol_without_opening", 4050, 2500)
+    msp.delete_entity(glass)
+    for y in (T, H - T):  # a window as long as the wall
+        msp.add_line((4000, y), (4100, y), dxfattribs={"layer": "0"})
+    assert _near(read(doc), "symbol_without_opening", 4050, 2500)
+
+
+def test_steps_on_a_wall_layer_are_no_walls_but_a_wall_beside_them_is(read):
+    doc = _draw()
+    msp = doc.modelspace()
+    for n in range(6):
+        msp.add_line((900, 800 + 270 * n), (1800, 800 + 270 * n), dxfattribs={"layer": "A-WALL"})
+    steps = lambda p: [f for f in p.check.findings if f.code == "drawn_not_built" and math.dist(f.position, (1350, 1500)) < 1200]
+    assert steps(read(_draw(), drawn=doc)) == []
+    for x in (2500, 2600):
+        msp.add_line((x, 800), (x, 2150), dxfattribs={"layer": "A-WALL"})
+    assert _near(read(_draw(), drawn=doc), "drawn_not_built", 2550, 1500)
+
+
+@pytest.mark.parametrize("mtext", [False, True])
+def test_a_label_belongs_to_the_room_its_letters_stand_in(read, mtext):
+    doc = _draw(labels=("KITCHEN", "STORE"))
+    msp = doc.modelspace()
+    msp.delete_entity(next(e for e in msp.query("TEXT") if e.dxf.text == "STORE"))
+    # it starts in the wall
+    if mtext:
+        msp.add_mtext("BED\nROOM", dxfattribs={"layer": "A-ANNO-TEXT", "char_height": 200, "insert": (4090, 3500)})
+    else:
+        msp.add_text("BEDROOM", height=200, dxfattribs={"layer": "A-ANNO-TEXT"}).set_placement((4090, 3500))
+    assert "room_missing" not in _codes(read(doc))
+
+
+def test_a_machine_tag_is_no_label(read):
+    doc = _draw()
+    doc.modelspace().add_text("@ROOM=BATH", height=100, dxfattribs={"layer": "A-ANNO-TEXT"}).set_placement((1000, 1000))
+    p = read(_draw(), drawn=doc)
+    assert p.check.findings == []
+
+
+def test_one_opening_with_several_faults_is_one_finding(read):
+    p = read(_draw(), drawn=_draw(door=(1700, 2500), door_layer="A-GLAZ"))
+    here = [f for f in p.check.findings if f.position and "wall" not in f.code and math.dist(f.position, (4050, 2450)) < 300]
+    assert len(here) <= 1, [f.code for f in here]

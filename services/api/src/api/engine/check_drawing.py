@@ -48,6 +48,11 @@ _NO_GEOMETRY = {"DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION", "LEADER"
                 "VIEWPORT", "ATTDEF", "XLINE", "RAY", "LIGHT", "SUN", "GEODATA", "ACAD_TABLE", "SEQEND", "VERTEX"}
 
 
+# What may be wrong with one opening, the clearest first.
+_OPENING_CODES = ("symbol_without_opening", "opening_type_differs", "opening_size_differs", "opening_without_symbol", "door_swing_differs",
+                  "opening_edge_differs", "closed_stretch_in_wall", "opening_note_differs")
+
+
 class _OutOfTime(Exception):
     pass
 
@@ -81,8 +86,9 @@ class _Swing:
 @dataclass(frozen=True)
 class _Text:
     text: str
-    at: Pt
+    at: Pt  # its insertion point
     ref: SourceRef
+    mid: Pt  # the middle of the text as written
 
 
 @dataclass
@@ -326,6 +332,13 @@ class _Run:
                 out.append(f if len(near) == 1 else f.model_copy(update={
                     "message": f"{f.message} ({len(near)} times)",
                     "sources": list(dict.fromkeys(refs))[: self.s.unmapped_ref_cap]}))
+        about = [f for f in out if f.code in _OPENING_CODES]  # an opening with several faults is one thing to look at
+        out = [f for f in out if f.code not in _OPENING_CODES]
+        for near in _near([(*f.position, *f.position) for f in about], self.c.group_mm, self.c.group_mm):
+            group = sorted((about[i] for i in near), key=lambda f: _OPENING_CODES.index(f.code))
+            out.append(group[0] if len(group) == 1 else group[0].model_copy(update={
+                "message": " ".join(dict.fromkeys(f.message for f in group)),
+                "sources": list(dict.fromkeys(r for f in group for r in f.sources))[: self.s.unmapped_ref_cap]}))
         out += [f for f in self.findings if not f.position]
         return sorted(out, key=lambda f: (f.code, f.position or (-math.inf, -math.inf), f.message))
 
@@ -405,10 +418,10 @@ class _Run:
                         d.unread.append((v.dxftype(), self.mm(e.dxf.insert), ref))
                 d.unread += [(x.dxftype(), self.mm(e.dxf.insert), ref) for x in failed if x.dxftype() not in _NO_GEOMETRY]
         elif kind in _TEXTS:
-            text = " ".join((e.plain_text() if kind != "ATTRIB" else e.dxf.text).split())
-            at = e.dxf.insert if kind == "MTEXT" else e.get_placement()[1]
-            if text:
-                d.texts.append(_Text(text, self.mm(at if kind == "MTEXT" else e.ocs().to_wcs(at)), ref))
+            raw = e.plain_text() if kind != "ATTRIB" else e.dxf.text
+            text = " ".join(raw.split())
+            if text and not re.match(self.c.machine_tag_pattern, text):
+                d.texts.append(self.text(e, text, raw, ref))
         elif kind == "DIMENSION":
             self.dimension(d, e, ref)
         elif kind in ("ARC", "ELLIPSE"):
@@ -425,6 +438,25 @@ class _Run:
                 self.path(d, v, layer, ref, group)
         elif kind not in _NO_GEOMETRY:
             d.unread.append((kind, None, ref))
+
+    def text(self, e, text: str, raw: str, ref: SourceRef) -> _Text:
+        """A text with the middle of the box it fills, from its height, letters and alignment."""
+        rows = raw.strip().split("\n")
+        if e.dxftype() == "MTEXT":
+            at, high, across, up = e.dxf.insert, e.dxf.char_height, (e.dxf.attachment_point - 1) % 3, (e.dxf.attachment_point - 1) // 3
+            wide = self.c.letter_ratio * high * max(map(len, rows))
+            turn = math.radians(e.get_rotation())
+            x, y = (1 - across) * wide / 2, (up - 1) * high * len(rows) / 2
+        else:
+            align, at, _ = e.get_placement()
+            high, turn = e.dxf.height, math.radians(e.dxf.rotation)
+            wide = self.c.letter_ratio * high * e.dxf.width * len(text)
+            x = 0.0 if "CENTER" in align.name or align.name == "MIDDLE" else -wide / 2 if "RIGHT" in align.name else wide / 2
+            y = 0.0 if "MIDDLE" in align.name else -high / 2 if "TOP" in align.name else high / 2
+        mid = (at[0] + x * math.cos(turn) - y * math.sin(turn), at[1] + x * math.sin(turn) + y * math.cos(turn), at[2] if len(at) > 2 else 0.0)
+        if e.dxftype() != "MTEXT":
+            at, mid = e.ocs().to_wcs(at), e.ocs().to_wcs(mid)
+        return _Text(text, self.mm(at), ref, self.mm(mid))
 
     def width(self, e) -> float:
         """How wide a polyline is drawn, mm: a wall may be one thick line."""
@@ -591,10 +623,34 @@ class _Run:
 
     def stray(self, segs: Sequence[_Seg]) -> list[list[_Seg]]:
         """The parts of `segs` that belong to nothing that was built, in groups of one place each."""
-        missing = self.outside(segs, self.built)
+        missing = self.not_treads(self.outside(segs, self.built))
         groups = _near([LineString([p.a, p.b]).bounds for p in missing], self.c.group_mm, self.c.group_max_mm)
         parts = [[missing[i] for i in g] for g in groups]
         return [g for g in parts if sum(p.length for p in g) >= self.c.stub_mm]  # less is an overshoot of the pen
+
+    def not_treads(self, segs: list[_Seg]) -> list[_Seg]:
+        """`segs` without the steps of a stair: at least four lines of one length, side by side at equal steps."""
+        lo, hi = self.s.tread_spacing_mm
+        steps: set[int] = set()
+        tree = STRtree([LineString([s.a, s.b]) for s in segs])
+        for i, s in enumerate(segs):
+            if i % self.c.tick_every == 0:
+                self.tick()
+            if i in steps or s.length <= self.c.opening_mm[0]:
+                continue
+            tol = self.s.block_rel_tolerance * lo
+            row = {0.0: i}  # how far sideways: line
+            for n in tree.query(LineString([s.a, s.b]), predicate="dwithin", distance=self.c.treads_min * hi):
+                a, b = sorted((_rel(s.a, s.b, segs[n].a), _rel(s.a, s.b, segs[n].b)))
+                if n != i and abs(a[0]) <= tol and abs(b[0] - s.length) <= tol and abs(a[1] - b[1]) <= tol:
+                    row[(a[1] + b[1]) / 2] = int(n)
+            for step in (v for v in row if lo <= v <= hi):
+                found = [i]
+                while next_one := [n for v, n in row.items() if abs(v - len(found) * step) <= tol]:
+                    found.append(next_one[0])
+                if len(found) >= self.c.treads_min:
+                    steps.update(found)
+        return [s for i, s in enumerate(segs) if i not in steps]
 
     # ---- 2. built but not drawn --------------------------------------------------------------------------------------
     def along(self, a: Pt, b: Pt, tol: float, proof: bool = False) -> list[Span]:
@@ -933,17 +989,30 @@ class _Run:
         for s in inner:  # a line inside a wall and along it: glass or a sliding leaf, whatever its layer
             if s.length >= self.c.opening_min_mm:
                 for w, p, _ in self.on_walls(s.a, s.b, 0.0, inside=True)[:1]:
+                    middle = max(abs(self.walls[w].to(q)[1]) for q in (s.a, s.b)) <= self.tol
                     if self.walls[w] in self.guessed:
                         continue  # the wall's own single line
                     if min(p[1], self.walls[w].length) - max(p[0], 0.0) < self.c.opening_min_mm and not all(
                             len(self.wall_tree.query(Point(q), predicate="dwithin", distance=self.c.symbol_gap_mm)) for q in (s.a, s.b)):
                         continue  # past the wall's end, and it does not bridge a gap to the next wall
-                    spans.setdefault(w, []).append((p, s.ref))
+                    spans.setdefault(w, []).append((p, s.ref, middle))
         for w, items in sorted(spans.items()):
-            for p in _merge([p for p, _ in items], self.c.symbol_gap_mm):
+            for p in _merge([p for p, *_ in items], self.c.symbol_gap_mm):
+                n = self.walls[w].length
+                if min(p[1], n) - max(p[0], 0.0) >= self.c.single_line_ratio * n and all(m for q, _, m in items if _overlap(p, q)) and not all(self.crossed_at(w, s) for s in p):
+                    continue  # the middle line of the whole wall; a window that fills it has a line across at each end
                 out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2),
-                                   tuple(dict.fromkeys(r for q, r in items if _overlap(p, q)))))
+                                   tuple(dict.fromkeys(r for q, r, _ in items if _overlap(p, q)))))
         return out
+
+    def crossed_at(self, w: int, s: float) -> bool:
+        """Whether a line is drawn across wall `w` at `s`, from face to face; the face of a wall it meets runs on."""
+        x = self.walls[w]
+        for n in self.all_tree.query(Point(x.at(s)), predicate="dwithin", distance=self.c.symbol_gap_mm):
+            (a, va), (b, vb) = x.to(self.d.segs[int(n)].a), x.to(self.d.segs[int(n)].b)
+            if abs(a - b) <= self.tol and max(abs(min(va, vb) + x.t / 2), abs(max(va, vb) - x.t / 2)) <= self.tol:
+                return True
+        return False
 
     def symbols(self) -> None:
         self.all_tree = STRtree([LineString([s.a, s.b]) for s in self.d.segs])
@@ -1058,10 +1127,10 @@ class _Run:
         outside = [Polygon(b.polygon) for b in self.floor.balconies]
         inside: dict[int, list[tuple[_Text, set[str]]]] = {}
         for t, w in labels:
-            here = [i for i, (_, p) in enumerate(rooms) if p.covers(Point(t.at))]
+            here = [i for q in (t.mid, t.at) for i, (_, p) in enumerate(rooms) if p.covers(Point(q))]
             if here:
                 inside.setdefault(here[0], []).append((t, w))
-            elif not w & set(self.c.garden_words) and not self.excuse(t.at) and not any(p.covers(Point(t.at)) for p in outside):
+            elif not w & set(self.c.garden_words) and not self.excuse(t.at) and not any(p.covers(Point(q)) for p in outside for q in (t.mid, t.at)):
                 self.add("room_missing", f"\"{t.text}\" is written in the drawing, but it is not inside a closed room of the model.",
                          t.at, [t.ref])
         for i, (r, p) in enumerate(rooms):

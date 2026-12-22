@@ -129,6 +129,7 @@ class CheckThresholds:
     smooth_turn_deg: float = 30.0  # pieces of a line that turn less than this go on as one curve
     tick_every: int = 200  # items between two looks at the clock
     bare_mm: float = 40.0  # a shorter stretch of face without a line is a pen gap
+    treads_min: int = 4  # this many equal lines at the steps of a stair (Settings.tread_spacing_mm) are treads, not walls
     stub_mm: float = 60.0  # wall lines shorter than this in all, outside every wall, are an overshoot
     group_mm: float = 300.0  # loose wall lines this close are one finding,
     group_max_mm: float = 2000.0  # which covers at most this much of the plan, so its place still tells where to look
@@ -162,6 +163,8 @@ class CheckThresholds:
     )
     garden_words: tuple[str, ...] = ("GARDEN", "PATIO", "YARD")  # never built, so their label outside every room is right
     label_max_chars: int = 40  # longer text is a note, not a name
+    letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
+    machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
     note_reach_mm: float = 1200.0  # a note such as SLIDING DOOR stands this close to what it names
     # Scale
     scale_min_dimensions: int = 2  # one written length may be a slip; two that agree prove the scale
@@ -178,14 +181,13 @@ class CheckThresholds:
         "СТЕН", "ПЕРЕГОРОД", "COLUMN", "COLS", "PILLAR", "PILAR", "COLUMNA", "COLUNA", "STÜTZE", "STUETZE", "POTEAU", "КОЛОНН",
     )
 
-
     # Notes of the reader that leave a model `checked`; every other code, a new one too, keeps it from that until it is answered.
     harmless_notes: tuple[str, ...] = (
         # heights, roofs and looks: no plan shows them, so there is nothing to compare
         "elevation_defaulted", "ceiling_height_defaulted", "ceiling_above_walls", "walls_above_ceiling", "wall_height_defaulted",
         "wall_height_below_standard", "slab_thickness_defaulted", "opening_dimension_defaulted", "opening_detail_skipped",
         "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed",
-        "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
+        "facade_entrance_inferred", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
         # what the check compares itself, on its own evidence
         "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred",
         "floor_boundary_not_inferred", "unpaired_segment", "noise_segments_skipped", "overlapping_wall_lines", "wall_gap_healed",
