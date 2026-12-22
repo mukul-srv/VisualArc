@@ -3,7 +3,7 @@ import { Hint } from "./Hint";
 
 const WHY = {
   checked: "The model was compared with its drawing and nothing is left to check.",
-  to_check: "Places where the model and its drawing may differ. Answer them in Edit plan.",
+  to_check: "Places where the model and its drawing may differ. Answer them on the 2D plan.",
   not_checked: "The model has not been compared with its drawing.",
 } as const;
 
