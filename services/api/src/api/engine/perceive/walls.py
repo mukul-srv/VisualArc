@@ -134,9 +134,15 @@ def _skipped(reason: str) -> Found:
 def _states(names: set[str], settings: Settings) -> dict[str, set[str]]:
     """State word -> the layers read for that state (its own plus the layers naming no state), when the names
     carry more than one state; else empty."""
+    def words(n):
+        return re.split(r"[^A-Z0-9]+", strip_floor_prefix(n, settings).upper())
+    said: dict[tuple, str] = {}  # state -> the first of its words the drawing uses, to name it by
+    for n in sorted(names):
+        for g in settings.layer_state_words:
+            if w := next((w for w in words(n) if w in g), None):
+                said.setdefault(g, w)
     def state(n):
-        words = set(re.split(r"[^A-Z0-9]+", strip_floor_prefix(n, settings).upper()))
-        return next((g[0] for g in settings.layer_state_words if words & set(g)), None)
+        return next((said[g] for g in settings.layer_state_words if set(words(n)) & set(g)), None)
     by = {n: state(n) for n in names}
     seen = sorted({v for v in by.values() if v})
     return {w: {n for n, v in by.items() if v in (None, w)} for w in seen} if len(seen) > 1 else {}
@@ -211,8 +217,9 @@ def find_walls(entities, mm, settings: Settings) -> Found:
             state_note = Issue(
                 code="layer_states_separated", severity="warning",
                 message=f"layers {', '.join(sorted(n for n in named))} hold more than one state of the drawing; "
-                f"only {', '.join(sorted(states[word]))} were read (the most plausible plan), "
-                f"{', '.join(left)} were left out; map the layers under Layer conventions to choose")
+                f"the {word} state was used, the most plausible plan ({', '.join(sorted(states[word]))}), "
+                f"and {', '.join(left)} were left out. Confirm that this is the state to build, or map the layers "
+                "under Layer conventions to choose")
     if state_note is None:
         for chosen in (named, set(layers)):
             r = attempt(chosen)

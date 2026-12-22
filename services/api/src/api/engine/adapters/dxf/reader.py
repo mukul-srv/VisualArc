@@ -30,6 +30,11 @@ from api.engine.adapters.dxf.arcs import (
     snap_markers,
     tessellate,
 )
+from api.engine.adapters.dxf.content import (
+    content_issues,
+    keep_drawn,
+    why_no_plan,
+)
 from api.engine.adapters.dxf.interpret import UNIT_MM, classify_block, dimension_check
 from api.engine.adapters.dxf.split import FloorScope, strip_floor_prefix
 from api.engine.canonical.model import (
@@ -164,14 +169,26 @@ def _infer_boundaries(paired, pieces, rooms, settings: Settings):
     )
 
 
+def _is_swing(v) -> bool:
+    """A door swing among a block's virtual entities: an ARC, or the open ELLIPSE an uneven scale makes of it."""
+    return v.dxftype() == "ARC" or (
+        v.dxftype() == "ELLIPSE" and abs(v.dxf.end_param - v.dxf.start_param) % math.tau > 1e-6)
+
+
+def _swing_centres(insert, mm) -> list[tuple[float, float]]:
+    """Centres of an INSERT's swings (ELLIPSE centres are WCS already)."""
+    return [mm(v.ocs().to_wcs(v.dxf.center) if v.dxftype() == "ARC" else v.dxf.center)
+            for v in insert.virtual_entities() if _is_swing(v)]
+
+
 def _block_rect(e, mm, settings: Settings):
-    """Footprint of an INSERT as a plan rectangle (mm): the extents of its geometry without ARCs
-    (swing symbols). None when empty, flat (a line), or the block is rotated off the axes."""
+    """Footprint of an INSERT as a plan rectangle (mm): the extents of its geometry without
+    swing arcs. None when empty, flat (a line), or the block is rotated off the axes."""
     rot = getattr(e.dxf, "rotation", 0.0) % 90
     if min(rot, 90 - rot) > 1e-6 or _extrusion_issue(e, settings):
         return None
     try:
-        box = ezbbox.extents(v for v in e.virtual_entities() if v.dxftype() != "ARC")
+        box = ezbbox.extents(v for v in e.virtual_entities() if not _is_swing(v))
     except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # a zero-scale block
         return None
     if not box.has_data:
@@ -183,14 +200,13 @@ def _block_rect(e, mm, settings: Settings):
 
 def _recognise(doc, e, k: float, cache: dict, settings: Settings):
     """Block symbol recognition for an INSERT, classified once per (block, scale) from the block definition,
-    so every rotated copy of a block gets the same answer. Non-uniform scaling is not read."""
+    so every rotated or mirrored copy of a block gets the same answer."""
     sx, sy = abs(e.dxf.get("xscale", 1.0)), abs(e.dxf.get("yscale", 1.0))
-    if abs(sx - sy) > settings.block_rel_tolerance * max(sx, sy, 1e-9):
-        return None
-    key = (e.dxf.name, round(sx, 6))
+    key = (e.dxf.name, round(sx, 6), round(sy, 6))
     if key not in cache:
         block = doc.blocks.get(e.dxf.name)
-        cache[key] = None if block is None else classify_block(list(block), e.dxf.name, k * sx, settings)
+        cache[key] = None if block is None else classify_block(
+            list(block), e.dxf.name, k * sx, settings, k * sy)
     return cache[key]
 
 
@@ -403,6 +419,7 @@ def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, settings: Sett
                 raise
         _check_blocks(doc, settings)
         _check_finite(doc)
+        keep_drawn(doc, settings)
         return doc
     except InputError:
         raise
@@ -679,6 +696,8 @@ def _on_plan_layer(entities, settings: Settings) -> bool:
 def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
     """Blocking issue when nothing in the file lies on a layer the reader builds a plan from: a title
     sheet, a detail or a differently layered drawing. Nothing is interpreted."""
+    if why := why_no_plan(doc, settings):
+        return [why]
     if _on_plan_layer(doc.modelspace(), settings):
         return []
     return [
@@ -838,6 +857,7 @@ def read_dxf(
     issues: list[Issue] = []
     if note := getattr(doc, "read_note", None):
         issues.append(Issue(code="dxf_read_tolerantly", severity="warning", message=f"{note}; check the result"))
+    issues += content_issues(doc, settings)
     if overridden:
         issues.append(
             Issue(
@@ -953,7 +973,7 @@ def read_dxf(
             # a block holding an ARC may be a door symbol: evidence only, where a gap is (blocks on a wall,
             # floor or ignored layer are no openings; their expansion is bounded by _check_blocks)
             try:
-                arc_centres += [mm(a.ocs().to_wcs(a.dxf.center)) for a in e.virtual_entities() if a.dxftype() == "ARC"]
+                arc_centres += _swing_centres(e, mm)
             except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # a zero-scale block
                 pass
         elif kind == "ARC" and layer in settings.door_layers:
