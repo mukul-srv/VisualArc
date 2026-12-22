@@ -1,5 +1,7 @@
 "use client";
 
+import { parseCheck } from "../lib/findings";
+import { CheckMark } from "./CheckMark";
 import Link from "next/link";
 import { useState, useRef } from "react";
 import { shortDate, type ProjectSummary, type RecentGeneration, type VersionInfo } from "../lib/projects";
@@ -46,6 +48,7 @@ export function ProjectList({ projects, onDelete, onAdded, busy }: { projects: P
               </span>
               <p className={styles.facts}>
                 <span>{count(p.floor_count, "floor")}</span> · <span>v{p.version}</span> · <span>{shortDate(p.updated_at)}</span>
+                {p.floor_count > 0 && <> · <CheckMark check={parseCheck(p.check)} mine={edit} /></>}
               </p>
               <span className={styles.actions}>
                 {p.floor_count > 0 ? <Link href={hrefs.model(p.id)}>Open</Link> : <span title="Add a floor first" aria-disabled="true">Open (no floors)</span>}

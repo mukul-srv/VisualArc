@@ -37,6 +37,7 @@ import { parseManifest, pickFloor, sortFloors, viewerUrl, type Floor, type Manif
 import { resolveStem } from "@/lib/model-stem";
 import { recentGenerations } from "@/lib/projects";
 import { ViewerNav } from "@/components/ViewerNav";
+import { canonicalCheck, type CheckState } from "@/lib/findings";
 import { MetadataPanel } from "@/components/MetadataPanel";
 import { ProvenancePanel, useCanonical } from "@/components/ProvenancePanel";
 import { MaterialPicker } from "@/components/MaterialPicker";
@@ -234,6 +235,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const [result, setResult] = useState<{ m: Measurement; a: SnapKind; b: SnapKind } | null>(null);
 
   const [manifest, setManifest] = useState<Manifest | null>(null);
+  const [check, setCheck] = useState<CheckState>(); // the drawing check of the whole project; apart from the manifest, so an answer never reloads the models
+  const [soloCheck, setSoloCheck] = useState<CheckState>(); // the same for a standalone model
   const [generationId, setGenerationId] = useState<string | null>(null); // a standalone model (?generation=)
   const [materials, setMaterials] = useState<MaterialMap>({}); // "<floor>/<element>" -> library id
   const materialsRef = useRef<MaterialMap>({});
@@ -314,6 +317,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (!f) return setStatus("error: project has no floors yet");
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
         setManifest(m);
+        setCheck(m.check);
         setMaterials(m.materials ?? {});
         choices.reset(m.furnish_as ?? {});
         m.floors.forEach((f) => editsFor(f.id).reset(m.furniture?.[f.id] ?? []));
@@ -343,7 +347,11 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     if (!roomsUrl || !roomsUrl.includes("/artifacts/glb")) return queueMicrotask(() => setRooms([]));
     let live = true;
     fetchCanonical(canonicalUrl(roomsUrl))
-      .then((c) => live && setRooms(c?.buildings?.[0]?.floors?.[0]?.rooms ?? []))
+      .then((c) => {
+        if (!live) return;
+        setRooms(c?.buildings?.[0]?.floors?.[0]?.rooms ?? []);
+        setSoloCheck(canonicalCheck(c));
+      })
       .catch(() => live && setRooms([]));
     return () => {
       live = false;
@@ -1468,6 +1476,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         choices.reset(m.furnish_as ?? {});
         m.floors.forEach((f) => editsFor(f.id).reset(m.furniture?.[f.id] ?? []));
         views.reset(m.id, m.viewpoints ?? []);
+        setCheck((old) => (JSON.stringify(old) === JSON.stringify(m.check) ? old : m.check));
         if (key(m) === key(manifest)) return;
         lowestMm.current = Math.min(...m.floors.map((x) => x.elevation.value));
         setManifest(m);
@@ -1821,7 +1830,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           name={name}
           walking={walking}
           info={dims !== null ? <ModelInfo dims={dims} floors={floors} notes={viewerNotes({ surroundings: true, staged, skipped: stagedSkipped, limited: stagedLimited, untrimmed: trimSkipped, droppedEdits })} onSheet={openSheet} /> : null}
-          sub={<ViewerNav shared={shared} manifest={manifest} viewing={viewing} standalone={generationId !== null} onSave={saveModel && generationId ? () => saveModel(generationId) : undefined} />}
+          sub={<ViewerNav shared={shared} manifest={manifest} check={manifest ? check : soloCheck} viewing={viewing} standalone={generationId !== null} onSave={saveModel && generationId ? () => saveModel(generationId) : undefined} />}
           shareProject={manifest?.role === "owner" && shared === false && viewing === null ? manifest.id : null}
         />
       )}
