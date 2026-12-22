@@ -68,4 +68,14 @@ test("login offers Forgot password; the reset steps replace the credentials", ()
   expect(code).toContain('autoComplete="one-time-code"');
   expect(code).toContain("New password");
   expect(code).toContain("Reset password");
+  expect(code).toContain("Send a new code");
+  expect(code).toContain('aria-label="Show password"');
+  expect(code).toContain("At least 10 characters.");
+  expect(ask).not.toContain("Send a new code");
+});
+
+test("the register password rule sits behind a help mark, not in the page flow", () => {
+  const html = renderToStaticMarkup(<AuthFormView mode="register" providers={{ github: false, google: false }} next="/" errors={[]} />);
+  expect(html).toMatch(/role="tooltip"[^>]*>At least 10 characters\./);
+  expect(html).not.toContain("<small");
 });
