@@ -8,6 +8,7 @@ import pytest
 import test_roofs
 import test_stairs
 import trimesh
+
 from api import pipeline
 from api.engine import check
 from api.engine.adapters.dxf.reader import read_dxf
