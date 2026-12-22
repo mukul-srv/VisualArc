@@ -9,6 +9,8 @@ import pytest
 
 from api.engine import check_drawing as cd
 from api.engine.adapters.dxf import reader
+from api.engine.adapters.dxf.split import FloorScope
+from api.engine.canonical.model import Column
 from api.engine.edits import EditsRequest
 from api.engine.settings import CHECK
 
@@ -81,10 +83,11 @@ def _draw(**change):
 
 @pytest.fixture
 def read(tmp_path, monkeypatch):
-    """The model of `built`, compared with `drawn` (the same drawing if not given)."""
-    def run(built, drawn=None, **kw):
-        if drawn is not None:
-            monkeypatch.setattr(reader, "check_drawing", lambda _, floor, **k: cd.check_drawing(drawn, floor, **k))
+    """The model of `built`, changed by `alter`, compared with `drawn` (the same drawing if not given)."""
+    def run(built, drawn=None, alter=None, **kw):
+        if drawn is not None or alter is not None:
+            monkeypatch.setattr(reader, "check_drawing", lambda doc, floor, **k: cd.check_drawing(
+                drawn or doc, floor.model_copy(update=alter(floor)) if alter else floor, **k))
         built.saveas(tmp_path / "p.dxf")
         return reader.read_dxf(tmp_path / "p.dxf", 2700, ceiling_height=2700, building_type="residential", **kw)
     return run
@@ -139,7 +142,7 @@ def test_no_dimensions_leaves_the_scale_unproven(read):
     assert _codes(p) == {"scale_not_proven"} and p.check.status == "to_check"
 
 
-@pytest.mark.parametrize("step", ["read", "not_built", "not_drawn", "symbols", "rooms", "scale", "left_over"])
+@pytest.mark.parametrize("step", ["read", "not_built", "not_drawn", "symbols", "rooms", "floors", "scale", "left_over"])
 def test_crash_in_any_step_is_not_checked_and_keeps_the_model(read, monkeypatch, step):
     def crash(*_):
         raise RuntimeError("planted")
@@ -204,3 +207,177 @@ def test_same_input_gives_the_same_check(read):
 def test_a_scale_typed_for_a_pdf_is_not_a_drawing_check(read):
     p = read(_draw(), scale_from_user=True)
     assert p.check.status == "not_checked" and p.check.reason
+
+
+# ---- the model holds something the drawing does not, or lacks something the walls prove ---------------------------------
+def _wall(f, a, b, t=100, id="ghost"):
+    w = f.walls[0]
+    return w.model_copy(update={"id": id, "centreline": w.centreline.model_copy(update={"start": a, "end": b}),
+                                "thickness": w.thickness.model_copy(update={"value": t})})
+
+
+def _box(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def _twice(f):
+    return {"walls": [*f.walls, f.walls[0].model_copy(update={"id": "again"})]}
+
+
+def _ghost_with_corner(f):  # a corner of its own must not vouch for a wall
+    corner = f.junctions[0].model_copy(update={"id": "own", "polygon": _box(4100, 1150, 4300, 1250), "wall_ids": ["ghost"]})
+    return {"walls": [*f.walls, _wall(f, (4100, 1200), (W - T, 1200))], "junctions": [*f.junctions, corner]}
+
+
+def _ghost_on_a_face(f):  # nor a real wall it leans on
+    return {"walls": [*f.walls, _wall(f, (4500, T + 50), (7000, T + 50))]}
+
+
+def _ghost_column(f):
+    return {"columns": [Column(id="ghost", shape="rect", polygon=_box(5000, 1500, 5400, 3500), height=f.walls[0].height,
+                               sources=f.walls[0].sources)]}
+
+
+def _grown_corner(f):
+    n = next(n for n, j in enumerate(f.junctions) if (0, 0) in {(round(x), round(y)) for x, y in j.polygon})
+    grown = f.junctions[n].model_copy(update={"polygon": _box(0, 0, 1500, 1500)})
+    return {"junctions": [*f.junctions[:n], grown, *f.junctions[n + 1:]]}
+
+
+def _crossed_corner(f):
+    j = f.junctions[0]
+    a, b, c, d = j.polygon[:4]
+    return {"junctions": [j.model_copy(update={"polygon": [a, c, b, d]}), *f.junctions[1:]]}
+
+
+def _point_wall(f):
+    return {"walls": [*f.walls, _wall(f, (2000, 2000), (2000, 2000))]}
+
+
+def _lost_wall_id(f):
+    return {"openings": [f.openings[0].model_copy(update={"wall_id": "nope"}), *f.openings[1:]]}
+
+
+def _one_room(f):
+    return {"rooms": [f.rooms[0].model_copy(update={"polygon": _box(T, T, W - T, H - T)})]}
+
+
+def _half_a_floor(f):
+    return {"boundaries": [f.boundaries[0].model_copy(update={"polygon": _box(0, 0, W / 2, H)})]}
+
+
+def _wide_floor(f):
+    return {"boundaries": [f.boundaries[0].model_copy(update={"polygon": _box(0, 0, W + 1000, H)})]}
+
+
+@pytest.mark.parametrize(("alter", "code", "at"), [
+    (_twice, "wall_twice", None),
+    (_ghost_with_corner, "built_not_drawn", (6000, 1200)),
+    (_ghost_on_a_face, "built_not_drawn", (5750, 250)),
+    (_ghost_column, "built_not_drawn", (5200, 2500)),
+    (_grown_corner, "built_not_drawn", (800, 800)),
+    (_crossed_corner, "solid_not_valid", None),
+    (_point_wall, "wall_without_length", (2000, 2000)),
+    (_lost_wall_id, "opening_without_wall", None),
+    (_one_room, "rooms_joined", (4050, 2500)),
+    (lambda f: {"rooms": f.rooms[:1]}, "space_without_room", None),
+    (lambda f: {"boundaries": []}, "floor_missing", None),
+    (_half_a_floor, "floor_missing", (6000, 2500)),
+    (_wide_floor, "floor_beyond_walls", (8500, 2500)),
+    (lambda f: {"slabs": []}, "slab_differs", None),
+])
+def test_altered_model_is_never_checked(read, alter, code, at):
+    doc = _draw()
+    for e in doc.modelspace().query("TEXT"):  # no label may be needed to find it
+        doc.modelspace().delete_entity(e)
+    assert read(doc).check.status == "checked"
+    p = read(doc, alter=alter)
+    assert p.check.status == "to_check" and code in _codes(p)
+    assert at is None or _near(p, code, *at), [(f.code, f.position) for f in p.check.findings]
+
+
+@pytest.mark.parametrize("radius", [150, 200, 260, 400])
+def test_a_column_must_stand_where_it_is_drawn(read, radius):
+    doc = _draw()
+    doc.modelspace().add_circle((5500, 2500), radius, dxfattribs={"layer": "A-COLS"})
+    p = read(doc)
+    assert len(_floor(p).columns) == 1 and p.check.status == "checked"
+    p = read(doc, alter=lambda f: {"columns": []})
+    assert _near(p, "drawn_not_built", 5500, 2500)
+    p = read(doc, alter=lambda f: {"columns": [f.columns[0].model_copy(update={"centre": (5500, 1500)})]})
+    assert _near(p, "drawn_not_built", 5500, 2500) and _near(p, "built_not_drawn", 5500, 1500)
+
+
+# ---- walls on a layer nobody read as walls ------------------------------------------------------------------------------
+def _with_partition(layer, t=100, x1=W - T):
+    doc = _draw()
+    for y in (1000, 1000 + t):
+        doc.modelspace().add_line((4100, y), (x1, y), dxfattribs={"layer": layer})
+    return doc
+
+
+def _thick_line(doc):
+    doc.modelspace().add_lwpolyline([(4100, 1050), (W - T, 1050)], dxfattribs={"layer": "NEW-PART", "const_width": 100})
+
+
+def _curve(doc):
+    for r in (2000, 2100):
+        doc.modelspace().add_arc((W - T, T), r, 95, 178, dxfattribs={"layer": "NEW-PART"})
+        doc.modelspace().add_arc((W - T, T), r, 178, 179.5, dxfattribs={"layer": "NEW-PART"})
+
+
+def _one_line(doc):
+    doc.modelspace().add_line((4100, 1050), (W - T, 1050), dxfattribs={"layer": "INNER PARTITION"})
+
+
+@pytest.mark.parametrize("doc", [
+    *(pytest.param(_with_partition(layer), id=layer) for layer in (
+        "GRID-WALLS", "TEXTURED WALLS", "HATCHED WALLS", "A-ANNO-WALL", "DIMMED", "FURNITURE", "DEFPOINTS", "A-FLOR",
+        "A-COLS", "A-ROOF", "A-FLOR-STRS", "A-BALC", "PARTITIONS", "NEW-PART")),
+    pytest.param(_with_partition("NEW-PART", x1=5250), id="short"),
+    pytest.param(_with_partition("NEW-PART", t=450), id="thick"),
+])
+def test_partition_on_any_layer_is_reported(read, doc):
+    p = read(doc)
+    if p.check is not None:  # some of these layers mean something else to the reader, which may refuse the plan
+        assert p.check.status == "to_check"
+        assert any(_near(p, c, 5900, 1100, 2000) for c in ("wall_like_lines_unread", "drawn_not_built")), p.check.findings
+
+
+@pytest.mark.parametrize("add", [_thick_line, _curve, _one_line])
+def test_wall_drawn_another_way_is_reported(read, add):
+    doc = _draw()
+    add(doc)
+    p = read(doc)
+    assert p.check.status == "to_check" and _near(p, "wall_like_lines_unread", 6000, 1300, 2000), p.check.findings
+
+
+def _bed(msp):
+    msp.add_lwpolyline(_box(4600, 600, 6600, 2100), close=True, dxfattribs={"layer": "FURNITURE"})
+    msp.add_lwpolyline(_box(4700, 700, 5100, 1900), close=True, dxfattribs={"layer": "FURNITURE"})
+
+
+def _boards(msp):  # evenly spaced lines are a floor finish or treads
+    for n in range(12):
+        msp.add_line((4300, 500 + 150 * n), (7600, 500 + 150 * n), dxfattribs={"layer": "FINISH"})
+
+
+@pytest.mark.parametrize("add", [_bed, _boards])
+def test_what_is_no_wall_does_not_spoil_a_right_model(read, add):
+    doc = _draw()
+    add(doc.modelspace())
+    p = read(doc)
+    assert p.check.findings == [] and p.check.status == "checked"
+
+
+def test_walls_outside_the_chosen_floor_are_reported(read):
+    doc = _draw()
+    msp = doc.modelspace()
+    scope = FloorScope(frozenset(e.dxf.handle for e in msp), (0, 0), ())
+    msp.add_lwpolyline(_box(20000, 0, 22000, 1500), close=True, dxfattribs={"layer": "FURNITURE"})
+    p = read(doc, scope=scope)
+    assert p.check.findings == [] and p.check.status == "checked"
+    for r in (0, 200):
+        msp.add_lwpolyline(_box(30000 + r, r, 36000 - r, 5000 - r), close=True, dxfattribs={"layer": "A-WALL"})
+    p = read(doc, scope=scope)
+    assert p.check.status == "to_check" and "outside_floors" in _codes(p)
