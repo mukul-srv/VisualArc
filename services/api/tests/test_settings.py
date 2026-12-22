@@ -347,6 +347,22 @@ def test_defaults_match_document_08():
             ("opening_glass", ("#9fd0e6", 0.1)),
             ("ceiling", ("#f4f4f0", 0.95)),
         ),
+        "check_tolerance_mm": 1.0,
+        "wall_min_size_mm": 1.0,
+        "floor_repair_rel_tol": 0.01,
+        "hidden_version_share": 0.3,
+        "hidden_version_reach": 0.001,
+        "opening_marker_reach_mm": 300.0,
+        "opening_marker_turn_deg": 5.0,
+        "read_symbols": True,
+        "door_leaf_mm": (350.0, 1300.0),
+        "symbol_reach_mm": 100.0,
+        "symbol_width_mm": (400.0, 6000.0),
+        "symbol_arc_min_deg": 20.0,
+        "symbol_arc_min_points": 6,
+        "symbol_panel_mm": (10.0, 60.0),
+        "symbol_slider_door_mm": 1700.0,
+        "symbol_panel_share": (0.35, 1.1, 0.2, 0.75),
     }
     with pytest.raises(dataclasses.FrozenInstanceError):
         DEFAULTS.tolerance_mm = 1.0
@@ -401,8 +417,8 @@ def _dxf(tmp_path: Path, wall_layer: str, notes: int = 0) -> Path:
     msp = doc.modelspace()
     for a, b in [((0, 0), (1000, 0)), ((0, 200), (1000, 200))]:
         msp.add_line(a, b, dxfattribs={"layer": wall_layer})
-    for _ in range(notes):
-        msp.add_line((0, 900), (10, 900), dxfattribs={"layer": "NOTES"})
+    for n in range(notes):  # apart: an exact copy counts once
+        msp.add_line((0, 900 + n), (10, 900 + n), dxfattribs={"layer": "NOTES"})
     path = tmp_path / "t.dxf"
     doc.saveas(path)
     return path
