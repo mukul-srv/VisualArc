@@ -15,7 +15,7 @@ import re
 import shutil
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from api.access import INVITE_DAYS
 from api.bakes import delete_bakes
@@ -79,14 +79,20 @@ def _purge(db, now: datetime, found: dict[str, list[str]]) -> None:
     # abandoned uploads (G8): no model built from them, no job running on them; the files go as orphans below
     used = select(1).where(GenerationRow.request["upload_id"].astext == UploadRow.id)
     in_job = select(1).where(JobRow.request["upload_id"].astext == UploadRow.id, JobRow.status.in_(("queued", "running")))
-    stale = (UploadRow.created_at < cutoff) & ~used.exists() & ~in_job.exists()
+    # legacy generations (no stored request) cannot say which upload they came from: their owner's uploads stay
+    legacy = select(1).where((GenerationRow.owner_id == UploadRow.owner_id) & (
+        GenerationRow.request.is_(None) | (func.jsonb_typeof(GenerationRow.request) == "null")))
+    in_floor = _floor_uploads(db)
+    stale = ((UploadRow.created_at < cutoff) & ~used.exists() & ~in_job.exists() & ~legacy.exists()
+             & UploadRow.id.not_in(in_floor))
     found["uploads"] = list(db.scalars(select(UploadRow.id).where(stale)))
     if found["uploads"]:
         db.execute(delete(UploadRow).where(stale))
 
 
 def _export_orphans(root, known_gens: set[str], day: datetime, month: datetime) -> list[str]:
-    """exports/{generation_id}/{key}.{fmt}: the folder of a gone model, and cache files not rebuilt for a month.
+    """exports/{generation_id}/{key}.{fmt}: the folder of a gone model, and cache files last written over a month ago
+    (age is the file's mtime, the write time; reads do not refresh it).
     Loose files directly in exports/ are the old flat layout; they go after a day."""
     out: list[str] = []
     for e in root.iterdir() if root.is_dir() else []:
@@ -99,6 +105,12 @@ def _export_orphans(root, known_gens: set[str], day: datetime, month: datetime) 
             else:
                 out += [f"{e.name}/{f.name}" for f in e.iterdir() if f.is_file() and _old(f, month)]
     return out
+
+
+def _floor_uploads(db) -> set[str]:
+    """Upload ids that a project floor (current or in a saved version) still regenerates from."""
+    docs = [*db.scalars(select(ProjectRow.data)), *db.scalars(select(ProjectVersionRow.snapshot))]
+    return {u for d in docs for f in d.get("floors", []) if (u := (f.get("request") or {}).get("upload_id"))}
 
 
 def _used_underlays(db) -> set[str]:

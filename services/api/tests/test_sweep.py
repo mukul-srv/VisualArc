@@ -246,3 +246,21 @@ def test_abandoned_uploads_are_swept_after_30_days_used_ones_stay(_data):
     assert sweep()["uploads"] == [old]
     sweep(apply=True)
     assert _files(_data) == {f"{young}.dxf", f"{used}.dxf"}
+
+
+def test_uploads_behind_legacy_generations_or_project_floors_are_not_swept(_data):
+    from api.db import GenerationRow, ProjectRow, UserRow
+    legacy_owner, floor_owner, other, in_floor, plain = (new_id() for _ in range(5))
+    old = datetime.now(UTC) - timedelta(days=40)
+    with session() as db, db.begin():
+        for uid in (legacy_owner, floor_owner, other):
+            db.add(UserRow(id=uid, email=f"{uid}@example.com", display_name="u"))
+        db.flush()
+        db.add(UploadRow(id=in_floor, blob_key=f"{in_floor}.dxf", owner_id=floor_owner, created_at=old))
+        db.add(UploadRow(id=plain, blob_key=f"{plain}.dxf", owner_id=other, created_at=old))
+        legacy_up = new_id()
+        db.add(UploadRow(id=legacy_up, blob_key=f"{legacy_up}.dxf", owner_id=legacy_owner, created_at=old))
+        db.add(GenerationRow(id=new_id(), blob_prefix="generations/x", owner_id=legacy_owner, request=None))
+        db.add(ProjectRow(id=new_id(), owner_id=floor_owner,
+                          data={"floors": [{"request": {"upload_id": in_floor}}]}))
+    assert sweep()["uploads"] == [plain]
