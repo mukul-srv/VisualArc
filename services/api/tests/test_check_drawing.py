@@ -6,6 +6,8 @@ from dataclasses import replace
 
 import ezdxf
 import pytest
+from ezdxf.math import Matrix44
+from shapely.geometry import Polygon, box
 
 from api.engine import check_drawing as cd
 from api.engine.adapters.dxf import reader
@@ -142,7 +144,7 @@ def test_no_dimensions_leaves_the_scale_unproven(read):
     assert _codes(p) == {"scale_not_proven"} and p.check.status == "to_check"
 
 
-@pytest.mark.parametrize("step", ["read", "not_built", "not_drawn", "symbols", "rooms", "floors", "scale", "left_over"])
+@pytest.mark.parametrize("step", ["read", "not_built", "not_drawn", "symbols", "rooms", "floors", "scale", "left_over", "not_used"])
 def test_crash_in_any_step_is_not_checked_and_keeps_the_model(read, monkeypatch, step):
     def crash(*_):
         raise RuntimeError("planted")
@@ -426,7 +428,10 @@ def test_one_length_written_twice_does_not_prove_the_scale(read):
 
 
 @pytest.mark.parametrize(("text", "found"), [
-    ("9000 TYP", True), ("9000 mm TYP", True), ("29'-6\" TYP.", True), ("8000 TYP", False), ("8000 (MIN)", False), ("3 STEPS", False), ("1/2 TYP", False)])
+    ("9000 TYP", True), ("9000 mm TYP", True), ("29'-6\" TYP.", True), ("8000 TYP", False), ("8000 (MIN)", False), ("3 STEPS", False), ("1/2 TYP", False),
+    ("CLEAR 9000", True), ("APPROX. 9000", True), ("L=9000", True), ("= 9000", True), ("9000 TYP 2", True), ("9000 (3 BAYS)", True),
+    ("3 x 3000", True), ("<> TYP", False), ("CLEAR 8000", False), ("4 x 2000", False), ("8.0", False), ("CLEAR 8.0", False),
+    ("SEE NOTE", False), ("EQ", False)])
 def test_a_number_among_words_may_contradict_the_scale(read, text, found):
     doc = _draw()
     _dimension(doc, (0, H + 900), (W, H + 900), text)
@@ -595,6 +600,103 @@ def test_another_built_floor_of_the_file_is_not_left_out(read):
     assert _near(p, "outside_floors", 50000, 2000, 3000)
 
 
+# ---- the user's own changes ------------------------------------------------------------------------------------------------
+def test_a_door_moved_by_the_user_is_no_finding_and_must_be_built(read):
+    doc = _draw()
+    f = _floor(read(doc))
+    door = next(o for o in f.openings if o.kind == "door").span
+    ops = _ops(read(doc), "set_opening", start=(door.start[0], door.start[1] + 100), end=(door.end[0], door.end[1] + 100))
+    assert read(doc, edits=ops).check.findings == []
+    assert _near(read(doc, edits=ops, alter=_span(-400, -400)), "edit_not_built", 4050, 2550)
+
+
+def test_a_door_the_user_made_a_window_must_be_one_in_the_model(read):
+    doc = _draw()
+    ops = _ops(read(doc), "set_opening", kind="window")
+    ok = read(doc, edits=ops)
+    assert {o.kind for o in _floor(ok).openings} == {"window"} and ok.check.findings == []
+    back = _openings(lambda x: [o.model_copy(update={"kind": "door"}) if o.span.start[0] == o.span.end[0] else o for o in x])
+    assert _near(read(doc, edits=ops, alter=back), "edit_not_built", 4050, 2450)
+
+
+def _inner(change):
+    return lambda f: {"walls": [w.model_copy(update=change(w)) if w.centreline.start[0] == w.centreline.end[0] and
+                                1000 < w.centreline.start[0] < 7000 else w for w in f.walls]}
+
+
+@pytest.mark.parametrize("t", [100, 250])
+def test_a_wall_must_get_the_thickness_the_user_gave_it(read, t):
+    doc = _draw()
+    ops = _ops(read(doc), "set_wall", thickness=400)
+    assert read(doc, edits=ops).check.findings == []
+    assert "edit_not_built" in _codes(read(doc, edits=ops, alter=_inner(lambda w: {"thickness": w.thickness.model_copy(update={"value": float(t)})})))
+
+
+def test_a_wall_the_user_moved_must_stand_at_its_new_place(read):
+    doc = _draw(door=None)
+    wall = next(w for w in _floor(read(doc)).walls if w.centreline.start[0] == w.centreline.end[0] == 4050).centreline
+    ops = _ops(read(doc), "set_wall", start=(4650, wall.start[1]), end=(4650, wall.end[1]))
+    assert "edit_not_built" not in _codes(read(doc, edits=ops))
+    back = _inner(lambda w: {"centreline": wall})
+    assert _near(read(doc, edits=ops, alter=back), "edit_not_built", 4650, 2500)
+    gone = lambda f: {"walls": [w for w in f.walls if w.centreline.start[0] != 4650]}
+    assert _near(read(doc, edits=ops, alter=gone), "edit_not_built", 4650, 2500)
+
+
+def test_a_door_does_not_get_lost_when_the_user_moves_its_wall(read):
+    doc = _draw()
+    wall = next(w for w in _floor(read(doc)).walls if w.centreline.start[0] == w.centreline.end[0] == 4050).centreline
+    ops = _ops(read(doc), "set_wall", start=(4650, wall.start[1]), end=(4650, wall.end[1]))
+    shut = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.kind != "door"]})
+    assert "symbol_without_opening" in _codes(shut)
+
+
+def test_a_wall_taken_away_does_not_excuse_the_wall_that_crossed_it(read):
+    doc, built = _draw(), _draw()
+    for y in (1000, 1100):
+        for x0, x1 in ((3000, 4000), (4100, 5000)):
+            _line(doc, (x0, y), (x1, y), "A-WALL")
+    ops = _ops(read(built), "remove_wall")
+    p = read(built, drawn=doc, edits=ops)
+    lines = {s.dxf.handle for s in doc.modelspace().query("LINE") if {s.dxf.start.y, s.dxf.end.y} in ({1000}, {1100})}
+    named = {r.entity_handle for f in p.check.findings if f.code == "drawn_not_built" for r in f.sources}
+    assert len(lines) == 4 and lines <= named  # the wall on both sides of the one taken away
+
+
+# ---- rooms, corners, notes -------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("text", "at"), [("ATELIER", (9500, 2500)), ("SAUNA", (1500, 1500))])
+def test_a_room_name_without_its_own_room_is_a_finding(read, text, at):
+    doc = _draw()
+    doc.modelspace().add_text(text, height=150, dxfattribs={"layer": "A-ANNO-TEXT"}).set_placement(at)
+    assert read(doc).check.status == "to_check"
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+def test_a_corner_door_stands_in_the_wall_its_open_leaf_is_not_drawn_along(read, turn):
+    def draw(marker):
+        doc = _draw(door=None)
+        if marker:
+            _pline(doc, _box(*marker), "A-DOOR", close=True)
+        doc.modelspace().add_arc((4100, 200), 900, 0, 90, dxfattribs={"layer": "A-DOOR"})
+        _line(doc, (4100, 200), (5000, 200), "A-DOOR")
+        return _turned(doc, turn)
+    inner, outer = (4000, 200, 4100, 1100), (4100, 0, 5000, 200)
+    assert read(draw(inner)).check.findings == []
+    assert {"symbol_without_opening"} <= _codes(read(draw(outer), drawn=draw(None)))
+
+
+def test_a_double_door_that_opens_the_other_way_is_found(read):
+    doc = _draw(door=(1700, 3500))
+    _double_door(doc)
+    p = read(doc, alter=_with(lambda o: {"swing": None}))
+    assert p.check.findings == []  # the model says nothing about how it opens
+    single = _floor(read(_hung(_draw()))).openings
+    swing = next(o.swing for o in single if o.swing)
+    way = "-x" if swing.opens_toward == "+x" else "+x"
+    wrong = read(doc, alter=_with(lambda o: {"swing": swing.model_copy(update={"opens_toward": way})}))
+    assert "door_swing_differs" in _codes(wrong)
+
+
 # ---- what is no fault ----------------------------------------------------------------------------------------------------
 def test_the_middle_line_of_a_wall_is_no_window(read):
     doc = _draw(door=None)
@@ -674,3 +776,210 @@ def test_content_nobody_sees_is_no_finding(read):
         msp.add_line(e.dxf.start, e.dxf.end, dxfattribs={"layer": e.dxf.layer})
     p = read(doc)
     assert len(_floor(p).walls) == 5 and p.check.findings == [] and p.check.status == "checked"
+
+
+# ---- the guardrail: whatever is planted, the model is never `checked` ---------------------------------------------------
+def _line(doc, a, b, layer, **more):
+    doc.modelspace().add_line(a, b, dxfattribs={"layer": layer} | more)
+
+
+def _pline(doc, pts, layer, close=False, **more):
+    doc.modelspace().add_lwpolyline(pts, close=close, dxfattribs={"layer": layer} | more)
+
+
+def _plant_wall(doc, layer):
+    for x in (5500, 5600):
+        _line(doc, (x, T), (x, H - T), layer)
+
+
+def _plant_one_line_wall(doc, layer):
+    _line(doc, (5500, T), (5500, H - T), layer)
+
+
+def _plant_round_column(doc, layer):
+    doc.modelspace().add_circle((5200, 1500), 200, dxfattribs={"layer": layer})
+
+
+def _plant_square_column(doc, layer):
+    _pline(doc, _box(5000, 1000, 5400, 1400), layer, close=True)
+
+
+def _plant_hatched_column(doc, layer):
+    doc.modelspace().add_hatch(dxfattribs={"layer": layer}).paths.add_polyline_path(_box(5000, 1000, 5400, 1400), is_closed=True)
+
+
+def _plant_pier(doc, layer):
+    for x in (6200, 6500):
+        _line(doc, (x, 2000), (x, 2300), layer)
+
+
+def _plant_two_walls(doc, layer):  # one line each, at the step of a stair
+    for y in (2000, 2280):
+        _line(doc, (4100, y), (6000, y), layer)
+
+
+def _plant_dimension(doc, layer):
+    _dimension(doc, (0, H + 900), (W, H + 900), "CLEAR 9000", layer)
+
+
+def _plant_treads(doc, layer):
+    for n in range(12):
+        _line(doc, (4500, 700 + n * 280), (5500, 700 + n * 280), layer)
+    for x in (4500, 5500):
+        _line(doc, (x, 700), (x, 700 + 11 * 280), layer)
+
+
+def _plant_glass(doc, layer):  # the middle line of a whole wall, between its ends
+    _line(doc, (T, H - 100), (W - T, H - 100), layer)
+
+
+def _plant_jambs(doc, layer):
+    for x in (5000, 5900):
+        _line(doc, (x, H - T), (x, H), layer)
+
+
+def _plant_triangle_door(doc, layer):
+    _pline(doc, [(5000, H - T), (5000, H - T - 900), (5900, H - T)], layer)
+
+
+def _plant_open_leaf(doc, layer):
+    _line(doc, (5000, H - T), (5636, H - T - 636), layer)
+
+
+def _plant_swing(doc, layer):
+    _pline(doc, [(5000, H - T), (5000, H - T - 900)], layer)
+    doc.modelspace().add_arc((5000, H - T), 900, 270, 0, dxfattribs={"layer": layer})
+
+
+def _plant_door_block(doc, layer):
+    if "TUER_90" not in doc.blocks:
+        b = doc.blocks.new("TUER_90")
+        b.add_line((0, 0), (0, -900))
+        b.add_arc((0, 0), 900, 270, 0)
+    doc.modelspace().add_blockref("TUER_90", (5000, H - T), dxfattribs={"layer": layer})
+
+
+def _plant_annex(doc, layer):  # 2 m beside the plan, with a door gap
+    for r in (0, 150):
+        a, b, c, d = 10000 + r, r, 13000 - r, 3000 - r
+        _pline(doc, [(a, 1900), (a, d), (c, d), (c, b), (a, b), (a, 1000)], layer)
+
+
+def _plant_narrow_annex(doc, layer):
+    for r in (0, 150):
+        _pline(doc, _box(10000 + r, r, 12100 - r, 3000 - r), layer, close=True)
+
+
+def _plant_one_line_annex(doc, layer):
+    _pline(doc, _box(10000, 0, 13000, 3000), layer, close=True)
+
+
+PLANTED = [f for name, f in sorted(globals().items()) if name.startswith("_plant_")]
+
+
+def _turned(doc, deg):
+    for e in doc.modelspace() if deg else ():
+        e.transform(Matrix44.z_rotate(math.radians(deg)))
+    return doc
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize("layer", ["A-WALL", "0", "GLASS", "STRUCT", "TREPPE", "XYZ"])
+@pytest.mark.parametrize("plant", PLANTED)
+def test_whatever_is_planted_in_the_drawing_is_never_checked(read, plant, layer, turn):
+    drawn = _draw()
+    plant(drawn, layer)
+    p = read(_turned(_draw(), turn), drawn=_turned(drawn, turn))
+    assert p.check.status == "to_check"
+    assert sum(f.code == "drawn_not_used" for f in p.check.findings) <= 1
+
+
+def _openings(change):
+    return lambda f: {"openings": change(f.openings)}
+
+
+def _rooms(change):
+    return lambda f: {"rooms": [change(f.rooms[0]), *f.rooms[1:]]}
+
+
+def _half(r):
+    (x0, y0, x1, y1) = Polygon(r.polygon).bounds
+    left = Polygon(r.polygon).intersection(box(x0, y0, (x0 + x1) / 2, y1))
+    return r.model_copy(update={"polygon": list(left.exterior.coords)[:-1]})
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize("alter", [
+    _rooms(_half), _rooms(lambda r: r.model_copy(update={"name": "Bath"})), lambda f: {"rooms": f.rooms[1:]}, lambda f: {"rooms": f.rooms[:1]},
+    _openings(lambda x: x[1:]), _openings(lambda x: x[:1]), lambda f: {"walls": f.walls[1:]}, lambda f: {"boundaries": []},
+    _with(lambda o: {"kind": "window", "swing": None}), _with(lambda o: {"kind": "door"}, "window")])
+def test_whatever_is_damaged_in_the_model_is_never_checked(read, alter, turn):
+    assert read(_turned(_draw(), turn), alter=alter).check.status == "to_check"
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize("change", [
+    {"inner": False, "door": None}, {"extra": True}, {"door": None}, {"window": None}, {"door": (3300, 4200)}, {"door": (2000, 3200)},
+    {"door_layer": "A-GLAZ", "window_layer": "A-DOOR"}, {"t": 150}, {"labels": ("BATH", "BEDROOM")}, {"k": 1.25}], ids=str)
+def test_whatever_is_wrong_in_the_model_is_never_checked(read, change, turn):
+    assert read(_turned(_draw(**change), turn), drawn=_turned(_draw(), turn)).check.status == "to_check"
+
+
+def _swing_door(doc, leaf, layer="A-DOOR"):
+    doc.modelspace().add_arc((4100, 2000), 900, 0, 90, dxfattribs={"layer": layer})
+    leaf(doc, layer)
+
+
+def _double_door(doc):
+    for y, a, b in ((1700, 0, 90), (3500, 270, 0)):
+        doc.modelspace().add_arc((4100, y), 900, a, b, dxfattribs={"layer": "A-DOOR"})
+        _line(doc, (4100, y), (5000, y), "A-DOOR")
+
+
+def _sill(doc):
+    _pline(doc, [(950, 0), (950, -50), (2550, -50), (2550, 0)], "A-GLAZ")
+
+
+def _wall_hatch(doc):
+    h = doc.modelspace().add_hatch(dxfattribs={"layer": "A-WALL-PATT"})
+    h.paths.add_polyline_path(_box(4000, 200, 4100, 2000), is_closed=True)
+
+
+def _axes(doc):
+    for x in (100, 4050, 7900):
+        _line(doc, (x, -1500), (x, 6500), "0", linetype="CENTER")
+        _line(doc, (x, -1500), (x, 6500), "GRID")
+
+
+def _tiles(doc):
+    for i in range(1, 14):
+        _line(doc, (T, T + i * 300), (3900, T + i * 300), "TILES")
+
+
+CLEAN = {
+    "plain": (lambda d: None, {}),
+    "leaf as a line": (lambda d: _swing_door(d, lambda d, l: _line(d, (4100, 2000), (5000, 2000), l)), {}),
+    "leaf as a rectangle": (lambda d: _swing_door(d, lambda d, l: _pline(d, _box(4100, 1960, 5000, 2000), l, close=True)), {}),
+    "double door": (_double_door, {"door": (1700, 3500)}),
+    "sheet frame": (lambda d: [_pline(d, _box(-r, -r, 14000 + r, 9000 + r), "FRAME", close=True) for r in (3000, 3200)], {}),
+    "kerbs": (lambda d: [_line(d, (x, 0), (x, H), "SITE") for x in (9000, 9200)], {}),
+    "outer sill": (_sill, {}),
+    "glass lines": (lambda d: [_line(d, (1000, y), (2500, y), "A-GLAZ") for y in (70, 130)], {}),
+    "sofa": (lambda d: _pline(d, _box(4500, 500, 6500, 1400), "A-FURN", close=True), {}),
+    "kitchen": (lambda d: _pline(d, _box(200, 200, 800, 3000), "KITCHEN", close=True), {}),
+    "shower": (lambda d: [_pline(d, _box(200 + r, 3900 + r, 1100 - r, 4800 - r), "SANITARY", close=True) for r in (0, 80)], {}),
+    "wall hatch": (_wall_hatch, {}),
+    "axes": (_axes, {}),
+    "tiles": (_tiles, {}),
+}
+
+
+@pytest.mark.parametrize("turn", [0, 30, 45])
+@pytest.mark.parametrize("name", CLEAN)
+def test_an_ordinary_drawing_is_checked(read, name, turn):
+    add, change = CLEAN[name]
+    doc = _draw(**change)
+    add(doc)
+    p = read(_turned(doc, turn))
+    assert len(_floor(p).openings) == 2
+    assert p.check.findings == [] and p.check.status == "checked"

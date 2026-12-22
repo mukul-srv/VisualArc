@@ -38,8 +38,14 @@ def test_every_fixture_model_passes(name):
     if pipeline.has_blocking(project):
         pytest.skip("no model without the floor split or layer choice")
     assert _problems(project) == []
-    assert project.check.status == "not_checked" and project.check.reason
-    assert project.check.floors[0].scale > 0
+    assert project.check.completed and project.check.floors[0].scale > 0
+
+
+@pytest.mark.parametrize("name", ["a", "b", "c", "d", "diagonal", "g", "openings", "roofs"])
+def test_a_right_fixture_only_lacks_the_proof_of_its_scale(name):
+    path = INPUT / f"fixture_{name}.dxf"
+    assert [f.code for f in _read(path.name).check.findings] == ["scale_not_proven"]
+    assert read_dxf(path, 3000, ceiling_height=2700, scale_ratio=1.0).check.status == "checked"
 
 
 def test_status_is_derived():

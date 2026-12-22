@@ -163,6 +163,12 @@ class CheckThresholds:
     )
     garden_words: tuple[str, ...] = ("GARDEN", "PATIO", "YARD")  # never built, so their label outside every room is right
     label_max_chars: int = 40  # longer text is a note, not a name
+    name_max_words: int = 3  # a text of more words that holds no room word is a note
+    title_words: tuple[str, ...] = (  # of the drawing or its surroundings, not of a room
+        "PLAN", "FLOOR", "LEVEL", "SCALE", "SECTION", "ELEVATION", "NOTES", "DRAWING", "FFL", "SSL", "STREET", "ENTRANCE",
+        "GRUNDRISS", "GESCHOSS", "ERDGESCHOSS", "OBERGESCHOSS", "MASSSTAB", "SCHNITT", "ANSICHT", "PLANTA", "ESCALA", "CORTE",
+        "ПЛАН", "ЭТАЖ", "ЕТАЖ", "МАСШТАБ", "МАЩАБ",
+    )
     letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
     machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
     note_reach_mm: float = 1200.0  # a note such as SLIDING DOOR stands this close to what it names
@@ -212,12 +218,16 @@ class CheckThresholds:
         "wall_end_caps_consumed", "wall_fragments_merged", "corner_square_inferred", "single_line_walls_used", "polyline_width_ignored",
         "arc_tessellated", "arc_treated_straight", "arc_unpaired", "block_exploded", "block_element_inferred", "block_symbol_recognised",
         "opening_from_block", "opening_cut_into_wall", "unmarked_gap_bridged", "opening_symbol_ignored", "window_from_inner_lines",
-        "door_swing_not_found", "room_name_defaulted", "room_name_ambiguous", "room_names_from_text", "room_label_unplaced",
+        "door_swing_not_found", "room_name_defaulted", "room_names_from_text", "room_label_unplaced", "room_name_ambiguous",
         "dimension_text_unreadable", "dimension_unit_interpreted",
         # nothing of the plan is lost
         "duplicates_counted_once", "hidden_content_not_built", "cad_tags_ignored", "degenerate_segment",
         # the user's own choice
         "units_user_provided", "units_overridden", "scale_user_provided", "layer_ignored_by_user",
+    )
+    # notes about a mark on a door or window layer: harmless only when the check found the opening of that mark in the model
+    opening_mark_notes: tuple[str, ...] = (
+        "opening_marker_outside_wall", "opening_marker_without_gap", "unsupported_opening_block", "orphan_door_swing", "door_swing_ambiguous",
     )
 
 
