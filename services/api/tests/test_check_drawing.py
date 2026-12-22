@@ -10,7 +10,7 @@ import pytest
 from api.engine import check_drawing as cd
 from api.engine.adapters.dxf import reader
 from api.engine.adapters.dxf.split import FloorScope
-from api.engine.canonical.model import Column
+from api.engine.canonical.model import Column, Issue
 from api.engine.edits import EditsRequest
 from api.engine.settings import CHECK
 
@@ -381,3 +381,31 @@ def test_walls_outside_the_chosen_floor_are_reported(read):
         msp.add_lwpolyline(_box(30000 + r, r, 36000 - r, 5000 - r), close=True, dxfattribs={"layer": "A-WALL"})
     p = read(doc, scope=scope)
     assert p.check.status == "to_check" and "outside_floors" in _codes(p)
+
+
+# ---- doubts of the reader ------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("code", "status"), [
+    *((c, "to_check") for c in (
+        "opening_marker_mismatch", "opening_marker_without_gap", "opening_spans_multiple_gaps", "multiple_opening_markers",
+        "opening_host_mismatch", "partial_wall_gap", "gap_closed_by_jamb_pair", "opening_marker_outside_wall",
+        "opening_exceeds_wall_height", "invalid_opening_marker", "wall_layers_hidden", "plan_only_in_paper_space", "units_conflict",
+        "units_implausible", "invalid_floor_boundary", "hidden_walls_built", "plan_read_from_paper", "units_inferred",
+        "floor_boundary_repaired", "layer_states_separated", "a_code_of_tomorrow")),
+    *((c, "checked") for c in ("cad_tags_ignored", "unmapped_layer", "roof_type_unknown", "units_user_provided")),
+])
+def test_a_doubt_of_the_reader_keeps_the_model_from_checked(read, monkeypatch, code, status):
+    real = cd.check_drawing
+    note = Issue(code=code, severity="warning", message="planted", sources=[])
+    monkeypatch.setattr(reader, "check_drawing", lambda *a, issues, **k: real(*a, issues=[*issues, note], **k))
+    p = read(_draw())
+    assert p.check.status == status and [f.message for f in p.check.findings] == ["planted"] * (status == "to_check")
+
+
+def test_an_edit_that_was_not_applied_excuses_nothing(read):
+    doc = _draw()
+    for y in (2500, 2600):
+        doc.modelspace().add_line((T, y), (4000, y), dxfattribs={"layer": "A-WALL"})
+    ops = EditsRequest.model_validate({"edits": [{"op": "remove_wall", "id": "e1", "target": {
+        "start": [T, 2550], "end": [4000, 2550], "thickness": 100, "handles": ["FFFF1"]}}]}).edits
+    p = read(_draw(), drawn=doc, edits=ops)
+    assert {"drawn_not_built", "reader_note"} <= _codes(p)

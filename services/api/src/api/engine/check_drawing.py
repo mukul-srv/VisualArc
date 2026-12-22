@@ -250,7 +250,9 @@ class _Run:
         self.doc, self.floor, self.k, self.offset, self.handles = doc, floor, scale, offset, handles
         self.wall_layers, self.opening_layers, self.read_by_shape = wall_layers, opening_layers, read_by_shape
         self.scale_proven, self.slabs_wanted, self.issues = scale_proven, slabs_wanted, issues
-        self.edits, self.s, self.c = edits, settings, limits
+        missed = {r.entity_handle for i in issues if i.code in ("edit_target_missing", "edit_wall_not_built") for r in i.sources}
+        self.edits = {e.id: e for e in edits if e.id not in missed}  # an edit that did not take effect excuses nothing
+        self.s, self.c = settings, limits
         self.end = time.perf_counter() + limits.max_seconds
         self.findings: list[CheckFinding] = []
         self.layers: dict[str, str | None] = {}
@@ -483,7 +485,7 @@ class _Run:
     def edit_zones(self):
         """Where the user changed the model: a difference there is their decision, not a reading error."""
         zones = []
-        for e in self.edits:
+        for e in self.edits.values():
             for x in (e, getattr(e, "target", None)):
                 if x is None or not hasattr(x, "start"):
                     continue
@@ -507,9 +509,14 @@ class _Run:
         for layer, refs in sorted(self.d.hidden.items()):
             self.add("hidden_layer_used", f"Objects on \"{layer}\" are hidden in the drawing but were read ({len(refs)}). "
                      "Check that they belong to this plan.", None, refs)
-        for i in self.issues:
-            if i.code == "layer_states_separated" or i.severity == "blocking":
-                self.add("reader_note", i.message, None, i.sources)
+        def own(i: Issue) -> bool:  # the door of a wall the user took away
+            return i.code == "edit_opening_removed" and any(
+                r.entity_handle in self.edits and self.edits[r.entity_handle].op == "remove_wall" for r in i.sources)
+
+        doubts = [i for i in self.issues if i.severity == "blocking" or i.code not in self.c.harmless_notes and not own(i)]
+        for group in _grouped(doubts, lambda i: i.code).values():
+            more = f" ({len(group)} notes like this)" if len(group) > 1 else ""
+            self.add("reader_note", group[0].message + more, None, [r for i in group for r in i.sources])
 
     # ---- 1. drawn but not built --------------------------------------------------------------------------------------
     def not_built(self) -> None:
@@ -931,7 +938,7 @@ class _Run:
         return {w for w in hit if not any(w != x and f" {w} " in f" {x} " for x in hit)}
 
     def rooms(self) -> None:
-        renamed = [Point(e.point) for e in self.edits if e.op == "rename_room"]
+        renamed = [Point(e.point) for e in self.edits.values() if e.op == "rename_room"]
         rooms = [(r, Polygon(r.polygon, r.holes)) for r in self.floor.rooms]
         labels = [(t, w) for t in self.d.texts if len(t.text) <= self.c.label_max_chars and (w := self.words(t.text))]
         outside = [Polygon(b.polygon) for b in self.floor.balconies]
