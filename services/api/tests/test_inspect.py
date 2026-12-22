@@ -4,6 +4,7 @@ from pathlib import Path
 
 import ezdxf
 import pytest
+from ezdxf import bbox
 
 from api.cli import main
 from api.engine.adapters.dxf.inspect import build_inventory
@@ -78,3 +79,19 @@ def test_inspect_malformed_insunits_is_clean_exit_3(tmp_path: Path, raw: str) ->
     with pytest.raises(SystemExit) as e:
         main(["inspect", str(_with_insunits(tmp_path, raw))])
     assert e.value.code == 3
+
+
+def test_entities_that_cannot_be_measured_do_not_stop_the_inventory(tmp_path: Path) -> None:
+    doc = ezdxf.new("R2018", setup=False)
+    msp = doc.modelspace()
+    msp.add_line((0, 0), (5000, 3000))
+    doc.blocks.new("DOOR").add_line((0, 0), (900, 0))
+    msp.add_blockref("DOOR", (100, 100), dxfattribs={"xscale": 0, "yscale": 0, "zscale": 0})
+    dim = msp.add_linear_dim((0, 500), (0, 0), (5000, 0))
+    dim.render()
+    dim.dimension.dxf.discard("text_midpoint")
+    with pytest.raises((AttributeError, ZeroDivisionError)):  # ezdxf's own whole-sheet call fails on these
+        bbox.extents(msp)
+    inv = build_inventory(tmp_path / "broken.dxf", doc=doc)
+    assert inv["extents"] == {"min": [0.0, 0.0, 0.0], "max": [5000.0, 3000.0, 0.0]}
+    assert inv["entity_counts"] == {"DIMENSION": 1, "INSERT": 1, "LINE": 1}

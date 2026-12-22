@@ -253,18 +253,21 @@ def _explode_plan_inserts(entities, plan_layers: frozenset[str], settings: Setti
     return out, issues
 
 
-def _coord_max(entities) -> float:
-    """The largest absolute coordinate, entity by entity: one that cannot be expanded (a zero-scale INSERT,
-    a DIMENSION without its text point) is skipped here and reported by the reader."""
-    most = 0.0
+def entity_extents(entities, fast: bool = False):
+    """The extents of each entity, one by one: one that cannot be expanded (a zero-scale INSERT, a DIMENSION
+    without its text point) is skipped here and reported by the reader."""
     for e in entities:
         try:
-            ext = ezbbox.extents([e], fast=True)
+            ext = ezbbox.extents([e], fast=fast)
         except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):
             continue
         if ext.has_data:
-            most = max(most, *(abs(v) for v in (*ext.extmin, *ext.extmax)))
-    return most
+            yield ext
+
+
+def _coord_max(entities) -> float:
+    """The largest absolute coordinate."""
+    return max((abs(v) for ext in entity_extents(entities, fast=True) for v in (*ext.extmin, *ext.extmax)), default=0.0)
 
 
 def _check_blocks(doc, settings: Settings) -> None:
