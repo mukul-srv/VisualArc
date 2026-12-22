@@ -23,8 +23,8 @@ export function pendingCopy(p: Pending): { label: string; text: string; confirmL
 /** A new email needs a free slot; changing an existing collaborator's role does not. */
 export function addBlocked(info: AccessInfo, email: string): string | null {
   const e = email.trim().toLowerCase();
-  const exists = [...info.collaborators, ...info.invites].some((x) => x.email === e);
-  const used = info.collaborators.length + info.invites.length;
+  const exists = info.collaborators.some((x) => x.email === e);
+  const used = info.collaborators.length;
   if (!exists && used >= info.max_collaborators)
     return `Limit of ${info.max_collaborators} collaborators reached. Remove someone to invite more.`;
   return null;
@@ -67,11 +67,8 @@ export function AccessPanel({ projectId }: { projectId: string }) {
 
   const link = info?.link_token ? `${window.location.origin}${viewerUrl(projectId, undefined, undefined, info.link_token)}` : null;
   const blocked = info ? addBlocked(info, email) : null;
-  const used = info ? info.collaborators.length + info.invites.length : 0;
-  const rows = info ? [
-    ...info.collaborators.map((c) => ({ email: c.email, label: `${c.display_name} <${c.email}>`, role: c.role, canComment: c.can_comment })),
-    ...info.invites.map((i) => ({ email: i.email, label: `${i.email} (invited, not registered yet)`, role: i.role, canComment: i.can_comment })),
-  ] : [];
+  const used = info ? info.collaborators.length : 0;
+  const rows = info ? info.collaborators.map((c) => ({ email: c.email, label: c.email, role: c.role, canComment: c.can_comment })) : [];
   const known = rows.some((r) => r.email === email.trim().toLowerCase()); // changed in the list, not by the add form
   return (
     <section aria-label="Sharing">
