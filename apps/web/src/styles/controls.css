@@ -249,17 +249,18 @@ ul[aria-label="Floors"] > li { padding: 12px; background: var(--raised); border:
 .finding-pin.finding-pin { position: absolute; min-width: 24px; width: auto; height: 24px; min-height: 24px; padding: 0 6px; transform: translate(-50%, -50%); border-radius: 12px; border: 1px solid var(--warn); background: var(--raised); color: var(--ink); font: 600 11px/1 var(--mono); }
 .finding-pin.finding-pin::before, .finding-pin.finding-pin::after { display: none; }
 .finding-pin.finding-pin[aria-pressed="true"] { z-index: 1; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.findings { flex: 0 1 280px; min-width: 0; max-height: max(360px, calc(100dvh - 260px)); overflow-y: auto; font: 13px/18px var(--ui); }
+.findings { flex: 1 1 232px; max-width: 300px; min-width: 0; max-height: max(360px, calc(100dvh - 260px)); overflow-y: auto; font: 13px/18px var(--ui); }
 .findings:focus:not(:focus-visible) { outline: none; }
 .findings > .check-mark { font: 12px/18px var(--mono); color: var(--ink-2); }
 .findings small { display: block; margin-top: 4px; color: var(--ink-2); }
+.findings [role="group"] small { margin: 0; }
 .findings ol, .findings ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .findings li { padding: 8px 0; border-top: 1px solid var(--hair); }
-.findings ol [role="group"] { display: flex; flex-wrap: wrap; gap: 8px; padding-left: 28px; }
+.findings ol [role="group"] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-left: 28px; }
 .findings .finding-text { display: flex; justify-content: flex-start; align-items: baseline; gap: 8px; width: 100%; padding: 4px 8px; text-align: left; font: inherit; white-space: normal; overflow-wrap: anywhere; }
 .findings .finding-text b { flex: none; min-width: 12px; font: 600 11px/18px var(--mono); color: var(--ink-2); }
 .findings [data-selected] .finding-text b { color: var(--accent); }
 .findings ul li { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--ink-2); overflow-wrap: anywhere; }
 .findings details { margin-top: 8px; border-top: 1px solid var(--hair); }
 .findings summary { padding: 8px 0; font: 12px/18px var(--mono); color: var(--ink-2); cursor: pointer; }
-@media (max-width: 720px) { .findings { flex-basis: 100%; max-height: none; } }
+@media (max-width: 720px) { .findings { flex-basis: 100%; max-width: none; max-height: none; } }

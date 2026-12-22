@@ -317,7 +317,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     }
     for (const f of open) { // the drawn lines each finding is about
       ctx.strokeStyle = f === pick ? color.accent : themeColor("warn");
-      ctx.lineWidth = f === pick ? 3 : 2;
+      ctx.lineWidth = f === pick ? 5 : 3;
       ctx.beginPath();
       for (const s of data.source.segments) if (s.handle && f.handles.includes(s.handle)) path([[s.p[0], s.p[1]], [s.p[2], s.p[3]]], false);
       ctx.stroke();
@@ -636,7 +636,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         </div>
       )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <div ref={box} style={{ position: "relative", flex: "1 1 480px", minWidth: 0, height: "max(360px, calc(100dvh - 260px))", lineHeight: 0 }}>
+        <div ref={box} style={{ position: "relative", flex: "4 1 340px", minWidth: 0, height: "min(110vw, max(360px, calc(100dvh - 260px)))", lineHeight: 0 }}>
         <canvas ref={canvas} width={Math.round(size.w * dpr)} height={Math.round(size.h * dpr)} tabIndex={0} onKeyDown={onKey} aria-label="Editable plan (Tab selects, arrows nudge, Delete removes)" style={{ background: "var(--raised)", width: size.w, height: size.h, display: "block", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)} />
         {view && !drag && chips(labels, committed).map((c) => { // room names read from the picture, offered inside the room they fall in

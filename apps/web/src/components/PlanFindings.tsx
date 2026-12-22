@@ -41,6 +41,7 @@ export function FindingsList({ check, open, confirmed, answers, allOps, sel, onS
             <li key={i} data-selected={sel === i || undefined}>
               <button type="button" className="finding-text" aria-pressed={sel === i} onClick={() => onSel(i)}><b>{i + 1}</b><span>{f.message}</span></button>
               <div role="group" aria-label={`Answer finding ${i + 1}`}>
+                {answers[i].length > 0 && <small>Make it</small>}
                 {answers[i].map((a) => <button key={a.label} type="button" data-size="s" disabled={off} onClick={() => onAnswer(a.ops)}>{a.label}</button>)}
                 <button type="button" data-size="s" data-variant="ghost" disabled={off} onClick={() => onAnswer([ignoreOp(nextId(allOps), f)])}>Ignore</button>
               </div>
