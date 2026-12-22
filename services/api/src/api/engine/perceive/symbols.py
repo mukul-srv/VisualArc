@@ -90,7 +90,7 @@ def _swings(v, ref: SourceRef, mm, settings: Settings) -> list[Swing]:
         return []
     pts = [mm(p) for p in (make_path(v).flattening(0.01 * v.dxf.radius) if kind == "ARC" else make_path(v).flattening(1.0)
                            if kind == "ELLIPSE" else make_path(v).control_vertices())]
-    if kind != "ARC" and len(pts) < settings.symbol_arc_min_points:
+    if len(pts) < (3 if kind == "ARC" else settings.symbol_arc_min_points):  # an arc too flat to have a turn has two
         return []
     if (circle := _circle(pts[0], pts[len(pts) // 2], pts[-1])) is None:
         return []
