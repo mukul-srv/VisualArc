@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { generateJob } from "./jobs";
@@ -27,6 +27,8 @@ const root = path.resolve(__dirname, "../../../..");
 const ORIGIN = "http://localhost:3000";
 let server: ChildProcess;
 let base: string;
+vi.setConfig({ testTimeout: 60_000 }); // every test here starts real parser processes
+
 let api: typeof import("./api");
 let afterAllRestore = () => {};
 let dataDir = "";
@@ -141,7 +143,7 @@ test("success path: openings fixture -> viewer-loadable GLB with metadata", asyn
   const report = await fetch(`${base}/api/v1/generations/${gen.generation_id}/artifacts/report`);
   expect(await report.text()).toContain("# Verification report");
   expect((await fetch(`${base}/api/v1/generations/${gen.generation_id}/artifacts/secret`)).status).toBe(404);
-}, 60_000);
+});
 
 test("review: a draft stores nothing and reports blocking issues; accept generates", async () => {
   const jobs = await import("./jobs");
@@ -163,7 +165,7 @@ test("review: a draft stores nothing and reports blocking issues; accept generat
   const accepted = await jobs.generateJob({ upload_id: up.upload_id, building_type: "commercial" }, undefined, fetch, 50);
   expect(accepted.ok).toBe(true);
   expect((await recent()).length).toBe(before + 1);
-}, 60_000);
+});
 
 test("plan editing: the overlay feeds the editor model, a saved edit is replayed, a blocking edit saves nothing", async () => {
   const jobs = await import("./jobs");
@@ -204,7 +206,7 @@ test("plan editing: the overlay feeds the editor model, a saved edit is replayed
   const after = await load();
   expect(after.edits).toHaveLength(1);
   expect(after.model.openings).toHaveLength(model!.openings.length - 1);
-}, 60_000);
+});
 
 test("2-floor project: create, add floors, manifest, each floor GLB sits at its elevation", async () => {
   const { parseManifest, sortFloors } = await import("./project");
@@ -231,7 +233,7 @@ test("2-floor project: create, add floors, manifest, each floor GLB sits at its 
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3); // the elevation is the base: slab and walls start there
   }
-}, 60_000);
+});
 
 test("consolidated DXF: preflight lists floors, generation blocks, confirm creates a 2-floor project", async () => {
   const { parseManifest, sortFloors } = await import("./project");
@@ -257,7 +259,7 @@ test("consolidated DXF: preflight lists floors, generation blocks, confirm creat
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3);
   }
-}, 60_000);
+});
 
 test("failure paths: non-DXF rejected cleanly; unknown upload and generation are 404", async () => {
   const bad = await api.uploadDxf(new Blob(["not a dxf at all"]));
@@ -307,7 +309,7 @@ test("changing a parameter regenerates the floor and the served GLB changes (rea
   expect(surface((await loadGlb(api.glbUrl(gid1))).scene)).toBeCloseTo(0.4, 3); // ...the finished floor rises with the 400 mm slab
   const p = await projects.getParameters(pid);
   expect(p).toMatchObject({ ok: true, slab_thickness: { value: 400, source: "user_provided" } });
-}, 60_000);
+});
 
 // --- the viewer's own logic on real engine output (real server, real GLB) ---
 async function generated(name: string, extra: Record<string, unknown> = {}) {
