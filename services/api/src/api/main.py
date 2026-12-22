@@ -53,6 +53,11 @@ def check_secrets() -> None:
             raise RuntimeError("AUTH_COOKIE_SECURE must be true (ENV=production)")
         if verification.required() and not mail.configured():
             raise RuntimeError("SMTP_HOST must be set while email verification is required (ENV=production)")
+        if not verification.required():
+            raise RuntimeError("REQUIRE_EMAIL_VERIFICATION=0 is not allowed (ENV=production): register would answer 409 "
+                               "for an existing email and reveal accounts")
+        if not os.environ.get("DATABASE_URL"):
+            raise RuntimeError("DATABASE_URL must be set (ENV=production): the default is a dev credential")
         if hops == 0 and os.environ.get("ALLOW_NO_PROXY") != "1":
             raise RuntimeError("TRUSTED_PROXY_HOPS must be set (ENV=production): 0 collapses every client onto the proxy's "
                                "address and breaks per-client rate limits; set ALLOW_NO_PROXY=1 only when no proxy is in front")
