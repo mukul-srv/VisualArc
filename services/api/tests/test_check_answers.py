@@ -150,7 +150,10 @@ def test_a_share_link_shows_the_status(client, tmp_path, found):  # noqa: F811
     assert anon.get(f"{P}/{pid}", params={"share": token}).json()["check"] == {"status": "to_check", "open": 2, "confirmed": 0}
 
 
-def test_a_floor_saved_before_the_check_is_not_checked(client, tmp_path):  # noqa: F811
+def test_a_floor_saved_before_the_check_is_not_checked(client, tmp_path, monkeypatch):  # noqa: F811
+    real = projects.load_canonical_dict
+    for mod in (projects, plan_overlay):
+        monkeypatch.setattr(mod, "load_canonical_dict", lambda blob: {k: v for k, v in real(blob).items() if k != "check"})
     pid, fid = _project(client, tmp_path)
     assert _checks(client, pid, fid) == ("not_checked", 0, 0)
     with session() as db, db.begin():
