@@ -22,8 +22,8 @@ const FORM_RESOLVABLE = ["units_missing", "floor_split_unconfirmed"];
 /** True when the drawing's size looks wrong for its units: the form then offers the units override. */
 export const unitsDoubtful = (pre: Pick<Preflight, "issues">) =>
   pre.issues.some((i) => DOUBTFUL.includes(i.code));
-// scale_unconfirmed / units_corrected: the size was asked or worked out, and the real unit can be chosen instead
-const DOUBTFUL = ["units_implausible", "units_overridden", "units_corrected", "scale_unconfirmed"];
+// scale_unconfirmed / units_corrected / units_inferred: the size was asked or worked out, and the real unit can be chosen instead
+const DOUBTFUL = ["units_implausible", "units_overridden", "units_corrected", "units_inferred", "scale_unconfirmed"];
 
 // Blocking issues a wrong unit can cause (walls too thin or too small to pair)
 const UNIT_SYMPTOMS = ["no_walls", "overlapping_wall_lines"];

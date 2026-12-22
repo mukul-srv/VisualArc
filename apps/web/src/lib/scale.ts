@@ -1,4 +1,5 @@
 import type { DrawingScale, Issue } from "./api";
+import { UNITS } from "./params";
 
 // Presentation of the drawing's scale (real size / size in the drawing's units). The engine decides it; nothing here
 // reads geometry beyond measuring the two points the user clicked.
@@ -36,6 +37,10 @@ export function commonScale(list: (DrawingScale | null | undefined)[]): DrawingS
 /** The engine's best guess when it asks for the scale. */
 export const suggestedScale = (issues: Issue[]): number | null =>
   parseRatio(issues.find((i) => i.code === "scale_unconfirmed")?.suggestions?.find((s) => s.kind === "scale")?.value ?? "");
+
+/** The unit the drawing makes sense in, when the engine has to ask for it. */
+export const suggestedUnit = (issues: Issue[]): string | null =>
+  issues.flatMap((i) => i.suggestions ?? []).find((s) => s.kind === "units" && (UNITS as readonly string[]).includes(s.value))?.value ?? null;
 
 /** The ratio that makes the clicked distance (plan mm, drawn at `planRatio`) measure `realMm`. */
 export function measuredRatio(planRatio: number, a: [number, number], b: [number, number], realMm: number): number | null {

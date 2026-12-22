@@ -3,6 +3,7 @@ import { listProjects, type ProjectSummary } from "../lib/projects";
 import { existingProjectId } from "../lib/upload-intake";
 import { isGenerationId, type Preflight, type Presets } from "../lib/api";
 import { BUILDING_TYPES, UNITS, unitsDoubtful, type FormValues } from "../lib/params";
+import { suggestedUnit } from "../lib/scale";
 import { bboxSize, type SplitRow } from "../lib/split";
 import { HELP } from "../lib/help";
 import { Hint } from "./Hint";
@@ -94,22 +95,32 @@ export function UploadForm(p: Props) {
       </label>
     </>
   );
+  const needsUnit = pre.needs.includes("units");
+  const unitRead = pre.issues.some((i) => i.code === "units_inferred");
+  const unitTip = suggestedUnit(pre.issues);
   const kept = rows.filter((r) => !r.exclude);
 
   return (
     <>
-      {(pre.needs.includes("units") || unitsDoubtful(pre)) && (
+      {(needsUnit || unitsDoubtful(pre)) && (
+        <>
         <label style={block}>
-          {pre.needs.includes("units")
+          {needsUnit
             ? "What unit was this drawing made in?"
+            : unitRead
+            ? "The drawing names no unit, so it was worked out from its dimensions. If you know another one is right, choose it:"
             : "The drawing's size looks wrong for the units in its header. If you know the real unit, choose it (it replaces the header):"}{" "}
           <select id="f-units" value={form.units} onChange={(e) => setForm({ ...form, units: e.target.value, scaleRatio: "" })}>
-            <option value="">{pre.needs.includes("units") ? "select (required)" : "keep the header's units"}</option>
+            <option value="">{needsUnit ? "select (required)" : unitRead ? "keep the unit worked out" : "keep the header's units"}</option>
             {UNITS.map((u) => (
               <option key={u}>{u}</option>
             ))}
           </select>
         </label>
+        {unitTip && form.units !== unitTip && (
+          <button type="button" data-size="s" onClick={() => setForm({ ...form, units: unitTip, scaleRatio: "" })}>Use {unitTip}</button>
+        )}
+        </>
       )}
       {splitting && (
         <>

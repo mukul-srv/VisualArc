@@ -48,6 +48,15 @@ test("General shows only the check button; building type sits in More options (R
   expect(html.match(/<input[^>]*value="commercial"[^>]*>/)?.[0]).not.toContain("checked");
 });
 
+test("the unit the drawing makes sense in is one tap away, never chosen silently", () => {
+  const issue = { code: "units_missing", severity: "blocking" as const, message: "m", sources: [], suggestions: [{ kind: "units" as const, value: "cm", label: "use units cm" }] };
+  const p = pre({ needs: ["units"], issues: [issue] });
+  expect(render(p)).toContain("Use cm</button>");
+  expect(render(p)).not.toMatch(/<option[^>]*selected[^>]*>cm/);
+  expect(render(p, { ...form, units: "cm" })).not.toContain("Use cm</button>");
+  expect(render(pre({ issues: [{ ...issue, code: "units_inferred", severity: "warning", suggestions: [] }] }))).toContain("keep the unit worked out");
+});
+
 test("units question appears in General only when the DXF lacks units", () => {
   expect(general(render(pre()))).not.toContain("What unit was this drawing made in?");
   const g = general(render(pre({ needs: ["units"] })));
