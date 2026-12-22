@@ -174,8 +174,25 @@ class CheckThresholds:
     building_mm: tuple[float, float] = (2000.0, 100_000.0)  # the longest side of one floor
     # Left over: double lines as far apart as the faces of a wall, on a layer nobody read as walls
     pair_min_mm: float = 1500.0
-    lone_space_mm: float = 2000.0  # a space this wide, closed by double lines on a notes layer beside the plan, is a building
+    lone_space_mm: float = 1500.0  # a space this wide, closed by double lines on a notes layer beside the plan, is a building
+    door_gap_mm: float = 1200.0  # a door gap this wide leaves such a space closed
     pair_joined_min_mm: float = 1000.0  # the same where the line starts at a wall that was built
+    sill_mm: float = 300.0  # the sill or the opened sash of a window reaches this far from its wall
+    axis_linetypes: tuple[str, ...] = ("*CENTER*", "*DASHDOT*", "*DASH_DOT*", "*MITTE*", "*EIXO*")
+    # How a word of a layer or block name starts that says its lines are no part of the building. Everything else that the
+    # model does not show is reported (`drawn_not_used`), so a word belongs here only if no wall, opening or stair is drawn under it.
+    harmless_words: tuple[str, ...] = (
+        "FURN", "MOEB", "MÖB", "MOB", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "TABLE", "DESK", "CARPET", "RUG",
+        "FIXT", "SANI", "SANR", "PLUMB", "PFIX", "LOUCA", "LOUÇA", "САНТЕХ", "TOILET", "SINK", "BATHTUB", "SHOWER", "BASIN",
+        "EQPM", "EQUIP", "APPL", "KITCHEN", "KÜCHE", "CASE", "ELEC", "LITE", "LIGHT", "POWR", "HVAC", "MECH",
+        "AXIS", "AXES", "ACHSE", "EIXO", "EJE", "ОСИ", "GRID", "ANNO", "NOTE", "TEXT", "SYMB", "TAG", "LEGEND", "COTA", "BEMASS",
+        "TITLE", "TTLB", "BORDER", "SHEET", "LOGO", "SCHRIFTFELD", "CARIMBO", "MARGEN", "MARGEM", "NORTH", "VIEWPORT", "VPORT",
+        "AREA", "FLOR", "FINISH", "TILE", "PAVE", "PISO", "CLNG", "CEILING",
+        "SITE", "KERB", "CURB", "ROAD", "PLOT", "PROPERTY", "PLANTS", "PLANTING", "TREE", "LANDSC", "GRASS", "VEGET", "CARS", "PEOPLE",
+    )
+    harmless_blocks: tuple[str, ...] = ("BED", "WC", "TUB", "COUCH", "STOVE", "FRIDGE", "LAVATORY", "WARDROBE", "ARMCHAIR")
+    stair_words: tuple[str, ...] = ("STAIR", "STRS", "TREPP", "ESCAL", "ESCAD", "SCALA", "STEP", "TREAD", "ЛЕСТН", "TUER", "TÜR",
+                                    "FENST", "PUERTA", "PORTE", "FENETRE", "GLAS", "GLAZ", "VIDR", "ДВЕР", "ОКН")
     # Words in a layer name that say walls or columns, with the "wall" words of Settings.layer_name_hints
     solid_words: tuple[str, ...] = (
         "PARTITION", "PARTICION", "PARTICIÓN", "TABIQUE", "WAND", "WÄNDE", "WAENDE", "MAUER", "MUR", "CLOISON", "PARETE", "PARETI",

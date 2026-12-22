@@ -22,7 +22,7 @@ import numpy as np
 from ezdxf import path as ezpath
 from shapely import STRtree
 from shapely.geometry import LineString, MultiPoint, Point, Polygon
-from shapely.ops import unary_union
+from shapely.ops import polygonize, unary_union
 from shapely.prepared import prep
 
 from api.engine.adapters.dxf.split import strip_floor_prefix
@@ -66,6 +66,9 @@ class _Seg:
     group: int  # the top-level entity it came from
     run: int = 0  # the smooth line or curve it is a piece of
     curved: bool = False
+    block: str = ""  # the names of the blocks it is drawn in, the innermost last
+    axis: bool = False  # drawn in the linetype of an axis
+    fill: bool = False  # the edge of a hatch
 
     @property
     def length(self) -> float:
@@ -265,6 +268,12 @@ class _Run:
         self.end = time.perf_counter() + limits.max_seconds
         self.findings: list[CheckFinding] = []
         self.layers: dict[str, str | None] = {}
+        self.blocks: tuple[str, ...] = ()  # the blocks around the entity that is being read
+        self.quiet: dict[str, bool] = {}
+        self.ignored = {strip_floor_prefix(r.layer, settings).upper() for i in issues if i.code == "layer_ignored_by_user"
+                        for r in i.sources if r.layer}
+        self.told: set[SourceRef] = set()  # what a finding with a place already names
+        self.left: list[_Seg] = []  # lines inside a wall that say nothing certain
 
     def tick(self) -> None:
         if time.perf_counter() > self.end:
@@ -274,7 +283,9 @@ class _Run:
         self.findings.append(CheckFinding(
             code=code, message=message, floor_id=self.floor.id,
             position=None if at is None else (round(at[0], 1), round(at[1], 1)),
-            sources=list(dict.fromkeys(refs))[: self.s.unmapped_ref_cap]))
+            sources=(refs := list(dict.fromkeys(refs)))[: self.s.unmapped_ref_cap]))
+        if at is not None:
+            self.told.update(refs)
 
     def all(self) -> str | None:
         own = self.read(lambda h: self.handles is None or h in self.handles)
@@ -313,7 +324,7 @@ class _Run:
         self.edit_zones()
         self.trust_notes()
         for step in (self.not_built, self.not_drawn, self.symbols, self.rooms, self.floors, self.scale,
-                     self.left_over):
+                     self.left_over, self.not_used):
             self.tick()
             step()
         self.findings = self.grouped()
@@ -359,6 +370,23 @@ class _Run:
     def annotation(self, layer: str) -> bool:
         return any(fnmatchcase(layer, p) for p in self.s.auto_skip_layer_patterns)
 
+    def harmless(self, s: _Seg) -> bool:
+        """Whether a line says itself that it is no part of the building: by its layer, its block or its linetype. A name
+        that also speaks of a wall, a column, a stair or an opening does not."""
+        def says(name: str) -> bool:
+            words = re.findall(r"[^\W_]+", name)
+            return any(w.startswith(self.c.harmless_words) for w in words) and not self.building(name)
+
+        if s.layer not in self.quiet:
+            self.quiet[s.layer] = s.layer in self.s.floor_layers | self.s.roof_layers or s.layer in self.ignored or (
+                self.annotation(s.layer) and not self.named(s.layer)) or says(s.layer)
+        return s.axis or self.quiet[s.layer] or any(
+            says(b) or set(re.findall(r"[^\W\d_]+", b)) & set(self.c.harmless_blocks) and not self.building(b) for b in s.block.split("|") if b)
+
+    def building(self, name: str) -> bool:
+        return self.named(name) or any(w in name for w, _ in (*self.s.layer_name_hints, *self.s.block_name_hints)) or any(
+            w in name for w in self.c.stair_words)
+
     def read(self, wanted) -> _Drawing:
         d = _Drawing()
         for n, e in enumerate(self.doc.modelspace()):
@@ -366,6 +394,7 @@ class _Run:
                 self.tick()
             try:
                 if wanted(e.dxf.handle):
+                    self.blocks = ()
                     self.entity(d, e, n, e.dxf.layer, None, 0)
             except _OutOfTime:
                 raise
@@ -405,6 +434,7 @@ class _Run:
                 name = e.dxf.name.upper()
                 d.group_kind[group] = next((k for w, k in self.s.block_name_hints if w in name), None)
             parts = e.multi_insert() if e.mcount > 1 else [e]
+            around, self.blocks = self.blocks, (*self.blocks[:depth], e.dxf.name.upper())
             for part in parts:
                 for a in part.attribs:
                     self.entity(d, a, group, raw, top or e, depth + 1)
@@ -417,6 +447,7 @@ class _Run:
                     except Exception:  # noqa: BLE001 - as in read()
                         d.unread.append((v.dxftype(), self.mm(e.dxf.insert), ref))
                 d.unread += [(x.dxftype(), self.mm(e.dxf.insert), ref) for x in failed if x.dxftype() not in _NO_GEOMETRY]
+            self.blocks = around
         elif kind in _TEXTS:
             raw = e.plain_text() if kind != "ATTRIB" else e.dxf.text
             text = " ".join(raw.split())
@@ -476,6 +507,7 @@ class _Run:
         if width:  # its two edges, as if they were drawn
             areas = [LineString(pts).buffer(width / 2, cap_style="flat", join_style="mitre") for pts in lines if len(pts) > 1]
             lines = [list(r.coords) for a in areas for g in getattr(a, "geoms", [a]) for r in (g.exterior, *g.interiors)]
+        fill, blocks, axis = e.dxftype() in ("HATCH", "MPOLYGON"), "|".join(self.blocks), self.axis(e)
         for pts in lines:
             pieces = [(a, b) for a, b in pairwise(pts) if math.dist(a, b) > self.s.tolerance_mm]
             runs: list[list[tuple[Pt, Pt]]] = []
@@ -486,7 +518,13 @@ class _Run:
                     runs.append([(a, b)])
             for run in runs:
                 d.runs += 1
-                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1) for a, b in run]
+                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis, fill) for a, b in run]
+
+    def axis(self, e) -> bool:
+        name = e.dxf.get("linetype", "BYLAYER").upper()
+        if name == "BYLAYER" and self.doc.layers.has_entry(layer := e.dxf.get("layer", "0")):
+            name = self.doc.layers.get(layer).dxf.get("linetype", "").upper()
+        return any(fnmatchcase(name, p) for p in self.c.axis_linetypes)
 
     def arc(self, d: _Drawing, e, layer, ref, group) -> None:
         true = e.dxftype() == "ARC"
@@ -602,6 +640,13 @@ class _Run:
         self.proof = self.wall_segs + columns + [
             s for s in self.d.arcs if self.role(s.layer) == "wall" or s.layer in self.s.column_layers]
         self.proof_tree = STRtree([LineString([s.a, s.b]) for s in self.proof])
+        f = self.floor
+        self.steps = unary_union([Polygon(x.polygon).buffer(self.t) for x in (*f.stairs, *f.ramps, *f.balconies)])
+        rows = self.outside([s for s in self.treads(self.outside(self.wall_segs + columns, self.built))], self.steps)
+        for near in _clusters([LineString([s.a, s.b]) for s in rows], self.s.tread_spacing_mm[1]):
+            s = rows[near[len(near) // 2]]
+            self.add("steps_not_built", f"{len(near)} wall lines at equal steps are not in the model. They may be walls or a stair.",
+                     _on(s.a, s.b, s.length / 2), [rows[i].ref for i in near])
         for parts in self.stray(self.wall_segs + columns):
             total = sum(p.length for p in parts)
             longest = max(parts, key=lambda p: p.length)
@@ -630,7 +675,14 @@ class _Run:
         return [g for g in parts if sum(p.length for p in g) >= self.c.stub_mm]  # less is an overshoot of the pen
 
     def not_treads(self, segs: list[_Seg]) -> list[_Seg]:
-        """`segs` without the steps of a stair: at least four lines of one length, side by side at equal steps."""
+        """`segs` without the steps of a stair, which are one finding of their own."""
+        steps = {id(s) for s in self.treads(segs)}
+        return [s for s in segs if id(s) not in steps]
+
+    def treads(self, segs: list[_Seg]) -> list[_Seg]:
+        """At least four lines of one length, side by side at equal steps."""
+        if len(segs) < self.c.treads_min:
+            return []
         lo, hi = self.s.tread_spacing_mm
         steps: set[int] = set()
         tree = STRtree([LineString([s.a, s.b]) for s in segs])
@@ -651,7 +703,7 @@ class _Run:
                     found.append(next_one[0])
                 if len(found) >= self.c.treads_min:
                     steps.update(found)
-        return [s for i, s in enumerate(segs) if i not in steps]
+        return [segs[i] for i in sorted(steps)]
 
     # ---- 2. built but not drawn --------------------------------------------------------------------------------------
     def along(self, a: Pt, b: Pt, tol: float, proof: bool = False) -> list[Span]:
@@ -958,7 +1010,7 @@ class _Run:
             kind = role if role in ("door", "window", "either") else self.d.group_kind.get(s.group)
             if kind in ("door", "window", "either"):
                 by_kind.setdefault(kind, []).append(s)
-            elif not self.annotation(s.layer) and s.layer not in self.s.floor_layers:
+            elif not self.harmless(s):
                 inner.append(s)
         out = []
         swing_points = [Point(p) for s in self.d.swings for p in (s.centre, *s.ends)]
@@ -996,14 +1048,19 @@ class _Run:
                     if min(p[1], self.walls[w].length) - max(p[0], 0.0) < self.c.opening_min_mm and not all(
                             len(self.wall_tree.query(Point(q), predicate="dwithin", distance=self.c.symbol_gap_mm)) for q in (s.a, s.b)):
                         continue  # past the wall's end, and it does not bridge a gap to the next wall
-                    spans.setdefault(w, []).append((p, s.ref, middle))
+                    spans.setdefault(w, []).append((p, s.ref, middle, s))
         for w, items in sorted(spans.items()):
             for p in _merge([p for p, *_ in items], self.c.symbol_gap_mm):
+                mine = [i for i in items if _overlap(p, i[0])]
                 n = self.walls[w].length
-                if min(p[1], n) - max(p[0], 0.0) >= self.c.single_line_ratio * n and all(m for q, _, m in items if _overlap(p, q)) and not all(self.crossed_at(w, s) for s in p):
-                    continue  # the middle line of the whole wall; a window that fills it has a line across at each end
+                if min(p[1], n) - max(p[0], 0.0) >= self.c.single_line_ratio * n and all(m for _, _, m, _ in mine) and not all(self.crossed_at(w, s) for s in p):
+                    # the middle line of the whole wall; a window that fills it has a line across at each end
+                    half = self.c.half_ratio * self.walls[w].t - self.tol
+                    if not (p[0] < -half and p[1] > n + half or any(v == w and p[0] < a and b < p[1] for v, (a, b), _ in self.openings)):
+                        self.left += [s for *_, s in mine]  # an axis runs on into the corners or through the openings; glass does not
+                    continue
                 out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2),
-                                   tuple(dict.fromkeys(r for q, r, _ in items if _overlap(p, q)))))
+                                   tuple(dict.fromkeys(r for _, r, *_ in mine))))
         return out
 
     def crossed_at(self, w: int, s: float) -> bool:
@@ -1263,18 +1320,93 @@ class _Run:
 
     # ---- 6. left over ------------------------------------------------------------------------------------------------
     def left_over(self) -> None:
+        self.rest = _Drawing()
         for layer, lost in self.unread(self.d):
             far = max(lost, key=lambda s: s.length)
             self.add("wall_like_lines_unread", f"{len(lost)} line{'s' if len(lost) > 1 else ''} on \"{far.ref.layer}\" look like walls "
                      "or columns but were not read as such.", _on(far.a, far.b, far.length / 2), [s.ref for s in lost])
         if self.handles is None:
             return
-        # The rest of the file, without the floors that are built from it too.
-        rest = self.read(lambda h: h not in self.handles and h not in self.elsewhere)
+        # The rest of the file, without the floors that are built from it too. A line of theirs inside this floor is no
+        # line of theirs, unless its layer says so.
+        rest = self.read(lambda h: h not in self.handles)
+        far = self.outside(rest.segs, self.plan())
+        inside = {s.ref for s in rest.segs} - {s.ref for s in far}
+        mine = {s.ref for s in (*rest.segs, *rest.arcs) if s.ref.entity_handle not in self.elsewhere or (
+            s.ref in inside and strip_floor_prefix(s.ref.layer, self.s) == s.ref.layer)}
+        rest.segs, rest.arcs, rest.swings = ([s for s in x if s.ref in mine] for x in (rest.segs, rest.arcs, rest.swings))
+        self.rest = rest
         lost = [s for s in rest.segs if self.role(s.layer) == "wall"] + [s for _, group in self.unread(rest) for s in group]
         if lost:
             self.add("outside_floors", f"{len(lost)} wall lines of the drawing are not part of this floor. Check that nothing "
                      "was left out.", _on(lost[0].a, lost[0].b, lost[0].length / 2), [s.ref for s in lost])
+
+    def plan(self) -> Polygon:
+        """The ground this floor covers."""
+        f = self.floor
+        inner = [Polygon(x.polygon) for x in (*f.rooms, *f.boundaries)] + [Polygon(g.exterior) for g in _polygons(self.body)]
+        return unary_union([*inner, *([] if f.rooms or f.boundaries else [self.body.convex_hull])]).buffer(self.tol)
+
+    def not_used(self) -> None:
+        """Whatever is left of the drawing after all that: lines in or at the plan, and closed or wall-like shapes beside it,
+        that the model does not show, no finding names, and that do not say themselves that they are something else."""
+        zones = [self.opening_zone(self.walls[i], span, o.kind) for i, span, o in self.openings]
+        zones += [self.opening_zone(_Wall("", e.start, ((e.end[0] - e.start[0]) / n, (e.end[1] - e.start[1]) / n), n, self.t, True, ()),
+                                    (0.0, n), "door") for op in self.edits.values() if op.op in ("remove_opening", "set_opening")
+                  for e in (op.target,) if (n := math.dist(e.start, e.end)) > 0]
+        known = unary_union([self.built, self.steps, self.made, *zones])
+        doors = {s.ref for s in self.rest.swings if s.kind in ("door", "either")}
+        segs = [s for s in (*self.d.segs, *self.d.arcs, *self.rest.segs, *self.rest.arcs) if not self.harmless(s)]
+        over = [s for s in self.outside(segs, known) if s.length > self.tol]
+        plan = self.plan()
+        ready, shapes = prep(plan), [LineString([s.a, s.b]) for s in over]
+        left = [s for s in (*self.left, *self.jambs()) if s.ref not in self.told]
+        for near in _clusters(shapes, self.c.symbol_gap_mm):
+            self.tick()
+            part = [over[i] for i in near if over[i].ref not in self.told]
+            if sum(s.length for s in part) < self.c.stub_mm:
+                continue
+            here = [over[i] for i in near if over[i].ref not in self.told and ready.intersects(shapes[i])]
+            left += here if here else part if any(s.ref in doors for s in part) or self.annex([shapes[i] for i in near], plan) else []
+        if left:
+            far = max(left, key=lambda s: s.length)
+            places = sorted(left, key=lambda s: -s.length)
+            layers = sorted({s.layer: s.ref.layer if s.ref.layer.upper().endswith(s.layer) else s.layer for s in left}.values())
+            self.add("drawn_not_used", f"Lines on these layers were not used for the model: {', '.join(layers)}. "
+                     "Check that nothing is missing.", _on(far.a, far.b, far.length / 2), [s.ref for s in places])
+
+    def opening_zone(self, w: _Wall, span: Span, kind: str) -> Polygon:
+        """Where the lines of a door or window lie: its gap with the frame, and the sweep of its leaf or its sill."""
+        width = span[1] - span[0]
+        f = max(self.c.opening_tol_mm, self.c.opening_tol_ratio * width)
+        h = w.t / 2 + (width + f if kind == "door" else self.c.sill_mm)
+        return Polygon([w.at(span[0] - f, -h), w.at(span[1] + f, -h), w.at(span[1] + f, h), w.at(span[0] - f, h)])
+
+    def jambs(self) -> list[_Seg]:
+        """Lines on other layers straight across a wall that is solid in the model."""
+        out = []
+        for i, w in enumerate(self.walls):
+            solid = _minus((0.0, w.length), [*self.crossed(i), *(s for n, s, _ in self.openings if n == i), *self.own.get(i, [])])
+            found = []
+            for n in self.all_tree.query(w.body(), predicate="intersects"):
+                s = self.d.segs[int(n)]
+                (a, va), (b, vb) = w.to(s.a), w.to(s.b)
+                if (abs(a - b) <= self.tol and min(va, vb) <= self.tol - w.t / 2 and max(va, vb) >= w.t / 2 - self.tol
+                        and self.role(s.layer) != "wall" and not s.fill and not self.harmless(s) and not self.users(i, (a + b) / 2)
+                        and any(p + self.c.near_tols * self.tol < (a + b) / 2 < q - self.c.near_tols * self.tol for p, q in solid)):
+                    found.append(((a + b) / 2, s))
+            at = sorted(a for a, _ in found)
+            if len(at) < self.s.block_min_treads or median(b - a for a, b in pairwise(at)) >= self.c.opening_min_mm:  # else a hatch
+                out += [s for _, s in found]
+        return out
+
+    def annex(self, lines: list[LineString], plan) -> bool:
+        """Whether lines beside the plan may be a building: they close a space, and are not the frame around the plan."""
+        lo, hi, x, y = MultiPoint([c for g in lines for c in g.coords]).bounds
+        a, b, c, d = plan.bounds
+        if lo <= a and hi <= b and x >= c and y >= d:
+            return False
+        return any(not p.buffer(-self.c.lone_space_mm / 2).is_empty for p in polygonize(unary_union(lines)))
 
     def named(self, layer: str) -> bool:
         """Whether the layer's name says it holds walls or columns, whatever else it says."""
@@ -1288,14 +1420,12 @@ class _Run:
                 by_layer.setdefault(s.layer, []).append(s)
         for s in d.arcs:
             by_layer.setdefault(s.layer, []).append(s)
-        f = self.floor
-        other = unary_union([Polygon(x.polygon).buffer(self.t) for x in (*f.stairs, *f.ramps, *f.balconies)])
         out = []
         for layer, segs in sorted(by_layer.items()):
             if self.role(layer) is None and self.named(layer) and layer not in self.s.column_layers:
                 lost = [p for g in self.stray(segs) for p in g]
             else:
-                lost = self.wall_like(self.outside(self.outside(segs, self.built), other), self.annotation(layer))
+                lost = self.wall_like(self.outside(self.outside(segs, self.built), self.steps), self.harmless(replace(segs[0], block="", axis=False)))
             if lost:
                 out.append((layer, lost))
         return out
@@ -1341,7 +1471,7 @@ class _Run:
         if not drawn_on:
             return long
         lone = self.lone_spaces([s for s in long if s.run not in joined], hi)
-        return [s for s in long if s.run in joined or any(p.distance(LineString([s.a, s.b])) <= hi for p in lone)]
+        return [s for s in long if s.run in joined or any(p.distance(LineString([s.a, s.b])) <= max(hi, self.c.door_gap_mm) for p in lone)]
 
     def lone_spaces(self, segs: list[_Seg], reach: float) -> list[Polygon]:
         """The spaces that double lines close beside what was built: rooms, whatever their layer says. Inside the built
@@ -1349,9 +1479,10 @@ class _Run:
         if not segs:
             return []
         plan = unary_union([Polygon(g.exterior) for g in _polygons(self.body)])
-        lines = unary_union([LineString([s.a, s.b]).buffer(reach / 2) for s in segs])
+        half = max(reach, self.c.door_gap_mm) / 2
+        lines = unary_union([LineString([s.a, s.b]).buffer(half) for s in segs])
         return [p for g in _polygons(lines) for h in g.interiors if not (p := Polygon(h)).intersects(plan)
-                and not p.buffer(reach / 2 - self.c.lone_space_mm / 2).is_empty]
+                and not p.buffer(half - self.c.lone_space_mm / 2).is_empty]
 
     def evenly(self, offsets: list[float], step: float, count: int) -> bool:
         """Whether lines this far apart go on and on: treads, tiles or a hatch, not the two faces of a wall."""
