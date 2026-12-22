@@ -1,4 +1,6 @@
 """What counts as part of the drawing: hidden content, missing files, paper-only plans, copies (content.py)."""
+from itertools import pairwise
+
 import ezdxf
 import pytest
 from shapely.geometry import LineString, Polygon
@@ -325,3 +327,50 @@ def test_exact_copies_count_once_and_are_recorded(tmp_path):
     assert note.message.startswith("2 exact copies") and "A-WALL: 1 LINE" in note.message
     assert {r.entity_handle for r in note.sources} == {e.dxf.handle for e in copies}
     assert [(w.centreline, w.thickness) for w in _walls(p)] == [(w.centreline, w.thickness) for w in _walls(clean)]
+
+
+def _plan_in_a_block(paper, inner="A-WALL", scale=1.0, nested=False):
+    """The room in a block whose INSERT is on layer 0, which says nothing about the content."""
+    d = _new()
+    plan = d.blocks.new("PLAN")
+    for a, b in _faces():
+        plan.add_line([v * scale for v in a], [v * scale for v in b], dxfattribs={"layer": inner})
+    if nested:
+        d.blocks.new("OUTER").add_blockref("PLAN", (0, 0))
+    space = d.paperspace() if paper else d.modelspace()
+    space.add_blockref("OUTER" if nested else "PLAN", (0, 0))
+    if scale != 1:
+        _dims(space, scale)
+    return d
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("inner", ["A-WALL", "0"])
+@pytest.mark.parametrize("paper", [False, True])
+def test_a_plan_block_on_layer_0_is_read_through_its_content(tmp_path, paper, inner, nested):
+    p, path = _read(_plan_in_a_block(paper, inner, nested=nested), tmp_path)
+    assert _issues(p, "block_exploded") and bool(_issues(p, "plan_read_from_paper")) == paper
+    assert len(segments_of(load_doc(path), None, 1.0, (0, 0))) == 8  # the plan editor shows the same lines
+    assert all("/" in s.entity_handle for w in _walls(p) for s in w.sources)
+    _same_as_drawn(p, tmp_path)
+
+
+def test_a_scaled_plan_block_on_paper_is_built_at_the_size_its_dimensions_state(tmp_path):
+    p, _ = _read(_plan_in_a_block(True, scale=0.01), tmp_path)
+    assert p.parameters["scale_ratio"].value == pytest.approx(100)
+    _same_as_drawn(p, tmp_path)
+
+
+@pytest.mark.parametrize("walls_beside_it", [True, False])
+def test_a_block_on_layer_0_that_is_not_the_plan_stays_a_block(tmp_path, walls_beside_it):
+    d = _new()
+    thing = d.blocks.new("THING")
+    corners = [(0, 0), (1500, 0), (1500, 900), (0, 900), (0, 0)]
+    for a, b in pairwise(corners):  # a table: no walls in it
+        thing.add_line(a, b, dxfattribs={"layer": "A-WALL" if walls_beside_it else "0"})
+    d.modelspace().add_blockref("THING", (1000, 1000))
+    if walls_beside_it:  # the plan is drawn, so a piece on the wall layer in a symbol is no reason to open it
+        _room(d.modelspace())
+    p, path = _read(d, tmp_path)
+    assert not _issues(p, "block_exploded") and len(_walls(p)) == (4 if walls_beside_it else 0)
+    assert "INSERT" in {e.dxftype() for e in load_doc(path).modelspace()}

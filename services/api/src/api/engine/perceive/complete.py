@@ -226,6 +226,57 @@ def _spanned(lines: Sequence[Segment], i: int, c: float, t: float, a: float, b: 
     return reach >= hi - settings.heal_gap_max_mm
 
 
+def _closet_fronts(free: list[tuple[PairedWall, tuple[float, float]]], shapes: list[Polygon], settings: Settings,
+                   ) -> list[tuple[Polygon, PairedWall]]:
+    """The openings beside a wall end that another wall, or a corner, ends level with (the front of a closet), at
+    most a doorway apart and with a space behind: (the strip that closes it, the wall)."""
+    least, most = settings.bridged_opening_width_mm[0], settings.complete_virtual_max_mm
+    slack, tree, found = settings.role_face_tolerance_mm, STRtree(shapes), []
+
+    def solid(i: int, a: float, b: float, c0: float, c1: float):  # what is built in this box
+        (a, b), (c0, c1) = sorted((a, b)), sorted((c0, c1))
+        area = box(a, c0, b, c1) if i == 0 else box(c0, a, c1, b)
+        return area, unary_union([shapes[k].intersection(area) for k in tree.query(area)])
+
+    for w, p in free:
+        if w.start[0] != w.end[0] and w.start[1] != w.end[1]:
+            continue
+        i, c, _, hi = _span(w)
+        end, out, depth = p[i], 1 if p[i] == hi else -1, w.thickness
+        for side in (1, -1):
+            face = c + side * w.thickness / 2
+            _, wall = solid(i, end - out * slack, end - out * depth, face + side * slack, face + side * (most + slack))
+            if wall.is_empty:
+                continue
+            x0, y0, x1, y1 = wall.bounds
+            near = ((y0, y1) if i == 0 else (x0, x1))[0 if side > 0 else 1]
+            if not least <= abs(near - face) <= most:
+                continue
+            block, built = solid(i, end - out * slack, end - out * depth, near, near + side * depth / 2)
+            _, past = solid(i, end + out * slack, end + out * depth, near, near + side * depth / 2)
+            _, behind = solid(i, end, end - out * (depth + least), face + side * slack, near - side * slack)
+            strip, _ = solid(i, end, end - out * depth, face, near)
+            if (built.area >= block.area * 0.99 and past.area <= slack * depth and behind.area <= slack * depth
+                    and not any(strip.intersection(s).area > slack * depth for s, _ in found)):
+                found.append((strip, w))
+    return found
+
+
+def _without_alcoves(solid: list[Polygon], virtual: list[JunctionPiece], settings: Settings) -> list[JunctionPiece]:
+    """The virtual edges without those that cut a recess too small for a room off the room it opens into: with no
+    door or window drawn in the gap, a shower or a niche is part of its room."""
+    union = unary_union([*solid, *(Polygon(v.polygon) for v in virtual)])
+    regions = [Polygon(r) for g in getattr(union, "geoms", [union]) if isinstance(g, Polygon) for r in g.interiors]
+    least = settings.room_seed_area_m2[0] * 1e6
+
+    def alcove(v: JunctionPiece) -> bool:
+        edge = Polygon(v.polygon).exterior
+        beside = [r.area for r in regions if r.exterior.intersection(edge).length > settings.wall_thickness_max_mm]
+        return len(beside) == 2 and min(beside) < least <= max(beside)
+
+    return [v for v in virtual if not alcove(v)]
+
+
 def complete(
     walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings, drawn: Sequence[Segment] = ()
 ) -> tuple[list[JunctionPiece], list[JunctionPiece], list[Issue]]:
@@ -236,12 +287,13 @@ def complete(
     shapes = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
     tree, added = STRtree(shapes), []
     fills, virtual, joined, closed = [], [], [], []
-    for w, p in free_ends(walls, pieces, settings):
+    free = free_ends(walls, pieces, settings)
+    for w, p in free:
         if w not in straight:
             continue
         i, c, _, hi = _span(w)
         end, out = p[i], 1 if p[i] == hi else -1
-        hits = []  # (gap to the near face, how far the target falls short sideways, target)
+        hits = []  # (gap to the near face, negative inside the target; how far the target falls short sideways, target)
         for t in straight:
             if t is w:
                 continue
@@ -249,14 +301,14 @@ def complete(
             if j != i:
                 gap, short = (tc - end) * out - t.thickness / 2, max(tlo - c, c - thi, 0.0) - w.thickness / 2
                 if gap + t.thickness > tol and short <= snap:
-                    hits.append((max(gap, 0.0), max(short, 0.0), t))
+                    hits.append((gap, max(short, 0.0), t))
             elif abs(tc - c) <= (w.thickness + t.thickness) / 4:
                 gap = ((tlo if out > 0 else thi) - end) * out
                 if gap > tol:
                     hits.append((gap, 0.0, t))
         if not hits:
             continue
-        gap, short, t = min(hits, key=lambda h: (h[0], h[1]))
+        gap, short, t = min(hits, key=lambda h: (max(h[0], 0.0), h[1]))
         j, tc, tlo, thi = _span(t)
         straight_on = j == i
         ids = [w.id, t.id]
@@ -276,7 +328,7 @@ def complete(
                     added.append(part)
         elif ((short <= tol or not straight_on)  # a doorway in a corner: the other wall starts past this one
               and (gap <= settings.complete_virtual_max_mm
-                   or (straight_on and _spanned(drawn, i, c, w.thickness, end, end + out * gap, settings)))):
+                   or _spanned(drawn, i, c, w.thickness, end, end + out * gap, settings))):
             shape = _strip(i, end, end + out * gap, c, w.thickness)
             if not straight_on and short > tol:
                 tip = tlo if c < tlo else thi
@@ -285,6 +337,12 @@ def complete(
                                             t.thickness)])
             virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}", _ring(shape), ids))
             closed.append((w, t))
+    kept = _without_alcoves([*shapes, *added], virtual, settings) if virtual else []
+    closed = [pair for pair, v in zip(closed, virtual, strict=True) if v in kept]
+    virtual = kept
+    for shape, w in _closet_fronts(free, [*shapes, *added], settings):
+        virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}", _ring(shape), [w.id]))
+        closed.append((w,))
     issues = []
     cap = settings.unmapped_ref_cap
     for code, found, what in (

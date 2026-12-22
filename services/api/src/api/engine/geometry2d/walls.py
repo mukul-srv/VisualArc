@@ -156,11 +156,80 @@ def _usable(segments: list[Segment], tol: float) -> tuple[list[_Axial], list[Iss
     return axial, issues
 
 
-def _merge_overlaps(axial: list[_Axial], tol: float, across_layers: bool = False) -> tuple[list[_Axial], list[Issue]]:
+def _outline_width(ring: Polygon) -> float:
+    """The wall thickness of a closed outline from its area and perimeter: exact for a straight, L, T or U shaped
+    footprint of one thickness, the short side for a rectangle; a building's own outline gives metres."""
+    half = ring.length / 2
+    return (half - math.sqrt(max(half * half - 4 * ring.area, 0.0))) / 2
+
+
+def _loose_boxes(lines: list[Segment], settings: Settings) -> list[tuple[set[str], Polygon]]:
+    """Rectangles drawn as four separate lines that share their corners, one wall thickness wide."""
+    tol = settings.diagonal_tol_mm
+    at = lambda p: (round(p[0] / tol), round(p[1] / tol))
+    ends: dict[tuple, list[tuple[Segment, Point2]]] = {}
+    for s in lines:
+        ends.setdefault(at(s.start), []).append((s, s.end))
+        ends.setdefault(at(s.end), []).append((s, s.start))
+    out = []
+    for a in lines:
+        length = math.dist(a.start, a.end)
+        for (c, p), (d, q) in ((x, y) for x in ends[at(a.start)] for y in ends[at(a.end)]):
+            width = math.dist(a.start, p)
+            if (a in (c, d) or not settings.wall_thickness_min_mm - tol <= width <= min(length, settings.wall_thickness_max_mm) + tol
+                    or abs(math.dist(p, q) - length) > tol or abs(math.dist(a.start, q) - math.hypot(length, width)) > tol
+                    or abs(math.dist(a.end, p) - math.hypot(length, width)) > tol):
+                continue
+            out += [({s.handle for s in (a, b, c, d)}, Polygon([a.start, a.end, q, p]))
+                    for b, far in ends[at(p)] if at(far) == at(q) and b not in (a, c, d)]
+    return out
+
+
+def drawn_outlines(segments: list[Segment], settings: Settings = DEFAULTS) -> frozenset[tuple[str, str]]:
+    """(line handle, outline id) of the lines that draw one wall footprint: a closed polyline, or four lines, one
+    wall thickness wide all along. An outline drawn twice, or in lengths that overlap, is one."""
+    tol = settings.diagonal_tol_mm
+    by_handle: dict[str, list[Segment]] = {}
+    for s in segments:
+        if math.dist(s.start, s.end) > settings.tolerance_mm:
+            by_handle.setdefault(s.handle, []).append(s)
+    found = _loose_boxes([own[0] for own in by_handle.values() if len(own) == 1], settings)
+    for handle, own in by_handle.items():
+        rings = list(polygonize(unary_union([LineString([s.start, s.end]) for s in own]))) if len(own) > 3 else []
+        if len(rings) == 1 and abs(rings[0].length - sum(math.dist(s.start, s.end) for s in own)) <= tol and (
+                settings.wall_thickness_min_mm - tol <= _outline_width(rings[0]) <= settings.wall_thickness_max_mm + tol):
+            found.append(({handle}, rings[0]))
+    out: dict[str, str] = {}
+    tree = STRtree([ring for _, ring in found])
+    first = list(range(len(found)))  # outline -> the one it is part of
+
+    def root(i: int) -> int:
+        while first[i] != i:
+            i = first[i]
+        return i
+
+    for i, (_, ring) in enumerate(found):
+        for j in (int(j) for j in tree.query(ring, predicate="intersects") if j < i):
+            other = found[j][1]
+            joint = ring.union(other)
+            # one straight run: the two together are still a rectangle of the same width
+            if ring.intersection(other).area > tol and abs(joint.minimum_rotated_rectangle.area - joint.area) <= tol * joint.length and max(
+                    abs(_outline_width(g) - _outline_width(joint)) for g in (ring, other)) <= tol:
+                first[max(root(i), root(j))] = min(root(i), root(j))
+    names: dict[int, str] = {}
+    for i, (handles, _) in enumerate(found):
+        names[root(i)] = min([*handles, *([names[root(i)]] if root(i) in names else [])])
+    for i, (handles, _) in enumerate(found):
+        for h in handles:
+            out[h] = min(out.get(h, names[root(i)]), names[root(i)])
+    return frozenset(out.items())
+
+
+def _merge_overlaps(axial: list[_Axial], tol: float, across_layers: bool = False, outline: dict | None = None) -> tuple[list[_Axial], list[Issue]]:
     """Merge collinear segments (same axis, line and layer; any layer when `across_layers`, for auto-mapped
     layers, which carry no wall role) that overlap into one covering their union.
     Segments that only touch end to end (split faces) stay as they are. Overlapping lines on different
-    layers are not merged: the layer carries the wall role, so pair_walls blocks on them."""
+    layers are not merged here: the layer carries the wall role (see _shared_once)."""
     axial_pos = {a: n for n, a in enumerate(axial)}
     out, issues = [], []
     # lines within tol of each other are one line (float noise): number them, then order by layer and start
@@ -170,7 +239,8 @@ def _merge_overlaps(axial: list[_Axial], tol: float, across_layers: bool = False
         if prev is None or a.axis != prev.axis or a.c - prev.c > tol:
             n, prev = n + 1, a
         line_id[a] = n
-    layer = (lambda a: "") if across_layers else (lambda a: a.seg.layer)
+    outline = outline or {}
+    layer = lambda a: ("" if across_layers else a.seg.layer, outline.get(a.seg.handle, ""))
     by_line = sorted(axial, key=lambda a: (line_id[a], layer(a), a.lo))
     i = 0
     while i < len(by_line):
@@ -211,6 +281,45 @@ def _merge_overlaps(axial: list[_Axial], tol: float, across_layers: bool = False
     return out, issues
 
 
+def _shared_once(axial: list[_Axial], tol: float, outline: dict) -> tuple[list[_Axial], list[Issue]]:
+    """A stretch drawn on two layers is one line: the longer line keeps it (then the first layer by name) and the
+    other keeps only what runs past it. Two finished footprints that share an edge both keep it."""
+    twins: dict[int, list[int]] = {}
+    for i, j in _overlap_pairs(axial, tol):
+        a, b = axial[i], axial[j]
+        if (abs(a.c - b.c) <= tol and min(a.hi, b.hi) - max(a.lo, b.lo) > tol
+                and outline.get(a.seg.handle) == outline.get(b.seg.handle)):
+            twins.setdefault(i, []).append(j)
+            twins.setdefault(j, []).append(i)
+    rank = {i: (axial[i].lo - axial[i].hi, axial[i].seg.layer, axial[i].lo) for i in twins}
+    left: dict[int, list[tuple[float, float]]] = {}
+    issues = []
+    for i in sorted(twins, key=rank.__getitem__):
+        a, spans = axial[i], [(axial[i].lo, axial[i].hi)]
+        for j in twins[i]:
+            for lo, hi in left.get(j, []):  # what the longer line kept
+                spans = [(p, q) for s, e in spans for p, q in ((s, min(e, lo)), (max(s, hi), e)) if q - p > tol]
+        left[i] = spans
+        if spans != [(a.lo, a.hi)]:
+            others = [axial[j].seg for j in twins[i] if j in left and j != i]
+            issues.append(Issue(
+                code="overlapping_wall_lines", severity="warning",
+                message=f"segment {a.seg.handle} ({a.seg.layer}) lies on "
+                + ", ".join(f"{s.handle} ({s.layer})" for s in others)
+                + f" for {a.hi - a.lo - sum(q - p for p, q in spans):.1f} mm on another layer; the shared stretch "
+                "was read once",
+                sources=[a.seg.ref, *(s.ref for s in others)]))
+    out = []
+    for i, a in enumerate(axial):
+        if left.get(i, [(a.lo, a.hi)]) == [(a.lo, a.hi)]:
+            out.append(a)
+            continue
+        for p, q in left[i]:
+            start, end = ((p, a.c), (q, a.c)) if a.axis == "h" else ((a.c, p), (a.c, q))
+            out.append(_Axial(replace(a.seg, start=start, end=end), a.axis, a.c, p, q))
+    return out, issues
+
+
 def heal_gaps(segments: list[Segment], markers=(), settings: Settings = DEFAULTS) -> tuple[list[Segment], list[Issue]]:
     """Close small gaps between collinear wall lines of one layer (drafting slips, not openings): the two
     lines are joined into one over the gap. Only gaps up to settings.heal_gap_max_mm, never one an opening
@@ -218,7 +327,7 @@ def heal_gaps(segments: list[Segment], markers=(), settings: Settings = DEFAULTS
     size and both lines (the joined line keeps the first line's handle)."""
     if not settings.heal_wall_gaps:
         return segments, []
-    tol, issues = settings.tolerance_mm, []
+    tol, issues, outline = settings.tolerance_mm, [], dict(settings.drawn_outlines)
     axial = {id(s): _axial(s, tol) for s in segments}
     order = sorted((s for s in segments if axial[id(s)] and math.dist(s.start, s.end) > tol),
                    key=lambda s: (axial[id(s)].axis, round(axial[id(s)].c / max(tol, 1e-3)), s.layer, axial[id(s)].lo))
@@ -230,7 +339,8 @@ def heal_gaps(segments: list[Segment], markers=(), settings: Settings = DEFAULTS
         if cur is not None:
             c = axial[id(cur)]
             gap = a.lo - c.hi
-            same = (c.axis, c.seg.layer) == (a.axis, s.layer) and abs(c.c - a.c) <= tol
+            same = (c.axis, c.seg.layer) == (a.axis, s.layer) and abs(c.c - a.c) <= tol and (
+                outline.get(cur.handle) == outline.get(s.handle))
             near = tol < gap <= settings.heal_gap_max_mm and gap < settings.wall_thickness_min_mm
             if same and near and not _marker_in_gap(markers, a.axis, c.c, c.hi, a.lo, tol):
                 lo, hi = c.lo, max(c.hi, a.hi)
@@ -366,7 +476,8 @@ def _merge_fragments(raw: list, settings: Settings, tol: float, keep_open=()) ->
     """(walls with collinear fragments joined, the face lines of each join). Two walls on one line with the same
     thickness and a gap of at most `trace_merge_gap_mm` (below the narrowest opening) are one wall. Only walls whose
     face lines were all inferred (`merge_wall_fragments_handles`), and never across a marker."""
-    limit, inferred = settings.trace_merge_gap_mm, settings.merge_wall_fragments_handles
+    limit = settings.trace_merge_gap_mm  # walls drawn as closed outlines end where they are drawn
+    inferred = settings.merge_wall_fragments_handles - {h for h, _ in settings.drawn_outlines}
     if not inferred:
         return raw, []
 
@@ -476,35 +587,53 @@ def pair_walls(
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
     segments, groups = skewed_groups(segments, settings)
     axial, issues = _usable(segments, tol)
-    axial, merged = _merge_overlaps(axial, tol, settings.merge_across_layers)
+    outline = dict(settings.drawn_outlines)
+    axial, merged = _merge_overlaps(axial, tol, settings.merge_across_layers, outline)
     issues += merged
-    axial, stacks, leaves = _cavity_stacks(axial, settings, tol)
+    axial, shared_lines = _shared_once(axial, tol, outline)
+    issues += shared_lines
+    closed = [a for a in axial if a.seg.handle in outline]  # the lines of finished footprints
+    axial, stacks, leaves = _cavity_stacks([a for a in axial if a.seg.handle not in outline], settings, tol)
+    axial = [*axial, *closed]
+
+    sides: dict[tuple[str, str], list[_Axial]] = {}  # the parallel lines of each outline
+    for a in closed:
+        sides.setdefault((outline[a.seg.handle], a.axis), []).append(a)
+
+    def across(a: _Axial, b: _Axial) -> bool:  # the outline's inside lies between them, not the space it bends round
+        at = (max(a.lo, b.lo) + min(a.hi, b.hi)) / 2
+        cs = sorted(o.c for o in sides[outline[a.seg.handle], a.axis] if o.lo < at < o.hi)
+        k = cs.index(min(a.c, b.c))
+        return len(cs) % 2 == 1 or (k % 2 == 0 and cs[k + 1] == max(a.c, b.c))  # odd: a side was taken as a jamb
 
     cands: dict[_Axial, list[_Axial]] = {a: [] for a in axial}
     close = _overlap_pairs(axial, tol)
     for i, j in close:
         a, b = axial[i], axial[j]
         shared = min(a.hi, b.hi) - max(a.lo, b.lo)
-        if shared <= tol:  # disjoint or touching end-to-end (split faces)
+        if shared <= tol or outline.get(a.seg.handle) != outline.get(b.seg.handle):  # disjoint, touching or two outlines
             continue
-        if abs(a.c - b.c) <= tol:
-            # same-layer overlaps were merged above, so this is the same line on two layers
-            # (e.g. exterior vs interior role): the roles cannot both hold, never auto-resolved
-            issues.append(
-                Issue(
-                    code="overlapping_wall_lines",
-                    severity="blocking",
-                    message=f"segments {a.seg.handle} ({a.seg.layer}) and {b.seg.handle} "
-                    f"({b.seg.layer}) overlap by {shared:.1f} mm on the same line but lie on "
-                    "different layers; keep one",
-                    sources=[a.seg.ref, b.seg.ref],
-                )
-            )
-            continue
-        if not thk_min - tol <= abs(a.c - b.c) <= thk_max + tol:
+        if not thk_min - tol <= abs(a.c - b.c) <= thk_max + tol or (a.seg.handle in outline and not across(a, b)):
             continue
         cands[a].append(b)
         cands[b].append(a)
+
+    for a in closed:  # an L or a U: the near side is across the wall, a farther one is across the space it bounds
+        if clash := _clash(a, cands[a], tol):
+            near = min(abs(b.c - a.c) for b in clash)
+            for b in [b for b in clash if abs(b.c - a.c) > near + tol]:
+                cands[a].remove(b)
+                cands[b].remove(a)
+
+    # a square block between two gaps lost a side to each of them as its jamb: the two sides left still give its size
+    corners = []
+    for name in dict.fromkeys(outline.get(a.seg.handle) for a in closed):
+        own = [a for a in closed if outline.get(a.seg.handle) == name]
+        if len(own) == 2 and own[0].axis != own[1].axis and abs(own[0].hi - own[0].lo - own[1].hi + own[1].lo) <= tol:
+            h, v = sorted(own, key=lambda a: a.axis)
+            mid = (v.lo + v.hi) / 2
+            corners.append(((h.lo, mid), (h.hi, mid), v.hi - v.lo, (h.seg, v.seg)))
+            axial = [a for a in axial if a not in own]
 
     # One long face pairing with several split faces at the same offset is fine, and so are
     # partners at different offsets along different stretches (the wall changes thickness).
@@ -596,7 +725,7 @@ def pair_walls(
             "pieces of one wall were closed (inferred: narrower than any opening, so a fragment, not a door)",
             sources=[s.ref for r in fragments[:cap] for s in r]))
     cavity = [(*r, True) for r in stacks]
-    raw = sorted([*raw, *leaves, *cavity], key=lambda r: wall_order(r[0], r[1]))
+    raw = sorted([*raw, *leaves, *corners, *cavity], key=lambda r: wall_order(r[0], r[1]))
     if stubs := [r for r in raw if math.dist(r[0], r[1]) < settings.wall_min_size_mm]:
         raw = [r for r in raw if math.dist(r[0], r[1]) >= settings.wall_min_size_mm]
         issues.append(Issue(

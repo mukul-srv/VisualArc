@@ -6,7 +6,7 @@ import ezdxf
 import pytest
 
 from api.cli import main
-from api.engine.adapters.dxf.reader import InputError, read_dxf
+from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures"
 FIXTURE_A = FIXTURES / "input" / "fixture_a.dxf"
@@ -517,6 +517,14 @@ def test_polylines_without_subclass_markers_are_read_with_a_warning(tmp_path):
     project = read_dxf(bad, 3000, ceiling_height=3000)
     assert "dxf_read_tolerantly" in [i.code for i in project.issues]
     assert "dxf_read_tolerantly" not in [i.code for i in read_dxf(path, 3000, ceiling_height=3000).issues]
+
+
+def test_polylines_without_markers_in_a_file_with_no_version_keep_their_layer_and_closed_flag(tmp_path):
+    ring = "".join(f"10\n{x}\n20\n{y}\n" for x, y in ((0, 0), (4000, 0), (4000, 200), (0, 200)))
+    path = tmp_path / "old.dxf"
+    path.write_text(f"0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nA-WALL\n90\n4\n70\n1\n{ring}0\nENDSEC\n0\nEOF\n")
+    (e,) = load_doc(path).modelspace()
+    assert (e.dxf.layer, e.closed, len(e)) == ("A-WALL", True, 4)
 
 
 def test_implausible_units_carry_a_units_suggestion_and_change_nothing(tmp_path: Path):

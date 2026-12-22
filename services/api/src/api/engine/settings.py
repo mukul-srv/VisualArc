@@ -525,6 +525,9 @@ class Settings:
     room_seed_area_m2: tuple[float, float] = (2.0, 60.0)
     # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
     merge_across_layers: bool = False
+    # Set by the reader: (line handle, outline id) of the lines that draw one wall footprint (`drawn_outlines`).
+    # They pair with each other only.
+    drawn_outlines: frozenset[tuple[str, str]] = frozenset()
 
     # An unmarked gap in a wall run (no opening marker) becomes an opening when its width is within this
     # range (doors and windows; narrower is a slot, wider is a missing wall or an open front). Reported per

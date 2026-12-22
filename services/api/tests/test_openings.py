@@ -196,7 +196,7 @@ def test_2_narrow_window_jambs_consumed_no_plug(tmp_path):
 def test_2_narrow_jambs_without_marker_leave_a_gap(tmp_path):
     d = _wall_with_gap(Drawing(), 2000, 2500)
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
-    issue = _issue(p, "gap_closed_by_jamb_pair")
+    issue = _issue(p, "unmarked_gap_bridged")  # both wall pieces are closed outlines, so their ends never pair
     assert issue.severity == "warning" and not _codes(p, "blocking")
     assert {d.h["j1"], d.h["j2"]} <= set(_handles(issue.sources))
     assert _lines(p) == [((0, 100), (5000, 100))]  # no 500 mm wall across the gap
