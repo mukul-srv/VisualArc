@@ -174,6 +174,7 @@ class CheckThresholds:
     building_mm: tuple[float, float] = (2000.0, 100_000.0)  # the longest side of one floor
     # Left over: double lines as far apart as the faces of a wall, on a layer nobody read as walls
     pair_min_mm: float = 1500.0
+    lone_space_mm: float = 2000.0  # a space this wide, closed by double lines on a notes layer beside the plan, is a building
     pair_joined_min_mm: float = 1000.0  # the same where the line starts at a wall that was built
     # Words in a layer name that say walls or columns, with the "wall" words of Settings.layer_name_hints
     solid_words: tuple[str, ...] = (

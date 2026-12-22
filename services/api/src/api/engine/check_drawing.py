@@ -1336,7 +1336,21 @@ class _Run:
             if any(near_wall.intersects(Point(p)) for p in (s.a, s.b)):
                 joined.add(s.run)
         least = {run: self.c.pair_min_mm if drawn_on or run not in joined else self.c.pair_joined_min_mm for run in double}
-        return [s for s in segs if double[s.run] >= least[s.run] and (s.run in joined or not drawn_on)]
+        long = [s for s in segs if double[s.run] >= least[s.run]]
+        if not drawn_on:
+            return long
+        lone = self.lone_spaces([s for s in long if s.run not in joined], hi)
+        return [s for s in long if s.run in joined or any(p.distance(LineString([s.a, s.b])) <= hi for p in lone)]
+
+    def lone_spaces(self, segs: list[_Seg], reach: float) -> list[Polygon]:
+        """The spaces that double lines close beside what was built: rooms, whatever their layer says. Inside the built
+        plan such lines are a rug or a table; around it they are the frame of the sheet."""
+        if not segs:
+            return []
+        plan = unary_union([Polygon(g.exterior) for g in _polygons(self.body)])
+        lines = unary_union([LineString([s.a, s.b]).buffer(reach / 2) for s in segs])
+        return [p for g in _polygons(lines) for h in g.interiors if not (p := Polygon(h)).intersects(plan)
+                and not p.buffer(reach / 2 - self.c.lone_space_mm / 2).is_empty]
 
     def evenly(self, offsets: list[float], step: float, count: int) -> bool:
         """Whether lines this far apart go on and on: treads, tiles or a hatch, not the two faces of a wall."""

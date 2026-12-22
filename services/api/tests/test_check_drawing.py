@@ -633,3 +633,32 @@ def test_one_opening_with_several_faults_is_one_finding(read):
     p = read(_draw(), drawn=_draw(door=(1700, 2500), door_layer="A-GLAZ"))
     here = [f for f in p.check.findings if f.position and "wall" not in f.code and math.dist(f.position, (4050, 2450)) < 300]
     assert len(here) <= 1, [f.code for f in here]
+
+
+# ---- hidden content and rooms on a notes layer ---------------------------------------------------------------------------
+def test_double_lines_that_close_a_space_beside_the_plan_are_found(read):
+    doc = _draw()
+    msp = doc.modelspace()
+    notes = {"layer": "A-ANNO-NOTE"}
+    for r in (0, 100):
+        msp.add_lwpolyline(_box(5000 + r, 1000 + r, 7600 - r, 4000 - r), close=True, dxfattribs=notes)  # a rug
+        msp.add_lwpolyline(_box(-3000 - r, -3000 - r, 12000 + r, 9000 + r), close=True, dxfattribs=notes)  # the sheet's frame
+    p = read(doc)
+    assert p.check.findings == [] and p.check.status == "checked"
+    for r in (0, 200):
+        msp.add_lwpolyline(_box(8600 + r, 500 + r, 11800 - r, 4500 - r), close=True, dxfattribs=notes)
+    assert _near(read(doc), "wall_like_lines_unread", 10200, 2500, 3000)
+
+
+def test_content_nobody_sees_is_no_finding(read):
+    doc = _draw()
+    msp = doc.modelspace()
+    old = doc.blocks.new("OLDPART")
+    for x in (2000, 2100):
+        old.add_line((x, 200), (x, 4800), dxfattribs={"layer": "A-WALL"})
+    doc.layers.add("OLD").freeze()
+    msp.add_blockref("OLDPART", (0, 0), dxfattribs={"layer": "OLD"})
+    for e in list(msp.query("LINE")):  # and every line drawn twice
+        msp.add_line(e.dxf.start, e.dxf.end, dxfattribs={"layer": e.dxf.layer})
+    p = read(doc)
+    assert len(_floor(p).walls) == 5 and p.check.findings == [] and p.check.status == "checked"
