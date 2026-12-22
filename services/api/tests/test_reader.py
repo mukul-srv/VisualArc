@@ -148,13 +148,14 @@ def test_unmapped_layer_refs_capped_with_total(tmp_path: Path):
         [(0, 0), (500, 0), (1000, 0)],  # collinear, zero area
     ],
 )
-def test_invalid_floor_is_blocking_and_excluded(tmp_path: Path, ring):
+def test_invalid_floor_is_reported_and_excluded(tmp_path: Path, ring):
     path, h = _plan(tmp_path, floor=ring)
     p = read_dxf(path, 3000, ceiling_height=3000)
     (issue,) = _by_code(p, "invalid_floor_boundary")
-    assert issue.severity == "blocking"
+    assert issue.severity == "warning"
     assert [s.entity_handle for s in issue.sources] == [h["floor"]]
-    assert p.buildings[0].floors[0].boundaries == []
+    assert p.buildings[0].floors[0].boundaries == []  # one wall closes nothing: no floor can be inferred either
+    assert [i.severity for i in _by_code(p, "floor_boundary_not_inferred")] == ["warning"]
 
 
 def test_clockwise_floor_is_valid(tmp_path: Path):
@@ -164,13 +165,12 @@ def test_clockwise_floor_is_valid(tmp_path: Path):
     assert [b.polygon for b in p.buildings[0].floors[0].boundaries] == [ring]
 
 
-def test_build_blocked_on_bow_tie_floor(tmp_path: Path):
+def test_a_bow_tie_floor_does_not_stop_the_build(tmp_path: Path):
     path, _ = _plan(tmp_path, floor=[(0, 0), (1000, 1000), (1000, 0), (0, 1000)])
     out = tmp_path / "out"
-    with pytest.raises(SystemExit) as exc:
-        main(["build", str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
-    assert exc.value.code == 1
-    assert {p.name for p in out.iterdir()} == {"t.canonical.json", "t.report.md"}
+    main(["build", str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
+    assert {"t.canonical.json", "t.report.md", "t.glb"} <= {p.name for p in out.iterdir()}
+    assert "invalid_floor_boundary" in (out / "t.report.md").read_text(encoding="utf-8")
 
 
 def test_no_walls_carries_unpaired_refs(tmp_path: Path):
@@ -260,15 +260,15 @@ def _hdr(tmp_path: Path, raw: str) -> Path:
 
 
 @pytest.mark.parametrize("code", [21, 22, 99, -1, 10**6])
-def test_unsupported_insunits_blocks_cleanly(tmp_path: Path, code):
+def test_an_unknown_unit_code_is_asked_like_a_missing_one(tmp_path: Path, code):
     p = read_dxf(_dxf(tmp_path, code, [((0, 0), (1, 0))]), 3000, ceiling_height=3000)
-    assert [i.code for i in p.issues] == ["units_unsupported"] and p.buildings == []
+    assert [i.code for i in p.issues] == ["units_missing"] and p.buildings == []
     assert p.issues[0].severity == "blocking" and str(code) in p.issues[0].message
 
 
-def test_unsupported_insunits_with_units_flag_is_conflict(tmp_path: Path):
-    p = read_dxf(_dxf(tmp_path, 21, [((0, 0), (1, 0))]), 3000, ceiling_height=3000, user_units="m")
-    assert [i.code for i in p.issues] == ["units_conflict"]
+def test_the_users_units_replace_an_unknown_unit_code(tmp_path: Path):
+    p = read_dxf(_dxf(tmp_path, 21, [((0, 0), (1, 0)), ((0, 0.2), (1, 0.2))]), 3000, ceiling_height=3000, user_units="m")
+    assert _eq_walls(p).thickness.value == pytest.approx(200) and "21" in _by_code(p, "units_user_provided")[0].message
 
 
 @pytest.mark.parametrize("raw", ["abc", "", "9" * 40])
@@ -278,7 +278,7 @@ def test_malformed_insunits_never_tracebacks(tmp_path: Path, raw):
         p = read_dxf(path, 3000, ceiling_height=3000)
     except InputError:
         return  # rejected at load: clean exit 3
-    assert [i.code for i in p.issues] == ["units_unsupported"]
+    assert [i.code for i in p.issues] == ["units_missing"]
 
 
 def test_unsupported_insunits_cli_exit_1(tmp_path: Path, capsys):
@@ -288,7 +288,7 @@ def test_unsupported_insunits_cli_exit_1(tmp_path: Path, capsys):
         with pytest.raises(SystemExit) as e:
             main([cmd, str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
         assert e.value.code == 1
-    assert "units_unsupported" in capsys.readouterr().err
+    assert "units_missing" in capsys.readouterr().err
     with pytest.raises(SystemExit) as e:
         main(["interpret", str(_hdr(tmp_path, "abc")), "--wall-height", "3000", "--ceiling-height", "3000"])
     assert e.value.code in (1, 3)

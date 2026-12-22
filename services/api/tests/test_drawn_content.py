@@ -1,10 +1,13 @@
 """What counts as part of the drawing: hidden content, missing files, paper-only plans, copies (content.py)."""
 import ezdxf
 import pytest
+from shapely.geometry import LineString, Polygon
 
 from api.engine.adapters.dxf.inspect import build_inventory
-from api.engine.adapters.dxf.reader import load_doc, read_dxf
+from api.engine.adapters.dxf.reader import load_doc, read_dxf, resolve_scale
 from api.engine.adapters.dxf.split import detect_floors
+from api.engine.check import check_glb
+from api.engine.exporters.glb import build_scene, export_glb
 from api.plan_overlay import segments_of
 
 T = 200
@@ -34,8 +37,8 @@ def _room(space, layer="A-WALL", **kw):
         space.add_line(a, b, dxfattribs={"layer": layer})
 
 
-def _read(d, tmp_path):
-    path = tmp_path / "d.dxf"
+def _read(d, tmp_path, name="d.dxf"):
+    path = tmp_path / name
     d.saveas(path)
     return read_dxf(path, building_type="residential"), path
 
@@ -46,6 +49,21 @@ def _walls(p):
 
 def _issues(p, code):
     return [i for i in p.issues if i.code == code]
+
+
+def _same_as_drawn(p, tmp_path):
+    """The walls equal, in mm, those of the plain drawing of the same room, and the 3D file passes its check."""
+    d = _new()
+    _room(d.modelspace())
+    clean, _ = _read(d, tmp_path, "clean.dxf")  # the drawing under test may be read again
+
+    def rects(q):
+        return sorted(tuple(round(v, 1) for v in LineString([w.centreline.start, w.centreline.end]).buffer(
+            w.thickness.value / 2, cap_style="flat").bounds) for w in _walls(q))
+
+    assert len(_walls(clean)) == 4 and rects(p) == rects(clean)
+    assert not [i for i in p.issues if i.severity == "blocking"]
+    assert check_glb(p, export_glb(build_scene(p))) == []
 
 
 @pytest.mark.parametrize("state", ["off", "frozen"])
@@ -83,6 +101,7 @@ def test_block_content_follows_the_layer_rules(tmp_path, insert_state, inner, bu
     if nested:
         d.blocks.new("OUTER").add_blockref("ROOM", (0, 0))
     ins = d.modelspace().add_blockref("OUTER" if nested else "ROOM", (0, 0), dxfattribs={"layer": layer})
+    _room(d.modelspace(), x=9000)  # visible walls: hidden ones are then left out
     path = tmp_path / "b.dxf"
     d.saveas(path)
     doc = load_doc(path)
@@ -107,15 +126,39 @@ def test_one_block_shown_through_a_visible_and_an_off_insert(tmp_path):
 
 
 @pytest.mark.parametrize("visible", [False, True])
-def test_a_plan_with_every_wall_layer_hidden_says_so(tmp_path, visible):
+def test_a_plan_with_every_wall_layer_hidden_is_built_from_them(tmp_path, visible):
     d = _new()
     d.layers.get("A-WALL").off()
     _room(d.modelspace())
     if visible:  # something else is shown, but no wall layer is
         d.modelspace().add_line((0, 0), (4000, 0), dxfattribs={"layer": "FURNITURE"})
     p, _ = _read(d, tmp_path)
+    (why,) = _issues(p, "hidden_walls_built")
+    assert why.severity == "warning" and "A-WALL (off)" in why.message and not _issues(p, "hidden_content_not_built")
+    _same_as_drawn(p, tmp_path)
+
+
+def test_the_fullest_of_several_hidden_versions_is_built(tmp_path):
+    d = _new(WALL_NEW="frozen")
+    d.layers.get("A-WALL").freeze()
+    _room(d.modelspace())
+    for a, b in _faces()[:3] + _faces()[4:7]:  # the same plan with a side missing
+        d.modelspace().add_line(a, b, dxfattribs={"layer": "WALL-NEW"})
+    p, _ = _read(d, tmp_path)
+    (why,) = _issues(p, "hidden_walls_built")
+    assert "read: A-WALL (frozen)" in why.message and "not read: WALL-NEW" in why.message
+    (left,) = _issues(p, "hidden_content_not_built")
+    assert "WALL-NEW" in left.message
+    _same_as_drawn(p, tmp_path)
+
+
+def test_a_drawing_with_every_line_marked_invisible_is_blocked(tmp_path):
+    d = _new()
+    for a, b in _faces():
+        d.modelspace().add_line(a, b, dxfattribs={"layer": "A-WALL", "invisible": 1})
+    p, _ = _read(d, tmp_path)
     (why,) = _issues(p, "wall_layers_hidden")
-    assert why.severity == "blocking" and "A-WALL (off)" in why.message and not _walls(p)
+    assert why.severity == "blocking" and "A-WALL" in why.message and not _walls(p)
 
 
 def test_a_missing_external_file_is_named(tmp_path):
@@ -129,12 +172,141 @@ def test_a_missing_external_file_is_named(tmp_path):
     assert [r.entity_handle for r in note.sources] == [ins.dxf.handle] and len(_walls(p)) == 4
 
 
-def test_a_plan_only_in_paper_space_is_blocked_with_the_reason(tmp_path):
+def test_a_plan_drawn_at_real_size_on_paper_is_built(tmp_path):
     d = _new()
     _room(d.paperspace())
+    d.layouts.new("Notes").add_line((0, 0), (100, 0))
+    p, path = _read(d, tmp_path)
+    (why,) = _issues(p, "plan_read_from_paper")
+    assert why.severity == "warning" and "Layout1" in why.message and "not read: Notes" in why.message
+    assert len(segments_of(load_doc(path), None, 1.0, (0, 0))) == 8  # the plan editor shows the same lines
+    _same_as_drawn(p, tmp_path)
+
+
+def _paper_plan(dims, scale=0.01, block=False):
+    """The room at 1:100 on a paper layout; the header speaks of the (empty) modelspace."""
+    d = _new()
+    d.header["$INSUNITS"] = 6
+    space = d.blocks.new("PLAN") if block else d.paperspace()
+    for a, b in _faces():
+        space.add_line([v * scale for v in a], [v * scale for v in b], dxfattribs={"layer": "A-WALL"})
+    if block:
+        d.paperspace().add_blockref("PLAN", (0, 0), dxfattribs={"layer": "A-WALL"})
+    if dims:
+        _dims(d.paperspace(), scale)
+    return d
+
+
+def _dims(space, scale):
+    for a, b, angle, text in [((0, 0), (4000, 0), 0, "4000"), ((0, 0), (0, 3000), 90, "3000"), ((0, 0), (T, 0), 0, "200")]:
+        space.add_linear_dim(base=(-500 * scale, -500 * scale), p1=[v * scale for v in a], p2=[v * scale for v in b],
+                             angle=angle, text=text, dimstyle="Standard", dxfattribs={"layer": "DIM"}).render()
+
+
+@pytest.mark.parametrize("block", [False, True])
+def test_a_scaled_plan_on_paper_is_built_at_the_size_its_dimensions_state(tmp_path, block):
+    p, _ = _read(_paper_plan(dims=True, block=block), tmp_path)
+    assert _issues(p, "plan_read_from_paper") and _issues(p, "scale_inferred")
+    assert p.parameters["scale_ratio"].value == pytest.approx(100)
+    _same_as_drawn(p, tmp_path)
+
+
+@pytest.mark.parametrize("block", [False, True])
+def test_a_scaled_plan_on_paper_without_proof_asks_for_the_scale(tmp_path, block):
+    d = _paper_plan(dims=False, block=block)
+    p, path = _read(d, tmp_path)
+    assert _issues(p, "scale_unconfirmed")[0].severity == "blocking" and not _walls(p)
+    _same_as_drawn(read_dxf(path, building_type="residential", scale_ratio=100), tmp_path)
+
+
+def _unitless(code=0, unit_mm=1000, dims=True, block=False):
+    d = _new()
+    d.header["$INSUNITS"] = code
+    space = d.blocks.new("PLAN") if block else d.modelspace()
+    if block:
+        d.modelspace().add_blockref("PLAN", (0, 0), dxfattribs={"layer": "A-WALL"})
+    for a, b in _faces():
+        space.add_line([v / unit_mm for v in a], [v / unit_mm for v in b], dxfattribs={"layer": "A-WALL"})
+    if dims:
+        _dims(d.modelspace(), 1 / unit_mm)
+    return d
+
+
+@pytest.mark.parametrize("code", [0, 21, 99])
+@pytest.mark.parametrize("unit_mm", [1000, 10, 25.4, 1])
+def test_a_unit_the_dimensions_prove_is_used(tmp_path, code, unit_mm):
+    p, path = _read(_unitless(code, unit_mm), tmp_path)
+    (why,) = _issues(p, "units_inferred")
+    assert why.severity == "warning" and (not code or str(code) in why.message)
+    assert resolve_scale(load_doc(path)) == unit_mm  # the plan editor and the floor list agree
+    assert {w.thickness.source for w in _walls(p)} == {"inferred"}
+    _same_as_drawn(p, tmp_path)
+
+
+@pytest.mark.parametrize("block", [False, True])
+def test_a_unit_that_only_fits_is_proposed_not_used(tmp_path, block):
+    p, _ = _read(_unitless(dims=False, block=block), tmp_path)
+    (why,) = _issues(p, "units_missing")
+    assert why.severity == "blocking" and [(s.kind, s.value) for s in why.suggestions] == [("units", "m")] and not _walls(p)
+
+
+def test_a_header_unit_the_dimensions_disprove_is_corrected(tmp_path):
+    p, path = _read(_unitless(code=4), tmp_path)  # metres in a file that says mm
+    assert _issues(p, "units_corrected")
+    _same_as_drawn(p, tmp_path)
+    confirmed = read_dxf(path, building_type="residential", user_units="m")  # the user and the dimensions agree
+    assert not _issues(confirmed, "units_conflict")
+    _same_as_drawn(confirmed, tmp_path)
+    wrong = read_dxf(path, building_type="residential", user_units="ft")
+    assert [s.value for s in _issues(wrong, "units_conflict")[0].suggestions] == ["m"]
+
+
+def test_walls_on_another_layer_are_read_when_the_wall_layer_has_none(tmp_path):
+    d = _new()
+    d.modelspace().add_line((9000, 0), (9000, 3000), dxfattribs={"layer": "A-WALL"})
+    empty, _ = _read(d, tmp_path)
+    assert _issues(empty, "no_walls")[0].severity == "blocking" and "other layers" in _issues(empty, "no_walls")[0].message
+    _room(d.modelspace(), "PLAN")
     p, _ = _read(d, tmp_path)
-    (why,) = _issues(p, "plan_only_in_paper_space")
-    assert why.severity == "blocking" and "Layout1 (8 entities)" in why.message and not _walls(p)
+    (why,) = _issues(p, "layers_auto_mapped")
+    assert "A-WALL" in why.message and "PLAN" in why.message
+    _same_as_drawn(p, tmp_path)
+
+
+def _with_floor(ring, tmp_path):
+    d = _new()
+    _room(d.modelspace())
+    if ring:
+        d.modelspace().add_lwpolyline(ring, close=True, dxfattribs={"layer": "A-FLOR"})
+    p, _ = _read(d, tmp_path)
+    return p, [Polygon(b.polygon) for b in p.buildings[0].floors[0].boundaries]
+
+
+def test_a_floor_outline_with_a_small_crossing_is_repaired(tmp_path):
+    p, (floor,) = _with_floor([(200, 200), (3800, 200), (3800, 2800), (190, 2800), (200, 2810)], tmp_path)
+    assert _issues(p, "floor_boundary_repaired")[0].severity == "warning"
+    assert floor.is_valid and floor.symmetric_difference(Polygon([(200, 200), (3800, 200), (3800, 2800), (200, 2800)])).area < 1
+    _same_as_drawn(p, tmp_path)
+
+
+def test_a_floor_outline_without_a_shape_gives_way_to_the_walls(tmp_path):
+    _, (clean,) = _with_floor(None, tmp_path)
+    p, (floor,) = _with_floor([(0, 0), (4000, 3000), (4000, 0), (0, 3000)], tmp_path)
+    assert _issues(p, "invalid_floor_boundary")[0].severity == "warning" and _issues(p, "floor_boundary_inferred")
+    assert floor.equals(clean)
+
+
+def test_cad_data_in_a_text_is_no_room_name(tmp_path):
+    d = _new()
+    msp = d.modelspace()
+    _room(msp)
+    _room(msp, x=4000 - T)
+    msp.add_text("@KEY=value", dxfattribs={"insert": (1500, 1500), "height": 100})
+    msp.add_mtext("BEDROOM\\P@ID=12", dxfattribs={"insert": (5500, 1500), "char_height": 100})
+    p, _ = _read(d, tmp_path)
+    names = [r.name for r in p.buildings[0].floors[0].rooms]
+    assert "BEDROOM" in names and not any("@" in (n or "") for n in names)
+    assert _issues(p, "cad_tags_ignored")[0].message.startswith("2 text")
 
 
 def test_exact_copies_count_once_and_are_recorded(tmp_path):
