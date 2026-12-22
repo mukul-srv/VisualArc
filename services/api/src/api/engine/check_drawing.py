@@ -18,9 +18,10 @@ from fnmatch import fnmatchcase
 from itertools import pairwise
 from statistics import median
 
+import numpy as np
 from ezdxf import path as ezpath
 from shapely import STRtree
-from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
+from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.ops import unary_union
 from shapely.prepared import prep
 
@@ -58,6 +59,8 @@ class _Seg:
     layer: str  # upper case, floor prefix stripped
     ref: SourceRef
     group: int  # the top-level entity it came from
+    run: int = 0  # the smooth line or curve it is a piece of
+    curved: bool = False
 
     @property
     def length(self) -> float:
@@ -85,6 +88,8 @@ class _Text:
 class _Drawing:
     segs: list[_Seg] = field(default_factory=list)
     swings: list[_Swing] = field(default_factory=list)
+    arcs: list[_Seg] = field(default_factory=list)  # the lines of `swings`: an arc like a door's may also be a wall
+    runs: int = 0
     texts: list[_Text] = field(default_factory=list)
     dims: list[tuple[float, str, Pt, SourceRef]] = field(default_factory=list)  # length in drawing units, its text
     unread: list[tuple[str, Pt | None, SourceRef]] = field(default_factory=list)
@@ -127,14 +132,14 @@ class _Symbol:
 
 def check_drawing(
     doc, floor: Floor, *, scale: float, offset: Pt, handles: Collection[str] | None, wall_layers: Collection[str],
-    opening_layers: dict[str, str], read_by_shape: bool, scale_proven: bool, scoped: bool, issues: Sequence[Issue] = (),
-    edits: Sequence = (), edit_ids: Collection[str] = (), settings: Settings = DEFAULTS, limits: CheckThresholds = CHECK,
+    opening_layers: dict[str, str], read_by_shape: bool, scale_proven: bool, slabs_wanted: bool, issues: Sequence[Issue] = (),
+    edits: Sequence = (), settings: Settings = DEFAULTS, limits: CheckThresholds = CHECK,
 ) -> Check:
     """Compare `floor` with the raw entities of `doc`. Never raises and never passes for lack of evidence."""
     floors = [CheckFloor(floor_id=floor.id, scale=scale, offset=offset)]
     try:
         run = _Run(doc, floor, scale, offset, handles, {w.upper() for w in wall_layers}, opening_layers, read_by_shape,
-                   scale_proven, scoped, issues, edits, set(edit_ids), settings, limits)
+                   scale_proven, slabs_wanted, issues, edits, settings, limits)
         reason = run.all()
     except _OutOfTime:
         return Check(floors=floors, reason="The drawing check took too long, so the model was not compared with its drawing.")
@@ -167,6 +172,28 @@ def _minus(whole: Span, cuts: Iterable[Span]) -> list[Span]:
     if at < whole[1]:
         out.append((at, whole[1]))
     return [(a, b) for a, b in out if b > a]
+
+
+def _turn(a: tuple[Pt, Pt], b: tuple[Pt, Pt]) -> float:
+    """Degrees between the directions of two lines."""
+    p, q = (math.atan2(y1 - y0, x1 - x0) for (x0, y0), (x1, y1) in (a, b))
+    return abs(math.degrees((q - p + math.pi) % math.tau - math.pi))
+
+
+def _rel(a: Pt, b: Pt, p: Pt) -> Pt:
+    """`p` as (along, sideways) of the line a-b."""
+    n = math.dist(a, b)
+    u, x, y = ((b[0] - a[0]) / n, (b[1] - a[1]) / n), p[0] - a[0], p[1] - a[1]
+    return x * u[0] + y * u[1], y * u[0] - x * u[1]
+
+
+def _on(a: Pt, b: Pt, s: float) -> Pt:
+    n = math.dist(a, b)
+    return a[0] + (b[0] - a[0]) * s / n, a[1] + (b[1] - a[1]) * s / n
+
+
+def _polygons(geom) -> list[Polygon]:
+    return [g for g in getattr(geom, "geoms", [geom]) if g.geom_type == "Polygon" and not g.is_empty]
 
 
 def _overlap(a: Span, b: Span) -> float:
@@ -219,17 +246,17 @@ def _near(boxes: Sequence[tuple[float, float, float, float]], reach: float, size
 
 class _Run:
     def __init__(self, doc, floor, scale, offset, handles, wall_layers, opening_layers, read_by_shape, scale_proven,
-                 scoped, issues, edits, edit_ids, settings, limits):
+                 slabs_wanted, issues, edits, settings, limits):
         self.doc, self.floor, self.k, self.offset, self.handles = doc, floor, scale, offset, handles
         self.wall_layers, self.opening_layers, self.read_by_shape = wall_layers, opening_layers, read_by_shape
-        self.scale_proven, self.scoped, self.issues = scale_proven, scoped, issues
-        self.edits, self.edit_ids, self.s, self.c = edits, edit_ids, settings, limits
-        self.end = time.monotonic() + limits.max_seconds
+        self.scale_proven, self.slabs_wanted, self.issues = scale_proven, slabs_wanted, issues
+        self.edits, self.s, self.c = edits, settings, limits
+        self.end = time.perf_counter() + limits.max_seconds
         self.findings: list[CheckFinding] = []
-        self.layers: dict[str, tuple[str, str | None]] = {}
+        self.layers: dict[str, str | None] = {}
 
     def tick(self) -> None:
-        if time.monotonic() > self.end:
+        if time.perf_counter() > self.end:
             raise _OutOfTime
 
     def add(self, code: str, message: str, at: Pt | None = None, refs: Iterable[SourceRef] = ()) -> None:
@@ -246,7 +273,9 @@ class _Run:
         for w in self.floor.walls:
             a, b = w.centreline.start, w.centreline.end
             n = math.dist(a, b)
-            if n > 0:
+            if n <= 0:
+                self.add("wall_without_length", "A wall in the model has no length.", a, w.sources)
+            else:
                 self.walls.append(_Wall(w.id, a, ((b[0] - a[0]) / n, (b[1] - a[1]) / n), n, w.thickness.value,
                                         any(r.format == "edit" for r in w.sources), tuple(w.sources)))
         if not self.wall_segs:
@@ -254,16 +283,33 @@ class _Run:
         if not self.walls:
             self.add("no_walls_built", "The drawing shows walls, but none were built.", None, [s.ref for s in self.wall_segs])
         self.t = median(w.t for w in self.walls) if self.walls else self.s.wall_thickness_min_mm
-        self.tol = max(self.c.face_tol_mm, self.c.face_tol_ratio * self.t)
+        self.tol = self.wall_tol(self.t)
         self.seg_tree = STRtree([LineString([s.a, s.b]) for s in self.wall_segs])
+        self.wall_tree = STRtree([w.body() for w in self.walls])
+        self.solids = [(w.body(), w.refs) for w in self.walls]
+        refs = {w.id: w.refs for w in self.walls}
+        self.solids += [(Polygon(j.polygon), tuple(r for i in j.wall_ids for r in refs.get(i, ()))) for j in self.floor.junctions]
+        self.solids += [(Polygon(c.polygon) if c.polygon else Point(c.centre).buffer(c.radius.value), tuple(c.sources))
+                        for c in self.floor.columns]
+        for p, refs in self.solids:
+            if not p.is_valid:
+                self.add("solid_not_valid", "A wall, corner or column in the model has an outline that crosses itself.",
+                         p.representative_point().coords[0], refs)
+        shut = unary_union([p.buffer(self.tol, join_style="mitre") for p, _ in self.solids if p.is_valid])
+        # closed over gaps no wider than the tolerance, which are not spaces but rounding
+        self.body = shut.buffer(-self.tol, join_style="mitre").simplify(self.c.outline_tol_mm)
         self.place_openings()
         self.excused = self.edit_zones()
         self.trust_notes()
-        for step in (self.not_built, self.not_drawn, self.symbols, self.rooms, self.scale, self.left_over):
+        for step in (self.not_built, self.not_drawn, self.symbols, self.rooms, self.floors, self.scale,
+                     self.left_over):
             self.tick()
             step()
         self.findings = self.grouped()
         return None
+
+    def wall_tol(self, t: float) -> float:
+        return max(self.c.face_tol_mm, self.c.face_tol_ratio * t)
 
     def grouped(self) -> list[CheckFinding]:
         """The same finding at the same place becomes one, with a count."""
@@ -289,8 +335,8 @@ class _Run:
             if kind is None and not self.annotation(layer):
                 hint = next((r for word, r in self.s.layer_name_hints if word in layer), None)
                 kind = {"door": "door", "window": "window", "door or window": "either"}.get(hint or "")
-            self.layers[layer] = (layer, kind)
-        return self.layers[layer][1]
+            self.layers[layer] = kind
+        return self.layers[layer]
 
     def annotation(self, layer: str) -> bool:
         return any(fnmatchcase(layer, p) for p in self.s.auto_skip_layer_patterns)
@@ -298,7 +344,7 @@ class _Run:
     def read(self, wanted) -> _Drawing:
         d = _Drawing()
         for n, e in enumerate(self.doc.modelspace()):
-            if n % 200 == 0:
+            if n % self.c.tick_every == 0:
                 self.tick()
             try:
                 if wanted(e.dxf.handle):
@@ -326,8 +372,11 @@ class _Run:
         if top is not None and raw == "0":  # inside a block, layer 0 means the layer of the insert
             raw = parent_layer
         layer, ref = strip_floor_prefix(raw, self.s).upper(), self.ref(e, top)
-        if self.role(layer) and not self.shown(e, raw):
-            d.hidden.setdefault(raw, []).append(ref)
+        if not self.shown(e, raw):
+            if self.role(layer):
+                d.hidden.setdefault(raw, []).append(ref)
+            elif kind in _CURVES or kind == "MLINE":
+                return  # nobody sees it, and its layer claims nothing
         if kind == "INSERT":
             self.tick()
             block = self.doc.blocks.get(e.dxf.name)
@@ -359,6 +408,8 @@ class _Run:
             self.dimension(d, e, ref)
         elif kind == "ARC":
             self.arc(d, e, layer, ref, group)
+        elif (width := self.width(e)) >= self.s.wall_thickness_min_mm:
+            self.path(d, e, layer, ref, group, width=width)
         elif kind == "LWPOLYLINE" and e.has_arc or kind == "POLYLINE" and e.is_2d_polyline and e.has_arc:
             for v in e.virtual_entities():  # its arcs may be door swings
                 self.arc(d, v, layer, ref, group) if v.dxftype() == "ARC" else self.path(d, v, layer, ref, group)
@@ -370,14 +421,35 @@ class _Run:
         elif kind not in _NO_GEOMETRY:
             d.unread.append((kind, None, ref))
 
-    def path(self, d: _Drawing, e, layer, ref, group) -> None:
+    def width(self, e) -> float:
+        """How wide a polyline is drawn, mm: a wall may be one thick line."""
+        if e.dxftype() == "LWPOLYLINE":
+            return self.k * max([e.dxf.get("const_width", 0), *(w for p in e.get_points("se") for w in p)])
+        if e.dxftype() == "POLYLINE" and e.is_2d_polyline:
+            return self.k * max([e.dxf.get("default_start_width", 0), e.dxf.get("default_end_width", 0),
+                                 *(v.dxf.get(n, 0) for v in e.vertices for n in ("start_width", "end_width"))])
+        return 0.0
+
+    def path(self, d: _Drawing, e, layer, ref, group, width: float = 0.0, to: list[_Seg] | None = None) -> None:
+        to = d.segs if to is None else to
         paths = ezpath.from_hatch(e) if e.dxftype() in ("HATCH", "MPOLYGON") else [ezpath.make_path(e)]
-        for p in paths:
-            for sub in p.sub_paths():
-                pts = [self.mm(v) for v in sub.flattening(self.s.arc_chord_sagitta_mm / self.k)]
-                if any(not math.isfinite(c) for q in pts for c in q):
-                    raise ValueError("coordinates are not numbers")
-                d.segs += [_Seg(a, b, layer, ref, group) for a, b in pairwise(pts) if math.dist(a, b) > self.s.tolerance_mm]
+        lines = [[self.mm(v) for v in sub.flattening(self.s.arc_chord_sagitta_mm / self.k)] for p in paths for sub in p.sub_paths()]
+        if any(not math.isfinite(c) for pts in lines for q in pts for c in q):
+            raise ValueError("coordinates are not numbers")
+        if width:  # its two edges, as if they were drawn
+            areas = [LineString(pts).buffer(width / 2, cap_style="flat", join_style="mitre") for pts in lines if len(pts) > 1]
+            lines = [list(r.coords) for a in areas for g in getattr(a, "geoms", [a]) for r in (g.exterior, *g.interiors)]
+        for pts in lines:
+            pieces = [(a, b) for a, b in pairwise(pts) if math.dist(a, b) > self.s.tolerance_mm]
+            runs: list[list[tuple[Pt, Pt]]] = []
+            for a, b in pieces:
+                if runs and _turn(runs[-1][-1], (a, b)) <= self.c.smooth_turn_deg:
+                    runs[-1].append((a, b))
+                else:
+                    runs.append([(a, b)])
+            for run in runs:
+                d.runs += 1
+                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1) for a, b in run]
 
     def arc(self, d: _Drawing, e, layer, ref, group) -> None:
         turn = (e.dxf.end_angle - e.dxf.start_angle) % 360
@@ -387,6 +459,7 @@ class _Run:
             kind = self.role(layer) or d.group_kind.get(group)
             d.swings.append(_Swing(self.mm(e.ocs().to_wcs(e.dxf.center)), (self.mm(e.start_point), self.mm(e.end_point)), r,
                                    kind if kind != "wall" else None, ref, group))
+            self.path(d, e, layer, ref, group, to=d.arcs)
         else:
             self.path(d, e, layer, ref, group)
 
@@ -440,55 +513,72 @@ class _Run:
 
     # ---- 1. drawn but not built --------------------------------------------------------------------------------------
     def not_built(self) -> None:
-        solids = [w.body(self.tol) for w in self.walls]
-        solids += [Polygon(j.polygon).buffer(self.tol) for j in self.floor.junctions]
-        for c in self.floor.columns:
-            solids.append((Polygon(c.polygon) if c.polygon else Point(c.centre).buffer(c.radius.value)).buffer(self.tol))
-        built = unary_union([s for s in solids if s.is_valid] + ([self.excused] if not self.excused.is_empty else []))
-        self.built, missing = built, []
-        ready = prep(built)
-        for i, s in enumerate(self.wall_segs):
-            if i % 200 == 0:
+        zones = [p.buffer(self.tol, join_style="mitre") for p, _ in self.solids if p.is_valid]
+        self.built = unary_union(zones + ([self.excused] if not self.excused.is_empty else []))
+        columns = [s for s in self.d.segs if s.layer in self.s.column_layers and self.role(s.layer) != "wall"]
+        # what may prove a built solid; an arc like a door's is proof too, but alone it is no sign of a wall
+        self.proof = self.wall_segs + columns + [
+            s for s in self.d.arcs if self.role(s.layer) == "wall" or s.layer in self.s.column_layers]
+        self.proof_tree = STRtree([LineString([s.a, s.b]) for s in self.proof])
+        for parts in self.stray(self.wall_segs + columns):
+            total = sum(p.length for p in parts)
+            longest = max(parts, key=lambda p: p.length)
+            self.add("drawn_not_built", f"Wall lines in the drawing are not part of a wall in the model ({len(parts)} "
+                     f"line{'s' if len(parts) > 1 else ''}, {total / 1000:.1f} m).", _on(longest.a, longest.b, longest.length / 2),
+                     [p.ref for p in parts])
+
+    def outside(self, segs: Sequence[_Seg], solid) -> list[_Seg]:
+        """The parts of `segs` that lie outside `solid`."""
+        ready, out = prep(solid), []
+        for i, s in enumerate(segs):
+            if i % self.c.tick_every == 0:
                 self.tick()
             line = LineString([s.a, s.b])
-            if not ready.covers(line):
-                missing += [(g, s.ref) for g in _lines(line.difference(built)) if g.length > self.tol]
-        for group in _near([g.bounds for g, _ in missing], self.c.group_mm, self.c.group_max_mm):
-            self.tick()
-            parts = [missing[i] for i in group]
-            total = sum(g.length for g, _ in parts)
-            if total < self.c.stub_mm:  # an overshoot of the pen, not a wall
-                continue
-            longest = max(parts, key=lambda p: p[0].length)[0]
-            self.add("drawn_not_built", f"Wall lines in the drawing are not part of a wall in the model ({len(parts)} "
-                     f"line{'s' if len(parts) > 1 else ''}, {total / 1000:.1f} m).", longest.interpolate(0.5, normalized=True).coords[0],
-                     [r for _, r in parts])
+            if not ready.intersects(line):
+                out.append(s)
+            elif not ready.covers(line):
+                out += [replace(s, a=g.coords[0], b=g.coords[-1]) for g in _lines(line.difference(solid)) if g.length > self.tol]
+        return out
+
+    def stray(self, segs: Sequence[_Seg]) -> list[list[_Seg]]:
+        """The parts of `segs` that belong to nothing that was built, in groups of one place each."""
+        missing = self.outside(segs, self.built)
+        groups = _near([LineString([p.a, p.b]).bounds for p in missing], self.c.group_mm, self.c.group_max_mm)
+        parts = [[missing[i] for i in g] for g in groups]
+        return [g for g in parts if sum(p.length for p in g) >= self.c.stub_mm]  # less is an overshoot of the pen
 
     # ---- 2. built but not drawn --------------------------------------------------------------------------------------
-    def along(self, w: _Wall, v: float, tol: float) -> list[Span]:
-        """The stretches of the line at distance `v` from the centreline that wall lines of the drawing run along."""
-        line = LineString([w.at(0, v), w.at(w.length, v)])
+    def along(self, a: Pt, b: Pt, tol: float, proof: bool = False) -> list[Span]:
+        """The stretches of the line a-b that wall lines of the drawing run along (`proof`: or lines of columns)."""
+        segs, tree = (self.proof, self.proof_tree) if proof else (self.wall_segs, self.seg_tree)
         out = []
-        for i in sorted(int(n) for n in self.seg_tree.query(line, predicate="dwithin", distance=tol)):
-            s = self.wall_segs[i]
-            (a, va), (b, vb) = w.to(s.a), w.to(s.b)
-            if abs(a - b) > self.tol and abs(va - vb) <= max(tol, self.c.parallel_ratio * abs(a - b)):
+        for i in sorted(int(n) for n in tree.query(LineString([a, b]), predicate="dwithin", distance=tol)):
+            (p, vp), (q, vq) = _rel(a, b, segs[i].a), _rel(a, b, segs[i].b)
+            # of a piece of a curve, which turns away from its neighbours, all that is near enough counts
+            if abs(p - q) > abs(vp - vq) if segs[i].curved else (
+                    abs(p - q) > self.tol and abs(vp - vq) <= max(tol, self.c.parallel_ratio * abs(p - q))):
                 # only the part of a slightly turned line that is near enough
                 lo, hi = 0.0, 1.0
-                if abs(vb - va) > 1e-9:
-                    x, y = sorted(((v - tol - va) / (vb - va), (v + tol - va) / (vb - va)))
+                if abs(vq - vp) > 1e-9:
+                    x, y = sorted(((-tol - vp) / (vq - vp), (tol - vp) / (vq - vp)))
                     lo, hi = max(lo, x), min(hi, y)
-                elif abs(va - v) > tol:
+                elif abs(vp) > tol:
                     continue
                 if hi > lo:
-                    out.append(tuple(sorted((a + lo * (b - a), a + hi * (b - a)))))
+                    out.append(tuple(sorted((p + lo * (q - p), p + hi * (q - p)))))
         return _merge(out, self.tol)
+
+    def face(self, w: _Wall, v: float, tol: float) -> list[Span]:
+        """`along` for the line at distance `v` from the centreline of `w`."""
+        return self.along(w.at(0, v), w.at(w.length, v), tol)
 
     def place_openings(self) -> None:
         index = {w.id: i for i, w in enumerate(self.walls)}
         self.openings: list[tuple[int, Span, object]] = []
         for o in self.floor.openings:
-            if (i := index.get(o.wall_id)) is not None:
+            if (i := index.get(o.wall_id)) is None:
+                self.add("opening_without_wall", f"The model has a {o.kind} that is in none of its walls.", o.span.start, o.sources)
+            else:
                 a, b = sorted(self.walls[i].to(p)[0] for p in (o.span.start, o.span.end))
                 self.openings.append((i, (a, b), o))
 
@@ -497,7 +587,8 @@ class _Run:
         w = self.walls[i]
         axis, out = w.body(self.tol), []
         others = [Polygon(j.polygon).buffer(self.tol) for j in self.floor.junctions if w.id in j.wall_ids]
-        others += [x.body(self.tol) for n, x in enumerate(self.walls) if n != i]
+        others += [self.walls[n].body(self.tol) for n in sorted(int(n) for n in self.wall_tree.query(
+            axis, predicate="dwithin", distance=self.c.near_tols * self.tol)) if n != i]
         for p in others:
             if p.intersects(axis) and not (hit := p.intersection(axis)).is_empty and hit.area > 0:
                 s = [w.to(q)[0] for g in getattr(hit, "geoms", [hit]) if g.geom_type == "Polygon" for q in g.exterior.coords]
@@ -506,41 +597,121 @@ class _Run:
         return out
 
     def not_drawn(self) -> None:
-        guessed: list[_Wall] = []
-        self.guessed = guessed
+        """The outline of everything solid must lie on drawn lines, whatever wall, corner or column a part of it belongs to."""
+        self.guessed: list[_Wall] = []
+        free = [Polygon([w.at(a, -h), w.at(b, -h), w.at(b, h), w.at(a, h)]) for n, (a, b), _ in self.openings
+                for w in (self.walls[n],) for h in (w.t / 2 + self.wall_tol(w.t),)]
+        # many drawings leave the end of a wall open; a wall that is too long shows on its faces
+        free += [LineString([w.at(s, -w.t / 2), w.at(s, w.t / 2)]).buffer(self.tol, cap_style="square")
+                 for w in self.walls for s in (0.0, w.length)]
+        free = unary_union([*free, self.excused])
+        faces: dict[int, list[Span]] = {}
+        bare: dict[int, list[Span]] = {}
+        other: list[LineString] = []
+        for g in _polygons(self.body):
+            for ring in (g.exterior, *g.interiors):
+                self.tick()
+                self.bare_parts(list(pairwise(ring.coords)), free, faces, bare, other)
         for i, w in enumerate(self.walls):
-            self.tick()
             if w.edited:
                 continue
-            tol = max(self.c.face_tol_mm, self.c.face_tol_ratio * w.t)
-            crossed = self.crossed(i)
             opened = [s for n, s, _ in self.openings if n == i]
-            solid = [p for p in _minus((0.0, w.length), [*crossed, *opened])]
-            faces = [self.along(w, v, tol) for v in (w.t / 2, -w.t / 2)]
-            bare = [p for f in faces for s in solid for p in _minus(s, f) if p[1] - p[0] > self.c.bare_mm]
-            bare = [p for p in _merge(bare) if not self.excuse(w.at((p[0] + p[1]) / 2))]
-            if bare:
-                axis = self.along(w, 0.0, tol)
-                if all(sum(_overlap(p, a) for a in axis) >= 0.9 * (p[1] - p[0]) for p in bare) and sum(b - a for a, b in bare) > 0.9 * sum(
-                        b - a for a, b in solid):
-                    guessed.append(w)  # a wall drawn as one line: there, but its thickness is not in the drawing
-                else:
-                    for a, b in bare:
-                        self.add("built_not_drawn", f"{(b - a) / 1000:.2f} m of a wall in the model has no wall lines on both sides "
-                                 "in the drawing.", w.at((a + b) / 2), w.refs)
-            self.cross_lines(i, solid)
-            for span, o in ((s, o) for n, s, o in self.openings if n == i):
-                # wall lines that run into an opening from one side: it is wider than the gap in the drawing
-                mid = (span[0] + 2 * tol, span[1] - 2 * tol)
-                for f in faces:
-                    drawn = sum(_overlap(mid, p) for p in f)
-                    if self.c.bare_mm < drawn < mid[1] - mid[0] - self.c.bare_mm and not self.edited(o):
-                        self.add("opening_edge_differs", f"This {o.kind} is not as wide as the gap in the drawing.",
-                                 w.at(sum(span) / 2), o.sources)
-                        break
-        if guessed:
+            seen = [p for s in _merge(faces.get(i, [])) for p in _minus(s, opened)]
+            spans = _merge(bare.get(i, []), self.s.tolerance_mm)
+            axis = self.face(w, 0.0, self.wall_tol(w.t)) if spans else []
+            most = self.c.single_line_ratio
+            if spans and all(sum(_overlap(p, a) for a in axis) >= most * (p[1] - p[0]) for p in spans) and sum(
+                    b - a for a, b in spans) > most * sum(b - a for a, b in seen):
+                self.guessed.append(w)  # a wall drawn as one line: there, but its thickness is not in the drawing
+                continue
+            for a, b in spans:
+                self.add("built_not_drawn", f"{(b - a) / 1000:.2f} m of a wall in the model has no wall lines on both sides "
+                         "in the drawing.", w.at((a + b) / 2), w.refs)
+        single = [w.body(self.tol) for w in self.guessed]
+        other = [x for x in other if not any(p.intersects(x) for p in single)]  # the corner of a wall drawn as one line
+        # two walls whose drawn faces stop short of their common corner: the model may fill it, and no more than it
+        widest = max((w.t for w in self.walls), default=0.0)
+        ends = [Polygon([w.at(s, v * (w.t / 2 + self.tol)) for s, v in (
+            (-widest - self.tol, -1), (w.length + widest + self.tol, -1), (w.length + widest + self.tol, 1), (-widest - self.tol, 1))])
+            for w in self.walls]
+        other = [x for x in other if sum(p.covers(x) for p in ends) < 2]
+        for near in _near([x.bounds for x in other], self.c.group_mm, self.c.group_max_mm):
+            x = max((other[n] for n in near), key=lambda x: x.length)
+            at = x.interpolate(0.5, normalized=True)
+            self.add("built_not_drawn", f"{sum(other[n].length for n in near) / 1000:.2f} m of the outline of a column or a wall "
+                     "corner in the model is not in the drawing.", at.coords[0], min(self.solids, key=lambda s: s[0].distance(at))[1])
+        for i, w in enumerate(self.walls):
+            self.tick()
+            if not w.edited:
+                self.cross_lines(i, _minus((0.0, w.length), [*self.crossed(i), *(s for n, s, _ in self.openings if n == i)]))
+                self.opening_edges(i)
+        for near in _near([w.body().bounds for w in self.guessed], self.c.group_mm, self.c.group_max_mm):
+            guessed = [self.guessed[n] for n in near]
             self.add("wall_thickness_assumed", f"{len(guessed)} wall{'s are' if len(guessed) > 1 else ' is'} drawn as one line, "
                      "so the thickness is assumed.", guessed[0].at(guessed[0].length / 2), [r for w in guessed for r in w.refs])
+        self.walls_twice()
+
+    def bare_parts(self, edges: list[tuple[Pt, Pt]], free, faces, bare, other) -> None:
+        """Of one closed outline, what no drawn line runs along: by wall in `bare`, the rest in `other`."""
+        start, spans, owners = 0.0, [], []
+        for a, b in edges:
+            n, mine = math.dist(a, b), []
+            for i in sorted(int(x) for x in self.wall_tree.query(LineString([a, b]), predicate="dwithin", distance=self.tol)):
+                w = self.walls[i]
+                (sa, va), (sb, vb) = w.to(a), w.to(b)
+                near = self.wall_tol(w.t)
+                if abs(sa - sb) <= abs(va - vb) or max(abs(abs(v) - w.t / 2) for v in (va, vb)) > near:
+                    continue
+                lo, hi = sorted(min(max((s - sa) / (sb - sa), 0.0), 1.0) * n for s in (0.0, w.length))
+                if hi > lo:
+                    mine.append((i, (lo, hi)))
+                    faces.setdefault(i, []).append(tuple(sorted(sa + x / n * (sb - sa) for x in (lo, hi))))
+            owners.append(mine)
+            drawn = [(max(p, lo), min(q, hi)) for i, (lo, hi) in mine
+                     for p, q in self.along(a, b, self.wall_tol(self.walls[i].t), True) if min(q, hi) > max(p, lo)]
+            rest = _minus((0.0, n), [p for _, p in mine])
+            if rest:
+                drawn += [(max(p, lo), min(q, hi)) for lo, hi in rest for p, q in self.along(a, b, self.tol, True)
+                          if min(q, hi) > max(p, lo)]
+            for p in _minus((0.0, n), drawn):
+                for g in _lines(LineString([_on(a, b, p[0]), _on(a, b, p[1])]).difference(free)):
+                    spans.append(tuple(start + math.dist(a, q) for q in (g.coords[0], g.coords[-1])))
+            start += n
+        # measured along the whole outline, so that a curve of short pieces is not a row of pen gaps
+        spans = [p for p in _merge(spans, self.s.tolerance_mm) if p[1] - p[0] > self.c.bare_mm]
+        start = 0.0
+        for (a, b), mine in zip(edges, owners, strict=True):
+            n = math.dist(a, b)
+            for p in ((max(0.0, x - start), min(n, y - start)) for x, y in spans if x < start + n and y > start):
+                for i, q in mine:
+                    if (lo := max(p[0], q[0])) < (hi := min(p[1], q[1])):
+                        bare.setdefault(i, []).append(tuple(sorted(self.walls[i].to(_on(a, b, x))[0] for x in (lo, hi))))
+                other += [LineString([_on(a, b, x), _on(a, b, y)]) for x, y in _minus(p, [q for _, q in mine])]
+            start += n
+
+    def opening_edges(self, i: int) -> None:
+        w = self.walls[i]
+        tol = self.wall_tol(w.t)
+        faces = [self.face(w, v, tol) for v in (w.t / 2, -w.t / 2)]
+        for span, o in ((s, o) for n, s, o in self.openings if n == i):
+            # wall lines that run into an opening from one side: it is wider than the gap in the drawing
+            mid = (span[0] + self.c.near_tols * tol, span[1] - self.c.near_tols * tol)
+            for f in faces:
+                drawn = sum(_overlap(mid, p) for p in f)
+                if self.c.bare_mm < drawn < mid[1] - mid[0] - self.c.bare_mm and not self.edited(o):
+                    self.add("opening_edge_differs", f"This {o.kind} is not as wide as the gap in the drawing.",
+                             w.at(sum(span) / 2), o.sources)
+                    break
+
+    def walls_twice(self) -> None:
+        for i, w in enumerate(self.walls):
+            body = w.body()
+            for n in sorted(int(n) for n in self.wall_tree.query(body, predicate="intersects")):
+                x = self.walls[n]
+                if n > i and not w.edited and not x.edited and body.intersection(x.body()).area >= self.c.same_wall_ratio * min(
+                        body.area, x.body().area):
+                    small = min(w, x, key=lambda q: q.length)
+                    self.add("wall_twice", "Two walls of the model stand in the same place.", small.at(small.length / 2), w.refs + x.refs)
 
     def cross_lines(self, i: int, solid: list[Span]) -> None:
         """Lines drawn straight across a wall that is solid in the model: the ends of a door or window, usually."""
@@ -550,7 +721,7 @@ class _Run:
             (a, va), (b, vb) = w.to(s.a), w.to(s.b)
             mid = (a + b) / 2
             if abs(a - b) <= self.tol and min(va, vb) <= self.tol - w.t / 2 and max(va, vb) >= w.t / 2 - self.tol and (
-                    any(p[0] + 2 * self.tol < mid < p[1] - 2 * self.tol for p in solid) or self.runs_on(w, mid)):
+                    any(p[0] + self.c.near_tols * self.tol < mid < p[1] - self.c.near_tols * self.tol for p in solid) or self.runs_on(w, mid)):
                 at.append(mid)
                 refs.append(s.ref)
         places = [p for p in _merge([(a, a) for a in at], self.c.symbol_gap_mm) if not self.excuse(w.at(p[0]))]
@@ -560,9 +731,10 @@ class _Run:
 
     def runs_on(self, w: _Wall, s: float) -> bool:
         """Whether the wall ends at `s` while both its faces are drawn further: a closed piece of a longer wall."""
-        if min(abs(s), abs(s - w.length)) > 2 * self.tol:
+        if min(abs(s), abs(s - w.length)) > self.c.near_tols * self.tol:
             return False
-        probe = -4 * self.tol if s < w.length / 2 else w.length + 4 * self.tol
+        beyond = self.c.beyond_tols * self.tol
+        probe = -beyond if s < w.length / 2 else w.length + beyond
         for v in (w.t / 2, -w.t / 2):
             p = w.at(probe, v)
             near = (self.wall_segs[int(n)] for n in self.seg_tree.query(Point(p), predicate="dwithin", distance=self.tol))
@@ -598,8 +770,8 @@ class _Run:
                 if hits := self.on_walls(s.centre, end, self.c.swing_reach_ratio * self.t):
                     n, span, away = hits[0]
                     # of two readings, the stretch that wall lines already close is the less likely one
-                    closed = sum(_overlap(span, f) for f in self.along(self.walls[n], self.walls[n].t / 2, self.tol))
-                    places.append((closed > 0.5 * s.radius, away, n, span, end))
+                    closed = sum(_overlap(span, f) for f in self.face(self.walls[n], self.walls[n].t / 2, self.tol))
+                    places.append((closed > self.c.half_ratio * s.radius, away, n, span, end))
             reads.append([p[2:] for p in sorted(places, key=lambda p: p[:3])])
         for i, s in enumerate(self.d.swings):
             if i in used:
@@ -682,13 +854,12 @@ class _Run:
         return out
 
     def symbols(self) -> None:
-        self.wall_tree = STRtree([w.body() for w in self.walls])
         self.all_tree = STRtree([LineString([s.a, s.b]) for s in self.d.segs])
         found: list[_Symbol] = []
         for s in self.swing_symbols() + self.line_symbols():  # swings first: they say most
             same = None
             for n, f in enumerate(found):
-                if any(w == v and _overlap(p, q) >= 0.5 * min(p[1] - p[0], q[1] - q[0]) for w, p in s.places[:1] for v, q in f.places):
+                if any(w == v and _overlap(p, q) >= self.c.half_ratio * min(p[1] - p[0], q[1] - q[0]) for w, p in s.places[:1] for v, q in f.places):
                     same = n
                     break
             if same is None:
@@ -788,19 +959,44 @@ class _Run:
                          [here[0][0].ref])
             elif named and not here:
                 self.add("room_name_unsure", f"\"{r.name}\" was taken as a room name, but it may be another note.", at, r.label_sources)
-        # every space the walls close is a room
-        ring = unary_union([w.body(self.s.tolerance_mm) for w in self.walls] + [Polygon(j.polygon) for j in self.floor.junctions])
-        for g in getattr(ring, "geoms", [ring]):
-            for hole in getattr(g, "interiors", []):
-                space = Polygon(hole)
-                core = space.buffer(-self.c.space_min_mm / 2)
-                if not core.is_empty and not any(p.intersects(core) for _, p in rooms) and not self.excuse(
-                        core.representative_point().coords[0]):
-                    self.add("space_without_room", "The walls close a space here, but the model has no room in it.",
-                             core.representative_point().coords[0])
+        # every space the walls close is a room, and a wall always has another room, or none, on its other side
+        self.spaces = [s for g in _polygons(self.body) for h in g.interiors
+                       if not (s := Polygon(h)).buffer(-self.c.space_min_mm / 2).is_empty]
+        cores = [s.buffer(-self.c.space_min_mm / 2) for s in self.spaces]
+        for core in cores:
+            at = core.representative_point().coords[0]
+            if not any(p.intersects(core) for _, p in rooms) and not self.excuse(at):
+                self.add("space_without_room", "The walls close a space here, but the model has no room in it.", at)
+        for r, p in rooms:
+            across = [w for n in sorted(int(n) for n in self.wall_tree.query(p, predicate="intersects"))
+                      if not (w := self.walls[n]).edited and p.intersection(w.body(-self.tol)).area > self.tol * w.t]
+            if across or sum(p.intersects(core) for core in cores) > 1:
+                at = across[0].at(across[0].length / 2) if across else p.representative_point().coords[0]
+                self.add("rooms_joined", f"\"{r.name}\" runs through a wall of the model. It may be two rooms.", at,
+                         [x for w in across for x in w.refs])
 
     def far(self, pts: list[Pt]) -> bool:
         return max(math.dist(p, q) for p in pts for q in pts) > self.c.group_mm
+
+    def floors(self) -> None:
+        """The floor reaches every room and no further than the walls, and every part of it has its slab."""
+        bounds = [(b, Polygon(b.polygon, b.holes)) for b in self.floor.boundaries]
+        if not bounds:
+            self.add("floor_missing", "The model has walls but no floor.")
+            return
+        rooms = [Polygon(r.polygon) for r in self.floor.rooms]
+        floor = unary_union([Polygon(b.polygon).buffer(self.tol) for b, _ in bounds])  # a hole is a stairwell
+        inside = unary_union([*rooms, *self.spaces, *(Polygon(g.exterior) for g in _polygons(self.body))]).buffer(self.tol)
+        small = self.c.floor_gap_mm / 2
+        for g in _polygons(unary_union([*rooms, *self.spaces]).difference(floor).buffer(-small)):
+            self.add("floor_missing", "The model has no floor here, inside its walls.", g.representative_point().coords[0])
+        for g in _polygons(floor.difference(inside).buffer(-small)):
+            self.add("floor_beyond_walls", "The floor of the model goes past its walls here.", g.representative_point().coords[0])
+        slabs = {s.boundary_id: Polygon(s.polygon, s.holes) for s in self.floor.slabs}
+        for b, p in bounds if self.slabs_wanted else ():
+            if b.id not in slabs or not slabs[b.id].symmetric_difference(p).buffer(-self.tol).is_empty:
+                self.add("slab_differs", "The slab of the model does not match the floor here.", p.representative_point().coords[0],
+                         b.sources)
 
     # ---- 5. scale ----------------------------------------------------------------------------------------------------
     def scale(self) -> None:
@@ -844,10 +1040,12 @@ class _Run:
     def plain_unit(self, plain) -> float | None:
         """mm per unit of numbers written without a unit: the only one that gives walls and doors a possible size."""
         fits = []
+        ends = MultiPoint([p for w in self.walls for p in (w.o, w.at(w.length))]).convex_hull if self.walls else Point(0, 0)
+        ring = list(getattr(ends, "exterior", ends).coords)
+        size = max(math.dist(p, q) for p in ring for q in ring)
         for unit in (1.0, 10.0, 1000.0):
             f = median(value * unit / (length * self.k) for length, value, *_ in plain)
             doors = [s[1] - s[0] for _, s, _ in self.openings]
-            size = max(math.dist(a, b) for w in self.walls for x in self.walls for a, b in [(w.o, x.at(x.length))]) if self.walls else 0
             lo, hi = self.s.wall_thickness_min_mm, self.s.wall_thickness_max_mm
             if lo <= self.t * f <= hi and self.c.building_mm[0] <= size * f <= self.c.building_mm[1] and (
                     not doors or self.c.opening_mm[0] <= median(doors) * f <= self.c.opening_mm[1]):
@@ -856,48 +1054,90 @@ class _Run:
 
     # ---- 6. left over ------------------------------------------------------------------------------------------------
     def left_over(self) -> None:
-        read = self.s.stair_layers | self.s.ramp_layers | self.s.roof_layers | self.s.balcony_layers | self.s.floor_layers
-        read = read | self.s.column_layers
-        by_layer: dict[str, list[_Seg]] = {}
-        for s in self.d.segs:
-            if s.length >= self.c.pair_min_mm and self.role(s.layer) is None and s.layer not in read and not self.annotation(s.layer):
-                by_layer.setdefault(s.layer, []).append(s)
-        for layer, segs in sorted(by_layer.items()):
-            pairs = self.wall_like(segs)
-            loose = [s for s in pairs if not self.built.covers(LineString([s.a, s.b]))]
-            if loose:
-                far = max(loose, key=lambda s: s.length)
-                self.add("wall_like_lines_unread", f"{len(loose)} long double lines on \"{loose[0].ref.layer}\" look like walls but "
-                         "were not read as walls.", ((far.a[0] + far.b[0]) / 2, (far.a[1] + far.b[1]) / 2), [s.ref for s in loose])
+        for layer, lost in self.unread(self.d):
+            far = max(lost, key=lambda s: s.length)
+            self.add("wall_like_lines_unread", f"{len(lost)} line{'s' if len(lost) > 1 else ''} on \"{far.ref.layer}\" look like walls "
+                     "or columns but were not read as such.", _on(far.a, far.b, far.length / 2), [s.ref for s in lost])
         if self.handles is None:
             return
+        # The rest of the file. It may be another floor of the same building, which its own check looks at, but this one cannot know.
         rest = self.read(lambda h: h not in self.handles)
-        lost = [s for s in rest.segs if self.role(s.layer) == "wall"]
-        if self.scoped and lost:  # the other floors of the file are checked with their own floor
-            pts = [p for s in self.wall_segs for p in (s.a, s.b)]
-            area = prep(box(*MultiPoint(pts).bounds).buffer(self.t))
-            lost = [s for s in lost if area.intersects(LineString([s.a, s.b]))]
+        lost = [s for s in rest.segs if self.role(s.layer) == "wall"] + [s for _, group in self.unread(rest) for s in group]
         if lost:
-            self.add("outside_floors", f"{len(lost)} wall lines lie outside the plan that was built.", lost[0].a, [s.ref for s in lost])
+            self.add("outside_floors", f"{len(lost)} wall lines of the drawing are not part of this floor. Check that nothing "
+                     "was left out.", _on(lost[0].a, lost[0].b, lost[0].length / 2), [s.ref for s in lost])
 
-    def wall_like(self, segs: list[_Seg]) -> list[_Seg]:
+    def named(self, layer: str) -> bool:
+        """Whether the layer's name says it holds walls or columns, whatever else it says."""
+        return any(w in layer for w in (*(w for w, r in self.s.layer_name_hints if r == "wall"), *self.c.solid_words))
+
+    def unread(self, d: _Drawing) -> list[tuple[str, list[_Seg]]]:
+        """Lines that may be walls, on layers nobody read as walls: every line where the layer's name says so, else double ones."""
+        by_layer: dict[str, list[_Seg]] = {}
+        for s in d.segs:
+            if self.role(s.layer) != "wall" and s.layer not in self.s.column_layers:
+                by_layer.setdefault(s.layer, []).append(s)
+        for s in d.arcs:
+            by_layer.setdefault(s.layer, []).append(s)
+        f = self.floor
+        other = unary_union([Polygon(x.polygon).buffer(self.t) for x in (*f.stairs, *f.ramps, *f.balconies)])
+        out = []
+        for layer, segs in sorted(by_layer.items()):
+            if self.role(layer) is None and self.named(layer) and layer not in self.s.column_layers:
+                lost = [p for g in self.stray(segs) for p in g]
+            else:
+                lost = self.wall_like(self.outside(self.outside(segs, self.built), other), self.annotation(layer))
+            if lost:
+                out.append((layer, lost))
+        return out
+
+    def wall_like(self, segs: list[_Seg], drawn_on: bool) -> list[_Seg]:
+        """Double lines as far apart as the faces of a wall. `drawn_on`: on a layer for notes or furniture, where only a pair
+        that starts at a wall counts."""
         shapes = [LineString([s.a, s.b]) for s in segs]
-        tree, out = STRtree(shapes), set()
-        lo, hi = self.s.wall_thickness_min_mm, self.c.pair_max_mm
+        tree = STRtree(shapes)
+        lo, hi = self.s.wall_thickness_min_mm - self.c.face_tol_mm, self.s.wall_thickness_max_mm + self.c.face_tol_mm
+        double: dict[int, float] = {}
+        joined: set[int] = set()
+        near_wall = prep(self.built.buffer(self.tol))
+
+        ends = np.array([(s.a, s.b) for s in segs], dtype=float).reshape(-1, 2, 2)
+        runs, curved = np.array([s.run for s in segs]), np.array([s.curved for s in segs])
+
+        def beside(i: int, reach: float) -> list[tuple[float, Span]]:
+            """The lines parallel to line i, some of them further than `reach`: (how far sideways, stretch of line i)."""
+            s, near = segs[i], np.sort(tree.query(shapes[i].envelope.buffer(reach)))
+            u = (ends[i, 1] - ends[i, 0]) / s.length
+            x, y = np.moveaxis(ends[near] - ends[i, 0], 2, 0)
+            along, side = x * u[0] + y * u[1], y * u[0] - x * u[1]
+            lo, hi = np.maximum(along.min(axis=1), 0.0), np.minimum(along.max(axis=1), s.length)
+            ratio = np.where(s.curved & curved[near], self.c.turned_ratio, self.c.parallel_ratio)
+            ok = (runs[near] != s.run) & (hi > lo) & (abs(side[:, 0] - side[:, 1]) <= ratio * abs(along[:, 0] - along[:, 1]))
+            return [(v, (a, b)) for v, a, b in zip(side[ok].mean(axis=1).tolist(), lo[ok].tolist(), hi[ok].tolist(), strict=True)]
+
         for i, s in enumerate(segs):
-            if i % 200 == 0:
+            if i % self.c.tick_every == 0:
                 self.tick()
-            u = ((s.b[0] - s.a[0]) / s.length, (s.b[1] - s.a[1]) / s.length)
-            for j in (int(n) for n in tree.query(shapes[i], predicate="dwithin", distance=hi)):
-                if j == i:
-                    continue
-                rel = [((p[0] - s.a[0]) * u[0] + (p[1] - s.a[1]) * u[1], (p[1] - s.a[1]) * u[0] - (p[0] - s.a[0]) * u[1])
-                       for p in (segs[j].a, segs[j].b)]
-                if abs(rel[0][1] - rel[1][1]) <= self.c.parallel_ratio * segs[j].length and lo <= abs(rel[0][1]) <= hi and _overlap(
-                        (0.0, s.length), tuple(sorted((rel[0][0], rel[1][0])))) >= self.c.pair_min_mm:
-                    out.add(i)
-                    break
-        return [segs[i] for i in sorted(out)]
+            pairs = [(v, p) for v, p in beside(i, hi) if lo <= abs(v) <= hi]
+            if pairs:
+                n = self.s.block_min_treads
+                offsets = [v for v, _ in beside(i, n * max(abs(v) for v, _ in pairs))] + [0.0]
+                steps = [v for v, _ in pairs if self.evenly(offsets, v, n)]  # and every second or third of such lines
+                pairs = [p for p in pairs if not any(abs(p[0] - round(p[0] / v) * v) <= self.c.face_tol_mm for v in steps)]
+            double[s.run] = double.get(s.run, 0.0) + sum(b - a for a, b in _merge(p for _, p in pairs))
+            if any(near_wall.intersects(Point(p)) for p in (s.a, s.b)):
+                joined.add(s.run)
+        least = {run: self.c.pair_min_mm if drawn_on or run not in joined else self.c.pair_joined_min_mm for run in double}
+        return [s for s in segs if double[s.run] >= least[s.run] and (s.run in joined or not drawn_on)]
+
+    def evenly(self, offsets: list[float], step: float, count: int) -> bool:
+        """Whether lines this far apart go on and on: treads, tiles or a hatch, not the two faces of a wall."""
+        total = 1
+        for way in (1, -1):
+            k = way
+            while total < count and any(abs(v - k * step) <= self.c.face_tol_mm for v in offsets):
+                total, k = total + 1, k + way
+        return total >= count
 
 
 def _grouped(items, key) -> dict:

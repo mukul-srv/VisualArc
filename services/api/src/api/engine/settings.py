@@ -120,6 +120,14 @@ class CheckThresholds:
     face_tol_ratio: float = 0.04  # of the wall thickness
     parallel_ratio: float = 0.01  # sideways per length: about half a degree
     turned_ratio: float = 0.2  # the same for a door symbol, which may be drawn with its leaf slightly turned
+    near_tols: float = 2.0  # tolerances: a line this close to the end of a stretch is that end
+    beyond_tols: float = 4.0  # tolerances: where to look for faces that run on past the end of a wall
+    half_ratio: float = 0.5  # of the smaller: two stretches that share this much are about the same thing
+    single_line_ratio: float = 0.9  # of a wall: one line along its middle is all that is drawn of it
+    same_wall_ratio: float = 0.9  # of the smaller wall: two walls that share this much area are one wall twice
+    outline_tol_mm: float = 1.0  # jogs of the built outline up to this are rounding
+    smooth_turn_deg: float = 30.0  # pieces of a line that turn less than this go on as one curve
+    tick_every: int = 200  # items between two looks at the clock
     bare_mm: float = 40.0  # a shorter stretch of face without a line is a pen gap
     stub_mm: float = 60.0  # wall lines shorter than this in all, outside every wall, are an overshoot
     group_mm: float = 300.0  # loose wall lines this close are one finding,
@@ -134,6 +142,7 @@ class CheckThresholds:
     opening_tol_mm: float = 60.0  # a swing is drawn from the frame, so it is a little narrower than the gap
     opening_tol_ratio: float = 0.07  # of the opening's width
     # Rooms
+    floor_gap_mm: float = 200.0  # a strip without floor narrower than this is a threshold or a wall face
     space_min_mm: float = 500.0  # a closed space narrower than this is a shaft or a wall cavity
     # Words that name a room in a label, with Settings.room_words. A label outside this list is only ever "unsure".
     room_words: tuple[str, ...] = (
@@ -155,9 +164,14 @@ class CheckThresholds:
     scale_min_dimensions: int = 2  # one written length may be a slip; two that agree prove the scale
     scale_tol_ratio: float = 0.01  # rounding of a written length
     building_mm: tuple[float, float] = (2000.0, 100_000.0)  # the longest side of one floor
-    # Left over: double lines at least this long and at most this far apart, on a layer nobody read
+    # Left over: double lines as far apart as the faces of a wall, on a layer nobody read as walls
     pair_min_mm: float = 1500.0
-    pair_max_mm: float = 400.0
+    pair_joined_min_mm: float = 1000.0  # the same where the line starts at a wall that was built
+    # Words in a layer name that say walls or columns, with the "wall" words of Settings.layer_name_hints
+    solid_words: tuple[str, ...] = (
+        "PARTITION", "PARTICION", "PARTICIÓN", "TABIQUE", "WAND", "WÄNDE", "WAENDE", "MAUER", "MUR", "CLOISON", "PARETE", "PARETI",
+        "СТЕН", "ПЕРЕГОРОД", "COLUMN", "COLS", "PILLAR", "PILAR", "COLUMNA", "COLUNA", "STÜTZE", "STUETZE", "POTEAU", "КОЛОНН",
+    )
 
 
 CHECK = CheckThresholds()

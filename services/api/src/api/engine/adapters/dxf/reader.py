@@ -2071,8 +2071,8 @@ def read_dxf(
         check = check_drawing(
             doc, floor, scale=drawing_scale, offset=(ox, oy), handles=only, read_by_shape=inferred_walls,
             wall_layers={strip_floor_prefix(s.layer, settings) for s in auto.segments} if inferred_walls else wall_layers,
-            opening_layers=opening_kind, scale_proven=from_user, scoped=scope is not None, issues=issues, edits=edits,
-            edit_ids=edit_ids, settings=settings)
+            opening_layers=opening_kind, scale_proven=from_user, slabs_wanted=bool(slab_param), issues=issues, edits=edits,
+            settings=settings)
     return Project(
         **project, buildings=[Building(id="bldg-0", floors=[floor])], issues=issues,
         parameters=parameters,
