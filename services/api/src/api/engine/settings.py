@@ -299,6 +299,7 @@ class Settings:
     # A floor drawn without any floor-outline entity gets one inferred from the closed wall perimeter
     # (the interior faces of the walls around each enclosed space), reported as a warning.
     infer_floor_boundary: bool = True
+    floor_repair_rel_tol: float = 0.01  # a crossed floor outline is repaired when its area changes by at most this share
 
     # The plan overlay (source linework under the model) sends at most this many segments; a longer drawing is
     # cut, wall layers kept first, and the response says it was cut.

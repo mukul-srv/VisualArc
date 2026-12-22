@@ -77,7 +77,7 @@ from api.engine.edits import (
     user_swing,
 )
 from api.engine.geometry2d.balconies import find_balconies
-from api.engine.geometry2d.floor import closed_outer_perimeter, floor_issue
+from api.engine.geometry2d.floor import closed_outer_perimeter, usable_ring
 from api.engine.geometry2d.openings import (
     Marker,
     SwingArc,
@@ -943,6 +943,7 @@ def read_dxf(
     segments: list[Segment] = list(auto.segments) if auto else []
     curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
+    unusable_floor = False  # a floor outline is drawn, but it means nothing: the floor may be inferred
     floor_layer_seen = False  # anything on a floor-outline layer: the user's own outline rules, no autofill
     unmapped: dict[str, list] = {}  # layer -> entities, in drawing order
     opening_kind = {
@@ -1097,8 +1098,11 @@ def read_dxf(
                     )
                 )
                 continue
-            if bad := floor_issue(pts, _ref(e), settings):
+            pts, bad = usable_ring(pts, _ref(e), settings)
+            if bad:
                 issues.append(bad)
+            if pts is None:
+                unusable_floor = True
                 continue
             boundaries.append(
                 FloorBoundary(
@@ -1607,8 +1611,10 @@ def read_dxf(
                 f"within {settings.complete_snap_mm:g} mm and outlining openings of up to "
                 f"{settings.complete_virtual_max_mm:g} mm, or wider where window or door lines span them "
                 "(inferred, not drawn)"))
-    if paired and not boundaries and not floor_layer_seen and settings.infer_floor_boundary:
+    if paired and not boundaries and (unusable_floor or not floor_layer_seen) and settings.infer_floor_boundary:
         inferred, note = _infer_boundaries(paired, outline, found, settings)
+        if unusable_floor:
+            note = note.model_copy(update={"message": note.message.replace("no floor outline", "no usable floor outline")})
         boundaries += inferred
         issues.append(note)
     # Floor convention (model.py): `elevation` is the underside of the slab, the finished floor is the

@@ -148,13 +148,14 @@ def test_unmapped_layer_refs_capped_with_total(tmp_path: Path):
         [(0, 0), (500, 0), (1000, 0)],  # collinear, zero area
     ],
 )
-def test_invalid_floor_is_blocking_and_excluded(tmp_path: Path, ring):
+def test_invalid_floor_is_reported_and_excluded(tmp_path: Path, ring):
     path, h = _plan(tmp_path, floor=ring)
     p = read_dxf(path, 3000, ceiling_height=3000)
     (issue,) = _by_code(p, "invalid_floor_boundary")
-    assert issue.severity == "blocking"
+    assert issue.severity == "warning"
     assert [s.entity_handle for s in issue.sources] == [h["floor"]]
-    assert p.buildings[0].floors[0].boundaries == []
+    assert p.buildings[0].floors[0].boundaries == []  # one wall closes nothing: no floor can be inferred either
+    assert [i.severity for i in _by_code(p, "floor_boundary_not_inferred")] == ["warning"]
 
 
 def test_clockwise_floor_is_valid(tmp_path: Path):
@@ -164,13 +165,12 @@ def test_clockwise_floor_is_valid(tmp_path: Path):
     assert [b.polygon for b in p.buildings[0].floors[0].boundaries] == [ring]
 
 
-def test_build_blocked_on_bow_tie_floor(tmp_path: Path):
+def test_a_bow_tie_floor_does_not_stop_the_build(tmp_path: Path):
     path, _ = _plan(tmp_path, floor=[(0, 0), (1000, 1000), (1000, 0), (0, 1000)])
     out = tmp_path / "out"
-    with pytest.raises(SystemExit) as exc:
-        main(["build", str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
-    assert exc.value.code == 1
-    assert {p.name for p in out.iterdir()} == {"t.canonical.json", "t.report.md"}
+    main(["build", str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
+    assert {"t.canonical.json", "t.report.md", "t.glb"} <= {p.name for p in out.iterdir()}
+    assert "invalid_floor_boundary" in (out / "t.report.md").read_text(encoding="utf-8")
 
 
 def test_no_walls_carries_unpaired_refs(tmp_path: Path):
