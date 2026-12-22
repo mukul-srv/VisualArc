@@ -31,6 +31,19 @@ def test_minsert_grid_counts_against_the_block_expansion_limit(tmp_path):
         read_dxf(path, 3000, ceiling_height=3000, building_type="residential")
 
 
+def test_isolated_read_gives_the_same_project_as_a_direct_read():
+    from pathlib import Path
+
+    from api.engine.canonical.model import Project
+    from api.engine.isolate import isolated
+    from api.generations import _read_dxf_child
+    fx = Path(__file__).resolve().parents[3] / "fixtures" / "input" / "fixture_a.dxf"
+    kw = {"wall_height": 3000, "ceiling_height": 3000}
+    direct = read_dxf(fx, **kw)
+    via_child = isolated(_read_dxf_child, fx, kw, decode=Project.model_validate)
+    assert via_child.model_dump() == direct.model_dump()
+
+
 def test_long_text_is_not_matched_by_the_scale_regexes():
     long = "1" + " " * 5000 + "x"
     assert _parse(long) is None and _parse("12.5 mm") == (12.5, "mm")
