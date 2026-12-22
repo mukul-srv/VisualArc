@@ -20,7 +20,7 @@ permissions:
 
 env:
   # scratch DB name: web workflow test refuses `visual_arc`
-  DATABASE_URL: postgresql+psycopg://visual_arc:visual_arc@localhost:5432/visual_arc_ci
+  DATABASE_URL: postgresql+psycopg://visual_arc:visual_arc@localhost:5432/visual_arc_ci # NOSONAR throwaway password for the localhost CI Postgres service only
 
 jobs:
   api:
@@ -32,7 +32,7 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_USER: visual_arc
-          POSTGRES_PASSWORD: visual_arc
+          POSTGRES_PASSWORD: visual_arc # NOSONAR throwaway password for the localhost CI service only
           POSTGRES_DB: visual_arc_ci
         ports: ["5432:5432"]
         options: >-
@@ -48,9 +48,9 @@ jobs:
           enable-cache: true
           python-version: "3.12"
           cache-dependency-glob: services/api/uv.lock
-      - run: uv sync --locked
-      - run: uv run ruff check
-      - run: uv run pytest -q
+      - run: uv sync --locked # NOSONAR --no-build cannot cover the root project (uv_build editable); deps are wheel-only, verified
+      - run: uv run --locked ruff check # NOSONAR root project is editable (uv_build), --no-build cannot apply; synced above
+      - run: uv run --locked pytest -q # NOSONAR as above
       # advisory: pip-audit needs the PyPI advisory feed, so a network blip must not block merges
       - run: uv export --locked --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
       - run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt"
@@ -74,7 +74,7 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_USER: visual_arc
-          POSTGRES_PASSWORD: visual_arc
+          POSTGRES_PASSWORD: visual_arc # NOSONAR throwaway password for the localhost CI service only
           POSTGRES_DB: visual_arc_ci
         ports: ["5432:5432"]
         options: >-
@@ -90,8 +90,8 @@ jobs:
       - name: API deps and migrated scratch DB (for workflow.test.ts)
         working-directory: services/api
         run: |
-          uv sync --locked
-          uv run alembic upgrade head
+          uv sync --locked # NOSONAR as above
+          uv run --locked alembic upgrade head # NOSONAR as above
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -101,7 +101,7 @@ jobs:
         env:
           NEXT_PUBLIC_CONTACT_EMAIL: ci@example.invalid # next.config refuses to load without it (route typegen in npm ci)
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm audit --omit=dev --audit-level=high
           npm run lint
           npm run typecheck
@@ -117,7 +117,7 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_USER: visual_arc
-          POSTGRES_PASSWORD: visual_arc
+          POSTGRES_PASSWORD: visual_arc # NOSONAR throwaway password for the localhost CI service only
           POSTGRES_DB: visual_arc_ci
         ports: ["5432:5432"]
         options: >-
@@ -132,15 +132,15 @@ jobs:
           cache-dependency-glob: services/api/uv.lock
       - working-directory: services/api
         run: |
-          uv sync --locked
-          uv run alembic upgrade head
+          uv sync --locked # NOSONAR as above
+          uv run --locked alembic upgrade head # NOSONAR as above
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - working-directory: apps/web
-        run: npm ci
+        run: npm ci --ignore-scripts
       - id: pw
         working-directory: apps/web
         run: echo "v=$(npx playwright --version | tr -d ' ')" >> "$GITHUB_OUTPUT"
@@ -157,7 +157,7 @@ jobs:
         env:
           NEXT_PUBLIC_CONTACT_EMAIL: ci@example.invalid # the production build fails without a contact address
         run: |
-          npx playwright install --with-deps chromium
+          ./node_modules/.bin/playwright install --with-deps chromium
           npm run build
           if [ "${{ contains(github.event.pull_request.labels.*.name, 'e2e') || github.event_name == 'schedule' }}" = true ]; then npm run e2e; else npm run e2e -- smoke landing save-flow; fi
       # the public static demo must still build (after the e2e run, which uses the normal build above)

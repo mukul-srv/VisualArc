@@ -9,7 +9,7 @@ const ci = !!process.env.CI;
 // API runs against a scratch DB (DATABASE_URL from the environment, never `visual_arc`); output goes to a file, not the agent's context.
 const dbUrl = process.env.DATABASE_URL;
 if (!dbUrl || /\/visual_arc(\?|$)/.test(dbUrl))
-  throw new Error("e2e writes to Postgres: set DATABASE_URL to a scratch database (not `visual_arc`), e.g. postgresql+psycopg://visual_arc:visual_arc@127.0.0.1:5432/visual_arc_agent");
+  throw new Error("e2e writes to Postgres: set DATABASE_URL to a scratch database (not `visual_arc`), e.g. postgresql+psycopg://visual_arc:<password>@127.0.0.1:5432/visual_arc_agent");
 // CI has no Blender: a stub writes the bake outputs. E2E_BAKE_BLENDER runs a real one instead.
 const bakeBlender = process.env.E2E_BAKE_BLENDER ?? path.resolve(__dirname, "e2e", process.platform === "win32" ? "stub-bake.cmd" : "stub-bake.py");
 // The API gets 127.0.0.1 for "localhost": the name tries ::1 first, and Docker's IPv6 port hangs ~60 s per connection on Windows.
@@ -25,11 +25,11 @@ export default defineConfig({
   expect: { timeout: 10_000 }, // a page that waits on an API load needs more than 5 s on a cold server
   use: { baseURL: "http://localhost:3000", trace: "on-first-retry", screenshot: "only-on-failure" },
   projects: [
-    { name: "setup", testMatch: /.*\.setup\.ts/ },
+    { name: "setup", testMatch: /\.setup\.ts/ },
     {
       name: "chromium",
       dependencies: ["setup"],
-      testMatch: /.*\.e2e\.ts/,
+      testMatch: /\.e2e\.ts/,
       use: { ...devices["Desktop Chrome"], storageState: "e2e/.auth/owner.json" },
     },
   ],

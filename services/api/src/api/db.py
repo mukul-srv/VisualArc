@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 # compose credentials from docker-compose.yml / .env.example (local dev only)
-DEFAULT_URL = "postgresql+psycopg://visual_arc:visual_arc@127.0.0.1:5432/visual_arc"
+DEFAULT_URL = "postgresql+psycopg://visual_arc:visual_arc@127.0.0.1:5432/visual_arc"  # NOSONAR local dev default from docker-compose; production sets DATABASE_URL
 
 
 def database_url() -> str:
