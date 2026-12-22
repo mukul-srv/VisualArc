@@ -121,6 +121,7 @@ from api.engine.perceive.reading import (
     guess_units,
     read_drawing,
 )
+from api.engine.perceive.symbols import collect, read_symbols
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
 
@@ -1365,6 +1366,28 @@ def read_dxf(
         segs, turned = cut_walls_at_turned_markers(segs, mks, settings)
         segs, healed = heal_gaps(segs, mks, settings)
         return segs, resolve_openings(segs, mks, settings, tuple(arc_centres)), [*iss, *turned, *healed]
+
+    if settings.read_symbols:  # read once without them: the walls and gaps the symbols are put on
+        lost_symbols: list[SourceRef] = []
+        lines, arcs_drawn = collect(entities, mm, settings)
+        with_swing = {a.ref.entity_handle for a in arcs_drawn}
+        firm = [m for m in markers if m.ref.entity_handle not in with_swing]
+        _, first, _ = resolve(segments, firm)
+        found, symbol_issues = read_symbols(first.walls, first.openings, lines, arcs_drawn, settings)
+        drawn_markers = markers
+        while True:  # a symbol that makes no opening on its wall must not leave the wall cut
+            read = {m.ref.entity_handle for m in found}
+            markers = [m for m in drawn_markers if m.ref.entity_handle not in read] + found
+            made = {id(o.marker) for o in resolve(segments, markers)[1].openings} if found else set()
+            if all(id(m) in made for m in found):
+                break
+            lost_symbols += [m.ref for m in found if id(m) not in made]
+            found = [m for m in found if id(m) in made]
+        issues += symbol_issues
+        if lost_symbols:
+            issues.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=lost_symbols[:ref_cap],
+                                message=f"{len(lost_symbols)} door or window symbol(s) lie on a wall or gap where no opening "
+                                "fits (another wall or opening is there); none made from them"))
 
     word = re.compile(r"\b(" + "|".join(map(re.escape, settings.room_words)) + r")\b", re.IGNORECASE)
     wanted = [x for x in labels if word.search(x.text)]

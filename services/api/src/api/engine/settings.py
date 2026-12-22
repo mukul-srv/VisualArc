@@ -459,6 +459,19 @@ class Settings:
     block_swing_span_deg: tuple[float, float] = (75.0, 105.0)  # a door swing arc is about a quarter turn
     block_rel_tolerance: float = 0.10  # leaf vs radius, tread spacing, line lengths
 
+    # Door and window symbols read by shape (perceive/symbols.py). A leaf is 350 mm (half of a small double door) to
+    # 1300 mm; a symbol lies on the wall or off its face by a frame's depth; a door drawn part open has a short arc.
+    # A sliding panel is 10-60 mm thick; its length and its overlap are shares of the gap: (shortest, longest,
+    # overlap with the gap, longest inside the wall before it is a window frame). PROVISIONAL: round values.
+    read_symbols: bool = True
+    door_leaf_mm: tuple[float, float] = (350.0, 1300.0)
+    symbol_reach_mm: float = 100.0
+    symbol_width_mm: tuple[float, float] = (400.0, 6000.0)
+    symbol_arc_min_deg: float = 20.0
+    symbol_arc_min_points: int = 6  # a polyline with fewer corners is no drawn curve
+    symbol_panel_mm: tuple[float, float] = (10.0, 60.0)
+    symbol_panel_share: tuple[float, float, float, float] = (0.35, 1.1, 0.2, 0.75)
+
     # Plausible size of a building plan (its longest side). A plan outside this is more likely
     # read in the wrong units (a metre drawing flagged as inches is ~25x too small) than real;
     # it is reported, never corrected. PROVISIONAL: a round range, not from a standard.
