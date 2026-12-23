@@ -433,8 +433,8 @@ def cut_walls_at_markers(
         x0, y0, x1, y1 = m.rect
         hits = []
         for axis, (c0, c1), (lo, hi) in (("h", (y0, y1), (x0, x1)), ("v", (x0, x1), (y0, y1))):
-            if not thk_min - tol <= c1 - c0 <= thk_max + tol:
-                continue
+            if not thk_min - tol <= c1 - c0 <= thk_max + tol or hi - lo <= 2 * settings.opening_frame_width_mm:
+                continue  # as narrow as a frame's posts is no opening
             faces = [
                 [
                     i
@@ -959,6 +959,8 @@ def cut_walls_at_turned_markers(
             pts = [local(p) for p in q]
             lo, hi = min(p[0] for p in pts), max(p[0] for p in pts)
             faces = (min(p[1] for p in pts), max(p[1] for p in pts))
+            if hi - lo <= 2 * settings.opening_frame_width_mm:  # as narrow as a frame's posts is no opening
+                continue
             hits = []
             for v in faces:
                 found = []

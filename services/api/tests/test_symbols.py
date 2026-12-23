@@ -576,3 +576,9 @@ def test_a_door_in_the_corner_is_in_the_wall_its_leaf_stands_away_from(tmp_path,
 def test_two_doors_that_run_into_each_other_make_one_and_the_other_is_named(tmp_path, turn):
     p = _read(_house(tmp_path, _both(_swing(2000, 900), _swing(2400, 900)), turn=turn))
     assert len(_plan(p, turn)) == 1 and _codes(p, "warning")["opening_symbol_unplaced"] == 1
+
+
+@turned
+def test_an_outline_as_narrow_as_a_post_makes_no_opening(tmp_path, turn):
+    p = _read(_house(tmp_path, _on("A-DOOR", lambda pen: pen.rect(2000, 0, 2050, 200)), turn=turn))
+    assert _plan(p, turn) == []
