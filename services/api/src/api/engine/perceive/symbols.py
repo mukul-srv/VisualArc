@@ -37,7 +37,7 @@ class Host:
     along: Point2
     half: float
     solid: list[tuple[float, float]] = field(default_factory=list)
-    drawn: list[tuple[float, float]] = field(default_factory=list)  # openings a drawn marker made: they stay
+    drawn: list[tuple[float, float, FoundOpening]] = field(default_factory=list)  # openings a drawn marker made: they stay
     bridged: list[tuple[float, float, FoundOpening | None]] = field(default_factory=list)  # gaps with no marker
     corners: list[tuple[float, float]] = field(default_factory=list)  # from an end of the wall to the wall that crosses it
     faces: list[float] = field(default_factory=list)  # where its drawn face lines end: past the wall at an outer corner
@@ -96,7 +96,7 @@ def _swings(v, ref: SourceRef, mm, settings: Settings) -> list[Swing]:
         return []
     centre, r = circle
     slack = settings.block_rel_tolerance
-    lo, hi = settings.door_leaf_mm
+    lo, hi = settings.door_leaf_mm[0], settings.symbol_width_mm[1]  # over `door_leaf_mm`: a garage door, see `read_symbols`
     turn = _turn(centre, pts[0], pts[-1])
     if (not lo <= r <= hi or any(abs(math.dist(p, centre) - r) > slack / 2 * r for p in pts)
             or not settings.symbol_arc_min_deg <= turn <= settings.block_swing_span_deg[1]):
@@ -141,7 +141,7 @@ def hosts(walls: Sequence[PairedWall], openings: Sequence[FoundOpening], junctio
             if o.marker.inferred:
                 h.bridged.append((lo, hi, o))
             else:
-                h.drawn.append((lo, hi))
+                h.drawn.append((lo, hi, o))
             h.solid.append((at, lo))
             at = hi
         h.solid.append((at, end))
@@ -184,6 +184,8 @@ def _beyond(h: Host, sign: int, end: float, solids: list[Polygon], tree: STRtree
     at = max(d for x in (*h.faces, end) if (d := sign * (x - end)) <= settings.wall_thickness_max_mm)
     for a, b, whole, i in sorted(met):
         if a > at + slack:
+            if not whole and any(w and a <= c <= a + settings.heal_gap_max_mm for c, _, w, _ in met):
+                continue  # it runs into the end of the next wall, off by a drawing slip
             return (*sorted((end + sign * at, end + sign * a)), i) if whole and least <= a - at <= most else None
         at = max(at, b)
     return None
@@ -414,7 +416,13 @@ def _in_corner(h: Host, lo: float, hi: float, lines: _Lines, spans, walls: set[s
         return None
     if glass := _gap_glass(h, lo, hi, near, settings):
         return Found("window", lo, hi, tuple(glass), "lines from jamb to jamb")
-    return _passage(h, lo, hi, near, walls, settings)
+    return _framed(h, lo, hi, near, walls, settings) or _passage(h, lo, hi, near, walls, settings)
+
+
+def _framed(h: Host, lo: float, hi: float, near, walls: set[str], settings: Settings) -> Found | None:
+    """The wall's two edges drawn on by lines of a window layer: the outline of a window, not an open passage."""
+    refs = _edges(h, lo, hi, near, walls, settings)
+    return Found("window", lo, hi, refs, "outline on a window layer") if refs and _named_window(refs, settings) else None
 
 
 def _passage(h: Host, lo: float, hi: float, near, walls: set[str], settings: Settings) -> Found | None:
@@ -457,7 +465,18 @@ def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, spans, walls: set[str]
         return Found("window", lo, hi, tuple(glass), "lines from jamb to jamb")
     if leaf := _leaf(h, lo, hi, near, settings):
         return Found("door", lo, hi, tuple(leaf), "door leaf")
-    return _passage(h, lo, hi, near, walls, settings)
+    return _framed(h, lo, hi, near, walls, settings) or _passage(h, lo, hi, near, walls, settings)
+
+
+def _beside(h: Host, lines: _Lines, spans, settings: Settings) -> list[Found]:
+    """A door swing that fills what a drawn marker leaves free of its gap: a door with a window beside it."""
+    out, reach = [], settings.symbol_reach_mm
+    for lo, hi, o in h.drawn:
+        own = [e[0] for s, *pq in lines.near(h, lo, hi, 0.0) if s.handle == o.marker.ref.entity_handle for e in pq]
+        for l, r in ((lo, min(own)), (max(own), hi)) if own else ():
+            out += [Found("door", l, r, tuple(x.ref for x in arcs), "swing arc") for a, b, arcs in spans
+                    if r - l >= settings.door_leaf_mm[0] and _fills(a, b, l, r, settings) and b - a >= r - l - reach]
+    return out
 
 
 def _inside(lo: float, hi: float, spans: Sequence[tuple[float, float]], slack: float) -> bool:
@@ -474,12 +493,21 @@ def read_symbols(
     ways: dict[Swing, list[tuple[float, int, Found]]] = {}  # a swing on walls that run through: every wall it could be on
     used: set[Swing] = set()
     walls = {s.handle for s in read.segments}
+    # a leaf wider than a door's is a garage door, and only where it closes a wall gap from jamb to jamb
+    large = [a for a in swings if a.radius > settings.door_leaf_mm[1]]
+    swings = [a for a in swings if a.radius <= settings.door_leaf_mm[1]]
     for n, h in enumerate(every):
         spans = _paired(_swing_spans(h, swings, settings), h, settings)
+        gates = _swing_spans(h, large, settings)
         for lo, hi, o in h.bridged:
-            if found := _in_gap(h, lo, hi, index, spans, walls, settings):
+            wide = [(*sorted((s, e)), (a,)) for a, s, e in gates
+                    if max(abs(min(s, e) - lo), abs(max(s, e) - hi)) <= settings.symbol_reach_mm]
+            if found := _in_gap(h, lo, hi, index, spans + wide, walls, settings):
                 placed.append((h, found, "gap"))
                 used |= {a for a in swings if a.ref in found.refs}
+        for found in _beside(h, index, spans, settings):
+            placed.append((h, found, "beside"))
+            used |= {a for a in swings if a.ref in found.refs}
         for lo, hi in h.corners:
             if found := _in_corner(h, lo, hi, index, spans, walls, settings):
                 placed.append((h, found, "corner"))
@@ -525,7 +553,7 @@ def read_symbols(
     return [_marker(*k, settings) for k in kept], _notes(kept, unsure, unlike, [a for a in swings if a not in used], index, settings)
 
 
-_WHERE = {"gap": "in a wall gap", "corner": "between the end of a wall and the wall across it, up to which it was run on",
+_WHERE = {"gap": "in a wall gap", "beside": "in what a marker leaves free of its wall gap", "corner": "between the end of a wall and the wall across it, up to which it was run on",
           "facing": "between two walls that face each other over one wall's thickness; the wall between them was added",
           "wall": "on a wall that runs through"}
 

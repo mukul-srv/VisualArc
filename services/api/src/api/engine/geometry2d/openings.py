@@ -538,6 +538,11 @@ def _host(g: _Gap, rect: Rect, tol: float) -> PairedWall:
     return fits[0] if len(fits) == 1 else max((g.a, g.b), key=lambda w: _geom(w)[3] - _geom(w)[2])
 
 
+def _slipped(g: _Gap, settings: Settings) -> bool:
+    """The walls either side are one wall drawn with a slip: line and thickness differ by no more than that."""
+    return max(abs(_geom(g.a)[1] - _geom(g.b)[1]), abs(g.a.thickness - g.b.thickness)) <= settings.heal_gap_max_mm
+
+
 def _claimed_gaps(rect: Rect, gaps: list[_Gap], tol: float) -> list[_Gap]:
     """The gaps on one line that a marker outline stands for: it covers half of the gap, or half of it lies there
     (a marker standing across the line must cover half of the gap)."""
@@ -731,7 +736,8 @@ def _repair(
             else:
                 kept.append((lo, hi, k))
         out |= {*gone}
-        guests = [k for k, a in enumerate(st.assoc) if markers[k].inferred and g in a.gaps]  # give way to drawn ones
+        # give way to drawn ones, except one put beside the drawn marker in its gap
+        guests = [k for k, a in enumerate(st.assoc) if markers[k].inferred and not markers[k].placed and g in a.gaps]
         out |= {*guests}
         where = f"gap {g.lo:g}..{g.hi:g} ({g.hi - g.lo:g} mm)"
         host = g.a if g.host_ok else _host(g, outline[kept[0][2]] if kept[0][2] in outline else markers[kept[0][2]].rect,
@@ -863,9 +869,11 @@ def _lane(
     for g in todo:
         t = g.a.thickness
         rect = g.region.bounds  # the strip both pieces share (a marker must fill it exactly)
+        if not g.host_ok:  # in one of the two walls, which is run on across the gap
+            rect = _side_rect(g.axis, g.lo, g.hi, *_faces_of(_host(g, rect, settings.diagonal_tol_mm)))
         swing = next((p for p in door_hints if box(*rect).buffer(t / 2).covers(Point(p))), None)
         kind = "door" if swing else "window"
-        m = Marker(kind, g.a.sources[0].ref, rect, inferred=True)
+        m = Marker(kind, g.a.sources[0].ref, rect, inferred=True, placed=not g.host_ok)
         new.append(m)
         why[id(m)] = (
             f"a door-swing arc is centred at ({swing[0]:g}, {swing[1]:g})" if swing
@@ -1244,6 +1252,8 @@ def _resolve(
         if placed:
             valid[id(g)] = placed
         if not g.host_ok:
+            if not ks and _slipped(g, settings) and not _faces(g, pair_in, settings.heal_gap_max_mm):
+                unmarked.append(g)
             continue
         mrefs = [markers[k].ref for k in ks]
         faces = [s for s in _faces(g, pair_in, tol) if not _frames(s, g, segments, tol)]

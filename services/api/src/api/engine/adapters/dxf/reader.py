@@ -1388,7 +1388,7 @@ def read_dxf(
     if settings.read_symbols:  # read once without them: the walls and gaps the symbols are put on
         lost_symbols: list[SourceRef] = []
         lines, arcs_drawn = collect(entities, mm, settings)
-        with_swing = {a.ref.entity_handle for a in arcs_drawn}
+        with_swing = {a.ref.entity_handle for a in arcs_drawn if a.radius <= settings.door_leaf_mm[1]}
         firm = [m for m in markers if m.ref.entity_handle not in with_swing]
         _, first, _ = resolve(segments, firm)
         found, symbol_issues = read_symbols(first, lines, arcs_drawn, settings)
