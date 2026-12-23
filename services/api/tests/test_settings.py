@@ -26,7 +26,13 @@ def dict_preset(wall, ceiling, door, window, sill, f2f, slab, roof, pitch, raili
         "stair_run": 280.0,
         "lintel_height": 2100.0,
         "railing_height": float(railing),
+        "house_style": "classic",
     }
+
+
+def dict_style(**kw):
+    return {"roof_type": None, "roof_pitch": None, "covering": "tile", "deck": "membrane", "overhang_mm": 500.0, "verge_mm": 300.0,
+            "parapet_mm": 600.0, "sunshade_mm": 0.0, "stair_cabin": False, "words": (), "hints": (), **kw}
 
 
 def test_defaults_match_document_08():
@@ -164,7 +170,29 @@ def test_defaults_match_document_08():
             "TOILET",
         ),
         "room_word_min_ratio": 0.75,
-        "flat_roof_label_words": ("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA"),
+        "house_styles": (
+            ("classic", dict_style()),
+            ("kerala", dict_style(roof_type="hip", roof_pitch=30.0, deck="mosaic", overhang_mm=750.0, verge_mm=600.0,
+                parapet_mm=1050.0, sunshade_mm=600.0, stair_cabin=True, words=("NADUMUTTAM", "POOMUKHAM"))),
+            ("indian", dict_style(roof_type="flat", deck="mosaic", parapet_mm=1050.0, sunshade_mm=600.0, stair_cabin=True,
+                words=("POOJA", "PUJA", "SIT OUT", "SIT-OUT", "SITOUT", "SERVANT", "OTS", "WASH AREA"),
+                hints=("BED ROOM", "TOILET", "PARKING", "DRAWING", "WASH", "STAIR CASE"))),
+            ("gulf", dict_style(roof_type="flat", parapet_mm=900.0, words=("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA"))),
+            ("european", dict_style(roof_type="gable", roof_pitch=40.0, overhang_mm=400.0, verge_mm=200.0)),
+            ("american", dict_style(roof_type="gable", roof_pitch=27.0, covering="shingle", overhang_mm=400.0)),
+            ("mediterranean", dict_style(roof_type="hip", roof_pitch=20.0, overhang_mm=300.0, verge_mm=200.0)),
+            ("hill", dict_style(roof_type="gable", roof_pitch=30.0, covering="metal", overhang_mm=600.0, verge_mm=500.0)),
+        ),
+        "open_to_sky_words": ("OPEN TO SKY", "OPEN TO SKY AREA", "OTS", "COURTYARD", "COURT YARD", "NADUMUTTAM", "INNENHOF", "LICHTHOF"),
+        "cabin_wall_mm": 150.0,
+        "cabin_height_mm": 2300.0,
+        "cabin_roof_mm": 120.0,
+        "cabin_eave_mm": 150.0,
+        "cabin_door_w_mm": 800.0,
+        "cabin_door_h_mm": 2050.0,
+        "cabin_leaf_mm": 40.0,
+        "cabin_edge_mm": 300.0,
+        "facade_sunshade_mm": 75.0,
         "roof_shed_pitch_deg": 10.0,
         "roof_shed_max_rise_mm": 1500.0,
         "roof_offset_area_tol": 0.01,
@@ -342,6 +370,9 @@ def test_defaults_match_document_08():
             ("roof_gable_wall", ("#e6e0d4", 0.9)),
             ("roof_parapet", ("#e6e0d4", 0.9)),
             ("roof_coping", ("#c9c4ba", 0.7)),
+            ("roof_cabin", ("#e6e0d4", 0.9)),
+            ("roof_cabin_roof", ("#c9c4ba", 0.8)),
+            ("roof_cabin_door", ("#7a5a3e", 0.7)),
             ("roof_post", ("#4d5560", 0.5)),
             ("roof_handrail", ("#3d444c", 0.5)),
             ("roof_baluster", ("#6b737c", 0.5)),
@@ -357,6 +388,7 @@ def test_defaults_match_document_08():
             ("facade_reveal", ("#e0d6c4", 0.95)),
             ("facade_step", ("#b9b3a8", 0.9)),
             ("facade_canopy", ("#d9d4ca", 0.8)),
+            ("facade_sunshade", ("#d9d4ca", 0.8)),
             ("facade_post", ("#d9d4ca", 0.8)),
             ("opening_frame", ("#5b4636", 0.7)),
             ("opening_leaf", ("#a9824f", 0.7)),

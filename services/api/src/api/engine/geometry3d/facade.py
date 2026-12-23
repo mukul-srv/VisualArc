@@ -10,6 +10,7 @@ Parts (id -> `FacadePart`):
 - `plinth-NNN`: band proud of the outline from the structural base, ground floor only; gaps at exterior doors
   (and the step). `<opening id>-sill` (windows), `-lintel` (windows and doors), `-reveal` (linings of the
   recess made by setting the frame back, see `Facade.insets`): exterior openings only.
+- `<window id>-sunshade`: shade over exterior windows (`Floor.sunshade`), one for windows that touch; named after the first
 - `<door id>-step`, `-canopy`, `-post`: at the main entrance (the exterior ground-floor door on the longest
   exterior face, ties broken by lowest y, then x), only where nothing else stands in the way.
 What is skipped or chosen by rule goes to `Facade.issues`; nothing is dropped silently.
@@ -298,6 +299,9 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
                 code="facade_entrance_inferred", severity="warning",
                 message=f"Main entrance chosen by rule: {o.id} on the longest exterior face (not drawn)"))
 
+    if floor.sunshade:
+        _sunshades(out, floor, ext, footprint, finished, s)
+
     if ground:  # plinth band round the outline; gaps at exterior doors and open passages (wider at the entrance step)
         band = footprint.buffer(s.facade_plinth_proud_mm, join_style="mitre",
                                 mitre_limit=s.facade_mitre_limit).difference(footprint)
@@ -325,6 +329,39 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
     out.parts = dict(sorted(out.parts.items()))
     out.issues.sort(key=lambda i: (i.code, i.message))
     return out
+
+
+def _sunshades(out: Facade, floor: Floor, ext, footprint, finished: float, s: Settings) -> None:
+    """A concrete shade over every exterior window, on top of its lintel; windows whose shades touch share one."""
+    tol, rows = s.facade_edge_tol_mm, {}
+    for o, f in ext:
+        if o.kind == "window":
+            a, b = sorted(f.s_of(p) for p in (o.span.start, o.span.end))
+            z = _aperture(o, finished)[1] + s.facade_lintel_height_mm
+            rows.setdefault((id(f), round(z)), (f, z, []))[2].append(
+                (max(0.0, a - s.facade_lintel_bearing_mm), min(f.length, b + s.facade_lintel_bearing_mm), o.id))
+    blocks = unary_union([footprint.buffer(tol), *(Polygon(b.polygon) for b in floor.balconies)])
+    for f, z, spans in rows.values():
+        runs: list[list] = []
+        for a, b, oid in sorted(spans):
+            if runs and a <= runs[-1][1] + tol:
+                runs[-1][1] = max(runs[-1][1], b)
+            else:
+                runs.append([a, b, oid])
+        for a, b, oid in runs:
+            k, top = s.facade_skin_mm, z + s.facade_sunshade_mm
+            slab = f.box(a, b, z, top, k, floor.sunshade.value)
+            if top > f.top:
+                why = "there is no height under the wall top"
+            elif f.rect(a, b, k, floor.sunshade.value).buffer(-tol).intersects(blocks):
+                why = "there is no room outside"
+            elif hit := _clash(out.parts, slab, oid, tol):
+                why = f"it would meet {hit}"
+            else:
+                out.parts[f"{oid}-sunshade"] = FacadePart("sunshade", oid, slab)
+                continue
+            out.issues.append(Issue(code="facade_sunshade_skipped", severity="warning",
+                                    message=f"{oid}: {why} for a window shade; none built"))
 
 
 def floor_door(floor: Floor, oid: str) -> bool:

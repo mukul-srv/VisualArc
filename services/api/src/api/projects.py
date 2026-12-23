@@ -217,10 +217,19 @@ def _stored_model(gid: str) -> dict:
 
 def _model_entries(gid: str, edits: list[dict] = ()) -> dict:
     """What the floor manifest keeps from its model: `check` {status, open, confirmed} with the user's answers in
-    `edits`, and `scale` {ratio, source, units} (absent when the file's units stand)."""
+    `edits`, `scale` {ratio, source, units} (absent when the file's units stand) and `style`, the house style its own
+    room labels tell (absent when they tell none)."""
     canon = _stored_model(gid)
     scale = scale_of(canon.get("parameters", {}))
-    return {"check": floor_check(canon, edits), **({"scale": scale} if scale else {})}
+    style = canon.get("parameters", {}).get("house_style", {})
+    return {"check": floor_check(canon, edits), **({"scale": scale} if scale else {}),
+            **({"style": style["value"]} if style.get("source") == "inferred" else {})}
+
+
+def _hint(floors, fid: str | None = None) -> str | None:
+    """The house style that the labels of a building's other floors tell: the lowest floor that tells one."""
+    return next((f["style"] for f in sorted(floors, key=lambda g: g["elevation"]["value"])
+                 if f["id"] != fid and f.get("style")), None)
 
 
 def add_floor(*args, **kw):
@@ -246,6 +255,7 @@ def _add_floor(
     progress=None,  # job stage callback, see api.jobs
     roof: bool | None = None,  # None: this floor gets the roof if it is the highest (the old top
     # floor then gives its roof up); the split flow knows every elevation and passes it
+    style_hint: str | None = None,  # the house style of a floor the split flow has read but not added yet
 ):
     """Generate and append a floor (a new version). HTTPException 404 (unknown or foreign ids)
     / 422 (duplicate name or elevation); returns the 409 response when blocking issues stop it."""
@@ -298,7 +308,7 @@ def _add_floor(
             gid, issues = run_generation(
                 req, owner_id, db=None if detached else db, floor_id=fid, floor_name=name,
                 floor_elevation=elevation, elevation_assumed=assumed, scope=scope, progress=progress,
-                roof=roof, stairs_below=stairs,
+                roof=roof, stairs_below=stairs, style_hint=_hint(manifest["floors"]) or style_hint,
             )
             if gid is None:
                 return blocked_response(issues)
@@ -747,13 +757,17 @@ def effective_parameters(manifest: dict) -> dict:
     floors = manifest["floors"]
     first = manifest.get("params", {}).get(floors[0]["id"], {}) if floors else {}
     preset = DEFAULTS.preset(first.get("building_type", {}).get("value") or "residential")
+    told = _hint(floors)
+    style = DEFAULTS.house_style(manifest.get("parameters", {}).get("house_style") or told or preset.house_style)
+    assumed = {"roof_type": style.roof_type, "roof_pitch": style.roof_pitch, "house_style": told}
     out = {}
     for name, unit in PARAMS.items():
         v = manifest.get("parameters", {}).get(name)
         if v is None and first.get(name, {}).get("source") == "user_provided":
             v = first[name]["value"]
         out[name] = ({"value": v, "unit": unit, "source": "user_provided"} if v is not None else
-                     {"value": getattr(preset, name), "unit": unit, "source": "defaulted"})
+                     {"value": assumed.get(name) or getattr(preset, name), "unit": unit,
+                      "source": "inferred" if name == "house_style" and told else "defaulted"})
     # floors without a stored request (made before requests were kept) cannot be regenerated
     out["_legacy_floors"] = [f["name"] for f in floors if "request" not in f]
     return out
@@ -849,10 +863,10 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
         req, user_id, db=None if detached else db, floor_id=f["id"], floor_name=f["name"],
         floor_elevation=f["elevation"]["value"], elevation_assumed=f.get("elevation_assumed"),
         scope=scope, progress=progress, roof=roof, edits=EditsRequest.model_validate({"edits": _geometry(f.get("edits", []))}, context={"stored": True}).edits,
-        stairs_below=stairs, check_upload=False)  # editor access to the project covers its stored uploads
+        stairs_below=stairs, style_hint=_hint(floors, f["id"]), check_upload=False)  # editor access to the project covers its stored uploads
     if gid is None:
         return None, found
-    kept = {k: v for k, v in f.items() if k != "scale"}
+    kept = {k: v for k, v in f.items() if k not in ("scale", "style")}
     return {**kept, "generation_id": gid, "roof": roof, "request": {**f["request"], **overrides},
             **_model_entries(gid, f.get("edits", []))}, found
 
@@ -866,7 +880,7 @@ def _others(floors, f: dict) -> frozenset[str]:
 def _settle(db: Session, pid: str, before: list[dict], floors: list[dict], user_id: str, made: list[str],
             roof_to: str | None = None, detached: bool = False) -> tuple[list[dict], list[dict]]:
     """`floors` (the project after a change; `before`: as it was) with each floor built again whose model or check rests
-    on another floor that changed: the stairs that arrive on it, or the lines the other floors of its file hold.
+    on another floor that changed: the stairs that arrive on it, the lines the other floors of its file hold, or the house style they tell.
     `roof_to` also gets the roof. A floor that cannot be built again keeps its model, which is then not checked.
     New generations are added to `made`; also returns the issues."""
     old, issues = {f["id"]: f for f in before}, []
@@ -876,6 +890,7 @@ def _settle(db: Session, pid: str, before: list[dict], floors: list[dict], user_
             continue
         ifc = "request" in f and (path := upload_path(f["request"]["upload_id"])).is_file() and is_ifc(path)  # its values come from the file alone
         rests = not ifc and (_stairs_below(db, before, was) != _stairs_below(db, floors, f)
+                             or (not f.get("style") and _hint(before, was["id"]) != _hint(floors, f["id"]))
                              or ("request" in f and _others(before, was) != _others(floors, f)))
         if not rests and f["id"] != roof_to:
             continue

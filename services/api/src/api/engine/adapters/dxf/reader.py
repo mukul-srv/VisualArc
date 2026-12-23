@@ -98,7 +98,7 @@ from api.engine.geometry2d.openings import (
     swing_issues,
 )
 from api.engine.geometry2d.role import resolve_roles
-from api.engine.geometry2d.roof_style import flat_roof_label
+from api.engine.geometry2d.roof_style import house_style_of, open_to_sky
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
 from api.engine.geometry2d.rooms import (
     Label,
@@ -108,6 +108,7 @@ from api.engine.geometry2d.rooms import (
     wrongly_closed,
 )
 from api.engine.geometry2d.singles import single_line_walls
+from api.engine.geometry2d.stair_cabin import plan_cabin
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights, outline_of
 from api.engine.geometry2d.stairwell import stairwell_holes
 from api.engine.geometry2d.terrace import infer_inside, plan_terrace
@@ -882,6 +883,7 @@ def read_dxf(
     edits: Sequence = (),  # the user's edits of this floor, in order (engine/edits.py)
     scale_from_user: bool = False,  # the scale is the user's, whatever the header says (a PDF converted at their scale)
     doc=None,  # an already loaded document of `path` (the upload parses once)
+    style_hint: str | None = None,  # the house style the labels of another floor of the building tell
     scale_ratio: float | None = None,  # the user's scale (real size / size in the drawing's units): always wins
     _any_layer: bool = False,  # the second try, when the wall layers give no walls: walls are read from any layer
 ) -> Project:
@@ -2097,7 +2099,24 @@ def read_dxf(
                     value=run_p, source="user_provided" if "stair_run" in given else "defaulted"),
                 sources=srcs, **kw))
     roofs = []
-    style_label = None
+    # The house style decides what no floor plan shows: roof type and covering, parapet, window shades. The user's
+    # choice wins, then this floor's labels, then those of another floor of the building (`style_hint`).
+    style_name, style_from, style_refs = (preset.house_style if preset else "classic"), None, []
+    told = None
+    if "house_style" in given:
+        style_name = given["house_style"]
+    elif preset and preset.roof_type not in (None, "flat"):
+        told = house_style_of(rooms, settings)
+        if told:
+            style_name, style_from, style_refs = told[0], f"the room label {told[1]!r}", told[2]
+        elif style_hint:
+            style_name, style_from = style_hint, "a room label on another floor of this building"
+    style = settings.house_style(style_name)
+    style_src = "user_provided" if "house_style" in given else "inferred" if told else "defaulted"
+    req_t = given.get("roof_type", style.roof_type or (preset.roof_type if preset else None))
+    pitch_v = given.get("roof_pitch", style.roof_pitch or (preset.roof_pitch if preset else None))
+    by = f"{building_type} default" if style_src == "defaulted" and not style_from else f"{style_name} house style"
+    courts = open_to_sky(rooms, settings)
     if not roof and roof_polys:
         issues.append(Issue(
             code="roof_not_top_floor", severity="warning",
@@ -2111,14 +2130,7 @@ def read_dxf(
             "(its base elevation comes from the wall height)",
             sources=[ref for ref, _ in roof_polys[: settings.unmapped_ref_cap]]))
     if roof and paired:
-        req_t = given.get("roof_type", preset.roof_type if preset else None)
         t_src = "user_provided" if "roof_type" in given else "defaulted"
-        style_label = None
-        if t_src == "defaulted" and req_t not in (None, "flat"):  # only a roof that would flip is explained
-            style_label = flat_roof_label(rooms, settings)
-            if style_label:
-                req_t = "flat"
-        pitch_v = given.get("roof_pitch", preset.roof_pitch if preset else None)
         p_src = "user_provided" if "roof_pitch" in given else "defaulted"
         if req_t is None:
             issues.append(Issue(
@@ -2129,7 +2141,8 @@ def read_dxf(
                       + [Polygon(b.polygon) for b in boundaries])
             outs = ([drawn_outline(pts, ref, shapes, settings) for ref, pts in roof_polys] if roof_polys
                     else wall_outlines(shapes, settings))
-            plans, roof_issues = plan_roofs(outs, req_t, pitch_v, settings, assumed=t_src == "defaulted",
+            plans, roof_issues = plan_roofs(outs, req_t, pitch_v, replace(
+                settings, roof_overhang_mm=style.overhang_mm, roof_verge_mm=style.verge_mm), assumed=t_src == "defaulted",
                                             pitch_given=p_src == "user_provided")
             issues += roof_issues
             base = None if height is None else Measured(
@@ -2141,10 +2154,24 @@ def read_dxf(
                     "but not built"))
             for pl in plans:
                 kw: dict = {}
+                over = Polygon(pl.outline.polygon)
+                holes = [c for c in courts if over.is_valid and Polygon(c.polygon).within(over.buffer(-settings.tolerance_mm))]
+                for c in courts:
+                    if c not in holes and over.is_valid and over.intersection(Polygon(c.polygon)).area > settings.tolerance_mm:
+                        issues.append(Issue(
+                            code="roof_courtyard_skipped", severity="warning", sources=c.label_sources,
+                            message=f"{pl.id}: {c.name!r} is open to the sky but reaches the roof edge, so the roof was left over it"))
+                if holes and pl.kind not in FLAT_ROOFS:
+                    issues.append(Issue(
+                        code="roof_courtyard_flat", severity="warning", sources=[ref for c in holes for ref in c.label_sources],
+                        message=f"{pl.id}: a {pl.kind} roof cannot be built round the open {holes[0].name!r} yet; a flat roof was built"))
+                    pl = replace(pl, kind="flat")
+                kw["holes"] = [c.polygon for c in holes]
+                kw["covering"] = style.deck if pl.kind in FLAT_ROOFS else style.covering
                 if pl.kind in FLAT_ROOFS:
                     kw["thickness"] = Measured(value=settings.roof_thickness_mm, source="defaulted")
                     kw["parapet_height"] = Measured(
-                        value=settings.terrace_parapet_mm if pl.kind == "terrace" else settings.roof_parapet_mm,
+                        value=settings.terrace_parapet_mm if pl.kind == "terrace" else style.parapet_mm,
                         source="defaulted")
                     if pl.kind == "terrace":  # the user's railing height wins over the terrace default
                         kw["railing_height"] = (
@@ -2174,23 +2201,23 @@ def read_dxf(
                     build_roof_parts(new_roof, settings, notes)  # what the build repaired or left out is recorded, not silent
                     issues += [Issue(code=c, severity="warning", message=f"{pl.id}: {m}", sources=pl.outline.refs)
                                for c, m in dict(notes).items()]
-            if plans and style_label:
+            if plans and style_from and t_src == "defaulted":
                 issues.append(Issue(
                     code="roof_style_assumed", severity="warning",
-                    message=f"Roof assumed flat with a parapet because of the room label "
-                    f"{style_label[0]!r}; choose another roof type to change it",
-                    sources=style_label[1]))
+                    message=f"Roof assumed {req_t}{' with a parapet' if req_t == 'flat' else ''} ({by}) because of "
+                    f"{style_from}; choose another house style or roof type to change it",
+                    sources=style_refs))
             elif plans and t_src == "defaulted":
                 issues.append(Issue(
                     code="roof_type_defaulted", severity="warning",
-                    message=f"Roof type {req_t} assumed for the project ({building_type} default)"
+                    message=f"Roof type {req_t} assumed for the project ({by})"
                     + (f" at {pitch_v:g} deg pitch"
                        if any(p.kind not in ("flat", "shed", "terrace") for p in plans) and p_src == "defaulted" else "")
                     + "; not in the DXF"))
             elif p_src == "defaulted" and any(p.kind not in ("flat", "shed", "terrace") for p in plans):
                 issues.append(Issue(
                     code="roof_pitch_defaulted", severity="warning",
-                    message=f"Roof pitch assumed {pitch_v:g} deg ({building_type} default); "
+                    message=f"Roof pitch assumed {pitch_v:g} deg ({by}); "
                     "not in the DXF"))
     balconies = []
     if balc:
@@ -2273,6 +2300,15 @@ def read_dxf(
             notes = []
             build_roof_parts(rf, settings, notes)
             issues += [Issue(code=c, severity="warning", message=f"{rf.id}: {m}", sources=rf.sources) for c, m in dict(notes).items()]
+    if style.stair_cabin:
+        for i, rf in enumerate(roofs):
+            if rf.kind == "flat":
+                roofs[i], cabin_issues = plan_cabin(rf, stairs, elevation.value + floor_t, settings)
+                issues += cabin_issues
+    if style_from and style.sunshade_mm and paired and not any(i.code == "roof_style_assumed" for i in issues):
+        issues.append(Issue(
+            code="house_style_assumed", severity="warning", sources=style_refs,
+            message=f"Shades over the windows assumed ({by}) because of {style_from}; choose another house style to change it"))
     slabs = []
     if boundaries and slab_param:
         slab_src = "user_provided" if "slab_thickness" in given else "defaulted"
@@ -2315,8 +2351,9 @@ def read_dxf(
             out.append(it.model_copy(update={"holes": holes}) if holes else it)
         return out
 
-    if not roof and ceilings:
-        ceilings = opened(ceilings, [(s.id, s.polygon) for s in stairs if not s.roof_id])
+    if ceilings:  # under a roof only the stair that comes up through it opens the ceiling
+        up = stairs if not roof else [r.access for r in roofs if r.deck_opening and r.access]
+        ceilings = opened(ceilings, [(s.id, s.polygon) for s in up if not s.roof_id] + [(c.id, c.polygon) for c in courts])
     if stairs_below:
         slabs, boundaries = opened(slabs, list(stairs_below)), opened(boundaries, list(stairs_below))
     issues += [Issue(
@@ -2336,11 +2373,12 @@ def read_dxf(
                 "default); not in the DXF",
             )
         )
+    effective = {"house_style": style_name, "roof_type": req_t, "roof_pitch": pitch_v}
     parameters = {
         name: Param(value=given[name], unit=unit, source="user_provided")
         if name in given
-        else Param(value="flat" if name == "roof_type" and style_label else getattr(preset, name),
-                   unit=unit, source="defaulted")
+        else Param(value=effective.get(name, getattr(preset, name)), unit=unit,
+                   source=style_src if name == "house_style" else "defaulted")
         for name, unit in PARAMS.items()
         if name in given or preset
     }
@@ -2357,6 +2395,7 @@ def read_dxf(
         balconies=balconies,
         stairs=stairs,
         ramps=ramps,
+        sunshade=Measured(value=style.sunshade_mm, source="defaulted") if style.sunshade_mm else None,
         roofs=roofs,
         walls=walls,
         junctions=junctions,

@@ -197,7 +197,7 @@ class _Floor:
         for r in self.floor.roofs:
             if r.base_elevation is None or (m := self.mesh(r.id)) is None:
                 continue
-            z0, outline = r.base_elevation.value, shapely.make_valid(Polygon(r.polygon))
+            z0, outline = r.base_elevation.value, shapely.make_valid(Polygon(r.polygon, r.holes))
             if r.kind in FLAT_ROOFS:
                 thick = r.thickness.value if r.thickness else self.s.roof_thickness_mm
                 if r.deck_opening:
@@ -206,6 +206,13 @@ class _Floor:
                 ph = r.parapet_height.value if r.parapet_height else 0.0
                 if ph > 0 and (cope := self.mesh(f"{r.id}-coping")) is not None:
                     self.span(r.id, cope.bounds[1, 2], z0 + thick + ph, "parapet top")
+                if r.cabin is not None:
+                    if (lid := self.mesh(f"{r.id}-cabin_roof")) is not None:
+                        self.span(r.id, lid.bounds[:, 2], (z0 + thick + r.cabin.height.value,
+                                  z0 + thick + r.cabin.height.value + r.cabin.roof_thickness.value), "stair cabin roof")
+                    if (hut := self.mesh(f"{r.id}-cabin")) is not None and self.footprint(hut).intersection(
+                            Polygon(r.cabin.inside).buffer(-self.tol)).area > self.tol:
+                        self.fail(r.id, "the stair cabin's walls stand in its room")
                 continue
             # pitched: the sheet covers the outline, reaches at most the overhang beyond it, and its eave
             # and highest point sit where pitch, overhang and ridge height put them

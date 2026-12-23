@@ -3,6 +3,7 @@ building-type preset (`defaulted`, same attribute name on `BuildingPreset`). One
 reader (canonical `Project.parameters`) and the API (GET/PATCH), so they cannot drift."""
 
 PARAMS: dict[str, str] = {
+    "house_style": "none",  # a name in `Settings.house_styles`: how homes are built where this one stands
     "wall_height": "mm",
     "ceiling_height": "mm",
     "slab_thickness": "mm",

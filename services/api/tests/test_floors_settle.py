@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from jobhelp import add_floor
 from test_edits import _wall_ref
+from test_house_styles import _plan
 from test_stairwell import STAIR
 from test_terrace import RECT, make
 
@@ -94,3 +95,24 @@ def test_a_split_that_names_the_upper_floor_first_builds_the_lowest_first(monkey
     r = _post(c, pre, _body(pre, elevs=(3200, 0)))
     assert r.status_code == 201
     assert [f["name"] for f in c.get(f"{P}/{r.json()['project_id']}").json()["floors"]] == ["First", "Ground"]
+
+
+def test_the_house_style_told_on_one_floor_reaches_the_others(house, tmp_path):
+    c, pid, _ = house
+
+    def add(name, elevation, labels=()):
+        up = c.post("/api/v1/uploads", content=_plan(tmp_path, labels).read_bytes()).json()["upload_id"]
+        r = add_floor(c, pid, json={"upload_id": up, "floor_name": name, "elevation": elevation, **H, "building_type": "residential"})
+        assert r.status_code == 201, r.text
+        return r.json()["floor"]
+
+    def roof(name):
+        m = c.get(f"/api/v1/generations/{_floors(c, pid)[name]['generation_id']}/artifacts/canonical").json()
+        return m["buildings"][0]["floors"][0]["roofs"][0]["kind"]
+
+    add("Top", 3200)
+    assert roof("Top") == "gable"
+    ground = add("Ground", 0, [("POOJA", 1000, 1500)])
+    assert roof("Top") == "flat"  # the label is on the ground floor, the roof on the top floor
+    assert c.delete(f"{P}/{pid}/floors/{ground['id']}").status_code == 200
+    assert roof("Top") == "gable"

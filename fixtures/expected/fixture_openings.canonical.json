@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.22.0",
+  "schema_version": "0.23.0",
   "id": "fixture_openings",
   "units": "mm",
   "source_file": "fixture_openings.dxf",
@@ -1493,6 +1493,7 @@
           "stairs": [],
           "roofs": [],
           "ramps": [],
+          "sunshade": null,
           "plan_offset": null
         }
       ]

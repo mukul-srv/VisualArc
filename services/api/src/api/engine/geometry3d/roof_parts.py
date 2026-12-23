@@ -1,6 +1,7 @@
 """Roof meshes, one per part so the viewer can material them (plan space, mm, Z up).
 
 Flat: `surface` (the slab), `parapet` (wall round the edge, and its finish down over the slab's edge), `coping` (cap on it).
+Over a stair that comes up through it: `cabin` (walls), `cabin_roof`, `cabin_door`. Courtyards (`Roof.holes`) stay open.
 Terrace: a flat deck whose kerb (`parapet`, `coping`) is open at the doorway and over a stairwell, plus a railing
 on every open edge (`post`, `handrail`, `baluster`, see `railing.py`) and a guard along an inferred outside stair.
 Pitched (gable, hip, shed): a thin sheet, no solid wedge. Its underside passes through the wall tops
@@ -218,7 +219,7 @@ def _between(poly: Polygon, z0: float, top) -> trimesh.Trimesh | None:
 
 
 def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Trimesh]:
-    shape = Polygon(r.polygon)
+    shape = Polygon(r.polygon, r.holes)
     if not shape.is_valid:  # only reachable for a fallback over an invalid outline: keep every lobe
         shape = make_valid(shape)
         notes.append(("roof_outline_repaired", "the roof outline was not a valid polygon; it was repaired and every part kept"))
@@ -231,6 +232,10 @@ def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Tri
     solids: dict[str, list] = {"surface": [], "parapet": [], "coping": []}
     opening = Polygon(r.deck_opening) if r.deck_opening else Polygon()  # a terrace's stairwell
     gap = Polygon(r.gap) if r.gap else Polygon()  # a terrace's doorway
+    if r.cabin:  # its walls replace the parapet and coping where it stands on the roof edge
+        hut = Polygon(r.cabin.polygon)
+        lip = unary_union([LineString(e).buffer(co + 1, cap_style="flat") for e in _edges(hut.exterior)])
+        gap = unary_union([gap, hut.buffer(s.facade_skin_mm, **mitre), lip.difference(shape)])
     for poly in pieces:
         face = poly.buffer(s.facade_skin_mm, **mitre)  # flush with the finish of the wall below
         ring = face.difference(poly.buffer(-pt, **mitre)).difference(gap)
@@ -245,7 +250,31 @@ def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Tri
                     m = trimesh.creation.extrude_polygon(orient(p, 1.0), h)
                     m.apply_translation((0, 0, z))
                     solids[name].append(m)
-    return {k: trimesh.util.concatenate(v) for k, v in solids.items() if v}
+    out = {k: trimesh.util.concatenate(v) for k, v in solids.items() if v}
+    return out | _cabin(r, top, s) if r.cabin else out
+
+
+def _cabin(r: Roof, top: float, s: Settings) -> dict[str, trimesh.Trimesh]:
+    c = r.cabin
+    mitre = {"join_style": "mitre", "mitre_limit": s.roof_mitre_limit}
+    walls = Polygon(c.polygon).buffer(s.facade_skin_mm, **mitre).difference(Polygon(c.inside))
+    a, b, b2, a2 = (np.array(p, dtype=float) for p in c.door)  # a-b on the inside face, a2-b2 on the outside
+    deep, h, dh = float(np.linalg.norm(a2 - a)), c.height.value, c.door_height.value
+    across = lambda d0, d1: Polygon([a + (a2 - a) * d0 / deep, b + (b2 - b) * d0 / deep, b + (b2 - b) * d1 / deep, a + (a2 - a) * d1 / deep])
+    doorway = across(-s.facade_skin_mm, deep + 2 * s.facade_skin_mm)
+    leaf = s.cabin_leaf_mm / 2
+
+    def up(shape, z: float, height: float) -> list:
+        out = [trimesh.creation.extrude_polygon(orient(p, 1.0), height) for p in _polys(shape)]
+        for m in out:
+            m.apply_translation((0, 0, z))
+        return out
+
+    return {
+        "cabin": trimesh.util.concatenate(up(walls.difference(doorway), top, dh) + up(walls, top + dh, h - dh)),
+        "cabin_roof": trimesh.util.concatenate(up(Polygon(c.polygon).buffer(s.cabin_eave_mm, **mitre), top + h, c.roof_thickness.value)),
+        "cabin_door": trimesh.util.concatenate(up(across(deep / 2 - leaf, deep / 2 + leaf), top, dh)),
+    }
 
 
 def _edges(line) -> list:
@@ -284,7 +313,7 @@ def _railings(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh
     if rh <= ph:
         notes.append(("terrace_railing_low", f"the railing height {rh:g} mm is not above the kerb ({ph:g} mm); no railing built"))
         return {}
-    deck = Polygon(r.polygon)
+    deck = Polygon(r.polygon, r.holes)
     if not deck.is_valid:
         deck = make_valid(deck)
     gap = Polygon(r.gap) if r.gap else Polygon()
@@ -294,7 +323,8 @@ def _railings(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh
         if isinstance(g, Polygon) and g.area > s.tolerance_mm:
             inner = g.buffer(-s.roof_parapet_thickness_mm / 2, **mitre)  # centre line of the kerb
             for p in getattr(inner, "geoms", [inner]):
-                runs.append((_edges(p.exterior.difference(gap)), lambda t: top + ph, lambda t: top + rh))
+                for line in (p.exterior, *p.interiors):
+                    runs.append((_edges(line.difference(gap)), lambda t: top + ph, lambda t: top + rh))
     if r.deck_opening:  # round a stairwell, on the deck, just outside the opening
         ring = Polygon(r.deck_opening).buffer(s.terrace_post_mm / 2 + s.tolerance_mm, **mitre).exterior
         runs.append((_edges(ring.difference(gap)), lambda t: top, lambda t: top + rh))

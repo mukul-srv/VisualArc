@@ -29,6 +29,25 @@ class BuildingPreset:
     stair_run: float = 280.0
     lintel_height: float = 2100.0  # opening head height above the floor
     railing_height: float = 900.0
+    house_style: str = "classic"
+
+
+@dataclass(frozen=True)
+class HouseStyle:
+    """How homes of one building tradition are roofed and shaded. No floor plan shows this, so it is always an
+    assumption the user can change. PROVISIONAL: typical trade values, unverified against any code."""
+
+    roof_type: str | None = None  # None: the building type's
+    roof_pitch: float | None = None  # degrees; None: the building type's
+    covering: str = "tile"  # of a pitched roof: tile | shingle | metal | slate
+    deck: str = "membrane"  # finish of a flat roof: membrane | mosaic
+    overhang_mm: float = 500.0
+    verge_mm: float = 300.0
+    parapet_mm: float = 600.0  # parapet top above a flat roof
+    sunshade_mm: float = 0.0  # depth of the concrete shade over exterior windows (chajja); 0 = none
+    stair_cabin: bool = False  # a drawn stair to the flat roof ends in a covered cabin (mumty)
+    words: tuple[str, ...] = ()  # one of these whole words in a drawn room label tells the style
+    hints: tuple[str, ...] = ()  # words other traditions use too: two different ones tell it
 
 
 @dataclass(frozen=True)
@@ -272,7 +291,8 @@ class CheckThresholds:
         # heights, roofs and looks: no plan shows them, so there is nothing to compare
         "elevation_defaulted", "ceiling_height_defaulted", "ceiling_above_walls", "walls_above_ceiling", "wall_height_defaulted",
         "wall_height_below_standard", "slab_thickness_defaulted", "opening_dimension_defaulted", "opening_detail_skipped",
-        "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed",
+        "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed", "house_style_assumed",
+        "roof_cabin_assumed", "roof_cabin_skipped", "roof_courtyard_flat", "roof_courtyard_skipped", "facade_sunshade_skipped",
         "facade_entrance_inferred", "facade_entrance_no_room", "facade_canopy_skipped", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
         # what the check compares itself, on its own evidence
         "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred",
@@ -839,6 +859,9 @@ class Settings:
         ("roof_gable_wall", ("#e6e0d4", 0.9)),
         ("roof_parapet", ("#e6e0d4", 0.9)),
         ("roof_coping", ("#c9c4ba", 0.7)),
+        ("roof_cabin", ("#e6e0d4", 0.9)),
+        ("roof_cabin_roof", ("#c9c4ba", 0.8)),
+        ("roof_cabin_door", ("#7a5a3e", 0.7)),
         ("roof_post", ("#4d5560", 0.5)),
         ("roof_handrail", ("#3d444c", 0.5)),
         ("roof_baluster", ("#6b737c", 0.5)),
@@ -854,6 +877,7 @@ class Settings:
         ("facade_reveal", ("#e0d6c4", 0.95)),
         ("facade_step", ("#b9b3a8", 0.9)),
         ("facade_canopy", ("#d9d4ca", 0.8)),
+        ("facade_sunshade", ("#d9d4ca", 0.8)),
         ("facade_post", ("#d9d4ca", 0.8)),
         ("opening_frame", ("#5b4636", 0.7)),
         ("opening_leaf", ("#a9824f", 0.7)),
@@ -881,10 +905,39 @@ class Settings:
     )
     room_word_min_ratio: float = 0.75  # difflib similarity of the letters read to the word
 
-    # Regional roof style: a drawn room label containing one of these whole words (case-insensitive;
-    # Gulf-style plans) makes the default roof flat with a parapet. Only strong regional words: STORE or
-    # TRAY alone say nothing about the region.
-    flat_roof_label_words: tuple[str, ...] = ("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA")
+    # House styles, in the order their label words are tried (case-insensitive whole words of drawn room labels).
+    # `words` are only strong regional words: STORE or TRAY alone say nothing about the region.
+    house_styles: tuple[tuple[str, HouseStyle], ...] = (
+        ("classic", HouseStyle()),
+        # the wet coast and the Western Ghats: clay tiles on a steep hip with deep eaves
+        ("kerala", HouseStyle("hip", 30.0, "tile", "mosaic", overhang_mm=750.0, verge_mm=600.0, parapet_mm=1050.0, sunshade_mm=600.0,
+                              stair_cabin=True, words=("NADUMUTTAM", "POOMUKHAM"))),
+        # most of India: a used flat roof behind a 1.05 m parapet, white mosaic, shades over the windows
+        ("indian", HouseStyle("flat", None, "tile", "mosaic", parapet_mm=1050.0, sunshade_mm=600.0, stair_cabin=True,
+                              words=("POOJA", "PUJA", "SIT OUT", "SIT-OUT", "SITOUT", "SERVANT", "OTS", "WASH AREA"),
+                              hints=("BED ROOM", "TOILET", "PARKING", "DRAWING", "WASH", "STAIR CASE"))),
+        ("gulf", HouseStyle("flat", None, "tile", "membrane", parapet_mm=900.0,
+                            words=("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA"))),
+        ("european", HouseStyle("gable", 40.0, "tile", "membrane", overhang_mm=400.0, verge_mm=200.0)),
+        ("american", HouseStyle("gable", 27.0, "shingle", "membrane", overhang_mm=400.0, verge_mm=300.0)),
+        ("mediterranean", HouseStyle("hip", 20.0, "tile", "membrane", overhang_mm=300.0, verge_mm=200.0)),
+        ("hill", HouseStyle("gable", 30.0, "metal", "membrane", overhang_mm=600.0, verge_mm=500.0)),
+    )
+    # rooms with one of these labels have no roof: it is open over them, and so is the ceiling
+    open_to_sky_words: tuple[str, ...] = ("OPEN TO SKY", "OPEN TO SKY AREA", "OTS", "COURTYARD", "COURT YARD", "NADUMUTTAM", "INNENHOF", "LICHTHOF")
+    # the cabin over the head of a stair to a flat roof
+    cabin_wall_mm: float = 150.0
+    cabin_height_mm: float = 2300.0  # clear, above the deck
+    cabin_roof_mm: float = 120.0
+    cabin_eave_mm: float = 150.0
+    cabin_door_w_mm: float = 800.0
+    cabin_door_h_mm: float = 2050.0
+    cabin_leaf_mm: float = 40.0
+    cabin_edge_mm: float = 300.0  # a cabin wall this close to the roof edge moves out to it
+    facade_sunshade_mm: float = 75.0  # thickness of a window shade
+
+    def house_style(self, name: str) -> HouseStyle:
+        return dict(self.house_styles)[name]
 
     def preset(self, building_type: str) -> BuildingPreset:
         return dict(self.building_presets)[building_type]
