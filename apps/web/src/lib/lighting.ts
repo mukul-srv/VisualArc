@@ -20,7 +20,8 @@ export const BAKED_SUN_DIR: [number, number, number] = [-0.548, 0.743, 0.384];
 /** Lights of the orbit view (the viewer adds exactly these). */
 export const BASE_LIGHTS: Light[] = [SKY_LIGHT, SUN_LIGHT];
 /** Added in walk mode: inside, down-facing surfaces (roof underside, ceilings) get no sun or sky. */
-export const WALK_FILL: AmbientLight = { kind: "ambient", color: 0xffffff, intensity: 0.9 };
+// Daylight bounces off the floor, so the ceiling is the brightest: white from below, half that from above.
+export const WALK_FILL: HemisphereLight = { kind: "hemisphere", sky: 0x808080, ground: 0xffffff, intensity: 2 };
 
 /** Put the walk fill into the scene (once) or take it out; safe to call in any order. */
 export function setWalkFill(scene: { add(o: never): unknown; remove(o: never): unknown; children: unknown[] }, fill: unknown, on: boolean): void {

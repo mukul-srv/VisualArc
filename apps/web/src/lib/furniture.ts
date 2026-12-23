@@ -21,6 +21,11 @@ function mat(color: string, rough = 0.85, metal = 0, opacity = 1): THREE.MeshSta
   if (!m) mats.set(k, (m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, transparent: opacity < 1, opacity })));
   return m;
 }
+function bulb(): THREE.MeshStandardMaterial {
+  const m = mat("#fff4dc", 0.6);
+  m.emissive.set("#ffdf9e"); // the only use of this colour: the key is its own
+  return m;
+}
 function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
   let geo = geos.get(key);
   if (!geo) geos.set(key, (geo = make()));
@@ -335,6 +340,8 @@ const BUILD: Record<Piece["kind"], Build> = {
     const r = Math.min(w, d) / 2, y = Math.min(h - 0.45, 2.0); // the shade's underside; h is the ceiling
     cyl(g, 0.006, 0.006, h - y - 0.2, 0, y + 0.2, 0, PAL.black, 0.4);
     cyl(g, r, r * 0.45, 0.2, 0, y, 0, PAL.lamp, 0.9);
+    cyl(g, 0.06, 0.06, 0.025, 0, h - 0.025, 0, PAL.black, 0.4); // rose on the ceiling
+    add(g, cached("bulb", () => new THREE.IcosahedronGeometry(0.045, 2)), bulb(), 0, y + 0.03, 0);
   },
   runner(g, w, d) {
     box(g, w, 0.008, d, 0, 0.002, 0, PAL.wine, 1, false);
@@ -468,7 +475,7 @@ export async function upgradePieces(pairs: [Piece, G][], index: readonly Entry[]
 type Staged = { group: G; count: number; skipped: ReturnType<typeof furnish>["skipped"]; chosen: ReturnType<typeof furnish>["chosen"]; limited: number; dropped: Dropped[]; ready: Promise<void> };
 
 /** The floor's pieces after the user's edits. */
-function furnished(floor: FloorIn, ops: readonly FurnitureOp[]) {
+export function furnished(floor: FloorIn, ops: readonly FurnitureOp[]) {
   const staged = furnish(floor);
   const { pieces, dropped } = ops.length ? applyFurnitureOps(staged, ops, floor.rooms, loadedIndex()) : { pieces: staged.pieces, dropped: [] };
   return { pieces, dropped, skipped: staged.skipped, chosen: staged.chosen, limited: staged.limited };

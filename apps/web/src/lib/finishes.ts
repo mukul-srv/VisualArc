@@ -31,7 +31,7 @@ export const STYLES: Record<StyleId, Style> = {
   dark: {
     label: "Dark",
     floor: { living: "wood-floor", dining: "wood-floor", study: "wood-floor", bedroom: "wood-floor", hall: "marble", kitchen: "marble", bath: "travertine", store: "concrete" },
-    wall: { material: "plaster", tint: "#8d857b" }, trim: "#3b332d", ceiling: "#cdc6bb",
+    wall: { material: "plaster", tint: "#8d857b" }, trim: "#3b332d", ceiling: "#ece7df",
     // charcoal slate, stained-wood fascia
     roof: { roof_flat: "#6a655e", roof_fascia: "#4a3a2e", roof_soffit: "#6b5a4a", roof_gutter: "#403731", roof_gable_wall: "#8d857b", roof_parapet: "#8d857b", roof_coping: "#77716a", roof_post: "#2b2f34", roof_handrail: "#1f2328", roof_baluster: "#3c4148", roof_cabin: "#8d857b", roof_cabin_roof: "#6c655d", roof_cabin_door: "#4a3a2e" },
   },

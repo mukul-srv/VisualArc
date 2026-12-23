@@ -11,7 +11,7 @@ export type StairIn = { polygon: Pt[] };
 export type ColumnIn = { polygon?: Pt[] | null; centre?: Pt | null; radius?: { value: number } | null };
 // a wall's own height (null: unknown, so it limits nothing); thickness widens "this wall bounds that room" to its own width
 export type WallIn = { centreline: { start: Pt; end: Pt }; thickness: { value: number }; height?: { value: number } | null };
-export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[]; walls?: WallIn[]; ceiling_height?: { value: number } | null };
+export type FloorIn = { rooms: RoomIn[]; openings: OpeningIn[]; stairs?: StairIn[]; ramps?: StairIn[]; columns?: ColumnIn[]; walls?: WallIn[]; ceiling_height?: { value: number } | null; house_style?: string };
 
 export type Kind =
   | "sofa" | "armchair" | "coffee-table" | "tv-unit" | "rug" | "plant" | "floor-lamp"
@@ -113,7 +113,7 @@ export const SIZES: Record<Kind, [number, number, number]> = {
 };
 const SOFT: Kind[] = ["rug", "shower", "runner", "art", "pendant"]; // lie flat or hang: others may stand there
 
-type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number; h: number })[]; walk: Walk | null; out: Piece[]; n: number; ceil: number; limited: number };
+type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall: boolean }[]; placed: (Box & { kind: Kind; grow: number; h: number })[]; walk: Walk | null; out: Piece[]; n: number; ceil: number; fans: boolean; limited: number };
 
 // ---- walkway: a flood fill from the doors over the cells a person's centre can occupy (600 mm clear)
 const CELL = 100, CLEAR = 300;
@@ -459,6 +459,11 @@ function store(ctx: Ctx) {
   corner(ctx, "boxes");
 }
 
+/** Homes of these house styles (engine `Settings.house_styles`) cool living rooms and bedrooms with a ceiling fan: FAN_DROP is
+ *  how far the blades hang down, FAN_CLEAR the head room they need under them. The fan itself is drawn by lib/ceiling.ts. */
+export const FAN_DROP = 300, FAN_CLEAR = 2300; // mm
+export const hasFans = (houseStyle: string | undefined, ceil: number) => (houseStyle === "indian" || houseStyle === "kerala") && ceil - FAN_DROP >= FAN_CLEAR;
+
 // ---- decor: a second pass over the same room, so it only takes what the furniture above left free
 const placedAs = (ctx: Ctx, kind: Kind) => ctx.out.find((p) => p.room === ctx.room.id && p.kind === kind);
 /** Art on the wall behind a low piece that stands against it. */
@@ -501,7 +506,7 @@ const DECOR: Record<RoomType, (c: Ctx) => void> = {
     }
     artOver(ctx, sofa);
     artOver(ctx, placedAs(ctx, "sideboard"));
-    pendantOver(ctx, placedAs(ctx, "coffee-table"));
+    if (!ctx.fans) pendantOver(ctx, placedAs(ctx, "coffee-table"));
   },
   dining(ctx) {
     const t = placedAs(ctx, "dining-table");
@@ -520,7 +525,7 @@ const DECOR: Record<RoomType, (c: Ctx) => void> = {
     }
     artOver(ctx, bed);
     artOver(ctx, placedAs(ctx, "sideboard"));
-    pendantOver(ctx, bed, bed ? bed.d * 0.2 : 0);
+    if (!ctx.fans) pendantOver(ctx, bed, bed ? bed.d * 0.2 : 0);
   },
   kitchen(ctx) {
     const run = placedAs(ctx, "counter");
@@ -551,7 +556,7 @@ const DECOR: Record<RoomType, (c: Ctx) => void> = {
 };
 
 /** The room's usable height: the ceiling, or the lowest known wall around the room when that is lower (a user-given wall height is kept, so the furniture follows it). */
-function roomHeight(floor: FloorIn, poly: Pt[]): number {
+export function roomHeight(floor: Pick<FloorIn, "walls" | "ceiling_height">, poly: Pt[]): number {
   const edges = poly.map((p, i) => [p, poly[(i + 1) % poly.length]] as [Pt, Pt]);
   const bounds = ({ centreline: { start: a, end: b }, thickness }: WallIn) => {
     const n = Math.max(1, Math.ceil(dist(a, b) / CELL)); // sampled along the centreline: one end may lie in another room
@@ -587,7 +592,8 @@ export function furnish(floor: FloorIn): Result {
       return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 2 * Math.max(900, o.width.value) : 300 }), tall: !door }];
     });
     const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind !== "window"));
-    const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil: roomHeight(floor, poly), limited: 0 };
+    const ceil = roomHeight(floor, poly);
+    const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil, fans: hasFans(floor.house_style, ceil), limited: 0 };
     const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining, store };
     types.forEach((t) => run[t](ctx));
     if (types.some((t) => ["living", "dining", "bedroom", "study"].includes(t))) curtains(ctx, floor.openings.filter((o) => o.kind === "window"));
