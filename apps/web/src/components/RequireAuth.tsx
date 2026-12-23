@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { loginUrl, me, type User } from "../lib/auth";
+import { ConsentGate } from "./ConsentGate";
 
 // Client-side gate: renders children only for a signed-in user, else sends them to
 // /login?next=<here>. The API enforces auth itself; this is just the UX redirect.
@@ -29,13 +30,15 @@ export function isPublicView(search: string) {
 export function RequireAuth({ children, onUser, allowShare }: { children: ReactNode; onUser?: (u: User) => void; allowShare?: boolean }) {
   const router = useRouter();
   const [ok, setOk] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (allowShare && isPublicView(window.location.search)) return queueMicrotask(() => setOk(true));
-    me().then((r) => {
+    void me().then((r) => {
       if (r.ok) {
         onUser?.(r);
+        setUser(r);
         setOk(true);
       } else if (r.kind === "unauthorized") {
         router.replace(loginUrl(window.location.pathname, window.location.search));
@@ -45,7 +48,7 @@ export function RequireAuth({ children, onUser, allowShare }: { children: ReactN
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only on retry
   }, [attempt]);
-  if (ok) return <>{children}</>;
+  if (ok) return <>{children}<ConsentGate user={user} /></>;
   if (error) {
     return (
       <RetryNotice

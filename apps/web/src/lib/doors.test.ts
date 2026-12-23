@@ -97,6 +97,7 @@ test("a door without swing data is not interactive and the reason is given; wind
   expect(whyNoToggle(door({ swing: null }), doors)).toMatch(/no swing arc/);
   expect(whyNoToggle(door({ kind: "window" }), doors)).toMatch(/Windows do not open/);
   expect(whyNoToggle(null, doors)).toBeNull();
+  expect(whyNoToggle(door({ kind: "opening", swing: null }), doors)).toBeNull(); // nothing to open, nothing to say
   const ok = buildDoors(modelWithLeaf().g);
   expect(whyNoToggle(door(), ok)).toBeNull();
   expect(doorFor(ok, "opening-003")).toBe(ok[0]);
@@ -153,4 +154,29 @@ test("the diagonal hinge sits on the span inside the frame at the hinge end, and
 
 test("a swing with neither opens_toward nor side gives no hinge", () => {
   expect(hingeOf(door({ swing: { hinge: "start", source: { layer: "A-DOOR", entity_handle: "1" } } as OpeningData["swing"] }))).toBeNull();
+});
+
+test.each(["start", "end"] as const)("both leaves of a double door swing, each about its own end (wider leaf at the %s)", (hinge) => {
+  const o = door({ swing: { ...door().swing!, hinge, second_leaf: 0.25 } });
+  const g = new THREE.Group();
+  const wide = hinge === "start" ? [7.55, 8.15] : [7.75, 8.35], small = hinge === "start" ? [8.15, 8.35] : [7.55, 7.75];
+  for (const [id, [a, b]] of [["leaf", wide], ["leaf-2", small]] as const) {
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(b - a, 2.05, 0.04), new THREE.MeshBasicMaterial());
+    leaf.position.set((a + b) / 2, 1.025, -0.1);
+    leaf.userData = { id: `${o.id}-${id}`, type: "opening_part", part: "leaf", opening: o };
+    g.add(leaf);
+  }
+  g.updateMatrixWorld(true);
+  const doors = buildDoors(g);
+  expect(doors.map((d) => d.hinge.length)).toEqual([expect.closeTo(0.6), expect.closeTo(0.2)]);
+  toggle(doorFor(doors, o.id)!);
+  expect(blocking(doors)).toEqual([]);
+  for (let i = 0; i < 100; i++) animate(doors, 0.02);
+  const [w, s] = doors.map((d) => new THREE.Box3().setFromObject(d.leaf));
+  const [wx, sx] = hinge === "start" ? [7.55, 8.35] : [8.35, 7.55];
+  expect([(w.min.x + w.max.x) / 2, (s.min.x + s.max.x) / 2]).toEqual([expect.closeTo(wx), expect.closeTo(sx)]);
+  expect([w.min.z, s.min.z]).toEqual([expect.closeTo(-0.7), expect.closeTo(-0.3)]); // both toward +y plan
+  expect(canClose(doors[0], new THREE.Vector3(sx, 0, -0.2))).toBe(false); // clear of one leaf, in the way of the other
+  toggle(doors[1]); // either leaf closes both
+  expect(doors.map((d) => d.open)).toEqual([false, false]);
 });

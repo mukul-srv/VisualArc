@@ -67,6 +67,13 @@ def send_code(email: str, purpose: str = "verify") -> bool:
     return True
 
 
+def send_notice(email: str) -> None:
+    """Tell the owner of an existing account that someone tried to register their address."""
+    _spawn(_send_safely, email, "Someone tried to sign up with your email",
+           "Someone tried to create an Edifeye account with this email address, which already has one.\n"
+           "If it was you, sign in or use the password reset. If not, ignore this email; nothing changed.")
+
+
 def check_code(email: str, code: str) -> UserRow | None:
     """Mark the account verified when the code matches; None for any failure (no detail leaked)."""
     now = datetime.now(UTC)

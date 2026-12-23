@@ -96,6 +96,11 @@ test("pieces stay inside their room, off each other and out of door swings", () 
   }
 });
 
+test("an open passage is kept clear like a door", () => {
+  const as = (kind: string) => furnish({ ...house, openings: house.openings.map((o) => (o.kind === "door" ? { ...o, kind } : o)) });
+  expect(as("opening")).toEqual(as("door"));
+});
+
 test("an L-shaped room keeps pieces out of the missing corner", () => {
   const L: Pt[] = [[0, 0], [6000, 0], [6000, 2500], [2500, 2500], [2500, 6000], [0, 6000]];
   const { pieces } = furnish({ rooms: [room("Living", L)], openings: [] });
@@ -483,4 +488,9 @@ test("a 1200 mm door keeps its whole swing clear of solid pieces", () => {
   const solid = pieces.filter((p) => !flat(p) && !hung(p));
   expect(solid.length).toBe(13);
   for (let x = 2000; x <= 3200; x += 200) for (let n = 0; n <= 1100; n += 150) for (const p of solid) expect(hits(p, [x, n]), `${p.id} at ${x},${n}`).toBe(false);
+});
+
+test("a room too large for the walkway grid is furnished without allocating one", () => {
+  const f: FloorIn = { rooms: [room("Living", rect(0, 0, 120_000, 120_000))], openings: [door([1000, 0], [1900, 0])] };
+  expect(() => furnish(f)).not.toThrow();
 });

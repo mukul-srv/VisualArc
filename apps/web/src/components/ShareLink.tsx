@@ -13,7 +13,7 @@ export function ShareLink({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
-    getAccess(projectId).then((r) => {
+    void getAccess(projectId).then((r) => {
       if (!live) return;
       if (r.ok) setToken((r.link_token as string | null) ?? null);
       else setError(r.message);

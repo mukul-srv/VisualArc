@@ -10,6 +10,7 @@ projects without HTTP.
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -20,13 +21,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, or_, select
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy import cast, delete, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONPATH, distinct_on
 from sqlalchemy.orm import Session
 
 from api.access import owned, project_role, via_link_only
 from api.auth import CurrentUser, current_user, mutation_rate_limit
 from api.bakes import delete_bakes
+from api.check_status import findings, floor_check, project_check
 from api.db import (
     CommentRow,
     GenerationRow,
@@ -134,6 +136,11 @@ def _version(db: Session, row: ProjectRow, user_id: str | None, message: str) ->
         db.refresh(last)
         return last
     if pinned:
+        cap_pinned = int(os.environ.get("MAX_PINNED_VERSIONS", "100"))  # pinned versions are never pruned
+        if last is not None and db.scalar(select(func.count()).where(
+                ProjectVersionRow.project_id == row.id,
+                ProjectVersionRow.snapshot["pinned"].astext.is_not(None))) >= cap_pinned:
+            raise HTTPException(422, f"a project can have at most {cap_pinned} floor-set versions")
         snap["pinned"] = True
     count = db.scalar(select(func.count()).where(ProjectVersionRow.project_id == row.id))
     cap = max(int(os.environ.get("MAX_PROJECT_VERSIONS", "200")), 2)
@@ -208,11 +215,12 @@ def _stored_model(gid: str) -> dict:
     return load_canonical_dict(blob_path(f"generations/{gid}/model.canonical.json").read_text("utf-8"))
 
 
-def _scale_entry(gid: str) -> dict:
-    """The floor manifest's `scale` {ratio, source, units}, from its model; {} when the file's units stand."""
+def _model_entries(gid: str, edits: list[dict] = ()) -> dict:
+    """What the floor manifest keeps from its model: `check` {status, open, confirmed} with the user's answers in
+    `edits`, and `scale` {ratio, source, units} (absent when the file's units stand)."""
     canon = _stored_model(gid)
     scale = scale_of(canon.get("parameters", {}))
-    return {"scale": scale} if scale else {}
+    return {"check": floor_check(canon, edits), **({"scale": scale} if scale else {})}
 
 
 def add_floor(*args, **kw):
@@ -298,7 +306,9 @@ def _add_floor(
             if auto and roof and floors:
                 prev = max(floors, key=lambda f: f["elevation"]["value"])
                 if prev.get("roof"):  # the old top floor gives its roof up
-                    moved = _replay(db, pid, prev, {}, False, owner_id, floors=manifest["floors"], detached=detached)[0]
+                    new = {"id": fid, "elevation": {"value": elevation}, "request": stored,
+                           "scope": scope and {"handles": scope.handles}}
+                    moved = _replay(db, pid, prev, {}, False, owner_id, floors=[*manifest["floors"], new], detached=detached)[0]
                     if moved is None:
                         issues = [*issues, {
                             "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
@@ -316,12 +326,14 @@ def _add_floor(
                 "roof": roof,
                 "request": stored,
                 "elevation_assumed": assumed,
-                **_scale_entry(gid),
+                **_model_entries(gid),
                 "scope": None if scope is None else {
                     "handles": sorted(scope.handles), "offset": list(scope.offset),
                     "notes": [i.model_dump(mode="json") for i in scope.notes]},
             }
-            if detached:
+            if detached:  # the floor above it, if any, opens over its stairs
+                floors, found = _settle(db, pid, manifest["floors"], [*floors, floor], owner_id, made, detached=True)
+                floors, issues = [f for f in floors if f["id"] != fid], [*issues, *found]
                 row = owned(db, ProjectRow, pid, owner_id or "", "unknown project", lock=True, need="editor")
                 _unchanged(row, manifest)
             row.data = {
@@ -346,6 +358,7 @@ def _floor_index(floor_id: str) -> int:
 def _manifest(row: ProjectRow, v: ProjectVersionRow, role: str) -> dict:
     return {"role": role,
         "id": row.id, "name": row.data["name"], "floors": v.snapshot["floors"],
+        "check": project_check([f.get("check") for f in v.snapshot["floors"]]),
         **_state(v.snapshot),
         "version": v.number,
         "updated_at": v.created_at.isoformat(),
@@ -403,7 +416,7 @@ def project_from_generation(req: FromGeneration, user: CurrentUser):
         row = db.get(ProjectRow, pid)
         floor = {"id": "floor-0", "name": name, "elevation": elevation, "generation_id": g.id,
                  "roof": True,  # the only floor is the top one
-                 **_scale_entry(g.id)}
+                 **_model_entries(g.id)}
         params = {}
         if g.request:  # regenerable: the request the model was built from, now as a floor request
             req_floor = {**g.request, "floor_name": name, "elevation": elevation["value"]}
@@ -426,7 +439,8 @@ def list_projects(user: CurrentUser, limit: Annotated[int, Query(ge=1, le=500)] 
         updated = func.coalesce(latest.c.created_at, ProjectRow.created_at)
         rows = db.execute(
             select(ProjectRow.id, ProjectRow.owner_id, ProjectRow.data["name"].astext,
-                   func.jsonb_array_length(ProjectRow.data["floors"]), latest.c.number, updated)
+                   func.jsonb_array_length(ProjectRow.data["floors"]), latest.c.number, updated,
+                   func.jsonb_path_query_array(ProjectRow.data, cast("$.floors[*].check", JSONPATH)))
             .outerjoin(latest, latest.c.project_id == ProjectRow.id)
             .where(ProjectRow.deleted_at.is_(None), or_(
                 ProjectRow.owner_id == user.id,
@@ -435,8 +449,9 @@ def list_projects(user: CurrentUser, limit: Annotated[int, Query(ge=1, le=500)] 
         roles = dict(db.execute(select(ProjectGrantRow.project_id, ProjectGrantRow.role).where(
             ProjectGrantRow.user_id == user.id, ProjectGrantRow.project_id.in_([r[0] for r in rows]))).all())
     return [{"id": pid, "role": "owner" if owner == user.id else roles.get(pid), "name": name, "floor_count": n_floors,
-             "version": number or 0, "updated_at": at.isoformat(), "thumbnail": None}
-            for pid, owner, name, n_floors, number, at in rows]
+             "version": number or 0, "updated_at": at.isoformat(), "thumbnail": None,
+             "check": project_check([*checks, *[None] * (n_floors - len(checks))])}  # a floor saved without one: not checked
+            for pid, owner, name, n_floors, number, at, checks in rows]
 
 
 @public_router.get("/projects/{pid}")
@@ -491,24 +506,28 @@ def rename_floor(pid: str, floor_id: str, req: FloorRename, user: CurrentUser):
 def remove_floor(pid: str, floor_id: str, user: CurrentUser):
     """Remove a floor from the current state; a new version. Older versions and the generated
     files stay, so a restore brings the floor back."""
+    made: list[str] = []
+    try:
+        return _remove_floor(pid, floor_id, user, made)
+    except BaseException:
+        _discard(made)
+        raise
+
+
+def _remove_floor(pid: str, floor_id: str, user, made: list[str]) -> dict:
     with session() as db, db.begin():
         row = owned(db, ProjectRow, pid, user.id, "unknown project", lock=True, need="editor")
         gone = _floor(row, floor_id)
         params = {k: v for k, v in row.data.get("params", {}).items() if k != floor_id}
         left = [f for f in row.data["floors"] if f["id"] != floor_id]
-        issues = []
-        if left and gone.get("roof"):  # the roof moves down to the new highest floor
-            new_top = max(left, key=lambda f: f["elevation"]["value"])
-            moved = None
-            if "request" in new_top and not new_top.get("roof"):
-                moved = _replay(db, pid, new_top, {}, True, user.id, floors=left)[0]
-            if moved is not None:
-                left = [moved if f["id"] == new_top["id"] else f for f in left]
-            elif not new_top.get("roof"):  # legacy floor without a stored request, or blocked
-                issues.append({
-                    "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
-                    "message": f"the roof of the removed floor could not move to {new_top['name']!r} "
-                    "(it cannot be regenerated); that floor has no roof"})
+        new_top = max(left, key=lambda f: f["elevation"]["value"], default=None) if gone.get("roof") else None
+        roof_to = new_top["id"] if new_top and not new_top.get("roof") else None  # the roof moves down to the new highest floor
+        left, issues = _settle(db, pid, row.data["floors"], left, user.id, made, roof_to=roof_to)
+        if roof_to and not next(f for f in left if f["id"] == roof_to).get("roof"):  # legacy floor without a stored request, or blocked
+            issues.append({
+                "code": "roof_on_lower_floor", "severity": "warning", "sources": [],
+                "message": f"the roof of the removed floor could not move to {new_top['name']!r} "
+                "(it cannot be regenerated); that floor has no roof"})
         pairings = [p for p in row.data.get("pairings", []) if floor_id not in (
             p["lower_floor"], p["upper_floor"])]
         materials = {k: m for k, m in row.data.get("materials", {}).items() if not k.startswith(f"{floor_id}/")}
@@ -778,7 +797,7 @@ def _stairs_below(db: Session, floors: list[dict], f: dict) -> list[tuple[str, l
 def _rescaled(f: dict, req: FloorRequest) -> dict:
     """`f` with its split offset and edits (both mm) following the scale `req` will be read at."""
     factor = _scale_factor(f, req)
-    if factor == 1.0:
+    if math.isclose(factor, 1.0):
         return f
     out = {**f, "edits": rescale(f.get("edits", []), factor)}
     if sc := f.get("scope"):
@@ -799,6 +818,11 @@ def _scale_factor(f: dict, req: FloorRequest) -> float:
     return reading.factor / (f.get("scale") or {}).get("ratio", 1.0)
 
 
+def _geometry(edits: list[dict]) -> list[dict]:
+    """The edits the engine applies: an answer to a finding changes nothing in the model."""
+    return [e for e in edits if e["op"] != "ignore_finding"]
+
+
 def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id: str, progress=None, floors=(),
             detached: bool = False):
     """Regenerate one floor from its stored request (+ overrides). (new floor dict, issues), or
@@ -816,20 +840,62 @@ def _replay(db: Session, pid: str, f: dict, overrides: dict, roof: bool, user_id
     sc = f.get("scope")
     scope = None if sc is None else FloorScope(
         frozenset(sc["handles"]), tuple(sc["offset"]),
-        tuple(Issue.model_validate(i) for i in sc["notes"]))
+        tuple(Issue.model_validate(i) for i in sc["notes"]),
+        _others(floors, f))
     stairs = _stairs_below(db, list(floors), f)
     if detached:
         db.rollback()
     gid, found = run_generation(
         req, user_id, db=None if detached else db, floor_id=f["id"], floor_name=f["name"],
         floor_elevation=f["elevation"]["value"], elevation_assumed=f.get("elevation_assumed"),
-        scope=scope, progress=progress, roof=roof, edits=EditsRequest.model_validate({"edits": f.get("edits", [])}, context={"stored": True}).edits,
+        scope=scope, progress=progress, roof=roof, edits=EditsRequest.model_validate({"edits": _geometry(f.get("edits", []))}, context={"stored": True}).edits,
         stairs_below=stairs, check_upload=False)  # editor access to the project covers its stored uploads
     if gid is None:
         return None, found
     kept = {k: v for k, v in f.items() if k != "scale"}
     return {**kept, "generation_id": gid, "roof": roof, "request": {**f["request"], **overrides},
-            **_scale_entry(gid)}, found
+            **_model_entries(gid, f.get("edits", []))}, found
+
+
+def _others(floors, f: dict) -> frozenset[str]:
+    """What the other floors of `f`'s file that stand now hold: a removed one no longer looks after its lines."""
+    return frozenset(h for g in floors if g["id"] != f["id"] and g.get("scope") and "request" in g
+                     and g["request"]["upload_id"] == f["request"]["upload_id"] for h in g["scope"]["handles"])
+
+
+def _settle(db: Session, pid: str, before: list[dict], floors: list[dict], user_id: str, made: list[str],
+            roof_to: str | None = None, detached: bool = False) -> tuple[list[dict], list[dict]]:
+    """`floors` (the project after a change; `before`: as it was) with each floor built again whose model or check rests
+    on another floor that changed: the stairs that arrive on it, or the lines the other floors of its file hold.
+    `roof_to` also gets the roof. A floor that cannot be built again keeps its model, which is then not checked.
+    New generations are added to `made`; also returns the issues."""
+    old, issues = {f["id"]: f for f in before}, []
+    for f in sorted(floors, key=lambda g: g["elevation"]["value"]):  # lowest first: each sees the fresh stairs below it
+        was = old.get(f["id"])
+        if was is None:
+            continue
+        ifc = "request" in f and (path := upload_path(f["request"]["upload_id"])).is_file() and is_ifc(path)  # its values come from the file alone
+        rests = not ifc and (_stairs_below(db, before, was) != _stairs_below(db, floors, f)
+                             or ("request" in f and _others(before, was) != _others(floors, f)))
+        if not rests and f["id"] != roof_to:
+            continue
+        new = None
+        if "request" in f:
+            try:
+                new = _replay(db, pid, f, {}, bool(f.get("roof")) or f["id"] == roof_to, user_id, floors=floors, detached=detached)[0]
+            except HTTPException as e:
+                if e.status_code not in (404, 422):  # the upload is gone or cannot be read; anything else can be tried again
+                    raise
+        if new is not None:
+            made.append(new["generation_id"])
+        elif rests:
+            new = {**f, "check": {"status": "not_checked", "open": 0, "confirmed": 0}}
+            issues.append({"code": "floor_not_rebuilt", "severity": "warning", "sources": [],
+                           "message": f"floor {f['name']!r} depends on a floor that changed, but could not be built again"})
+        else:
+            continue
+        floors = [new if g["id"] == f["id"] else g for g in floors]
+    return floors, issues
 
 
 def _discard(gids, rows: bool = False) -> None:
@@ -937,14 +1003,38 @@ def regenerate(pid: str, overrides: dict, user_id: str, progress=None):
     return {"project_id": pid, "version": number, "floors": floors, "issues": issues}
 
 
+def _answer(db: Session, pid: str, floor_id: str, edits: list[dict], user_id: str, base: list[str] | None) -> dict | None:
+    """Save edits that differ from the stored ones only in the answered findings: the model stays, so nothing is
+    generated. None when the geometry edits differ. 422 when a new answer fits no finding (the check changed)."""
+    row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
+    f = _floor(row, floor_id)
+    old = f.get("edits", [])
+    if edits == old or _geometry(edits) != _geometry(old):
+        return None
+    if base is not None and base != [e["id"] for e in old]:
+        raise HTTPException(409, "This floor changed. Check it again.")
+    canon = _stored_model(f["generation_id"])
+    fits = {x["confirmed_by"] for x in findings(canon, edits)}
+    if any(e not in old and e["id"] not in fits for e in edits if e["op"] == "ignore_finding"):
+        raise HTTPException(422, "This finding is no longer there. Reload the plan.")
+    new = {**f, "edits": edits, "check": floor_check(canon, edits)}
+    row.data = {**row.data, "floors": [new if g["id"] == floor_id else g for g in row.data["floors"]]}
+    v = _version(db, row, user_id, f"Answered findings on {f['name']}"[:200])
+    return {"project_id": pid, "version": v.number, "floor": new, "issues": canon.get("issues", [])}
+
+
 def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progress=None, base: list[str] | None = None):
-    """Replace one floor's stored edits and regenerate only that floor, as one new version. A blocking
+    """Replace one floor's stored edits and regenerate that floor (and one that rests on what changed), as one new version. A blocking
     result (e.g. an edit that makes a bad opening, or walls that would be lost) changes nothing and returns
     the 409 response."""
     class _Blocked(Exception):
         pass
 
+    with session() as db, db.begin():
+        if done := _answer(db, pid, floor_id, edits, user_id, base):
+            return done
     moved = None
+    made: list[str] = []  # the floors built again because they rest on this one
     try:
         with session() as db:  # no row lock while generating; the write re-locks and checks (_unchanged)
             row = owned(db, ProjectRow, pid, user_id, "unknown project", need="editor")
@@ -964,9 +1054,12 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
             if found := unbuilt_walls(before, after, f.get("edits", []), edits, missing, closed_over=now, had_closed=was):
                 issues = [*(i.model_dump(mode="json") for i in found), *issues]
                 raise _Blocked
+            floors, found = _settle(db, pid, manifest["floors"], [moved if g["id"] == floor_id else g for g in manifest["floors"]],
+                                    user_id, made, detached=True)
+            issues = [*issues, *found]
             row = owned(db, ProjectRow, pid, user_id, "unknown project", lock=True, need="editor")
             _unchanged(row, manifest)
-            row.data = {**row.data, "floors": [moved if g["id"] == floor_id else g for g in manifest["floors"]]}
+            row.data = {**row.data, "floors": floors}
             v = _version(db, row, user_id, f"Edited {f['name']}: {len(edits)} changes"[:200])
             number = v.number
             db.commit()
@@ -975,7 +1068,6 @@ def apply_edits(pid: str, floor_id: str, edits: list[dict], user_id: str, progre
             _discard([moved["generation_id"]], rows=True)
         return blocked_response(issues)
     except BaseException:
-        if moved is not None:
-            _discard([moved["generation_id"]], rows=True)
+        _discard([*made, *([moved["generation_id"]] if moved is not None else [])], rows=True)
         raise
     return {"project_id": pid, "version": number, "floor": moved, "issues": issues}

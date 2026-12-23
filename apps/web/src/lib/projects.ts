@@ -1,7 +1,8 @@
+import type { CheckState } from "./findings";
 import { API_BASE, send, wrapJson, type Result } from "./api";
 
 // Client for the project/version endpoints (owner-only; other users' ids give 404).
-export type ProjectSummary = { id: string; role?: string; name: string; floor_count: number; version: number; updated_at: string; thumbnail: string | null };
+export type ProjectSummary = { id: string; role?: string; name: string; floor_count: number; version: number; updated_at: string; thumbnail: string | null; check?: CheckState | null };
 export type RecentGeneration = {
   generation_id: string;
   name: string | null; // a standalone model: the uploaded file name unless renamed
@@ -71,10 +72,9 @@ export const deleteProject = (pid: string, f: Fetch = fetch) => call("DELETE", `
 export const shortDate = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 // Sharing (owner only; the link token opens `/viewer?project=<id>&share=<token>` read-only).
-export type Collaborator = { user_id: string; email: string; display_name: string; role: "viewer" | "editor"; can_comment: boolean };
+export type Collaborator = { email: string; role: "viewer" | "editor"; can_comment: boolean };
 export type AccessInfo = {
   collaborators: Collaborator[];
-  invites: { email: string; role: "viewer" | "editor"; can_comment: boolean }[];
   comments_enabled: boolean;
   link_token: string | null;
   max_collaborators: number;

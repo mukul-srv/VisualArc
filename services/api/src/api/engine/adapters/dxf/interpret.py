@@ -21,7 +21,7 @@ from api.engine.settings import DEFAULTS, Settings
 UNIT_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
 
 
-_TEXT = re.compile(r"""^\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|m|in|ft|"|')?\s*$""", re.IGNORECASE)
+_TEXT = re.compile(r"""^\s*(\d+(?:[.,]\d+)?)(?:\s*(mm|cm|m|in|ft|"|'))?\s*$""", re.IGNORECASE)
 _SUFFIX = {"mm": "mm", "cm": "cm", "m": "m", "in": "in", '"': "in", "ft": "ft", "'": "ft"}
 _TEXT_UNITS = ((10.0, "cm"), (25.4, "in"), (304.8, "ft"), (1000.0, "m"))
 
@@ -29,7 +29,7 @@ _TEXT_UNITS = ((10.0, "cm"), (25.4, "in"), (304.8, "ft"), (1000.0, "m"))
 def _parse(text: str) -> tuple[float, str | None] | None:
     """Dimension text -> (number, unit suffix or None), or None when it is not a plain number with an
     optional unit (feet-inches, fractions, prefixes and the like are not read)."""
-    m = _TEXT.match(text)
+    m = _TEXT.match(text) if len(text) <= 100 else None  # a longer text is no dimension; bounds the regex
     return None if m is None else (float(m.group(1).replace(",", ".")), _SUFFIX[m.group(2).lower()] if m.group(2) else None)
 
 
@@ -162,7 +162,7 @@ def _door(arc, segs, settings: Settings) -> bool:
     )
 
 
-def _parallel_run(segs, k: float, settings: Settings) -> tuple[str, str] | None:
+def _parallel_run(segs, k: tuple[float, float], settings: Settings) -> tuple[str, str] | None:
     rel = settings.block_rel_tolerance
     for axis in (0, 1):  # lines along x (constant y) or along y (constant x)
         par = [s for s in segs if abs(s[0][1 - axis] - s[1][1 - axis]) <= 1e-9 * max(1.0, abs(s[0][1 - axis]))]
@@ -173,7 +173,7 @@ def _parallel_run(segs, k: float, settings: Settings) -> tuple[str, str] | None:
         if any(abs((b - a) - length) > rel * length or abs(a - ext[0][0]) > rel * length for a, b in ext):
             continue  # not of equal extent, or not side by side
         offs = sorted({round(s[0][1 - axis], 9) for s in par})
-        spread, gaps = (offs[-1] - offs[0]) * k, [b - a for a, b in pairwise(offs)]
+        spread, gaps = (offs[-1] - offs[0]) * k[1 - axis], [b - a for a, b in pairwise(offs)]
         if len(offs) >= settings.block_min_treads and spread > settings.wall_thickness_max_mm and all(
             abs(g - gaps[0]) <= rel * gaps[0] for g in gaps
         ):
@@ -183,9 +183,10 @@ def _parallel_run(segs, k: float, settings: Settings) -> tuple[str, str] | None:
     return None
 
 
-def classify_block(entities, name: str, scale: float, settings: Settings = DEFAULTS) -> Recognition | None:
+def classify_block(entities, name: str, scale: float, settings: Settings = DEFAULTS,
+                   scale_y: float | None = None) -> Recognition | None:
     """What a block DEFINITION looks like (its own entities, before any INSERT rotation; `scale` = mm per
-    block unit), or None when it is no recognisable symbol. Door: one quarter-turn ARC plus a leaf line from
+    block unit, along x only when `scale_y` is given), or None when it is no recognisable symbol. Door: one quarter-turn ARC plus a leaf line from
     its centre to an end (length = radius). Window: several parallel equal-extent lines packed within a wall
     thickness, no arc. Stair: a run of equally spaced parallel lines. A name hint (door/window/stair words)
     is evidence of its own."""
@@ -196,7 +197,7 @@ def classify_block(entities, name: str, scale: float, settings: Settings = DEFAU
     if len(arcs) == 1 and segs and _door(arcs[0], segs, settings):
         hit = ("door", "swing arc with a leaf line from its centre")
     elif not arcs:
-        hit = _parallel_run(segs, scale, settings)
+        hit = _parallel_run(segs, (scale, scale if scale_y is None else scale_y), settings)
     if hit is None and hint is None:
         return None
     return Recognition(

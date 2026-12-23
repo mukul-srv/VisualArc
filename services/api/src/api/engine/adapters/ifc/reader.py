@@ -17,6 +17,7 @@ import functools
 import logging
 import math
 from collections import defaultdict
+from itertools import pairwise
 from pathlib import Path
 
 import ifcopenshell
@@ -50,6 +51,8 @@ from api.engine.canonical.model import (
     Wall,
     _axis,
 )
+from api.engine.geom import axis_of
+from api.engine.geometry2d.stairs import turn_of, turned
 from api.engine.limits import parser_slot
 from api.engine.settings import DEFAULTS, Settings
 
@@ -59,7 +62,7 @@ _MM = 1000.0  # IfcOpenShell geometry is metres
 
 def is_ifc(path: Path) -> bool:
     """STEP header sniff (`ISO-10303-21;`), so an upload's kind never depends on its file name."""
-    with path.open("rb") as f:
+    with path.open("rb") as f:  # NOSONAR: callers pass storage.upload_path (blob_path rejects ".." in the key)
         return f.read(64).lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"ISO-10303-21")
 
 
@@ -384,6 +387,10 @@ def _openings(ctx: _Ctx, els, wall_of, finished, wall_models) -> list[Opening]:
     kept: list[Opening] = []
     cand = []
     for e in els:
+        if e.is_a("IfcOpeningElement") and not e.HasFillings:
+            if (got := _passage(ctx, e, wall_of, finished)) is not None:
+                cand.append(got)
+            continue
         if not (e.is_a("IfcDoor") or e.is_a("IfcWindow")):
             continue
         hole = next((r.RelatingOpeningElement for r in getattr(e, "FillsVoids", [])), None)
@@ -415,10 +422,10 @@ def _openings(ctx: _Ctx, els, wall_of, finished, wall_models) -> list[Opening]:
         sill = float(v[:, 2].min()) - finished
         try:
             return Opening(
-                id=f"opening-{n:03d}", kind="door" if door else "window", wall_id=w.id,
+                id=f"opening-{n:03d}", kind="door" if door else "window" if e.is_a("IfcWindow") else "opening", wall_id=w.id,
                 span=LineGeometry(start=tuple(a), end=tuple(b)), offset=_m(lo, "inferred"),
                 width=_m(hi - lo), height=_m(height), sill_height=_m(max(sill, 0.0) if sill > -ctx.s.ifc_snap_mm else sill),
-                sources=[_ref(e)], detail=_detail(hi - lo, height, door, ctx.s))
+                sources=[_ref(e)], detail=None if e.is_a("IfcOpeningElement") else _detail(hi - lo, height, door, ctx.s))
         except (ValueError, ValidationError) as err:
             reject(e, err)
             return None
@@ -448,6 +455,20 @@ def _openings(ctx: _Ctx, els, wall_of, finished, wall_models) -> list[Opening]:
             kept.append(o)
     kept.sort(key=lambda o: (o.span.start[1], o.span.start[0]))
     return [o.model_copy(update={"id": f"opening-{n:03d}"}) for n, o in enumerate(kept, 1)]
+
+
+def _passage(ctx: _Ctx, e, wall_of, finished: float):
+    """(hole, wall, vertices above the floor) when an unfilled opening of an imported wall is an open passage: down to
+    the floor and through the whole wall. shortcut: other holes (ducts, niches) stay unread, as the model has no such kind."""
+    w = next((wall_of[r.RelatingBuildingElement.id()] for r in e.VoidsElements if r.RelatingBuildingElement.id() in wall_of), None)
+    if w is None or (axis := _axis(w.centreline)) is None or (mv := ctx.mesh(e)) is None:
+        return None
+    v, snap, half = mv[0].copy(), ctx.s.ifc_snap_mm, w.thickness.value / 2
+    across = v[:, 1 - axis] - w.centreline.start[1 - axis]
+    if v[:, 2].min() > finished + snap or v[:, 2].max() <= finished or across.min() > snap - half or across.max() < half - snap:
+        return None
+    v[:, 2] = np.where(v[:, 2] <= finished + snap, finished, v[:, 2])
+    return e, w, v
 
 
 def _detail(width: float, height: float, door: bool, s: Settings) -> OpeningDetail | None:
@@ -488,12 +509,17 @@ def _stair(ctx: _Ctx, e) -> Stair | None:
         return None
     v = mv[0]
     tol = ctx.s.ifc_snap_mm
-    x0, y0, x1, y1 = fp[0].bounds
-    poly = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    c = _rect_axes(fp[0], tol)
+    a, b = max(pairwise(c[:3]), key=lambda e: math.dist(*e))
+    turn = 0.0
+    if axis_of(a, b, tol) is None and fp[0].area >= ctx.s.ifc_rect_fill * math.dist(c[0], c[1]) * math.dist(c[1], c[2]):
+        turn = turn_of(b[0] - a[0], b[1] - a[1])[1]
+    x0, y0, x1, y1 = Polygon(turned(fp[0].exterior.coords, -turn)).bounds  # in the flight's own frame
+    poly = turned([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], turn)
     if fp[0].area < ctx.s.ifc_rect_fill * (x1 - x0) * (y1 - y0):
         ctx.issue("ifc_stair_approximated", f"IfcStair {e.GlobalId} is not a rectangle in plan; imported as its "
                   "bounding rectangle", [e])
-    base = Stair(id="stair-0", polygon=poly, sources=[_ref(e)])
+    base = Stair(id="stair-0", polygon=poly, turn=turn, sources=[_ref(e)])
     axis = 0 if x1 - x0 >= y1 - y0 else 1
     z0 = float(v[:, 2].min())
     levels = sorted({round(float(z) / tol) * tol for z in v[:, 2] if z > z0 + tol})
@@ -501,16 +527,20 @@ def _stair(ctx: _Ctx, e) -> Stair | None:
         ctx.issue("ifc_stair_steps_unreadable", f"IfcStair {e.GlobalId} has no readable steps; imported as "
                   "its footprint only", [e])
         return base
+    if len(levels) + 1 > DEFAULTS.max_risers:
+        ctx.issue("ifc_stair_steps_unreadable", f"IfcStair {e.GlobalId} has over {DEFAULTS.max_risers} steps; "
+                  "imported as its footprint only", [e])
+        return base
     rise = levels[0] - z0
     if any(abs((b - a) - rise) > 2 * tol for a, b in zip([z0, *levels], levels, strict=False)):
         ctx.issue("ifc_stair_steps_unreadable", f"IfcStair {e.GlobalId} has uneven steps (not a straight "
                   "block stair); imported as its footprint only", [e])
         return base
-    top = v[v[:, 2] >= levels[-1] - tol][:, axis]
+    top = np.array(turned(v[v[:, 2] >= levels[-1] - tol][:, :2], -turn))[:, axis]
     lo, hi = (x0, x1) if axis == 0 else (y0, y1)
     sign = 1 if float(top.mean()) > (lo + hi) / 2 else -1
     n = len(levels) + 1
-    return Stair(id="stair-0", polygon=poly, direction=("+" if sign > 0 else "-") + "xy"[axis],
+    return Stair(id="stair-0", polygon=poly, direction=("+" if sign > 0 else "-") + "xy"[axis], turn=turn,
                  total_rise=_m(n * rise, "inferred"), riser_count=n, riser_height=_m(rise, "inferred"),
                  tread_depth=_m((hi - lo) / len(levels), "inferred"), sources=[_ref(e)])
 

@@ -31,6 +31,9 @@ export async function createProject(page: Page, name: string, file?: string) {
   return page.url().split("/projects/")[1].split(/[?#]/)[0];
 }
 
+/** The tab of an unsaved model. Found by id: its name changes from `Model <id>` to the file name once that loads. */
+export const modelTab = (page: Page, gid: string) => page.locator(`[id="tab-model:gen:${gid}"]`);
+
 /** A project page starts with its inspector collapsed (nothing to inspect yet); open it. */
 export async function openInspector(page: Page) {
   const toggle = page.getByRole("button", { name: "Inspector", exact: true });

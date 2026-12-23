@@ -71,7 +71,9 @@ class ScaleThresholds:
     wall_thickness_max_share: float = 0.05  # of the drawing's longest side
     wall_line_min_share: float = 0.03  # a shorter line is lettering or a symbol, not a wall face
     min_dimensions: int = 3
+    min_unanimous_dimensions: int = 2  # enough to correct a header when every typed dimension agrees and the walls do too
     dim_agree_tol: float = 0.05
+    object_slack: float = 2.0  # doors, walls or stairs this many times outside their usual sizes: the stated unit is wrong
     dim_near_share: float = 0.15  # a dimension text is at most this share of the line's length away from it
     max_dim_texts: int = 500  # bounds the matching and pairing work
     max_lines: int = 4000
@@ -109,6 +111,192 @@ TEXT = TextSettings()
 
 
 @dataclass(frozen=True)
+class CheckThresholds:
+    """The drawing check (engine/check_drawing.py). PROVISIONAL: round values, tried on 14 real plans.
+    A looser value can hide a wrong wall or door; a tighter one only asks the user to look once more."""
+
+    max_seconds: float = 10.0  # the check's own budget; past it the model is `not checked`
+    max_block_depth: int = 8  # blocks in blocks; deeper is reported, not read
+    # A drawn face and the built face are the same line within this (over the 5 mm chord error of a drawn curve).
+    face_tol_mm: float = 6.0
+    face_tol_ratio: float = 0.04  # of the wall thickness
+    parallel_ratio: float = 0.01  # sideways per length: about half a degree
+    turned_ratio: float = 0.2  # the same for a door symbol, which may be drawn with its leaf slightly turned
+    near_tols: float = 2.0  # tolerances: a line this close to the end of a stretch is that end
+    beyond_tols: float = 4.0  # tolerances: where to look for faces that run on past the end of a wall
+    half_ratio: float = 0.5  # of the smaller: two stretches that share this much are about the same thing
+    single_line_ratio: float = 0.9  # of a wall: one line along its middle is all that is drawn of it
+    same_wall_ratio: float = 0.9  # of the smaller wall: two walls that share this much area are one wall twice
+    outline_tol_mm: float = 1.0  # jogs of the built outline up to this are rounding
+    smooth_turn_deg: float = 30.0  # pieces of a line that turn less than this go on as one curve
+    tick_every: int = 200  # items between two looks at the clock
+    crossings_max: int = 20_000  # lines of one layer that cross more often take too long to join, and nothing can stop that
+    bare_mm: float = 40.0  # a shorter stretch of face without a line is a pen gap
+    treads_min: int = 4  # this many equal lines at the steps of a stair (Settings.tread_spacing_mm) are treads, not walls
+    stub_mm: float = 60.0  # wall lines shorter than this in all, outside every wall, are an overshoot
+    group_mm: float = 300.0  # loose wall lines this close are one finding,
+    group_max_mm: float = 2000.0  # which covers at most this much of the plan, so its place still tells where to look
+    # Doors and windows
+    symbol_gap_mm: float = 25.0  # lines of one symbol are this close; also the play of a drawn rectangle in its gap
+    opening_min_mm: float = 300.0  # a narrower line in a wall is no door or window
+    garage_min_mm: float = 2400.0  # one thin panel as wide as this, on a layer that says nothing, may be a garage door
+    opening_mm: tuple[float, float] = (400.0, 4000.0)  # a possible median width of the doors and windows of a plan
+    door_mm: tuple[float, float] = (500.0, 2000.0)  # and of its doors alone
+    swing_radius_mm: tuple[float, float] = (400.0, 2000.0)  # one door leaf
+    # An arc of another turn or size is a door only with its leaf drawn: a line from its centre to its open end.
+    loose_swing_span_deg: tuple[float, float] = (20.0, 200.0)
+    loose_swing_radius_mm: tuple[float, float] = (250.0, 2500.0)
+    swing_reach_ratio: float = 0.75  # of the wall thickness: a hinge this far from the wall's face still belongs to it
+    leaf_meet_ratio: float = 0.15  # of the leaf: two leaves that end this close are one double door
+    opening_tol_mm: float = 60.0  # a swing is drawn from the frame, so it is a little narrower than the gap
+    opening_tol_ratio: float = 0.07  # of the opening's width
+    # Rooms
+    floor_gap_mm: float = 200.0  # a strip without floor narrower than this is a threshold or a wall face
+    space_min_mm: float = 500.0  # a closed space narrower than this is a shaft or a wall cavity
+    # Words that name a room in a label, with Settings.room_words. A label outside this list is only ever "unsure".
+    room_words: tuple[str, ...] = (
+        "BED", "MASTER", "GUEST", "STAIR", "STAIRS", "STORAGE", "UTILITY", "WC", "WARDROBE", "ENTRY", "ENTRANCE", "CORRIDOR",
+        "PASSAGE", "FAMILY", "POWDER", "MAJLIS", "MAID", "PRAYER", "GYM", "DEN", "MUDROOM", "VERANDA", "VERANDAH", "PATIO",
+        "DECK", "GARDEN", "ROOM", "DRESSING", "SHOWER",
+        "ZIMMER", "WOHNEN", "WOHNZIMMER", "SCHLAFEN", "SCHLAFZIMMER", "KINDERZIMMER", "KIND", "KÜCHE", "BAD", "FLUR", "DIELE",
+        "ESSEN", "ABSTELLRAUM", "HWR", "GARDEROBE", "BÜRO", "EINGANG", "TERRASSE", "BALKON", "WINDFANG", "KELLER",
+        "SALA", "QUARTO", "SUITE", "SUÍTE", "COZINHA", "BANHEIRO", "BANHO", "LAVABO", "VARANDA", "GARAGEM", "ESCRITÓRIO",
+        "YATAK", "ODASI", "MUTFAK", "BANYO", "HOL", "GİRİŞ", "GIRIS",
+        "DORMITORIO", "COCINA", "BAÑO", "COMEDOR", "ESTAR", "PASILLO", "TERRAZA", "LAVANDERIA",
+        "CHAMBRE", "CUISINE", "SALON", "SÉJOUR", "COULOIR", "TOILETTES",
+        "КУХНЯ", "СПАЛЬНЯ", "ГОСТИНАЯ", "КОРИДОР", "ВАННАЯ", "САНУЗЕЛ", "ВЕРАНДА", "ТЕРРАСА", "БАЛКОН", "ПРИХОЖАЯ", "ТУАЛЕТ",
+        "ХОЛЛ", "ДЕТСКАЯ", "СПАЛНЯ", "БАНЯ", "ХОЛ", "ТРАПЕЗАРИЯ", "ТЕРАСА", "КОМНАТА", "ГАРАЖ", "ТАМБУР", "КЛАДОВАЯ",
+    )
+    garden_words: tuple[str, ...] = ("GARDEN", "PATIO", "YARD")  # never built, so their label outside every room is right
+    label_max_chars: int = 40  # longer text is a note, not a name
+    name_max_words: int = 3  # a text of more words that holds no room word is a note
+    title_words: tuple[str, ...] = (  # of the drawing or its surroundings, not of a room
+        "PLAN", "FLOOR", "LEVEL", "SCALE", "SECTION", "ELEVATION", "NOTES", "DRAWING", "FFL", "SSL", "STREET", "ENTRANCE",
+        "GRUNDRISS", "GESCHOSS", "ERDGESCHOSS", "OBERGESCHOSS", "MASSSTAB", "SCHNITT", "ANSICHT", "PLANTA", "ESCALA", "CORTE",
+        "ПЛАН", "ЭТАЖ", "ЕТАЖ", "МАСШТАБ", "МАЩАБ",
+    )
+    place_words: tuple[str, ...] = ("LEVEL", "STREET")  # of `title_words`: before another word they say where the room is
+    # Rooms that are often one open space, so two of these names in it are right
+    open_words: tuple[str, ...] = (
+        "KITCHEN", "DINING", "DINING ROOM", "LIVING", "LIVING ROOM", "KÜCHE", "ESSEN", "WOHNEN", "COZINHA", "SALA", "COCINA", "COMEDOR", "ESTAR",
+        "CUISINE", "SALON", "SÉJOUR",
+    )
+    # Words that may stand beside the word for wall in the name of a layer that holds walls, and how many letters may follow it.
+    wall_layer_words: tuple[str, ...] = (
+        "AR", "ARCH", "ARQ", "EXT", "INT", "EXTR", "INTR", "EXTERIOR", "INTERIOR", "OUTER", "INNER", "NEW", "FULL", "MAIN",
+        "EXTERNAL", "INTERNAL", "PARTITION", "PARTITIONS", "GF", "FF", "MM", "CM", "AUSSEN", "INNEN",
+        "EXTERIORES", "INTERIORES", "EXTERNA", "EXTERNAS", "EXTERNO", "EXTERNOS", "INTERNA", "INTERNAS", "INTERNO", "INTERNOS",
+        "НАРУЖНЫЕ", "НАРУЖНАЯ", "ВНУТРЕННИЕ", "ВНУТРЕННЯЯ")
+    word_ending: int = 2
+    letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
+    machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
+    # iWALL4=iWALL1, one name set to another: a rule of a parametric drawing, not a length. d1=1500 does state one.
+    constraint_pattern: str = r"^\s*[^\W\d]\w*\s*=\s*[^\W\d]\w*\s*$"
+    service_words: tuple[str, ...] = ("EQUIPMENT", "MECHANICAL", "ELECTRICAL")  # harmless as a layer; alone in a label they name a room
+    note_reach_mm: float = 1200.0  # a note such as SLIDING DOOR stands this close to what it names
+    # Scale
+    scale_min_dimensions: int = 2  # one written length may be a slip; two that agree prove the scale
+    scale_tol_ratio: float = 0.01  # rounding of a written length
+    # A number with other words (9000 TYP) contradicts what it measures only between these: 3 STEPS is no length.
+    loose_number_ratio: tuple[float, float] = (0.2, 5.0)
+    hand_middle_ratio: float = 0.1  # of a line drawn by hand as a dimension: its number stands this near the middle
+    building_mm: tuple[float, float] = (2000.0, 100_000.0)  # the longest side of one floor
+    # Left over: double lines as far apart as the faces of a wall, on a layer nobody read as walls
+    pair_min_mm: float = 1500.0
+    lone_space_mm: float = 1500.0  # a space this wide, closed by double lines on a notes layer beside the plan, is a building
+    door_gap_mm: float = 1200.0  # a door gap this wide leaves such a space closed
+    pair_joined_min_mm: float = 1000.0  # the same where the line starts at a wall that was built
+    sill_mm: float = 300.0  # the sill or the opened sash of a window reaches this far from its wall
+    # Whole words of a layer that holds another view of the building; quiet only where it lies beside the plan
+    view_words: tuple[str, ...] = ("ELEV", "ELEVATION", "ELEVATIONS", "SECT", "SECTION", "SECTIONS", "DETL", "DETAIL", "DETAILS")
+    view_reach_mm: float = 3000.0  # the caption of such a view stands this near its lines
+    # Electrical, mechanical and plumbing sheets (US National CAD Standard: the first letter names the discipline)
+    service_layer_pattern: str = r"^[EMP]-"
+    axis_linetypes: tuple[str, ...] = ("*CENTER*", "*DASHDOT*", "*DASH_DOT*", "*MITTE*", "*EIXO*")
+    # Words of a layer or block name that say its lines are no part of the building: (what they are, how such a word starts,
+    # whole words). Everything else that the model does not show is reported (`drawn_not_used`). A short word stands only as a
+    # whole word: CASE is a cupboard, CASEMENT a window. Lines that look like a building are reported on these layers too.
+    harmless_words: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+        ("thing", (  # as large as a column, or larger
+            "FURN", "MOEB", "MÖB", "MOBEL", "MOBILI", "MOBILYA", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "CARPET", "FIXT", "SANI", "SANR",
+            "PLUMB", "PFIX", "LOUCA", "LOUÇA", "САНТЕХ", "TOILET", "BATHTUB", "EQPM", "EQUIP", "APPL", "KITCHEN", "KÜCHE", "ELEC", "POWR",
+            "HVAC", "SYMB", "CLNG", "CEILING", "PLANTING", "LANDSC", "VEGET"),
+         ("MOB", "TABLE", "DESK", "RUG", "SINK", "SHOWER", "BASIN", "CASE", "CASEWORK", "COUNTER", "LITE", "LIGHT", "LIGHTING", "MECH", "MECHANICAL",
+          "CAR", "PEOPLE", "PLANT", "TREE", "GRASS")),
+        ("finish", (  # drawn from wall to wall, on the floor or overhead
+            "FINISH", "PAVE", "THRESH"),
+         ("AREA", "FLOR", "FLOORING", "TILE", "TILING", "PISO", "OVHD", "OVERHEAD")),
+        ("note", ("ANNO", "BEMASS", "LEGEND", "TITLE", "TTLB", "SCHRIFTFELD", "CARIMBO", "MARGEN", "MARGEM", "VIEWPORT", "VPORT"),
+         ("AKS", "METIN", "OLCU", "ÖLÇÜ", "ANTET", "AXIS", "AXES", "ACHSE", "ACHSEN", "EIXO", "EJE", "ОСИ", "GRID", "GRIDLINE", "NOTE", "TEXT", "TAG", "COTA", "SECTION",
+          "BORDER", "SHEET", "LOGO", "NORTH", "SITE", "KERB", "CURB", "ROAD", "PLOT", "PROPERTY")),
+    )
+    # Whole words of a label on a piece of furniture; as a layer name some mean something else (ARM: reinforcement)
+    furniture_words: tuple[str, ...] = (
+        "SHELF", "SHELVES", "BENCH", "BOOKCASE", "CABINET", "CUPBOARD", "MESA", "ESTANTE", "BIRÔ", "BANCADA", "ARM", "ARMÁRIO", "ARMARIO",
+        "TISCH", "SCHRANK", "REGAL")
+    building_words: tuple[str, ...] = ("HOUSE", "BLOCK")  # whole words that outweigh a short harmless one: SITE-HOUSE, not TITLE-BLOCK
+    # What looks like a building on a layer of notes or furniture
+    column_mm: tuple[float, float] = (150.0, 800.0)  # sides of a closed solid that may be a column or a pier
+    solid_fill: float = 0.95  # of the rectangle around it, or of the circle of its outline
+    quiet_wall_ratio: float = 1.25  # of the thickest wall of the plan: a wider double line there is a counter or a table
+    square_ratio: float = 1.25  # the longer side to the shorter: a filled square is a column, whatever its layer says
+    # A strip narrower than this beside a line from wall to wall is a worktop, a wardrobe or a row of tiles, not a room
+    part_min_mm: float = 900.0
+    # Starts of words of harmless layers with lines from wall to wall that part no room: measured areas, ceilings, pipes, wires
+    overhead_words: tuple[str, ...] = ("AREA", "OVHD", "OVERHEAD", "CLNG", "CEILING", "ELEC", "POWR", "HVAC", "LITE", "LIGHT", "MECH", "PLUMB")
+    annex_mm: float = 2550.0  # a closed space this wide is a building: wider than a car, a parking bay or a bed
+    annex_reach_mm: float = 7000.0  # and this near the plan
+    annex_drawn: float = 0.75  # of its outline is drawn; the rest are doors
+    drawn_share: float = 0.4  # of the outline of a pier in a corner is drawn, the rest is wall
+    stair_max_mm: float = 1500.0  # width of a flight
+    # Words in a flight that say which way its arrow points
+    up_words: tuple[str, ...] = ("UP", "AUF", "SUBE", "SOBE")
+    down_words: tuple[str, ...] = ("DN", "DOWN", "AB", "BAJA", "DESCE")
+    sheet_share: float = 0.75  # the plan's own part of the sheet; the rest is a title table
+    # In the sweep of a door or at the sill of a window
+    leaf_max_mm: float = 70.0  # a leaf or a frame is thinner than this, a wall is thicker
+    stub_wall_mm: float = 600.0  # two faces this long are a wall
+    sill_share: float = 0.8  # of the opening: a sill or a step is as wide as the opening, a pier is not
+    jamb_tol_mm: float = 15.0  # where both faces of a wall stop at a gap, the opening ends there
+    harmless_blocks: tuple[str, ...] = ("BED", "WC", "TUB", "COUCH", "STOVE", "FRIDGE", "LAVATORY", "WARDROBE", "ARMCHAIR")
+    stair_words: tuple[str, ...] = ("STAIR", "STRS", "TREPP", "ESCAL", "ESCAD", "SCALA", "STEP", "TREAD", "ЛЕСТН", "TUER", "TÜR",
+                                    "FENST", "PUERTA", "PORTE", "FENETRE", "GLAS", "GLAZ", "VIDR", "ДВЕР", "ОКН", "CASEMENT", "LIGHTWELL")
+    # Words in a layer name that say walls or columns, with the "wall" words of Settings.layer_name_hints
+    solid_words: tuple[str, ...] = (
+        "PARTITION", "PARTN", "BLOCKWORK", "BRICKWORK", "MASONRY", "SHEETROCK", "PLASTERBOARD", "PARTICION", "PARTICIÓN", "TABIQUE", "WAND", "WÄNDE", "WAENDE", "MAUER", "MUR", "CLOISON", "PARETE", "PARETI",
+        "СТЕН", "ПЕРЕГОРОД", "COLUMN", "COLS", "PILLAR", "PILAR", "COLUMNA", "COLUNA", "STÜTZE", "STUETZE", "POTEAU", "КОЛОНН",
+    )
+
+    # Notes of the reader that leave a model `checked`; every other code, a new one too, keeps it from that until it is answered.
+    harmless_notes: tuple[str, ...] = (
+        # heights, roofs and looks: no plan shows them, so there is nothing to compare
+        "elevation_defaulted", "ceiling_height_defaulted", "ceiling_above_walls", "walls_above_ceiling", "wall_height_defaulted",
+        "wall_height_below_standard", "slab_thickness_defaulted", "opening_dimension_defaulted", "opening_detail_skipped",
+        "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed",
+        "facade_entrance_inferred", "facade_entrance_no_room", "facade_canopy_skipped", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
+        # what the check compares itself, on its own evidence
+        "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred",
+        "floor_boundary_not_inferred", "unpaired_segment", "noise_segments_skipped", "overlapping_wall_lines", "wall_gap_healed",
+        "wall_end_caps_consumed", "wall_fragments_merged", "corner_square_inferred", "single_line_walls_used", "polyline_width_ignored",
+        "arc_tessellated", "arc_treated_straight", "arc_unpaired", "block_exploded", "block_element_inferred", "block_symbol_recognised",
+        "opening_from_block", "opening_cut_into_wall", "unmarked_gap_bridged", "opening_symbol_ignored", "window_from_inner_lines",
+        "door_swing_not_found", "room_name_defaulted", "room_names_from_text", "room_label_unplaced", "room_name_ambiguous",
+        "dimension_text_unreadable", "dimension_unit_interpreted", "units_corrected",
+        # nothing of the plan is lost
+        "duplicates_counted_once", "hidden_content_not_built", "cad_tags_ignored", "degenerate_segment",
+        # the user's own choice
+        "units_user_provided", "units_overridden", "scale_user_provided", "layer_ignored_by_user",
+    )
+    # notes about a mark on a door or window layer: harmless only when the check found the opening of that mark in the model
+    opening_mark_notes: tuple[str, ...] = (
+        "opening_marker_outside_wall", "opening_marker_without_gap", "unsupported_opening_block", "orphan_door_swing", "door_swing_ambiguous",
+    )
+
+
+CHECK = CheckThresholds()
+
+
+@dataclass(frozen=True)
 class Settings:
     # Layer names of the MVP-0 convention. Matched case-insensitively (the reader
     # upper-cases the entity's layer), so these must be written in upper case.
@@ -133,6 +321,9 @@ class Settings:
     # the wall/slab outline. Per-project additions go in roof_extra. Upper case.
     roof_layer: str = "A-ROOF"
     roof_extra: tuple[str, ...] = ()
+    # model check (engine/check.py): differences from the model thinner than twice this are export rounding
+    check_tolerance_mm: float = 1.0
+    wall_min_size_mm: float = 1.0  # a shorter wall or a thinner junction is float noise: it has no 3D body
     # Roof numbers (mm unless noted). Nominal round values, never read from a drawing, recorded
     # `defaulted`. PROVISIONAL: unverified against any standard.
     roof_thickness_mm: float = 200.0  # flat roof slab
@@ -296,6 +487,20 @@ class Settings:
     # A floor drawn without any floor-outline entity gets one inferred from the closed wall perimeter
     # (the interior faces of the walls around each enclosed space), reported as a warning.
     infer_floor_boundary: bool = True
+    floor_repair_rel_tol: float = 0.01  # a crossed floor outline is repaired when its area changes by at most this share
+
+    # Hidden layers that are versions of one plan (content.py): this share of the shorter one's lines lies on the
+    # other's, within this share of its size. PROVISIONAL.
+    hidden_version_share: float = 0.3
+    hidden_version_reach: float = 0.001
+    # A block on layer 0 beside lines that already read as walls is the plan (those lines a sheet frame) only when its
+    # extents cover this share of theirs; below it is furniture. PROVISIONAL.
+    plan_block_min_share: float = 0.25
+    # A block with walls of its own on wall layers, along three sides of a space at least this wide, is part of the plan
+    # whatever is drawn outside it; narrower is a bath, a bed or a window. PROVISIONAL.
+    plan_block_min_side_mm: float = 2000.0
+    # Two plans that share this much of the larger one lie on top of each other: versions, not parts. PROVISIONAL.
+    plan_overlaid_share: float = 0.5
 
     # The plan overlay (source linework under the model) sends at most this many segments; a longer drawing is
     # cut, wall layers kept first, and the response says it was cut.
@@ -312,7 +517,10 @@ class Settings:
         ("PUERYVENTA", "door or window"), ("PUERTA", "door"), ("VENTANA", "window"), ("MURO", "wall"),
         ("DOOR", "door"), ("WINDOW", "window"), ("FENSTER", "window"), ("DØR", "door"),
         ("VINDUE", "window"), ("TÜR", "door"), ("ESQUADRIA", "door or window"), ("JANELA", "window"),
-        ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"),
+        ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"), ("A-WIND", "window"),
+        ("DUVAR", "wall"), ("KAPI", "door"), ("PENCERE", "window"), ("WAND", "wall"), ("WÄNDE", "wall"), ("WAENDE", "wall"),
+        ("MAUER", "wall"), ("CLOISON", "wall"), ("FENETRE", "window"), ("FENÊTRE", "window"), ("PARETE", "wall"), ("PARETI", "wall"),
+        ("FINESTR", "window"), ("СТЕН", "wall"), ("ДВЕР", "door"), ("ОКН", "window"),
     )
 
     # Layer-agnostic walls (engine/perceive/): used only when nothing lies on a mapped wall or floor layer.
@@ -387,15 +595,36 @@ class Settings:
     # close doorways and broken wall lines; the smallest that encloses the name makes the room, if its area (m2)
     # is plausible. PROVISIONAL: round values.
     room_seed_closing_mm: tuple[float, ...] = (100.0, 200.0, 350.0, 450.0)
+    room_void_area_m2: float = 0.1  # a closed space this small with no text in it is a void in a wall, not a room
     room_seed_area_m2: tuple[float, float] = (2.0, 60.0)
+    # A space as wide as the undrawn gap into it is the rest of a corridor when it is at least this many times longer than wide.
+    room_corridor_ratio: float = 2.0
+    # Rooms outlined on a layer of their own split a space with no wall in it when each outline lies in the space, and
+    # together they fill it, by at least this share: outlines are drawn a little off the wall faces. PROVISIONAL: round value.
+    room_outline_share: float = 0.9
+    # Outlines may also be floor finishes or rugs. They are rooms where their layer traces this many other rooms (and half of
+    # all), or where one of these words starts a word of its name. PROVISIONAL: round values.
+    room_outline_rooms_min: int = 2
+    room_outline_words: tuple[str, ...] = ("AREA", "ROOM", "SPACE", "ZONE", "RAUM")
     # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
     merge_across_layers: bool = False
+    # Set by the reader: (line handle, outline id) of the lines that draw one wall footprint (`drawn_outlines`).
+    # They pair with each other only.
+    drawn_outlines: frozenset[tuple[str, str]] = frozenset()
 
     # An unmarked gap in a wall run (no opening marker) becomes an opening when its width is within this
     # range (doors and windows; narrower is a slot, wider is a missing wall or an open front). Reported per
     # gap, kind decided by a documented rule, never silent. PROVISIONAL: round numbers, not a standard.
     bridge_unmarked_gaps: bool = True
     bridged_opening_width_mm: tuple[float, float] = (400.0, 2400.0)
+
+    # A drawn opening marker that lies beside the walls is moved onto the one wall line parallel to it within
+    # opening_marker_reach_mm: a door leaf or window symbol is drawn against the wall's face, off it by up to
+    # about one wall thickness (100-300 mm is usual), while the far side of a corridor or closet is 600 mm or
+    # more away. A marker turned up to opening_marker_turn_deg off the wall beside it is a drawing slip, not
+    # another direction. PROVISIONAL: round values.
+    opening_marker_reach_mm: float = 300.0
+    opening_marker_turn_deg: float = 5.0
 
     # Non-orthogonal ("diagonal") walls: wall lines that are not horizontal or vertical are grouped by direction
     # (angles within diagonal_angle_tol_deg, mod 180) and each group is paired in its own rotated frame, where
@@ -404,6 +633,7 @@ class Settings:
     diagonal_walls: bool = True
     diagonal_angle_tol_deg: float = 0.05
     diagonal_tol_mm: float = 1.0
+    round_off_mm: float = 0.01  # a line this little off its axis is straight: the drawing program rounded its ends
 
     # Curved walls: a wall-layer ARC, CIRCLE or bulged LWPOLYLINE segment is cut into straight chords (each a
     # normal wall line, so every diagonal-wall rule applies). Chord count per arc = fewest chords whose sagitta
@@ -442,6 +672,25 @@ class Settings:
     block_swing_span_deg: tuple[float, float] = (75.0, 105.0)  # a door swing arc is about a quarter turn
     block_rel_tolerance: float = 0.10  # leaf vs radius, tread spacing, line lengths
 
+    # Door and window symbols read by shape (perceive/symbols.py). A leaf is 350 mm (half of a small double door) to
+    # 1450 mm; the small leaf of an unequal double door may be 250 mm, but only beside the other one; a symbol lies on the wall or off its face by a frame's depth; a door drawn part open has a short arc.
+    # A sliding panel is 10-60 mm thick; its length and its overlap are shares of the gap: (shortest, longest,
+    # overlap with the gap, longest inside the wall before it is a window frame). PROVISIONAL: round values.
+    read_symbols: bool = True
+    door_leaf_mm: tuple[float, float] = (350.0, 1450.0)
+    symbol_second_leaf_mm: float = 250.0
+    symbol_wide_swing_deg: float = 185.0  # a leaf that opens past a quarter turn, at most folded back onto the wall
+    symbol_oval_ratio: float = 0.5  # a door block scaled unequally: its short way over its long way is at least this
+    symbol_fill_ratio: float = 0.8  # of the two together: a door symbol and an unmarked gap that share this much are one opening
+    symbol_reach_mm: float = 100.0
+    symbol_width_mm: tuple[float, float] = (400.0, 6000.0)
+    symbol_arc_min_deg: float = 20.0
+    symbol_arc_min_points: int = 6  # a polyline with fewer corners is no drawn curve
+    symbol_panel_mm: tuple[float, float] = (10.0, 60.0)
+    symbol_slider_door_mm: float = 1700.0  # two sliding sashes at least this wide are a door, narrower ones a window
+    symbol_dashes: tuple[int, float] = (3, 0.8)  # an edge drawn on in dashes: at least so many, over at most this share
+    symbol_panel_share: tuple[float, float, float, float] = (0.35, 1.1, 0.2, 0.75)
+
     # Plausible size of a building plan (its longest side). A plan outside this is more likely
     # read in the wrong units (a metre drawing flagged as inches is ~25x too small) than real;
     # it is reported, never corrected. PROVISIONAL: a round range, not from a standard.
@@ -453,6 +702,11 @@ class Settings:
     # paired). Also reused as the "positive area" threshold (in mm2) for floor
     # polygons and junction/leftover regions.
     tolerance_mm: float = 1e-6
+
+    # Coordinate noise of the file (a plan turned in CAD, or saved with few digits): the x (or y) values of the plan's
+    # upright and level lines that lie within this of each other are one value, up to 0.001 mm either way. Far
+    # below the 0.01 mm drafting error that is still reported.
+    coordinate_noise_mm: float = 0.0025
 
     # IFC import (tessellated geometry from IfcOpenShell, so float noise is ~1e-3 mm): corners and levels closer
     # than this are the same; a footprint filling at least `ifc_rect_fill` of its bounding rectangle is read
@@ -523,7 +777,13 @@ class Settings:
     # Parsers (DWG convert, IFC read, PDF inspect/convert) running at once, PROVISIONAL: the VM has 2 cores. A request
     # that cannot get a slot within parser_wait_s is refused as busy (429), not queued without end.
     max_parsers: int = 2
+    max_parsers_per_user: int = 1  # of those, one signed-in user may hold this many, so one user cannot take them all
     parser_wait_s: float = 5.0
+    # Behind the user's own earlier read the wait is longer: each read costs about 2.5 s to start, so the last page's
+    # two would already refuse the next upload. The queue is short because each one waiting holds a server thread.
+    parser_own_wait_s: float = 30.0
+    parser_own_queue: int = 4
+    parser_queue_total: int = 16  # the same over all users: the server has 40 threads for every request
     max_entities: int = 20000  # all modelspace entities; backstop (PROVISIONAL: the 3 vector PDFs of 5.7k-14k read in 7-25 s)
     max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer. Kept: after the EC-11 STRtree fixture_d reads in 0.7 s (1.1 s before) but a 2x tiling took 3.0 s read, so growth is still superlinear (pairing), not safe to lift
     max_opening_markers: int = 120  # LWPOLYLINEs and INSERTs on door/window layers (ratio-derived)
@@ -531,6 +791,8 @@ class Settings:
     # INSERTs expand to, and the nesting depth. A block that nests blocks can otherwise expand to millions.
     max_block_expansion: int = 100_000
     max_block_depth: int = 8
+    max_risers: int = 200  # a stair of more risers is a wrong rise or a wrong unit: no steps built, reported
+    terrace_max_cells: int = 40_000  # positions tried per direction by the inside-stair search; a larger floor gets a coarser step
     # A curved wall of a larger radius (or a bulge whose sagitta is within tolerance_mm) is read as straight and
     # reported (`arc_treated_straight`): its chord count would otherwise be a division by ~0. 1000 km.
     arc_max_radius_mm: float = 1e9

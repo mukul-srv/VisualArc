@@ -98,7 +98,7 @@ def test_mixed_layered_and_plain_walls_warns_only_for_plain(tmp_path):
     assert {s.entity_handle for s in warn.sources} == inferred
 
 
-def test_conflicting_role_layers_block_and_cite_both_sources(tmp_path):
+def test_conflicting_role_layers_take_the_role_from_the_position_and_cite_both_sources(tmp_path):
     doc = ezdxf.new("R2018", setup=False)
     doc.units = ezdxf.units.MM
     msp = doc.modelspace()
@@ -108,11 +108,11 @@ def test_conflicting_role_layers_block_and_cite_both_sources(tmp_path):
     doc.saveas(path)
     p = read_dxf(path, 3000, ceiling_height=3000)
     (issue,) = _codes(p, "wall_role_conflict")
-    assert issue.severity == "blocking"
+    assert issue.severity == "warning"
     assert {s.entity_handle for s in issue.sources} == {a.dxf.handle, b.dxf.handle}
     assert {s.layer for s in issue.sources} == {"A-WALL-EXTR", "A-WALL-INTR"}
     (w,) = _walls(p)
-    assert (w.role, w.role_source) == (None, None)
+    assert (w.role, w.role_source) == ("exterior", "inferred")
 
 
 def test_role_layer_mapping_is_configurable(tmp_path):

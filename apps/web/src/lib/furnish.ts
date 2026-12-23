@@ -117,6 +117,7 @@ type Ctx = { room: RoomIn; poly: Pt[]; blocks: Pt[][]; zones: { box: Pt[]; tall:
 
 // ---- walkway: a flood fill from the doors over the cells a person's centre can occupy (600 mm clear)
 const CELL = 100, CLEAR = 300;
+const MAX_CELLS = 1_000_000; // a drawing-sized room is far below this; a hostile huge polygon must not allocate a giant grid
 const PASSABLE: Kind[] = ["rug", "shower", "chair", "wall-cabinet", "runner", "stool", "art", "pendant"]; // lie flat, hang or are pushed aside
 const FRONTED: Kind[] = ["wardrobe", "fridge", "counter", "toilet", "vanity", "bookcase", "shelving"]; // useless if unreachable
 type Walk = { x0: number; y0: number; nx: number; ny: number; free: Uint8Array; doors: number[]; link: Int32Array; fronts: number[][] };
@@ -162,6 +163,7 @@ function startWalk(poly: Pt[], rings: Pt[][], doors: OpeningIn[]): Walk | null {
   const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
   const x0 = Math.min(...xs), y0 = Math.min(...ys);
   const grid = { x0, y0, nx: Math.floor((Math.max(...xs) - x0) / CELL) + 1, ny: Math.floor((Math.max(...ys) - y0) / CELL) + 1 };
+  if (!(grid.nx * grid.ny <= MAX_CELLS)) return null; // also rejects NaN; then nothing is checked
   // just inside each door of this room
   const entries = doors.flatMap((o) => {
     const w = wallAt(poly, o);
@@ -348,7 +350,7 @@ function centre(ctx: Ctx, kind: Kind, size?: [number, number, number], grow = 10
   return putBest(ctx, kind, cands.filter((b) => fits(ctx, b, kind, h, grow)), grow, size);
 }
 
-/** Footprints nothing may overlap. All are convex (the engine's rectangles), which `overlap` needs. */
+/** Footprints nothing may overlap. `overlap` is exact for convex ones; an L-shaped column can only keep out more than itself. */
 export function keepOuts(floor: FloorIn): Pt[][] {
   const columns = (floor.columns ?? []).flatMap((c) => {
     if (c.polygon) return [c.polygon];
@@ -581,10 +583,10 @@ export function furnish(floor: FloorIn): Result {
       const mid: Pt = [(sx + ex) / 2, (sy + ey) / 2];
       if (!inside(mid, poly) && poly.every((p, i) => distToSeg(mid, p, poly[(i + 1) % poly.length]) > 400)) return [];
       const rot = Math.atan2(ey - sy, ex - sx) - Math.PI / 2;
-      const door = o.kind === "door";
+      const door = o.kind !== "window"; // a way through: a door or an open passage
       return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 2 * Math.max(900, o.width.value) : 300 }), tall: !door }];
     });
-    const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind === "door"));
+    const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind !== "window"));
     const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil: roomHeight(floor, poly), limited: 0 };
     const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining, store };
     types.forEach((t) => run[t](ctx));

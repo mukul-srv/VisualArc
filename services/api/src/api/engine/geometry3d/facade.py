@@ -22,6 +22,7 @@ from itertools import pairwise
 
 import numpy as np
 import trimesh
+from shapely import union_all
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
@@ -106,7 +107,8 @@ def _faces(floor: Floor, base: float, lift: float, s: Settings):
     tops = {e[0]: e[2] for e in elements}
     for j in sorted(floor.junctions, key=lambda j: j.id):
         elements.append((j.id, Polygon(j.polygon), max((tops[i] for i in j.wall_ids if i in tops), default=base), None))
-    footprint = _footprint(floor, unary_union([e[1] for e in elements]), s)
+    # joined on a fine grid: turned walls meet to round-off, and a hairline between them would read as an outer face
+    footprint = _footprint(floor, union_all([e[1] for e in elements], grid_size=tol / 1000), s)
     near, covs, tree = footprint.boundary.buffer(tol), [], None
     faces: list[_Face] = []
     for el_id, poly, top, wall in elements:
@@ -296,7 +298,7 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
                 code="facade_entrance_inferred", severity="warning",
                 message=f"Main entrance chosen by rule: {o.id} on the longest exterior face (not drawn)"))
 
-    if ground:  # plinth band round the outline; gaps at exterior doors (wider at the entrance step)
+    if ground:  # plinth band round the outline; gaps at exterior doors and open passages (wider at the entrance step)
         band = footprint.buffer(s.facade_plinth_proud_mm, join_style="mitre",
                                 mitre_limit=s.facade_mitre_limit).difference(footprint)
         cuts = []
@@ -326,4 +328,4 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
 
 
 def floor_door(floor: Floor, oid: str) -> bool:
-    return any(o.id == oid and o.kind == "door" for o in floor.openings)
+    return any(o.id == oid and o.kind != "window" for o in floor.openings)

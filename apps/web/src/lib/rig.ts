@@ -14,6 +14,18 @@ import type { ArtificialLight } from "./site-lighting";
 // The viewer's light and render setup in one place: sky + sun (with a shadow frustum fitted to the
 // building), procedural room reflections, GTAO ambient occlusion and the user's artificial lights.
 // Everything heavy is switched by a Quality preset and released in dispose().
+/** Meshes cast and receive shadows (glass casts none: it would black out the room behind it). */
+export function prepareMeshes(root: THREE.Object3D): void {
+  ensureNormals(root); // GLBs from before the engine wrote NORMAL would turn black under GTAO
+  ensureUVs(root); // old GLBs have no UVs: textures would show one flat texel
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = !(m.userData?.type === "opening_part" && m.userData?.part === "glass");
+    m.receiveShadow = true;
+  });
+}
+
 export const LIGHT_UNIT = 8; // three.js intensity per unit of the user's intensity slider (decay 2, metres)
 export const MAX_SHADOW_POINT_LIGHTS = 4;
 export const AO_TUNING = { radius: 0.6, distanceExponent: 1.5, scale: 1.3 };
@@ -156,17 +168,7 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       frustum = { centre: new THREE.Vector3(...f.centre), radius: f.radius };
       place();
     },
-    /** Meshes cast and receive shadows (glass casts none: it would black out the room behind it). */
-    prepare(root: THREE.Object3D) {
-      ensureNormals(root); // GLBs from before the engine wrote NORMAL would turn black under GTAO
-      ensureUVs(root); // old GLBs have no UVs: textures would show one flat texel
-      root.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-        m.castShadow = !(m.userData?.type === "opening_part" && m.userData?.part === "glass");
-        m.receiveShadow = true;
-      });
-    },
+    prepare: prepareMeshes,
     update(input: RigInput, roots: { rootOf: (floorId: string) => THREE.Object3D | undefined; elevationMm: (floorId: string) => number }) {
       const next = input.quality;
       // a tone-mapping change needs the same material rebuild as switching shadows

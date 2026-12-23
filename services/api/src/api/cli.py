@@ -10,6 +10,7 @@ from api.engine.adapters.dxf.reader import (
     read_dxf,
 )
 from api.engine.canonical.model import Project
+from api.engine.check import ModelMismatch
 from api.engine.settings import DEFAULTS
 from api.pipeline import write_artifacts
 
@@ -133,7 +134,7 @@ def _main(argv: list[str] | None) -> None:
         blocking = [i for i in project.issues if i.severity == "blocking"]
 
     if args.out:
-        args.out.write_text(text, encoding="utf-8")
+        args.out.write_text(text, encoding="utf-8")  # NOSONAR: the local operator chose --out
     else:
         print(text, end="")
     _exit_if_blocking(blocking)
@@ -153,7 +154,10 @@ def _build(args) -> None:
         if args.expected
         else None
     )
-    names = write_artifacts(project, args.out, args.dxf.stem, expected)
+    try:
+        names = write_artifacts(project, args.out, args.dxf.stem, expected)
+    except ModelMismatch as e:
+        sys.exit("\n".join([e.message, *e.problems[:20]]))
     _exit_if_blocking([i for i in project.issues if i.severity == "blocking"])
     print(f"wrote {', '.join(sorted(names))} to {args.out}")
 

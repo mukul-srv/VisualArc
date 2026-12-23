@@ -1,10 +1,11 @@
+import itertools
 from dataclasses import replace
 
 import pytest
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
 from api.engine.geometry2d.roofs import wall_outlines
-from api.engine.geometry2d.walls import Segment, find_junctions, pair_walls
+from api.engine.geometry2d.walls import Segment, find_junctions, level_lines, pair_walls
 from api.engine.settings import DEFAULTS
 
 
@@ -170,17 +171,34 @@ def test_non_orthogonal_and_degenerate_segments_warn():
     assert codes(issues) == ["degenerate_segment", "non_orthogonal_segment"]  # diagonals off: reported, not read
 
 
-def test_overlapping_lines_on_different_layers_are_not_merged():
-    # the layer carries the wall role: the same line on an exterior and an interior layer is a conflict
+def test_a_line_drawn_on_two_layers_is_counted_once():
+    # an exterior face drawn again on the interior layer, 500 mm longer: the longer line keeps the shared stretch
     segs = [
         Segment("H0", "A-WALL-EXTR", (0, 0), (1000, 0)),
-        Segment("H1", "A-WALL-EXTR", (0, 200), (1000, 200)),
-        Segment("H2", "A-WALL-INTR", (0, 0), (1000, 0)),
+        Segment("H1", "A-WALL-EXTR", (0, 200), (1500, 200)),
+        Segment("H2", "A-WALL-INTR", (0, 0), (1500, 0)),
     ]
-    _, issues = pair_walls(segs)
-    assert [(i.code, i.severity) for i in issues if i.code == "overlapping_wall_lines"] == [
-        ("overlapping_wall_lines", "blocking")
+    for order in (segs, segs[::-1]):
+        walls, issues = pair_walls(order)
+        assert [(w.start, w.end, w.thickness) for w in walls] == [((0, 100), (1500, 100), 200)]
+        assert _overlaps(issues) == [("warning", ["H0", "H2"])]
+
+
+def test_the_rest_of_a_line_that_runs_past_its_twin_still_makes_wall():
+    segs = [
+        Segment("H0", "A-WALL-EXTR", (0, 0), (3000, 0)),
+        Segment("H1", "A-WALL-INTR", (2000, 0), (4000, 0)),
+        Segment("H2", "A-WALL", (0, 200), (4000, 200)),
     ]
+    walls, _ = pair_walls(segs)
+    assert [(w.start[0], w.end[0]) for w in walls] == [(0, 3000), (3000, 4000)]
+
+
+def test_lines_on_two_layers_that_only_touch_are_two_lines():
+    segs = [Segment("H0", "A-WALL-EXTR", (0, 0), (1000, 0)), Segment("H1", "A-WALL-INTR", (1000, 0), (2000, 0)),
+            Segment("H2", "A-WALL", (0, 200), (2000, 200))]
+    walls, issues = pair_walls(segs)
+    assert len(walls) == 2 and not _overlaps(issues)
 
 
 def test_dominant_partner_resolves_ambiguity_and_lists_the_rejected():
@@ -360,3 +378,61 @@ def test_thickness_mode_tolerates_drawing_rounding():
              ((0, 10000), (3000, 10000)), ((0, 10152.6), (3000, 10152.6)), ((0, 10400), (3000, 10400))]
     walls, _, _ = run(lines)
     assert sorted(round(w.thickness, 1) for w in walls if w.start[1] > 9000) == [152.6]
+
+
+def _ring_lines(*points):
+    return [(a, points[(i + 1) % len(points)]) for i, a in enumerate(points)]
+
+
+OUTSIDE = [(0, 0), (6000, 0), (6000, 5000), (0, 5000)]
+INSIDE = [(300, 300), (5700, 300), (5700, 4700), (300, 4700)]
+
+
+def _filled(junctions, x, y):
+    return any(Polygon(j.polygon).covers(Point(x, y)) for j in junctions)
+
+
+def test_corners_strung_together_by_leaning_walls_are_filled_one_by_one():
+    walls, _ = pair_walls(segs(*_ring_lines(*OUTSIDE), *_ring_lines(*INSIDE)))
+    # the walls are read straight, the outside faces lean by 6 mm: a sliver runs along each wall from corner to corner
+    leaning = segs(*_ring_lines((0, 0), (6000, -6), (6006, 5000), (-6, 5006)), *_ring_lines(*INSIDE))
+    junctions, issues = find_junctions(leaning, walls)
+    assert len(junctions) == 4 and not issues
+    assert all(_filled(junctions, x, y) for x in (150, 5850) for y in (150, 4850))
+
+
+def test_a_thick_corner_of_a_closed_wall_outline_is_filled_but_not_the_void_in_it():
+    inside = [(1000, 300), *INSIDE[1:], (300, 1000), (1000, 1000)]
+    walls, _ = pair_walls(segs(*_ring_lines(*OUTSIDE), *_ring_lines(*inside)))
+    outline = [*_ring_lines(*OUTSIDE), *_ring_lines(*inside)]
+    junctions, issues = find_junctions(segs(*outline), walls)
+    assert len(junctions) == 4 and not issues and _filled(junctions, 900, 900)
+    void = _ring_lines((400, 400), (600, 400), (600, 600), (400, 600))
+    junctions, _ = find_junctions(segs(*outline, *void), walls)
+    assert _filled(junctions, 900, 900) and not _filled(junctions, 500, 500)
+
+
+def test_lines_a_hair_off_their_axis_are_read_on_that_of_the_straight_line_they_go_on_from():
+    got = level_lines(segs(((0, 0), (0, 3000)), ((0, 3900), (0.4, 5000)), ((200, 0), (200.4, 5000)), ((0, 0), (900, 0))), DEFAULTS)
+    assert [(s.start, s.end) for s in got] == [
+        ((0, 0), (0, 3000)), ((0, 3900), (0, 5000)), ((200.2, 0), (200.2, 5000)), ((0, 0), (900, 0))]
+
+
+def test_a_wall_that_drifts_further_piece_by_piece_stays_as_drawn():
+    # moved one by one the pieces would come apart, and with one face moved the wall would be read wrong
+    drift = [((x + 0.9 * i, 2000 * i), (x + 0.9 * (i + 1), 2000 * (i + 1))) for x in (0, 200) for i in range(3)]
+    lines = segs(*drift, ((500, 0), (500.4, 5000)))
+    assert level_lines(lines, DEFAULTS) == lines
+    # but round-off is still taken away
+    lines = segs(((0, 0), (0.005, 3000)), ((3000, 0), (3000, 900)), ((500, 5000), (4000, 5000.9)), ((4000, 5000.9), (8000, 5001.8)), ((8000, 5001.8), (12000, 5002.7)))
+    got = level_lines(lines, DEFAULTS)
+    assert got[0].start[0] == got[0].end[0] and got[1:] == lines[1:]
+
+
+def test_a_closet_whose_outline_is_broken_at_a_corner_is_not_filled():
+    room = [(1000, 200), (8800, 200), (8800, 5800), (200, 5800), (200, 1900), (1000, 1900)]
+    closet = [(900, 200), (900, 1800), (200, 1800), (200, 200)]
+    drawn = [*_ring_lines((0, 0), (9000, 0), (9000, 6000), (0, 6000)), *_ring_lines(*room), *itertools.pairwise(closet)]
+    for short in (5, 40):
+        lines = segs(*drawn, ((200 + short, 200), (900, 200)))
+        assert not _filled(find_junctions(lines, pair_walls(lines)[0])[0], 550, 1000)

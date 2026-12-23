@@ -12,11 +12,11 @@ from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue, SourceRef
-from api.engine.conventions import known_roles, layer_hint_role
+from api.engine.conventions import known_roles, layer_hint_role, says_wall
 from api.engine.geometry2d.floor import closed_outer_perimeter
 from api.engine.geometry2d.openings import Marker, resolve_openings
 from api.engine.geometry2d.rooms import find_rooms
-from api.engine.geometry2d.walls import Segment
+from api.engine.geometry2d.walls import Segment, drawn_outlines
 from api.engine.perceive.classify import hatched_lines, separate
 from api.engine.perceive.complete import (
     complete,
@@ -38,6 +38,7 @@ class Found:
     handles: frozenset[str] = frozenset()  # entities accounted for here: the reader leaves them alone
     issues: tuple[Issue, ...] = ()
     markers: tuple[Marker, ...] = ()  # windows read from lines inside a wall
+    outlines: frozenset = frozenset()  # (line handle, outline id) of walls drawn as closed outlines
     swings: tuple = ()  # arc centres of curved polyline edges (mm): evidence of a door
 
 
@@ -52,6 +53,7 @@ class _Hypothesis:
     built: tuple  # (walls, junctions + virtual edges, openings, rooms)
     unread: list[Marker]  # window candidates left out because the openings never settled
     strips: int = 0  # read by the drawing's wall hatching: how many hatched strips
+    outlines: frozenset = frozenset()  # read with the closed outlines as finished walls
 
 
 def _read(wall_like: list[Segment], noise: dict, strips: int, settings: Settings) -> _Hypothesis | None:
@@ -87,7 +89,8 @@ def _read(wall_like: list[Segment], noise: dict, strips: int, settings: Settings
     fills, virtual, _ = complete(walls, junctions, settings)
     pieces = [*junctions, *fills, *virtual]
     rooms, _ = find_rooms(walls, pieces, [], settings)
-    return _Hypothesis(0.0, wall_like, markers, noise, [], 0.0, (walls, pieces, res.openings, rooms), unread, strips)
+    return _Hypothesis(0.0, wall_like, markers, noise, [], 0.0, (walls, pieces, res.openings, rooms), unread, strips,
+                       settings.drawn_outlines)
 
 
 def _swatches(walls, settings: Settings) -> set[str]:
@@ -120,8 +123,10 @@ def _hypotheses(solid: list[Segment], settings: Settings) -> tuple[list[_Hypothe
         if not jitter and (got := hatched_lines(lines, wall_like, settings)):
             kept, left, strips = got
             readings.append((kept, {**noise, _OUTSIDE: left} if left else noise, strips))
-        for wall_like, noise, strips in readings:
-            if h := _read(wall_like, noise, strips, settings):
+        if not jitter and (outlines := drawn_outlines(lines, settings)):  # first: it wins a tie
+            readings = [(*r, o) for o in (outlines, frozenset()) for r in readings]
+        for wall_like, noise, strips, *how in readings:
+            if h := _read(wall_like, noise, strips, replace(settings, drawn_outlines=how[0]) if how else settings):
                 out.append(replace(h, jitter=jitter, changed=changed, shift=shift))
     return out, over
 
@@ -134,9 +139,15 @@ def _skipped(reason: str) -> Found:
 def _states(names: set[str], settings: Settings) -> dict[str, set[str]]:
     """State word -> the layers read for that state (its own plus the layers naming no state), when the names
     carry more than one state; else empty."""
+    def words(n):
+        return re.split(r"[^A-Z0-9]+", strip_floor_prefix(n, settings).upper())
+    said: dict[tuple, str] = {}  # state -> the first of its words the drawing uses, to name it by
+    for n in sorted(names):
+        for g in settings.layer_state_words:
+            if w := next((w for w in words(n) if w in g), None):
+                said.setdefault(g, w)
     def state(n):
-        words = set(re.split(r"[^A-Z0-9]+", strip_floor_prefix(n, settings).upper()))
-        return next((g[0] for g in settings.layer_state_words if words & set(g)), None)
+        return next((said[g] for g in settings.layer_state_words if set(words(n)) & set(g)), None)
     by = {n: state(n) for n in names}
     seen = sorted({v for v in by.values() if v})
     return {w: {n for n, v in by.items() if v in (None, w)} for w in seen} if len(seen) > 1 else {}
@@ -195,6 +206,12 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         longest = max(wall_length(h.built[0]) for h in found)
         return max(score(*h.built, longest, settings) for h in found)
 
+    def closed_by(h):
+        return closed_outer_perimeter(h.built[0], h.built[1], settings)
+
+    def reach(h):
+        return unary_union([w.rect() for w in h.built[0]]).convex_hull.area
+
     # layers named as walls are used alone when they do hold walls; layers of different states of the drawing
     # (before / after) are alternative plans, so each state is read alone and the most plausible is kept
     named = {n for n, hint in layers.items() if hint}
@@ -211,8 +228,9 @@ def find_walls(entities, mm, settings: Settings) -> Found:
             state_note = Issue(
                 code="layer_states_separated", severity="warning",
                 message=f"layers {', '.join(sorted(n for n in named))} hold more than one state of the drawing; "
-                f"only {', '.join(sorted(states[word]))} were read (the most plausible plan), "
-                f"{', '.join(left)} were left out; map the layers under Layer conventions to choose")
+                f"the {word} state was used, the most plausible plan ({', '.join(sorted(states[word]))}), "
+                f"and {', '.join(left)} were left out. Confirm that this is the state to build, or map the layers "
+                "under Layer conventions to choose")
     if state_note is None:
         for chosen in (named, set(layers)):
             r = attempt(chosen)
@@ -220,6 +238,13 @@ def find_walls(entities, mm, settings: Settings) -> Found:
                 return r
             if r:
                 used, found, tiny = r
+                # a layer named WANDSCHRANK holds a cupboard: its walls close no building and stand in a small part of
+                # the one all layers close. Walls across most of it are the walls, though an end of them is open.
+                if chosen != set(layers) and not all(says_wall(n, settings) for n in chosen) and not any(map(closed_by, found)):
+                    every = attempt(set(layers))
+                    whole = [c.area for h in every[1] if (c := closed_by(h))] if isinstance(every, tuple) else []
+                    if whole and max(map(reach, found)) < max(whole) / 2:
+                        used, found, tiny = every
                 break
         else:
             # the reader's single-line fallback decides whether they are walls (only if they close rooms);
@@ -229,7 +254,7 @@ def find_walls(entities, mm, settings: Settings) -> Found:
     cap = settings.unmapped_ref_cap
     longest = max(wall_length(h.built[0]) for h in found)
     scores = [score(*h.built, longest, settings) for h in found]
-    closed = [closed_outer_perimeter(h.built[0], h.built[1], settings) is not None for h in found]
+    closed = [closed_by(h) is not None for h in found]
     # hatching is the drafter's own wall mark: a hatched reading that closes the building wins, whatever the score
     # (which favours length, and so a noisy reading)
     plain = [i for i, h in enumerate(found) if not h.strips]
@@ -288,4 +313,5 @@ def find_walls(entities, mm, settings: Settings) -> Found:
             sources=[m.ref for m in best.unread][:cap]))
     swings = tuple(mm(a.ocs().to_wcs(a.dxf.center)) for e, _, n, _ in used if n
                    for a in e.virtual_entities() if a.dxftype() == "ARC")
-    return Found(tuple(wall_like), frozenset(r[0].dxf.handle for r in used), tuple(issues), tuple(best.markers), swings)
+    return Found(tuple(wall_like), frozenset(r[0].dxf.handle for r in used), tuple(issues), tuple(best.markers), best.outlines,
+                 swings)

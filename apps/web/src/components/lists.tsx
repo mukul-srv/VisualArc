@@ -1,5 +1,7 @@
 "use client";
 
+import { parseCheck } from "../lib/findings";
+import { CheckMark } from "./CheckMark";
 import Link from "next/link";
 import { useState, useRef } from "react";
 import { shortDate, type ProjectSummary, type RecentGeneration, type VersionInfo } from "../lib/projects";
@@ -46,6 +48,7 @@ export function ProjectList({ projects, onDelete, onAdded, busy }: { projects: P
               </span>
               <p className={styles.facts}>
                 <span>{count(p.floor_count, "floor")}</span> · <span>v{p.version}</span> · <span>{shortDate(p.updated_at)}</span>
+                {p.floor_count > 0 && <> · <CheckMark check={parseCheck(p.check)} mine={edit} /></>}
               </p>
               <span className={styles.actions}>
                 {p.floor_count > 0 ? <Link href={hrefs.model(p.id)}>Open</Link> : <span title="Add a floor first" aria-disabled="true">Open (no floors)</span>}
@@ -120,9 +123,9 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
                 <button type="button" disabled={busy} onClick={() => setSaving({ id: g.generation_id, name: "" })}>Save as project</button>
               )}
               {onSave && saving?.id === g.generation_id && (
-                <form style={{ display: "inline" }} onSubmit={(e) => { e.preventDefault(); submitSave(g.generation_id, saving.name.trim()); }}>
-                  <input autoFocus aria-label="Project name" placeholder="Project name" value={saving.name} maxLength={100} readOnly={pending} onChange={(e) => setSaving({ id: g.generation_id, name: e.target.value })} />{" "}
-                  <button disabled={busy || pending || !saving.name.trim()} title={saving.name.trim() ? undefined : "Enter a project name"}>{pending ? "Creating…" : "Create project"}</button>{" "}
+                <form style={{ display: "inline" }} onSubmit={(e) => { e.preventDefault(); void submitSave(g.generation_id, saving.name.trim()); }}>
+                  <input autoFocus /* NOSONAR S9379: the field opens on the user's own action */ aria-label="Project name" placeholder="Project name" value={saving.name} maxLength={100} readOnly={pending} onChange={(e) => setSaving({ id: g.generation_id, name: e.target.value })} />{" "}
+                  <button type="submit" disabled={busy || pending || !saving.name.trim()} title={saving.name.trim() ? undefined : "Enter a project name"}>{pending ? "Creating…" : "Create project"}</button>{" "}
                   <button type="button" disabled={pending} onClick={() => setSaving(null)}>Cancel</button>
                 </form>
               )}
@@ -133,8 +136,8 @@ export function RecentList({ items, onSave, onRename, onDelete, busy }: {
               )}
               {onRename && renaming?.id === g.generation_id && (
                 <form style={{ display: "inline" }} onSubmit={(e) => { e.preventDefault(); onRename(g.generation_id, renaming.name.trim()); setRenaming(null); }}>
-                  <input autoFocus aria-label="Model name" value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: g.generation_id, name: e.target.value })} />{" "}
-                  <button disabled={busy || !renaming.name.trim()}>Save name</button>{" "}
+                  <input autoFocus /* NOSONAR S9379: the field opens on the user's own action */ aria-label="Model name" value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: g.generation_id, name: e.target.value })} />{" "}
+                  <button type="submit" disabled={busy || !renaming.name.trim()}>Save name</button>{" "}
                   <button type="button" onClick={() => setRenaming(null)}>Cancel</button>
                 </form>
               )}

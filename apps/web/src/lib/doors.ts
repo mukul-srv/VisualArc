@@ -2,8 +2,9 @@
 //
 // The GLB carries each door's leaf as its own node (`opening_part`, part "leaf") and the full
 // opening record (span, swing, frame width) in its userData, so the leaf can be swung about its
-// hinge without the viewer re-deriving any geometry rule. A door without swing data (no arc
-// symbol in the drawing, so hinge and side are unknown) is never guessed: it does nothing.
+// hinge without the viewer re-deriving any geometry rule. A double door has a second leaf node
+// (`<id>-leaf-2`) hung at the other end. A door without swing data (no arc or open leaf in the
+// drawing, so hinge and side are unknown) is never guessed: it does nothing.
 // Windows have no swing data in the model and are not interactive.
 import * as THREE from "three";
 import { WALK } from "./walk";
@@ -41,8 +42,17 @@ function sideHinge(o: OpeningData, side: "left" | "right"): Hinge | null {
 }
 
 /** Pivot (three.js metres, on the wall centreline) and the signed quarter-turn about +Y that swings
- *  the closed leaf towards `opens_toward`. Null when the opening has no swing record or is no door. */
-export function hingeOf(o: OpeningData): Hinge | null {
+ *  the closed leaf towards `opens_toward`. Null when the opening has no swing record or is no door.
+ *  `second`: of a double door's second leaf, hung at the other end. */
+export function hingeOf(o: OpeningData, second = false): Hinge | null {
+  const share = o.swing?.second_leaf;
+  if (!share) return second ? null : fullHinge(o);
+  const h = fullHinge(second ? { ...o, swing: { ...o.swing!, hinge: o.swing!.hinge === "start" ? "end" : "start" } } : o);
+  return h && { ...h, length: h.length * (second ? share : 1 - share) };
+}
+
+/** The hinge of one leaf as wide as the opening. */
+function fullHinge(o: OpeningData): Hinge | null {
   if (o.kind !== "door" || !o.swing) return null;
   const [sx, sy] = o.span.start;
   const [ex, ey] = o.span.end;
@@ -78,6 +88,7 @@ export type Door = {
   root?: THREE.Object3D; // the floor model it belongs to: its plan offset moves the door in the world
   open: boolean; // the target state
   angle: number; // current, 0 = closed
+  mate?: Door; // the other leaf of a double door: they open and close together
 };
 
 /** Every door leaf in the model with swing data, re-hung on a pivot at its hinge. */
@@ -91,23 +102,27 @@ export function buildDoors(model: THREE.Object3D): Door[] {
   const doors: Door[] = [];
   for (const leaf of leaves) {
     // (collected first: re-parenting while traversing would visit the leaf again under its pivot)
-    const hinge = hingeOf(leaf.userData.opening as OpeningData);
+    const opening = leaf.userData.opening as OpeningData;
+    const hinge = hingeOf(opening, leaf.userData.id === `${opening.id}-leaf-2`);
     if (!hinge) continue;
     const pivot = new THREE.Group();
     pivot.position.copy(hinge.pivot);
     (leaf.parent ?? model).add(pivot);
     pivot.updateMatrixWorld(true);
     pivot.attach(leaf); // keeps the leaf where it is, now rotating about the hinge
-    doors.push({ opening: leaf.userData.opening, leaf, pivot, hinge, root: model, open: false, angle: 0 });
+    const door: Door = { opening, leaf, pivot, hinge, root: model, open: false, angle: 0 };
+    const mate = doorFor(doors, opening.id);
+    if (mate) [mate.mate, door.mate] = [door, mate];
+    doors.push(door);
   }
   return doors;
 }
 
 /** Why an opening cannot be toggled (shown to the user), or null when it can. */
 export function whyNoToggle(o: OpeningData | null | undefined, doors: Door[]): string | null {
-  if (!o) return null;
+  if (!o || o.kind === "opening") return null; // an open passage has nothing to move
   if (o.kind === "window") return "Windows do not open in this model (no hinge or sliding data).";
-  if (!doors.some((d) => d.opening.id === o.id)) return "This door has no swing arc in the drawing, so its hinge side is unknown and it stays closed.";
+  if (!doors.some((d) => d.opening.id === o.id)) return "The drawing shows no swing arc or open leaf for this door, so its hinge side is unknown and it stays closed.";
   return null;
 }
 
@@ -115,6 +130,7 @@ export const doorFor = (doors: Door[], id: string) => doors.find((d) => d.openin
 
 export function toggle(d: Door): void {
   d.open = !d.open;
+  if (d.mate) d.mate.open = d.open;
 }
 
 /** Advance every door's leaf towards its target; true when anything moved. */
@@ -162,10 +178,12 @@ export function nearestDoor(doors: Door[], p: THREE.Vector3, reach = DOOR.reach)
   return best;
 }
 
-/** A door only closes when the walker is clear of the leaf's whole sweep: the quarter disc about the
+/** A door only closes when the walker is clear of the whole sweep of each leaf: the quarter disc about the
  *  hinge, as wide as the leaf, from the closed position (in the doorway) to the open one (to the
  *  side it opens to), plus the body radius. Anywhere else, even right next to the door, it can close. */
-export function canClose(d: Door, p0: THREE.Vector3): boolean {
+export const canClose = (d: Door, p: THREE.Vector3): boolean => clearOf(d, p) && (!d.mate || clearOf(d.mate, p));
+
+function clearOf(d: Door, p0: THREE.Vector3): boolean {
   const p = local(d, p0);
   const { pivot, along, toward, length } = d.hinge;
   const w = new THREE.Vector3(p.x - pivot.x, 0, p.z - pivot.z);

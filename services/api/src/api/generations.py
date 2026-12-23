@@ -119,6 +119,11 @@ def dwg_note(dxf_path) -> Issue | None:
     return Issue.model_validate_json(side.read_text("utf-8")) if side.is_file() else None
 
 
+def _read_dxf_child(path, kwargs) -> Project:
+    """Child side of `read_project`: the DXF is untrusted, so it is read under the parser time and memory limit."""
+    return read_dxf(path, **kwargs)
+
+
 def read_project(req: GenerationRequest, user_id: str | None = None, check_upload: bool = True,
                  **floor) -> Project:
     """Read the upload (owned by `user_id`) into a Project; nothing is stored. `floor` =
@@ -142,21 +147,25 @@ def read_project(req: GenerationRequest, user_id: str | None = None, check_uploa
             raise HTTPException(422, str(e).replace(str(upload_path(req.upload_id)), "the uploaded file")) from e
     pdf_scale = pdf_scale_note(upload_path(req.upload_id))
     try:
-        project = read_dxf(
+        project = isolated(
+            _read_dxf_child,
             upload_path(req.upload_id),
-            req.wall_height,
-            user_units=req.units,
-            units_override=req.units_override,
-            door_height=req.door_height,
-            window_height=req.window_height,
-            window_sill=req.window_sill,
-            ceiling_height=req.ceiling_height,
-            params={k: getattr(req, k) for k in EXTRA_PARAMS if getattr(req, k) is not None},
-            building_type=req.building_type,
-            settings=request_settings(req),
-            scale_from_user=pdf_scale is not None,
-            scale_ratio=req.scale_ratio,
-            **floor,
+            dict(
+                wall_height=req.wall_height,
+                user_units=req.units,
+                units_override=req.units_override,
+                door_height=req.door_height,
+                window_height=req.window_height,
+                window_sill=req.window_sill,
+                ceiling_height=req.ceiling_height,
+                params={k: getattr(req, k) for k in EXTRA_PARAMS if getattr(req, k) is not None},
+                building_type=req.building_type,
+                settings=request_settings(req),
+                scale_from_user=pdf_scale is not None,
+                scale_ratio=req.scale_ratio,
+                **floor,
+            ),
+            decode=Project.model_validate,
         )
     except InputError as e:
         raise HTTPException(

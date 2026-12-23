@@ -9,7 +9,14 @@ import json
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from api.engine.geom import axis_of
 from api.engine.settings import DEFAULTS
@@ -34,7 +41,7 @@ from api.engine.settings import DEFAULTS
 # editor) and SourceRef.format gains "edit" (entity_handle = the edit op's id). Older files read unchanged.
 # 0.11.0: IFC import. SourceRef.format gains "ifc" (layer = the IFC class, entity_handle = the GlobalId). Older files read unchanged.
 # 0.12.0: Issue.suggestions (concrete, never auto-applied fixes: units, layer role, gap close, confirm an inferred element). Older files read unchanged.
-# 0.13.0: diagonal walls. An Opening span may run along a diagonal host (it starts at the lower y); everything else is
+# 0.13.0: diagonal walls. An Opening span may run along a diagonal host (it runs the way the host does); everything else is
 # unchanged (a Wall centreline was always any line). Older files read unchanged.
 # 0.14.0: roofs. Roof.kind/requested gain "shed"; a pitched roof records its verge overhang, sheet thickness,
 # ridge direction (any angle) or shed rise direction, and a flat roof its parapet height. `overhang` is the eave
@@ -49,7 +56,16 @@ from api.engine.settings import DEFAULTS
 # 0.18.0: door swings on diagonal hosts. Swing.opens_toward is optional and Swing gains `side` ("left"/"right" of
 # the span direction start -> end, y up): exactly one of the two is set (axis doors keep opens_toward). Swing also
 # gains `provenance` (source_extracted = the arc; user_provided = set in an edit). Older files read unchanged.
-SCHEMA_VERSION = "0.18.0"
+# 0.19.0: Project.check, how far the model is verified against its drawing, and the drawing-to-model transform of
+# each floor. Absent reads as "not checked". Older files read unchanged.
+# 0.20.0: Opening.kind gains "opening", an open passage: a hole down to the floor with no swing and no detail. Older
+# files read unchanged.
+# 0.21.0: turned flights and other column outlines. Stair and Ramp gain `turn` (degrees): `direction` is then read in the
+# flight's own frame, which stands turned by that much in the plan. Column.shape gains "polygon" (a closed outline that
+# is no rectangle). Older files read unchanged.
+# 0.22.0: double doors. Swing gains `second_leaf`: the share of the width taken by a second leaf hung at the other end
+# (`hinge` is then the wider leaf's). Absent = one leaf. Older files read unchanged.
+SCHEMA_VERSION = "0.22.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -198,13 +214,13 @@ class Slab(_Model):
 
 
 class Column(_Model):
-    """Column from a closed axis-aligned rectangle or a circle on the column layer, extruded
+    """Column from a closed outline (at any angle) or a circle on the column layer, extruded
     from the floor elevation to the ceiling-height parameter."""
 
     id: str
     type: Literal["column"] = "column"
-    shape: Literal["rect", "circle"]
-    polygon: list[Point2] | None = None  # rect: the 4 corners
+    shape: Literal["rect", "polygon", "circle"]
+    polygon: list[Point2] | None = None  # rect: the 4 corners; polygon: the outline (L, hexagon...)
     centre: Point2 | None = None  # circle
     radius: Measured | None = None  # circle
     height: Measured | None  # ceiling height (None only when that is missing: blocking)
@@ -212,9 +228,9 @@ class Column(_Model):
 
     @model_validator(mode="after")
     def _check(self) -> "Column":
-        rect = self.shape == "rect"
-        own = (self.polygon,) if rect else (self.centre, self.radius)
-        other = (self.centre, self.radius) if rect else (self.polygon,)
+        outline = self.shape != "circle"
+        own = (self.polygon,) if outline else (self.centre, self.radius)
+        other = (self.centre, self.radius) if outline else (self.polygon,)
         if any(v is None for v in own) or any(v is not None for v in other):
             raise ValueError(f"{self.id}: {self.shape} column needs exactly its own footprint fields")
         if self.radius is not None and self.radius.value <= 0:
@@ -243,12 +259,14 @@ class Stair(_Model):
     """Straight flight from a rectangle on the stair layer. `direction` (towards the top) comes
     from the arrow line; without it (or without the heights) nothing is built and an issue says
     why. Steps are solid blocks: `riser_count` risers of `riser_height`, `riser_count - 1`
-    treads of `tread_depth` (the top riser meets the floor above)."""
+    treads of `tread_depth` (the top riser meets the floor above). A flight at an angle has a `turn`:
+    turned back by it about the origin, `polygon` is axis-aligned and `direction` holds."""
 
     id: str
     type: Literal["stair"] = "stair"
     polygon: list[Point2]  # the 4 corners of the drawn flight
     direction: Direction | None = None
+    turn: float = Field(0.0, allow_inf_nan=False)  # degrees, counterclockwise
     total_rise: Measured | None = None  # ceiling height + slab thickness: up to the next finished floor (inferred)
     rise_param: Measured | None = None  # target riser height used to count the steps
     run_param: Measured | None = None  # nominal tread depth, compared with the drawing
@@ -271,12 +289,13 @@ class Stair(_Model):
 
 
 class Ramp(_Model):
-    """Inclined slab over a rectangle on the ramp layer, rising `rise` towards `direction`."""
+    """Inclined slab over a rectangle on the ramp layer, rising `rise` towards `direction` (`turn` as for a Stair)."""
 
     id: str
     type: Literal["ramp"] = "ramp"
     polygon: list[Point2]
     direction: Direction | None = None
+    turn: float = Field(0.0, allow_inf_nan=False)
     rise: Measured | None = None  # ceiling height + slab thickness (inferred)
     thickness: Measured | None = None  # slab thickness parameter
     slope: float | None = None  # rise / drawn length, unitless
@@ -337,13 +356,14 @@ class Ceiling(_Model):
 # shortcut: model invariants use DEFAULTS.tolerance_mm, not a caller's Settings;
 # pass it via validation context if tolerance ever becomes per-run.
 class Swing(_Model):
-    """Door swing read from the arc symbol on the door layer; the leaf is modelled closed."""
+    """Door swing read from the drawn arc or open leaf; the leaf is modelled closed."""
 
-    hinge: Literal["start", "end"]  # the span end the arc is centred on (start = lower coordinate)
+    hinge: Literal["start", "end"]  # the span end the (wider) leaf hangs at (start = lower coordinate)
     opens_toward: Literal["+x", "-x", "+y", "-y"] | None = None  # plan direction the leaf swings to (axis hosts)
     side: Literal["left", "right"] | None = None  # diagonal hosts: left/right of the span start -> end, y up
+    second_leaf: float | None = Field(default=None, gt=0, le=0.5)  # double door: the other leaf's share of the width
     provenance: Literal["source_extracted", "user_provided"] = "source_extracted"
-    source: SourceRef  # the arc, or the edit that set it
+    source: SourceRef  # the arc or leaf, or the edit that set it
 
     @model_validator(mode="after")
     def _one_side(self) -> "Swing":
@@ -369,11 +389,11 @@ class OpeningDetail(_Model):
 
 
 class Opening(_Model):
-    """Door or window in a host wall (ADR-002 Option B)."""
+    """Door, window or open passage in a host wall (ADR-002 Option B)."""
 
     id: str  # "opening-001", sorted by (span.start y, x)
     type: Literal["opening"] = "opening"
-    kind: Literal["door", "window"]  # from the marker's layer
+    kind: Literal["door", "window", "opening"]  # from the marker's layer; "opening" = nothing is drawn in the gap
     wall_id: str  # merged host wall on the same Floor
     span: LineGeometry  # on host centreline, start = lower coordinate
     offset: Measured  # host.centreline.start -> span.start
@@ -382,7 +402,7 @@ class Opening(_Model):
     sill_height: Measured  # above floor elevation
     sources: list[SourceRef] = Field(min_length=1)  # marker first, then jamb lines
     swing: Swing | None = None  # doors only; None = no arc symbol found (never guessed)
-    detail: OpeningDetail | None = None  # None = opening too small for frame + panel
+    detail: OpeningDetail | None = None  # None = open passage, or too small for frame + panel
 
     @model_validator(mode="after")
     def _check(self) -> "Opening":
@@ -390,6 +410,8 @@ class Opening(_Model):
             raise ValueError(f"{self.id}: width and height must be > 0 mm")
         if self.sill_height.value < 0 or self.offset.value < 0:
             raise ValueError(f"{self.id}: sill_height and offset must be >= 0 mm")
+        if self.kind == "opening" and (self.swing or self.detail):
+            raise ValueError(f"{self.id}: an open passage has no swing, frame or panel")
         axis = _axis(self.span)
         length = math.dist(self.span.start, self.span.end)
         if axis is not None:
@@ -397,8 +419,6 @@ class Opening(_Model):
                 raise ValueError(f"{self.id}: span must start at the lower coordinate")
         elif length <= DEFAULTS.tolerance_mm:
             raise ValueError(f"{self.id}: span must be non-degenerate")
-        elif self.span.end[1] < self.span.start[1]:  # diagonal host: runs towards +y like its wall (0..180 deg)
-            raise ValueError(f"{self.id}: a diagonal span must start at the lower y")
         if abs(self.width.value - length) > DEFAULTS.tolerance_mm:
             raise ValueError(
                 f"{self.id}: width {self.width.value} != span length {length}"
@@ -459,12 +479,12 @@ class Floor(_Model):
             if w is None:
                 raise ValueError(f"{o.id}: wall {o.wall_id!r} is not on {self.id}")
             c, axis = w.centreline, _axis(o.span)
-            if axis is None:  # diagonal host: the span lies on the centreline, between its ends
+            if _axis(c) is None:  # diagonal host: the span runs the way its wall does, on the centreline, between its ends
                 length = math.dist(c.start, c.end)
                 dx, dy = (c.end[0] - c.start[0]) / length, (c.end[1] - c.start[1]) / length
                 rel = [(p[0] - c.start[0], p[1] - c.start[1]) for p in (o.span.start, o.span.end)]
                 along = [r[0] * dx + r[1] * dy for r in rel]
-                if any(abs(-r[0] * dy + r[1] * dx) > 1e-4 for r in rel) or along[0] < -1e-4 or along[1] > length + 1e-4:
+                if any(abs(-r[0] * dy + r[1] * dx) > 1e-4 for r in rel) or along[0] < -1e-4 or along[1] > length + 1e-4 or along[1] <= along[0]:
                     raise ValueError(f"{o.id}: span is not within {w.id}'s centreline")
                 span_run = (along[0], along[1])
             else:
@@ -498,6 +518,49 @@ class Building(_Model):
     floors: list[Floor] = []
 
 
+class CheckFinding(_Model):
+    code: str
+    message: str
+    floor_id: str
+    position: Point2 | None = None  # model mm
+    sources: list[SourceRef] = []
+
+
+class CheckFloor(_Model):
+    """Drawing to model, per floor: model mm = drawing units * scale - offset."""
+
+    floor_id: str
+    scale: float = Field(gt=0, allow_inf_nan=False)
+    offset: Point2
+
+
+class Check(_Model):
+    """`status` is derived, never set: a stored value is ignored and computed again."""
+
+    completed: bool = False  # every check ran to the end and had evidence to work on
+    findings: list[CheckFinding] = []
+    reason: str | None = None  # why not checked
+    floors: list[CheckFloor] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_status(cls, data):
+        return {k: v for k, v in data.items() if k != "status"} if isinstance(data, dict) else data
+
+    @model_validator(mode="after")
+    def _reason_when_not_completed(self) -> "Check":
+        if not self.completed and not self.reason:
+            raise ValueError("a check that did not complete needs a reason")
+        return self
+
+    @computed_field
+    @property
+    def status(self) -> Literal["checked", "to_check", "not_checked"]:
+        if not self.completed:
+            return "not_checked"
+        return "to_check" if self.findings else "checked"
+
+
 class Project(_Model):
     schema_version: str = SCHEMA_VERSION
     id: str
@@ -506,6 +569,7 @@ class Project(_Model):
     buildings: list[Building] = []
     issues: list[Issue] = []
     parameters: dict[str, Param] = {}
+    check: Check | None = None  # None = not checked (no drawing check, or an older model)
 
 
 class ModelTooNew(Exception):

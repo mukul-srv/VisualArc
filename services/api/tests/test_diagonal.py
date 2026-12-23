@@ -6,6 +6,7 @@ import math
 from dataclasses import replace
 from pathlib import Path
 
+import ezdxf
 import numpy as np
 import pytest
 
@@ -194,3 +195,30 @@ def test_ifc_writes_a_diagonal_door_swing_as_swing_side(tmp_path):
     data, _ = build_ifc([(p, (0.0, 0.0))])
     text = data.decode() if isinstance(data, bytes) else data
     assert "swing_side" in text and "swing_opens_toward" not in text
+
+
+@pytest.mark.parametrize("kind", ["A-DOOR", "A-GLAZ"])
+@pytest.mark.parametrize("drop", [-0.4, -1e-5, 1e-5, 0.4, -2.0])
+@pytest.mark.parametrize("side", ["bottom", "right"])
+def test_an_opening_in_a_wall_a_hair_off_its_axis(tmp_path, side, drop, kind):
+    """The wall falls or rises by `drop` over its length: its opening runs the way it does, whichever end is lower."""
+    def at(u, v):  # along the wall, into it
+        v += drop * u / 5000
+        return (u, v) if side == "bottom" else (5000 - v, u)
+
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for v in (0, 200):
+        for a, b in ((200 if v else 0, 1500), (2400, 4800 if v else 5000)):
+            msp.add_line(at(a, v), at(b, v), dxfattribs={"layer": "A-WALL"})
+    msp.add_lwpolyline([at(1500, 0), at(2400, 0), at(2400, 200), at(1500, 200)], close=True, dxfattribs={"layer": kind})
+    for a, b in ((0, 5000), (200, 4800)):  # the other three sides
+        msp.add_lwpolyline([at(a, a), at(a, b), at(b, b), at(b, a)], dxfattribs={"layer": "A-WALL"})
+    doc.saveas(tmp_path / "d.dxf")
+    f = _floor(read_dxf(tmp_path / "d.dxf", 2700, ceiling_height=2700))
+    (o,) = f.openings
+    w = next(w for w in f.walls if w.id == o.wall_id)
+    assert o.width.value == pytest.approx(900, abs=0.1)
+    assert sorted((math.dist(o.span.start, at(1500, 100)), math.dist(o.span.end, at(2400, 100))))[1] < 2
+    assert o.offset.value == pytest.approx(math.dist(w.centreline.start, o.span.start), abs=1e-6)

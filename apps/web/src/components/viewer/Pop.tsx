@@ -96,7 +96,7 @@ export function Pop({ label, trigger, triggerProps, placement = "down", align = 
   };
 
   return (
-    <div
+    <div /* NOSONAR S6848: keys bubble up from the native trigger and panel controls */
       ref={wrap}
       className={`vp vp-${placement} vp-${align}${className ? ` ${className}` : ""}`}
       onKeyDown={onKeyDown}

@@ -28,7 +28,7 @@ def _doc(walls=0, markers=0, extra=0, polyline_edges=0):
         msp.add_lwpolyline(pts, dxfattribs={"layer": "a-wall"})
     for i in range(markers):
         msp.add_lwpolyline(
-            [(0, 0), (1, 0), (1, 1), (0, 1)],
+            [(i, 0), (i + 0.5, 0), (i + 0.5, 1), (i, 1)],  # apart: exact copies count once
             close=True,
             dxfattribs={"layer": "A-DOOR" if i % 2 else "A-GLAZ"},
         )
@@ -169,8 +169,8 @@ def test_bulged_polyline_edges_count_as_chords(tmp_path):
 def test_inserts_on_opening_layers_count_as_markers(tmp_path):
     doc = _doc()
     doc.blocks.new("D").add_line((0, 0), (1, 0))
-    for _ in range(121):
-        doc.modelspace().add_blockref("D", (0, 0), dxfattribs={"layer": "A-DOOR"})
+    for i in range(121):  # apart: exact copies count once
+        doc.modelspace().add_blockref("D", (i, 0), dxfattribs={"layer": "A-DOOR"})
     with pytest.raises(InputError, match="121 opening markers"):
         _read(tmp_path, doc)
 

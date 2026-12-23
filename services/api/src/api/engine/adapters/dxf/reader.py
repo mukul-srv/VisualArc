@@ -19,7 +19,9 @@ from pathlib import Path
 import ezdxf
 from ezdxf import bbox as ezbbox
 from ezdxf import units
-from shapely.geometry import Point, Polygon
+from ezdxf.math import Matrix44
+from shapely.geometry import Point, Polygon, box
+from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.arcs import (
@@ -30,6 +32,12 @@ from api.engine.adapters.dxf.arcs import (
     snap_markers,
     tessellate,
 )
+from api.engine.adapters.dxf.content import (
+    content_issues,
+    keep_drawn,
+    paper_only,
+    why_no_plan,
+)
 from api.engine.adapters.dxf.interpret import UNIT_MM, classify_block, dimension_check
 from api.engine.adapters.dxf.split import FloorScope, strip_floor_prefix
 from api.engine.canonical.model import (
@@ -38,6 +46,8 @@ from api.engine.canonical.model import (
     Balcony,
     Building,
     Ceiling,
+    Check,
+    CheckFloor,
     Column,
     Floor,
     FloorBoundary,
@@ -57,6 +67,7 @@ from api.engine.canonical.model import (
     Suggestion,
     Wall,
 )
+from api.engine.check_drawing import check_drawing
 from api.engine.conventions import layer_hint, layer_hint_role
 from api.engine.edits import (
     COORD_MAX,
@@ -67,38 +78,75 @@ from api.engine.edits import (
     edit_ref,
     modified_thickness,
     opening_dimensions,
+    swing_on,
     user_swing,
 )
 from api.engine.geometry2d.balconies import find_balconies
-from api.engine.geometry2d.floor import closed_outer_perimeter, floor_issue
+from api.engine.geometry2d.floor import closed_outer_perimeter, usable_ring
 from api.engine.geometry2d.openings import (
     Marker,
-    SwingArc,
     _bbox,
+    as_built,
+    bounding_marker,
     build_openings,
     cut_walls_at_markers,
     cut_walls_at_turned_markers,
-    door_swings,
     marker_quad,
     marker_rect,
     on_marker_boundary,
     resolve_openings,
+    swing_issues,
 )
 from api.engine.geometry2d.role import resolve_roles
 from api.engine.geometry2d.roof_style import flat_roof_label
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
-from api.engine.geometry2d.rooms import Label, find_rooms
+from api.engine.geometry2d.rooms import (
+    Label,
+    corridor_edges,
+    find_rooms,
+    wrongly_closed,
+)
 from api.engine.geometry2d.singles import single_line_walls
-from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
+from api.engine.geometry2d.stairs import Arrow, Outline, find_flights, outline_of
 from api.engine.geometry2d.stairwell import stairwell_holes
 from api.engine.geometry2d.terrace import infer_inside, plan_terrace
-from api.engine.geometry2d.walls import Segment, find_junctions, heal_gaps, pair_walls
+from api.engine.geometry2d.walls import (
+    Segment,
+    drawn_outlines,
+    find_junctions,
+    heal_gaps,
+    level_lines,
+    pair_walls,
+    rotate,
+)
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
-from api.engine.perceive.complete import complete, doors_from_jambs
-from api.engine.perceive.primitives import _poly, _wcs_xy, edges, floor_prefixes
-from api.engine.perceive.reading import Reading, floor_split, read_drawing
+from api.engine.perceive.complete import complete, open_passages
+from api.engine.perceive.primitives import (
+    _flatten,
+    _poly,
+    _wcs_xy,
+    edges,
+    floor_prefixes,
+    steady,
+)
+from api.engine.perceive.reading import (
+    Reading,
+    UnitGuess,
+    floor_split,
+    guess_units,
+    read_drawing,
+)
+from api.engine.perceive.symbols import (
+    Hung,
+    collect,
+    door_pieces,
+    hang,
+    read_symbols,
+    swings_left,
+)
+from api.engine.perceive.text import text_place
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
 
@@ -135,13 +183,13 @@ def _infer_boundaries(paired, pieces, rooms, settings: Settings):
     inferred and an issue says so. The boundary's sources are the walls that enclose it."""
     cap = settings.unmapped_ref_cap
     out = []
-    inside = closed_outer_perimeter(paired, pieces, settings)
+    inside, near = closed_outer_perimeter(paired, pieces, settings), settings.diagonal_tol_mm  # turned walls meet a room to coordinate noise
     for p in rooms if inside is not None else []:
         ring = Polygon(p.polygon)
-        if not ring.is_valid or ring.area <= settings.tolerance_mm or not inside.buffer(settings.tolerance_mm).covers(ring):
+        if not ring.is_valid or ring.area <= settings.tolerance_mm or not inside.buffer(near).covers(ring):
             continue
         refs = list(dict.fromkeys(
-            s.ref for w in paired if w.rect().distance(ring) <= settings.tolerance_mm for s in w.sources))
+            s.ref for w in paired if w.rect().distance(ring) <= near for s in w.sources))
         out.append(FloorBoundary(id=f"fb-{len(out) + 1:03d}", polygon=p.polygon, sources=refs[:cap],
                                  source="inferred"))
     if not out:
@@ -162,14 +210,26 @@ def _infer_boundaries(paired, pieces, rooms, settings: Settings):
     )
 
 
+def _is_swing(v) -> bool:
+    """A door swing among a block's virtual entities: an ARC, or the open ELLIPSE an uneven scale makes of it."""
+    return v.dxftype() == "ARC" or (
+        v.dxftype() == "ELLIPSE" and abs(v.dxf.end_param - v.dxf.start_param) % math.tau > 1e-6)
+
+
+def _swing_centres(insert, mm) -> list[tuple[float, float]]:
+    """Centres of an INSERT's swings (ELLIPSE centres are WCS already)."""
+    return [mm(v.ocs().to_wcs(v.dxf.center) if v.dxftype() == "ARC" else v.dxf.center)
+            for v in insert.virtual_entities() if _is_swing(v)]
+
+
 def _block_rect(e, mm, settings: Settings):
-    """Footprint of an INSERT as a plan rectangle (mm): the extents of its geometry without ARCs
-    (swing symbols). None when empty, flat (a line), or the block is rotated off the axes."""
+    """Footprint of an INSERT as a plan rectangle (mm): the extents of its geometry without
+    swing arcs. None when empty, flat (a line), or the block is rotated off the axes."""
     rot = getattr(e.dxf, "rotation", 0.0) % 90
     if min(rot, 90 - rot) > 1e-6 or _extrusion_issue(e, settings):
         return None
     try:
-        box = ezbbox.extents(v for v in e.virtual_entities() if v.dxftype() != "ARC")
+        box = ezbbox.extents(v for v in e.virtual_entities() if not _is_swing(v))
     except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # a zero-scale block
         return None
     if not box.has_data:
@@ -179,16 +239,51 @@ def _block_rect(e, mm, settings: Settings):
     return (x0, y0, x1, y1) if x1 - x0 > tol and y1 - y0 > tol else None
 
 
+def _block_corners(e, mm, settings: Settings) -> list[tuple[float, float]] | None:
+    """The corners of that footprint in the plan, for an INSERT at any angle."""
+    if rect := _block_rect(e, mm, settings):
+        x0, y0, x1, y1 = rect
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if _extrusion_issue(e, settings):
+        return None
+    turn = math.radians(e.dxf.get("rotation", 0.0) % 90) * (1 if e.dxf.extrusion[2] > 0 else -1)
+    try:
+        own = [v for v in e.virtual_entities() if not _is_swing(v)]
+        for v in own:
+            v.transform(Matrix44.z_rotate(-turn))
+        box = ezbbox.extents(own)
+    except (ValueError, TypeError, AttributeError, ZeroDivisionError, NotImplementedError, ezdxf.DXFError):
+        return None
+    if not box.has_data:
+        return None
+    (x0, y0, _), (x1, y1, _) = box.extmin, box.extmax
+    return [mm(rotate(p, turn)) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+
+
+def _column_outline(e, pts, settings: Settings) -> tuple[str, list[tuple[float, float]]] | None:
+    """(shape, corners) of a closed straight-sided column outline at any angle; None when it is no valid polygon."""
+    if rect := marker_rect(pts, settings.tolerance_mm):
+        x0, y0, x1, y1 = rect
+        return "rect", [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if len(pts) < 3 or any(b for *_, b in e.get_points("xyb")) or _extrusion_issue(e, settings):
+        return None
+    poly = Polygon(pts)
+    if not poly.is_valid or poly.area <= settings.tolerance_mm:
+        return None
+    ring = [(x, y) for x, y in orient(poly.simplify(settings.tolerance_mm), 1.0).exterior.coords[:-1]]
+    square = marker_rect(ring, settings.tolerance_mm) or marker_quad(ring, settings.diagonal_tol_mm)
+    return "rect" if square else "polygon", ring
+
+
 def _recognise(doc, e, k: float, cache: dict, settings: Settings):
     """Block symbol recognition for an INSERT, classified once per (block, scale) from the block definition,
-    so every rotated copy of a block gets the same answer. Non-uniform scaling is not read."""
+    so every rotated or mirrored copy of a block gets the same answer."""
     sx, sy = abs(e.dxf.get("xscale", 1.0)), abs(e.dxf.get("yscale", 1.0))
-    if abs(sx - sy) > settings.block_rel_tolerance * max(sx, sy, 1e-9):
-        return None
-    key = (e.dxf.name, round(sx, 6))
+    key = (e.dxf.name, round(sx, 6), round(sy, 6))
     if key not in cache:
         block = doc.blocks.get(e.dxf.name)
-        cache[key] = None if block is None else classify_block(list(block), e.dxf.name, k * sx, settings)
+        cache[key] = None if block is None else classify_block(
+            list(block), e.dxf.name, k * sx, settings, k * sy)
     return cache[key]
 
 
@@ -205,17 +300,6 @@ def _drawn_lines(entities, mm, settings: Settings) -> list[Segment]:
                 out += got[0]
         except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # a zero-scale block
             pass
-    return out
-
-
-def _flatten(insert, depth: int) -> list:
-    """The virtual entities of an INSERT with nested INSERTs expanded too (depth bounded by `_check_blocks`)."""
-    out = []
-    for v in insert.virtual_entities():
-        if v.dxftype() == "INSERT" and depth > 1:
-            out += _flatten(v, depth - 1)
-        else:
-            out.append(v)
     return out
 
 
@@ -253,24 +337,33 @@ def _explode_plan_inserts(entities, plan_layers: frozenset[str], settings: Setti
     return out, issues
 
 
-def _coord_max(entities) -> float:
-    """The largest absolute coordinate, entity by entity: one that cannot be expanded (a zero-scale INSERT,
-    a DIMENSION without its text point) is skipped here and reported by the reader."""
-    most = 0.0
+def entity_extents(entities, fast: bool = False):
+    """The extents of each entity, one by one: one that cannot be expanded (a zero-scale INSERT, a DIMENSION
+    without its text point) is skipped here and reported by the reader."""
     for e in entities:
         try:
-            ext = ezbbox.extents([e], fast=True)
+            ext = ezbbox.extents([e], fast=fast)
         except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):
             continue
         if ext.has_data:
-            most = max(most, *(abs(v) for v in (*ext.extmin, *ext.extmax)))
-    return most
+            yield ext
+
+
+def _coord_max(entities) -> float:
+    """The largest absolute coordinate."""
+    return max((abs(v) for ext in entity_extents(entities, fast=True) for v in (*ext.extmin, *ext.extmax)), default=0.0)
+
+
+def _cells(insert) -> int:
+    """How many times a MINSERT repeats its block (columns x rows); 1 for a plain INSERT."""
+    return max(1, insert.dxf.get("column_count", 1)) * max(1, insert.dxf.get("row_count", 1))
 
 
 def _check_blocks(doc, settings: Settings) -> None:
     """Bound what the modelspace INSERTs expand to, before anything walks them (inventory, floor split, read):
     the nesting depth, and the virtual entities in total. A self-referencing block is nesting without end."""
-    msp_inserts = [e for e in doc.modelspace() if e.dxftype() == "INSERT"]
+    spaces = doc.layouts if paper_only(doc) else [doc.modelspace()]  # `keep_drawn` then reads a paper layout
+    msp_inserts = [e for space in spaces for e in space if e.dxftype() == "INSERT"]
     if not msp_inserts:
         return
     memo: dict[str, tuple[int, int]] = {}  # block -> (virtual entities, nesting height)
@@ -287,7 +380,7 @@ def _check_blocks(doc, settings: Settings) -> None:
             for e in doc.blocks.get(name) or ():
                 if e.dxftype() == "INSERT":
                     n, h = expanded(e.dxf.name, (*path, name))
-                    total, height = total + max(1, n), max(height, h + 1)
+                    total, height = total + max(1, n) * _cells(e), max(height, h + 1)
                 else:
                     total += 1
                 if total > settings.max_block_expansion:
@@ -299,7 +392,7 @@ def _check_blocks(doc, settings: Settings) -> None:
 
     total = 0
     for e in msp_inserts:
-        total += max(1, expanded(e.dxf.name, ())[0])
+        total += max(1, expanded(e.dxf.name, ())[0]) * _cells(e)
         if total > settings.max_block_expansion:
             raise InputError(f"blocks expand to over {settings.max_block_expansion} entities, limit is "
                              f"{settings.max_block_expansion} (provisional; see the T21 benchmark report)")
@@ -329,9 +422,13 @@ def _check_finite(doc) -> None:
 SUBCLASS = "100"  # DXF group code of a subclass marker
 
 
+# the groups of AcDbPolyline: count, flags, widths, elevation, thickness, vertices and extrusion
+_POLYLINE_CODES = {"90", "70", "43", "38", "39", "10", "20", "40", "41", "42", "91", "210", "220", "230"}
+
+
 def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
-    """Some writers leave the subclass markers (group 100) out of LWPOLYLINE. Put them back (AcDbEntity before the
-    layer, AcDbPolyline before the vertex count) so ezdxf can read it. Returns the new bytes and the entities fixed."""
+    """Some writers leave the subclass markers (group 100) out of LWPOLYLINE, or only the second one. Put them back,
+    each before the groups that belong to it, so ezdxf can read it. Returns the new bytes and the entities fixed."""
     lines = raw.decode("latin-1").split("\n")  # latin-1 round-trips every byte; ezdxf decodes the real text later
     pairs = [(lines[i], lines[i + 1]) for i in range(0, len(lines) - 1, 2)]
     out, fixed, i = [], 0, 0
@@ -346,18 +443,14 @@ def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
         body = pairs[i:j]
         if not any(c.strip() == SUBCLASS and v.strip() == "AcDbPolyline" for c, v in body):
             fixed += 1
-            need_entity = not any(c.strip() == SUBCLASS for c, _ in body)
-            fresh, seen = [], set()
-            for c, v in body:
-                code = c.strip()
-                if code in ("8", "90") and code not in seen:
-                    seen.add(code)
-                    if code == "8" and need_entity:
-                        fresh.append((SUBCLASS, "AcDbEntity"))
-                    if code == "90":
-                        fresh.append((SUBCLASS, "AcDbPolyline"))
-                fresh.append((c, v))
-            body = fresh
+            plain = [(c, v) for c, v in body[1:] if c.strip() != SUBCLASS and len(c.strip()) < 4]
+            xdata = [(c, v) for c, v in body[1:] if len(c.strip()) >= 4]  # group 1000 and up closes an entity
+            shape = [(c, v) for c, v in plain if c.strip() in _POLYLINE_CODES]
+            # with no $ACADVER, or an old one, ezdxf reads the layer and the closed flag from before the first marker
+            head = [(c, v) for c, v in plain if c.strip() not in ("10", "20", "40", "41", "42")]
+            body = [body[0], *head, (SUBCLASS, "AcDbEntity"), *(p for p in plain if p not in shape),
+                    (SUBCLASS, "AcDbPolyline"), ("90", str(sum(c.strip() == "10" for c, _ in shape))),
+                    *(p for p in shape if p[0].strip() != "90"), *xdata]
         out += body
         i = j
     text = [x for pair in out for x in pair]
@@ -366,12 +459,12 @@ def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
 
 def _read_tolerantly(path: Path):
     """Read a DXF whose LWPOLYLINEs lack subclass markers; None when that is not the problem."""
-    fixed_bytes, fixed = _add_polyline_subclasses(path.read_bytes())
+    fixed_bytes, fixed = _add_polyline_subclasses(path.read_bytes())  # NOSONAR: `path` is a stored upload or a CLI argument
     if not fixed:
         return None
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp, path.name)
-        copy.write_bytes(fixed_bytes)
+        copy.write_bytes(fixed_bytes)  # NOSONAR: `copy` is inside our own temp dir; only the file name of `path` is reused
         doc = ezdxf.readfile(copy)
     doc.read_note = f"{fixed} polyline(s) had no subclass markers; the file was read tolerantly"
     return doc
@@ -393,6 +486,7 @@ def load_doc(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, settings: Sett
                 raise
         _check_blocks(doc, settings)
         _check_finite(doc)
+        keep_drawn(doc, settings)
         return doc
     except InputError:
         raise
@@ -469,41 +563,69 @@ def _within(count: int, limit: int, what: str) -> None:
         )
 
 
+def _header_unit(doc) -> int:
+    """The $INSUNITS code, or 0 when it is not set or is no unit that can be converted."""
+    code = doc.header.get("$INSUNITS", 0)
+    if isinstance(code, bool) or not isinstance(code, int) or not code:
+        return 0
+    try:
+        units.conversion_factor(code, units.MM)
+    except (TypeError, ValueError):  # e.g. 21 US survey feet, or a code not in the table
+        return 0
+    return code
+
+
+def _no_unit(doc) -> str:
+    raw = doc.header.get("$INSUNITS", 0)
+    return f"header $INSUNITS={raw!r} is not a known unit" if raw else "$INSUNITS is not set"
+
+
+def _unit_tip(told: UnitGuess) -> tuple[str, list[Suggestion]]:
+    if not told.unit:
+        return "", []
+    return (f". Read in {told.unit} the plan makes sense ({told.why})",
+            [Suggestion(kind="units", value=told.unit, label=f"use units {told.unit}")])
+
+
 def resolve_units(doc, user_units: str | None = None, override: bool = False, settings: Settings = DEFAULTS):
     """The one units rule: (k, blocking issues, overridden, from_user). k = drawing units -> mm, or None
-    with the blocking issue that says why (units missing, conflicting or unsupported). `override`: the
-    user's units replace a header they say is wrong. `from_user`: the scale depends on the user's units."""
-    insunits = doc.header.get("$INSUNITS", 0)
-    if isinstance(insunits, bool) or not isinstance(insunits, int):
-        return None, [_units_unsupported(insunits)], False, False
+    with the blocking issue that says why (units missing or conflicting). `override`: the user's units replace
+    a header they say is wrong. `from_user`: the scale depends on the user's units. Without a usable header or the
+    user's units, the unit the dimension texts prove is used (`guess_units`; read_dxf reports it)."""
+    insunits = _header_unit(doc)
     user_code = USER_UNITS[user_units] if user_units else None
     conflict = bool(user_code and insunits and insunits != user_code)
-    if conflict and not override:
+    if conflict and not override and not ((told := guess_units(doc)).proven and told.unit == user_units):
+        why, tips = _unit_tip(told)
         return None, [Issue(
             code="units_conflict",
             severity="blocking",
             message=f"--units {user_units} conflicts with header $INSUNITS="
             f"{insunits} ({_unit_label(insunits)}); fix the drawing or drop --units. "
-            "If the header is wrong, say so explicitly (--units-override) and your units are used",
+            f"If the header is wrong, say so explicitly (--units-override) and your units are used{why}",
+            suggestions=tips,
         )], False, False
     if not insunits and not user_code:
-        return None, [*_no_plan_geometry(doc, settings), Issue(
+        told = guess_units(doc)
+        if told.proven:
+            return UNIT_MM[told.unit], [], False, False
+        why, tips = _unit_tip(told)
+        # lines that look like walls are read from any layer once the units are known: no reason to refuse yet
+        return None, [*([] if told.walls and settings.auto_walls else _no_plan_geometry(doc, settings)), Issue(
             code="units_missing",
             severity="blocking",
-            message="$INSUNITS is not set; supply --units, refusing to guess",
+            message=f"{_no_unit(doc)} and the drawing does not prove its unit; supply --units{why}",
+            suggestions=tips,
         )], False, False
     # a header that agrees with --units stays source_extracted; only a missing header or an override
     # makes the scale depend on the user
     overridden = conflict
     from_user = not insunits or overridden
-    try:
-        return units.conversion_factor(user_code if from_user else insunits, units.MM), [], overridden, from_user
-    except (TypeError, ValueError):  # e.g. 21 US survey feet, or a code not in the table
-        return None, [_units_unsupported(insunits)], False, False
+    return units.conversion_factor(user_code if from_user else insunits, units.MM), [], overridden, from_user
 
 
 def resolve_scale(doc, user_units: str | None = None, override: bool = False) -> float | None:
-    """Drawing units -> mm, or None when the units are missing, conflicting or unsupported."""
+    """Drawing units -> mm, or None when the units are missing or conflicting."""
     return resolve_units(doc, user_units, override)[0]
 
 
@@ -515,7 +637,7 @@ def read_scale(doc, settings: Settings = DEFAULTS, user_units: str | None = None
         return None, Reading()
     if scale_from_user and scale_ratio is None:  # a PDF converted at the user's scale
         return k, Reading()
-    reading = read_drawing(doc, k, settings, scale_ratio, from_user)
+    reading = read_drawing(doc, k, settings, scale_ratio, from_user, bool(user_units))
     return k * reading.factor, reading
 
 
@@ -669,15 +791,20 @@ def _on_plan_layer(entities, settings: Settings) -> bool:
 def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
     """Blocking issue when nothing in the file lies on a layer the reader builds a plan from: a title
     sheet, a detail or a differently layered drawing. Nothing is interpreted."""
+    if why := why_no_plan(doc, settings):
+        return [why]
     if _on_plan_layer(doc.modelspace(), settings):
         return []
+    held = Counter((e.dxf.layer, e.dxftype()) for e in doc.modelspace()).most_common()
+    what = ", ".join(f"{n} {kind} on layer {layer}" for (layer, kind), n in held[:3]) + (", ..." if len(held) > 3 else "")
     return [
         Issue(
             code="no_plan_geometry",
             severity="blocking",
-            message="the drawing has no geometry on a wall or floor layer, so it does not look like a "
-            f"floor plan (expected layers: {settings.wall_label}); if it is one, map its layers "
-            "under Layer conventions",
+            message=f"this file does not look like a floor plan: it holds {what or 'nothing'}, nothing on a wall or floor layer "
+            f"(expected layers: {settings.wall_label}), and no two lines that run side by side as the faces of a wall do. It may be "
+            "a title sheet, a border or text drawn as lines. Upload the file that holds the plan; if this is the plan, map its "
+            "layers under Layer conventions",
         )
     ]
 
@@ -705,14 +832,7 @@ def _units_implausible(longest: float, k: float, where: str, settings: Settings,
     )
 
 
-def _units_unsupported(value) -> Issue:
-    return Issue(
-        code="units_unsupported",
-        severity="blocking",
-        message=f"header $INSUNITS={value!r} is not a supported unit "
-        "(supported: mm, cm, m, in, ft); supply a drawing in a supported "
-        "unit. --units only applies when the header is missing",
-    )
+_TAG = re.compile(r"(?m)^\s*@\w[\w.\-]*\s*=.*$")  # a line of text a CAD program keeps data in, not a name
 
 
 def _aggregate(issues: list[Issue], settings: Settings) -> list[Issue]:
@@ -762,7 +882,9 @@ def read_dxf(
     scale_from_user: bool = False,  # the scale is the user's, whatever the header says (a PDF converted at their scale)
     doc=None,  # an already loaded document of `path` (the upload parses once)
     scale_ratio: float | None = None,  # the user's scale (real size / size in the drawing's units): always wins
+    _any_layer: bool = False,  # the second try, when the wall layers give no walls: walls are read from any layer
 ) -> Project:
+    again = dict(locals(), _any_layer=True)
     if building_type is not None and building_type not in dict(settings.building_presets):
         raise ValueError(f"unknown building type {building_type!r}")
     preset = settings.preset(building_type) if building_type else None
@@ -800,8 +922,9 @@ def read_dxf(
     ref_cap = settings.unmapped_ref_cap
     project = {"id": path.stem, "source_file": path.name}
 
-    insunits = doc.header.get("$INSUNITS", 0)
+    insunits = _header_unit(doc)
     k, blocked, overridden, from_user = resolve_units(doc, user_units, units_override, settings)
+    told = guess_units(doc) if k is not None and not insunits and not user_units else None  # proven, else k is None
     from_user = from_user or scale_from_user
     if k is None:
         return Project(**project, issues=blocked)
@@ -812,8 +935,11 @@ def read_dxf(
     # A converted PDF already has the user's scale.
     reading = Reading()
     if not blank and (scale_ratio is not None or not scale_from_user):
-        reading = read_drawing(doc, k, settings, scale_ratio, from_user)
+        reading = read_drawing(doc, k, settings, scale_ratio, from_user, bool(user_units))
         k *= reading.factor
+        if told and reading.source is None:
+            reading = replace(reading, source="inferred", units=told.unit)
+    drawing_scale = k  # for Project.check: model = drawing * scale - offset (see mm below)
     scaled = reading.source == "inferred"  # lengths then rest on an inference, not on the file alone
 
     # The floor offset is applied here, at the single point where coordinates enter
@@ -827,6 +953,7 @@ def read_dxf(
     issues: list[Issue] = []
     if note := getattr(doc, "read_note", None):
         issues.append(Issue(code="dxf_read_tolerantly", severity="warning", message=f"{note}; check the result"))
+    issues += content_issues(doc, settings)
     if overridden:
         issues.append(
             Issue(
@@ -836,12 +963,17 @@ def read_dxf(
                 f"scaled to mm using the units you gave ({user_units}, user_provided)",
             )
         )
+    elif told:
+        issues.append(Issue(
+            code="units_inferred", severity="warning",
+            message=f"{_no_unit(doc)}, so the drawing was read in {told.unit}, which its dimensions prove ({told.why}). "
+            "Choose the units if a known length is different"))
     elif from_user and not scale_from_user:  # (a PDF reports its own scale note)
         issues.append(
             Issue(
                 code="units_user_provided",
                 severity="warning",
-                message=f"$INSUNITS is not set; scaled to mm using user-supplied "
+                message=f"{_no_unit(doc)}; scaled to mm using user-supplied "
                 f"--units {user_units}",
             )
         )
@@ -858,7 +990,7 @@ def read_dxf(
             return Project(
                 **project,
                 parameters=reading.params(),
-                issues=[*issues, _units_implausible(max(spans), k, _units_where(insunits, user_units), settings, "blocking"),
+                issues=[*issues, _units_implausible(max(spans), k, _units_where(insunits, user_units or told and told.unit), settings, "blocking"),
                         *dimension_check(doc.modelspace(), k, settings)],  # the dimensions name the real unit
             )
         if len(split.candidates) > 1:
@@ -885,6 +1017,7 @@ def read_dxf(
     entities = [e for e in doc.modelspace() if only is None or e.dxf.handle in only]
     entities, exploded = _explode_plan_inserts(entities, wall_layers | floor_layers, settings)
     issues += exploded
+    mm = steady(entities, mm, settings)
     if not scope:
         issues += reading.leftover
     zero_scaled: dict[str, list] = {}  # block name -> its INSERTs with a zero scale (no geometry: skipped, reported)
@@ -902,16 +1035,23 @@ def read_dxf(
             )
         )
     auto = None
-    if settings.auto_walls and not blank and not _on_plan_layer(entities, settings) and (
-            scope or len(floor_prefixes(entities, settings)) <= settings.auto_walls_max_floor_prefixes):
+    can_infer = settings.auto_walls and not blank and (
+        scope or len(floor_prefixes(entities, settings)) <= settings.auto_walls_max_floor_prefixes)
+    if _any_layer:
+        settings = replace(settings, wall_layer="", wall_role_layers=(), wall_extra=())
+        no_pairs, wall_layers = wall_layers, settings.wall_layers
+    if can_infer and (_any_layer or not _on_plan_layer(entities, settings)):
         auto = find_walls(entities, mm, settings)
     inferred_walls = bool(auto and auto.segments)
     if inferred_walls:
         settings = replace(settings, merge_across_layers=True,
-                           merge_wall_fragments_handles=frozenset(s.handle for s in auto.segments))
+                           merge_wall_fragments_handles=frozenset(s.handle for s in auto.segments),
+                           drawn_outlines=auto.outlines)
     segments: list[Segment] = list(auto.segments) if auto else []
     curves: list[Arc] = []  # wall-layer arcs, cut into chords after the loop (concentric faces share a count)
     boundaries: list[FloorBoundary] = []
+    unusable_floor = False  # a floor outline is drawn, but it means nothing: the floor may be inferred
+    tags: list[SourceRef] = []  # texts with CAD data lines (`_TAG`)
     floor_layer_seen = False  # anything on a floor-outline layer: the user's own outline rules, no autofill
     unmapped: dict[str, list] = {}  # layer -> entities, in drawing order
     opening_kind = {
@@ -928,7 +1068,7 @@ def read_dxf(
     labels += [Label(word, mm(at), ref, inferred=True) for word, at, ref in reading.labels
                if only is None or ref.entity_handle in only]
     column_layers, balcony_layers = settings.column_layers, settings.balcony_layers
-    cols: list[tuple] = []  # (ref, "rect", Rect) | (ref, "circle", centre, radius mm)
+    cols: list[tuple] = []  # (ref, "rect" | "polygon", lowest y and x, corners) | (ref, "circle", centre, radius mm)
     balc: list[tuple] = []  # (ref, ring)
     stair_layers, ramp_layers = settings.stair_layers, settings.ramp_layers
     outlines: list[Outline] = []
@@ -942,7 +1082,7 @@ def read_dxf(
             # a block holding an ARC may be a door symbol: evidence only, where a gap is (blocks on a wall,
             # floor or ignored layer are no openings; their expansion is bounded by _check_blocks)
             try:
-                arc_centres += [mm(a.ocs().to_wcs(a.dxf.center)) for a in e.virtual_entities() if a.dxftype() == "ARC"]
+                arc_centres += _swing_centres(e, mm)
             except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # a zero-scale block
                 pass
         elif kind == "ARC" and layer in settings.door_layers:
@@ -984,14 +1124,16 @@ def read_dxf(
                 if quad is not None:  # a rectangle turned to a diagonal wall
                     markers.append(Marker(opening_kind[layer], _ref(e), _bbox(quad), quad=quad))
                 elif rect is None:
+                    if around := bounding_marker(pts, settings):
+                        markers.append(Marker(opening_kind[layer], _ref(e), around[0], quad=around[1], guessed=True))
                     issues.append(
                         Issue(
                             code="invalid_opening_marker",
-                            severity="blocking",
+                            severity="warning",
                             message=f"closed LWPOLYLINE {e.dxf.handle} on "
-                            f"{e.dxf.layer} is not an opening marker: needs exactly "
-                            "4 distinct vertices, axis-aligned edges, no bulges, "
-                            "extrusion parallel to Z",
+                            f"{e.dxf.layer} is not a plain rectangle; "
+                            + ("read as the rectangle around its corners" if around
+                               else "its corners enclose no usable area, so no opening was made from it"),
                             sources=[_ref(e)],
                         )
                     )
@@ -1008,10 +1150,13 @@ def read_dxf(
         if kind in ("TEXT", "MTEXT") and not any(
             fnmatchcase(layer, p) for p in settings.non_floor_layer_patterns
         ):
-            text = (e.dxf.text if kind == "TEXT" else e.plain_text()).strip()
+            drawn = (e.dxf.text if kind == "TEXT" else e.plain_text()).strip()
+            text = _TAG.sub("", drawn).strip()
+            if text != drawn:
+                tags.append(_ref(e))
             if text:
                 at = e.ocs().to_wcs(e.dxf.insert) if kind == "TEXT" else e.dxf.insert
-                labels.append(Label(text, mm(at), _ref(e)))
+                labels.append(Label(text, mm(at), _ref(e), mid=mm(text_place(e, text, drawn)[1])))
         floor_layer_seen |= layer in floor_layers
         if inferred_walls:
             if e.dxf.handle in auto.handles:  # taken as walls, or reported as noise
@@ -1066,8 +1211,11 @@ def read_dxf(
                     )
                 )
                 continue
-            if bad := floor_issue(pts, _ref(e), settings):
+            pts, bad = usable_ring(pts, _ref(e), settings)
+            if bad:
                 issues.append(bad)
+            if pts is None:
+                unusable_floor = True
                 continue
             boundaries.append(
                 FloorBoundary(
@@ -1082,20 +1230,22 @@ def read_dxf(
             closed = _is_closed(e, settings.tolerance_mm)
             if len(pts) > 1 and math.dist(pts[0], pts[-1]) <= settings.tolerance_mm:
                 pts.pop()
-            rect = marker_rect(pts, settings.tolerance_mm) if closed else None
             what = "stair" if layer in stair_layers else "ramp"
-            if rect is None:
+            straight = closed and not _extrusion_issue(e, settings) and not any(b for *_, b in e.get_points("xyb"))
+            rect = marker_rect(pts, settings.tolerance_mm) if closed else None
+            outline = outline_of(what, _ref(e), pts, settings) if rect or straight else None
+            if outline is None:
                 issues.append(
                     Issue(
                         code=f"invalid_{what}",
                         severity="warning",
-                        message=f"{what} polyline {e.dxf.handle} is not a closed axis-aligned "
+                        message=f"{what} polyline {e.dxf.handle} is not a closed "
                         f"rectangle (4 vertices); no {what} built from it",
                         sources=[_ref(e)],
                     )
                 )
             else:
-                outlines.append(Outline(what, _ref(e), rect))
+                outlines.append(outline)
         elif layer in settings.roof_layers and kind == "LWPOLYLINE":
             pts = [mm(p) for p in _wcs_xy(e)]
             if len(pts) > 3 and pts[0] == pts[-1]:
@@ -1140,19 +1290,20 @@ def read_dxf(
             closed = _is_closed(e, settings.tolerance_mm)
             if len(pts) > 1 and math.dist(pts[0], pts[-1]) <= settings.tolerance_mm:
                 pts.pop()
-            rect = marker_rect(pts, settings.tolerance_mm) if closed else None
-            if rect is None:
+            made = _column_outline(e, pts, settings) if closed else None
+            if made is None:
                 issues.append(
                     Issue(
                         code="invalid_column",
                         severity="warning",
-                        message=f"column polyline {e.dxf.handle} is not a closed axis-aligned "
-                        "rectangle (4 vertices); no column built from it. Circles are also read",
+                        message=f"column polyline {e.dxf.handle} is not a closed, valid "
+                        "outline with straight sides; no column built from it. Circles are also read",
                         sources=[_ref(e)],
                     )
                 )
             else:
-                cols.append((_ref(e), "rect", rect))
+                shape, ring = made
+                cols.append((_ref(e), shape, (min(x for x, _ in ring), min(y for _, y in ring)), ring))
         else:
             if kind == "CIRCLE" and layer in column_layers:
                 issues.append(bad)  # tilted circle: reported, not placed
@@ -1182,11 +1333,14 @@ def read_dxf(
         if rec.confident:
             placed_refs: list[SourceRef] = []
             for e in ents:
+                if rec.kind == "stair":
+                    corners = _block_corners(e, mm, settings)
+                    if corners and (outline := outline_of("stair", _ref(e), corners, settings)):
+                        outlines.append(outline)
+                        placed_refs.append(_ref(e))
+                    continue
                 rect = _block_rect(e, mm, settings)
-                if rec.kind == "stair" and rect:
-                    outlines.append(Outline("stair", _ref(e), rect))
-                    placed_refs.append(_ref(e))
-                elif rec.kind in ("door", "window") and rect:
+                if rec.kind in ("door", "window") and rect:
                     markers.append(Marker(rec.kind, _ref(e), rect))
                     block_markers.setdefault(e.dxf.name, []).append(_ref(e))
                     placed_refs.append(_ref(e))
@@ -1267,6 +1421,16 @@ def read_dxf(
                 sources=[_ref(e) for e in ents[:ref_cap]],
             )
         )
+    if tags:
+        issues.append(Issue(code="cad_tags_ignored", severity="warning", sources=tags[:ref_cap],
+                            message=f"{len(tags)} text(s) hold data of the CAD program (@NAME=value), which was not read as a room name"))
+    if _any_layer and inferred_walls:  # the note is written for a drawing without mapped layers
+        why = f"the wall layers ({', '.join(sorted(no_pairs))}) hold no lines that make walls, so"
+        issues = [i.model_copy(update={"message": i.message.replace("nothing is on a mapped wall or floor layer, so", why)})
+                  if i.code == "layers_auto_mapped" else i for i in issues]
+    if not inferred_walls:
+        segments = level_lines(segments, settings)
+        settings = replace(settings, drawn_outlines=drawn_outlines(segments, settings))
     edit_ids = {e.id for e in edits}
     thickness_edits = modified_thickness(edits, settings)
     confirmed = confirmed_walls(edits)
@@ -1277,6 +1441,126 @@ def read_dxf(
         segs, turned = cut_walls_at_turned_markers(segs, mks, settings)
         segs, healed = heal_gaps(segs, mks, settings)
         return segs, resolve_openings(segs, mks, settings, tuple(arc_centres)), [*iss, *turned, *healed]
+
+    on_walls, by_layer = {s.layer for s in segments}, {}
+    for e in entities:  # rooms may be outlined on a layer of their own
+        if e.dxftype() == "LWPOLYLINE" and not {e.dxf.layer, e.dxf.layer.upper()} & {*on_walls, *settings.ignore_layers} and _is_closed(e, settings.tolerance_mm):
+            pts = [mm(p) for p in _wcs_xy(e)]
+            if len(pts) > 3 and (shape := Polygon(pts)).is_valid:
+                by_layer.setdefault(e.dxf.layer, []).append(shape)
+    room_outlines = {k: v for k, v in by_layer.items() if len(v) > 1}
+
+    def close_rooms(ps, juncs, segs, found=None):
+        """(fills, virtual edges, their issues, the rooms with them, the rooms' issues): the gaps between wall ends closed,
+        but for those that cut a corridor. With `found` (the rooms the drawn walls close) none of those is changed; no
+        rooms = nothing to close."""
+        drawn, avoid, last = _drawn_lines(entities, mm, settings), [], math.inf
+        traced_, steps_ = [(s.start, s.end) for s in segs] if inferred_walls else (), [(s.start, s.end) for s in segs if s.step]
+        while True:
+            fills_, virt_, iss_ = complete(ps, juncs, settings, drawn, avoid)
+            if found is not None and not 0 < len(fills_) + len(virt_) < last:
+                return fills_, virt_, iss_, [], []
+            last = len(fills_) + len(virt_)
+            closed_, notes_ = find_rooms(ps, [*juncs, *fills_, *virt_], labels, settings, traced_, steps_, room_outlines)
+            wrong = [c for c in corridor_edges(closed_, virt_, drawn, settings) if c not in avoid]
+            wrong += wrongly_closed(found, closed_, settings) if found else []
+            if not wrong:
+                return fills_, virt_, iss_, closed_, notes_
+            avoid += wrong
+
+    def drawn_as(gap: Marker) -> Marker:
+        """An unmarked gap as what the symbol that fills it says: a symbol that made no opening by itself still names it."""
+        b = box(*gap.rect)
+        s = next((s for s in lost_symbols if (a := box(*s.rect)).intersection(b).area >= settings.symbol_fill_ratio * a.union(b).area), None)
+        return replace(gap, kind=s.kind, ref=s.ref) if s else gap
+
+    added: set[str] = set()  # the handles behind wall lines that were added for a symbol, not drawn
+    lines, arcs_drawn, block_names = collect(entities, mm, settings)
+    if settings.read_symbols:  # read once without them: the walls and gaps the symbols are put on
+        lost_symbols: list[Marker] = []
+        with_swing = {a.ref.entity_handle for a in arcs_drawn
+                      if settings.door_leaf_mm[0] <= a.radius <= settings.door_leaf_mm[1]}
+        pieces = {id(m) for m in door_pieces(markers, arcs_drawn, settings)}
+        markers = [m for m in markers if id(m) not in pieces]
+        firm = [m for m in markers if m.ref.entity_handle not in with_swing]
+        _, first, _ = resolve(segments, firm)
+        found, symbol_issues = read_symbols(first, lines, arcs_drawn, settings, block_names)
+        drawn_markers, drawn_segments = markers, segments
+        settled, beside = None, []
+        while True:  # a symbol that makes no opening must leave the walls and the other markers as they were
+            read = {m.ref.entity_handle for m, _ in found}
+            markers = [m for m in drawn_markers if m.ref.entity_handle not in read] + [m for m, _ in found]
+            segments = drawn_segments + [s for _, own in found for s in own]
+            read_once = resolve(segments, markers)[1] if found or len(firm) < len(markers) else first
+            made = {id(o.marker) for o in read_once.openings}
+            if settled and any(id(m) not in made for m, _ in settled):  # a door of the second look took the place of one that fits
+                found, beside = settled, []
+                continue
+            if all(id(m) in made for m, _ in found):
+                if settled is not None:
+                    break
+                # the openings close wall outlines, whose corners show where a door beside one of them is
+                settled, left = found, swings_left(arcs_drawn, read_once, settings) if found else []
+                beside = read_symbols(read_once, lines, left, settings, block_names)[0] if left else []
+                beside = [f for f in beside if f[0].ref.entity_handle in {a.ref.entity_handle for a in left}]
+                if not beside:
+                    break
+                found = [*found, *beside]
+                continue
+            lost_symbols += [m for m, _ in found if id(m) not in made]
+            found = [f for f in found if id(f[0]) in made]
+        added, placed = {s.handle for _, own in found for s in own}, made
+        named = [m for o in read_once.openings if o.marker.inferred and o.kind == "opening" and (m := drawn_as(o.marker)).kind != "opening"]
+        if named:
+            trial = resolve(segments, [*markers, *named])[1]
+            if {id(o.marker) for o in trial.openings} >= {id(m) for m in named} | made & {id(m) for m in markers}:
+                markers, read_once = [*markers, *named], trial
+            else:
+                named = []
+        # a doorway beside a corner has one wall end, so it is no gap in a wall: it shows as two rooms with an open edge
+        # between them, once the rooms are closed
+        gaps, ps, juncs = [], read_once.walls, read_once.junctions
+        if ps and (inferred_walls or settings.close_rooms_when_none):
+            was = None if inferred_walls else find_rooms(ps, juncs, labels, settings, outlines=room_outlines)[0]
+            _, edges_, _, closed_, _ = close_rooms(ps, juncs, segments, was)
+            if was is None or len(closed_) > len(was):
+                gaps = [(drawn_as(m), *rest) for m, *rest in open_passages(edges_, closed_, ps, lines, settings)]
+        while gaps:  # one that does not fit stays an open edge
+            trial_ = [*segments, *(s for _, own, _ in gaps for s in own)], [*markers, *(m for m, _, _ in gaps)]
+            got_ = [o.marker for o in resolve(*trial_)[1].openings]
+            made = {id(m) for m in got_}
+            fits = [g for g in gaps if id(g[0]) in made]
+            lost_ = [box(*o.marker.rect) for o in read_once.openings if o.marker not in got_]
+            if fits and lost_:  # nor may one take the place of a door or window
+                fits.remove(min(fits, key=lambda g: box(*g[0].rect).distance(lost_[0])))
+            if len(fits) == len(gaps):
+                segments, markers = trial_
+                break
+            gaps = fits
+        by_symbol = {m.ref.entity_handle for m in (*named, *(g[0] for g in gaps)) if m.kind != "opening"}
+        lost_symbols = [m for m in lost_symbols if m.ref.entity_handle not in by_symbol]
+        if late := [m.ref for m, _ in beside if id(m) in placed or m.ref.entity_handle in by_symbol]:
+            symbol_issues = [i for i in symbol_issues if i.code != "opening_symbol_unplaced" or any(r not in late for r in i.sources)]
+            symbol_issues.append(Issue(
+                code="opening_from_symbol", severity="warning", sources=late[:ref_cap],
+                message=f"{len(late)} door(s) read from the swing arc beside a corner that the other openings close; "
+                "inferred, check them"))
+        issues += symbol_issues
+        if lost_symbols:
+            lost_refs = list(dict.fromkeys(m.ref for m in lost_symbols))
+            issues.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=lost_refs[:ref_cap],
+                                message=f"{len(lost_refs)} door or window symbol(s) lie on a wall or gap where no opening "
+                                "fits (another wall or opening is there); none made from them"))
+        for m, own, across in gaps:
+            added |= {s.handle for s in own if across}
+            if m.kind != "opening":
+                continue  # named with the symbols
+            x0, y0, x1, y1 = m.rect
+            issues.append(Issue(
+                code="unmarked_gap_bridged", severity="warning", sources=[m.ref],
+                message=f"unmarked gap {x0:g},{y0:g}..{x1:g},{y1:g} ({max(x1 - x0, y1 - y0):g} mm) between a wall end and a wall "
+                "bridged as an open passage (inferred, not drawn): two rooms meet there and no swing, leaf or glass is drawn in "
+                "it. Mark it on the door or window layer to say otherwise"))
 
     word = re.compile(r"\b(" + "|".join(map(re.escape, settings.room_words)) + r")\b", re.IGNORECASE)
     wanted = [x for x in labels if word.search(x.text)]
@@ -1313,18 +1597,51 @@ def read_dxf(
     # The fallback is decided on the drawing as read, before the user's edits: an edit that closes the rooms must not
     # make the single-line walls vanish on replay (the unbuilt walls would then block the save).
     keep_singles = False
+
+    def from_any_layer() -> Project | None:
+        """The wall layers hold no walls: the same drawing with its walls read from whatever layer has them."""
+        if not can_infer or auto is not None:
+            return None
+        got = read_dxf(**{**again, "doc": doc})
+        return got if any(f.walls for b in got.buildings for f in b.floors) and any(
+            i.code == "layers_auto_mapped" for i in got.issues) else None
+
+    def hung(r):
+        """(opening, how it hangs) for each opening of a reading; None for one that is no door."""
+        half = {w.id: w.thickness / 2 for w in r.walls}
+        doors = [o for o in r.openings if o.kind == "door"]
+        ways = hang([(*o.span, half[o.wall_id]) for o in doors], lines, arcs_drawn, {s.handle for s in segments} - added, settings)
+        way = {id(o): w for o, w in zip(doors, ways, strict=True)}
+        return [(o, way.get(id(o))) for o in r.openings]
+
+    hung0 = []
     if edits:
         segs0, res0, _ = resolve(copy.deepcopy(segments), copy.deepcopy(markers))
         keep_singles = fallback_gain(res0, segs0)[1] is not None
+        if not res0.walls and not keep_singles and (other := from_any_layer()):
+            return other
+        hung0 = hung(res0)
+        # an edit acts on the opening the user saw
+        spots = [tuple((a + b) / 2 for a, b in zip(e.target.start, e.target.end, strict=True))
+                 for e in edits if e.op in ("set_opening", "remove_opening")]
+        markers, read_as, left_out = as_built(markers, res0, any(e.op in ("add_wall", "set_wall") for e in edits),
+                                              spots, settings.edit_match_tolerance_mm)
+        segments = [*segments, *res0.fills]
+        issues += left_out
         segments, markers, edit_issues = apply_geometry_edits(segments, markers, edits, settings)
         issues += edit_issues
     segments, res, more_issues = resolve(segments, markers)
+    if edits:  # what was assumed for the markers no edit replaced is still said
+        said, left = {(i.code, r.entity_handle) for i in res.issues for r in i.sources[:1]}, {m.ref for m in markers}
+        res.issues += [i for i in read_as if i.sources[0] in left and (i.code, i.sources[0].entity_handle) not in said]
     issues += more_issues
     paired, pieces = _thickness_from_radii(res.walls, curves, settings), res.junctions
     if any(a is not b for a, b in zip(paired, res.walls, strict=True)):  # the joints fill what the corrected walls leave
         pieces = find_junctions([*res.segments, *res.closures], paired, settings)[0]
     virtual = []  # edges that close a room outline and are not built
     extra, trial = fallback_gain(res, segments)
+    if not edits and not paired and trial is None and (other := from_any_layer()):
+        return other
     if extra and (trial is not None or keep_singles):
         if trial is None:  # replay: the unedited read needed them
             joined_now[0] = joined
@@ -1345,13 +1662,14 @@ def read_dxf(
                                        "read as single-line walls (single_line_walls_used)"})
                   if i.code == "unmapped_layer" and i.sources and on[i.sources[0].layer] else i for i in issues]
     if inferred_walls:
-        doors_from_jambs(res, markers)
-        fills, virtual, completion_issues = complete(paired, pieces, settings)
+        fills, virtual, completion_issues, _, _ = close_rooms(paired, pieces, segments)
         pieces = [*pieces, *fills]
         issues += completion_issues
-    for e in swings:
+    hung_now = hung(res)
+    used = {w.ref.entity_handle for _, w in hung_now if isinstance(w, Hung)}
+    for e in (e for e in swings if e.dxf.handle not in used):
         centre = mm(e.ocs().to_wcs(e.dxf.center))
-        if not on_marker_boundary(centre, [*markers, *(o.marker for o in res.openings if o.marker.inferred)], settings.tolerance_mm):
+        if not on_marker_boundary(centre, [*markers, *(o.marker for o in res.openings if o.marker.inferred or o.marker.placed)], settings.tolerance_mm):
             issues.append(
                 Issue(
                     code="orphan_door_swing",
@@ -1363,7 +1681,6 @@ def read_dxf(
                 )
             )
 
-    from_block = {r.entity_handle for refs in block_markers.values() for r in refs}
     for name, refs in block_markers.items():
         issues.append(
             Issue(
@@ -1378,16 +1695,6 @@ def read_dxf(
     for i in res.issues:
         if i.code == "short_cross_pair_unexplained" and i.sources and all(r.entity_handle in curved for r in i.sources):
             continue  # the short pier an opening on a curve leaves beside its chord: said by opening_snapped_to_chord
-        # a block that does not fit its wall gap is not placed: reported, not blocking
-        if i.severity == "blocking" and i.sources and i.sources[0].entity_handle in from_block:
-            i = i.model_copy(update={
-                "severity": "warning",
-                "message": f"{i.message} (the marker is a block's bounding box: no opening made from it)"})
-        # walls inferred from unmapped layers are a partial build: an unclear gap is flagged, not blocking
-        if inferred_walls and (i.code in ("gap_closed_by_jamb_pair", "partial_wall_gap")
-                               or any(m.inferred and m.ref in i.sources for m in auto.markers)):
-            i = i.model_copy(update={"severity": "warning",
-                                     "message": f"{i.message} (inferred walls: built as the lines read; check it)"})
         issues.append(i)
     roles, role_issues = resolve_roles(paired, pieces, settings)
     if segments:  # the extent of every wall line, so a drawing whose walls could not be paired is checked too
@@ -1395,7 +1702,7 @@ def read_dxf(
         ys = [v for s in segments for v in (s.start[1], s.end[1])]
         longest, lo, hi = max(max(xs) - min(xs), max(ys) - min(ys)), *settings.plausible_footprint_mm
         if not lo <= longest <= hi:
-            issues.append(_units_implausible(longest, k, _units_where(insunits, user_units), settings, "warning"))
+            issues.append(_units_implausible(longest, k, _units_where(insunits, user_units or told and told.unit), settings, "warning"))
     if not paired and blank:  # a floor made from an image to trace over: empty until the user draws walls
         issues.append(Issue(code="trace_floor_empty", severity="warning",
                             message="nothing is traced on this floor yet: draw the walls over the underlay in the plan editor"))
@@ -1405,7 +1712,8 @@ def read_dxf(
             Issue(
                 code="no_walls",
                 severity="blocking",
-                message=f"no paired wall lines found on {settings.wall_label}",
+                message=f"no paired wall lines found on {settings.wall_label}"
+                + (", and the lines, outlines and hatches of the other layers do not read as walls either" if can_infer else ""),
                 # every usable segment is unpaired here; polyline pieces share a ref
                 sources=list(dict.fromkeys(s.ref for s in res.segments)),
             )
@@ -1481,7 +1789,7 @@ def read_dxf(
     openings, opening_issues = build_openings(
         res.openings,
         wall_height,
-        {"door": (door_h, None), "window": (window_h, window_sill)},
+        {"door": (door_h, None), "window": (window_h, window_sill), "opening": (door_h, None)},
         from_user,
         settings,
         opening_dimensions(edits, settings),
@@ -1490,27 +1798,31 @@ def read_dxf(
     if scaled:
         openings = [o.model_copy(update={"width": Measured(value=o.width.value, source="inferred")})
                     if o.width.source == "source_extracted" else o for o in openings]
-    arcs = []
-    for e in swings:  # extrusion-aware: the arc's midpoint and centre in world coordinates
-        t = e.construction_tool()
-        span = (t.end_angle - t.start_angle) % 360 or 360
-        a = math.radians(t.start_angle + span / 2)
-        mid = e.ocs().to_wcs((e.dxf.center.x + e.dxf.radius * math.cos(a),
-                              e.dxf.center.y + e.dxf.radius * math.sin(a), e.dxf.center.z))
-        arcs.append(SwingArc(mm(e.ocs().to_wcs(e.dxf.center)), mm(mid), _ref(e)))
-    swing_of, swing_issues = door_swings(res.openings, arcs, settings)
-    issues += swing_issues
-    openings = [
-        o.model_copy(update={"swing": swing_of[o.sources[0].entity_handle]})
-        if o.sources[0].entity_handle in swing_of else o
-        for o in openings
-    ]
-    set_swing = {}
+    # a door the user moved or resized without a word on its swing keeps the one it had: read from the drawing, or set
+    set_swing, kept = {}, {}
     for e in (e for e in edits if e.op in ("add_opening", "set_opening") and e.kind == "door"):
-        # a later move or resize that says nothing about the swing keeps the one set on the edit it targets
         earlier = e if e.swing or e.op == "add_opening" else set_swing.get(e.target.handles[0])
         if earlier and earlier.swing:
             set_swing[e.id] = earlier
+        elif e.op == "set_opening":
+            mid = [(a + b) / 2 for a, b in zip(e.target.start, e.target.end, strict=True)]
+            kept[e.id] = next((kept[h] for h in e.target.handles if h in kept), None) or min(
+                (x for x in hung0 if x[0].marker.ref.entity_handle in e.target.handles),
+                key=lambda x: math.dist(mid, [(a + b) / 2 for a, b in zip(*x[0].span, strict=True)]), default=None)
+    before, after = ([o.marker.ref.entity_handle for o, _ in x] for x in (hung0, hung_now))
+    kept |= {o.marker.ref.entity_handle: (o, w) for o, w in hung0  # moved with its wall
+             if before.count(o.marker.ref.entity_handle) == after.count(o.marker.ref.entity_handle) == 1}
+    swing_of, unhung, unsure = {}, [], []
+    for o, way in hung_now:
+        handle, run = o.marker.ref.entity_handle, o.span
+        if (was := kept.get(handle)) and isinstance(was[1], Hung):
+            way, run = was[1], was[0].span
+        if isinstance(way, Hung):
+            swing_of[o.span] = swing_on(o.span, run, way.hinge, way.side, way.second, "source_extracted", way.ref, settings)
+        elif o.kind == "door" and handle not in set_swing:
+            (unsure if way else unhung).append(o.marker.ref)
+    issues += swing_issues(unhung, unsure, settings)
+    openings = [o.model_copy(update={"swing": swing_of.get((tuple(o.span.start), tuple(o.span.end)))}) for o in openings]
     openings = [  # a swing the user set stands over the one read from the arc
         o.model_copy(update={"swing": user_swing(set_swing[o.sources[0].entity_handle], (o.span.start, o.span.end), settings)})
         if o.sources[0].entity_handle in set_swing else o
@@ -1526,12 +1838,13 @@ def read_dxf(
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
                 else "user_provided" if any(s.handle in confirmed for s in w.sources)
                 else "defaulted" if w.single
-                else "inferred" if inferred_walls or scaled or w.cavity else "user_provided" if from_user else "source_extracted",
+                else "inferred" if inferred_walls or scaled or w.cavity or (added and added.issuperset(s.handle for s in w.sources))
+                else "user_provided" if from_user else "source_extracted",
             ),
             height=height,
             sources=[edit_ref(s.ref, edit_ids) for s in w.sources],
-            role=(roles[w.id] or (None, None))[0],
-            role_source=(roles[w.id] or (None, None))[1],
+            role=roles[w.id][0],
+            role_source=roles[w.id][1],
         )
         for w in paired
     ]
@@ -1560,24 +1873,26 @@ def read_dxf(
     outline = [*pieces, *virtual]
     steps = [(s.start, s.end) for s in segments if s.step]
     traced_lines = [(s.start, s.end) for s in segments] if inferred_walls else ()
-    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines, steps) if paired else ([], [])
-    if paired and not found and not inferred_walls and settings.close_rooms_when_none:
-        # drawn walls that close no room at all: as for traced walls, join the open ends that nearly meet and close
-        # the room outline over doorways (inferred, reported); kept only when it makes a room
-        fills, virtual, completion_issues = complete(paired, pieces, settings, _drawn_lines(entities, mm, settings))
-        closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines, steps)
-        if closed:
+    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines, steps, room_outlines) if paired else ([], [])
+    if paired and not inferred_walls and settings.close_rooms_when_none:
+        # drawn walls that leave rooms open: as for traced walls, join the open ends that nearly meet and close
+        # the room outline over doorways (inferred, reported); kept only when it makes more rooms and leaves the others
+        fills, virtual, completion_issues, closed, closed_issues = close_rooms(paired, pieces, segments, found)
+        if len(closed) > len(found):
+            before = f"only {len(found)} room(s)" if found else "no room"
             found, room_issues, outline = closed, closed_issues, [*pieces, *fills, *virtual]
             pieces = [*pieces, *fills]
             issues += completion_issues
             issues.append(Issue(
                 code="room_closed_over_gaps", severity="warning",
-                message=f"the drawn walls close no room, so {len(closed)} room(s) were closed by joining wall ends "
+                message=f"the drawn walls close {before}, so {len(closed)} room(s) were closed by joining wall ends "
                 f"within {settings.complete_snap_mm:g} mm and outlining openings of up to "
                 f"{settings.complete_virtual_max_mm:g} mm, or wider where window or door lines span them "
                 "(inferred, not drawn)"))
-    if paired and not boundaries and not floor_layer_seen and settings.infer_floor_boundary:
+    if paired and not boundaries and (unusable_floor or not floor_layer_seen) and settings.infer_floor_boundary:
         inferred, note = _infer_boundaries(paired, outline, found, settings)
+        if unusable_floor:
+            note = note.model_copy(update={"message": note.message.replace("no floor outline", "no usable floor outline")})
         boundaries += inferred
         issues.append(note)
     # Floor convention (model.py): `elevation` is the underside of the slab, the finished floor is the
@@ -1685,10 +2000,9 @@ def read_dxf(
     columns = []
     for n, c in enumerate(sorted(cols, key=lambda c: (c[2][1], c[2][0])), 1):  # y, then x
         ref = c[0]
-        if c[1] == "rect":
-            x0, y0, x1, y1 = c[2]
+        if c[1] != "circle":
             columns.append(Column(
-                id=f"col-{n:03d}", shape="rect", polygon=[(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+                id=f"col-{n:03d}", shape=c[1], polygon=c[3],
                 height=ceil_h, sources=[ref]))
         else:
             columns.append(Column(
@@ -1722,8 +2036,6 @@ def read_dxf(
                 f"({'no ceiling height' if ceil_h is None else 'no slab thickness'}); no steps or "
                 "ramp slope built", sources=[f.ref for f in flights[: settings.unmapped_ref_cap]]))
         for f in flights:
-            poly = [(f.rect[0], f.rect[1]), (f.rect[2], f.rect[1]), (f.rect[2], f.rect[3]),
-                    (f.rect[0], f.rect[3])]
             srcs = [f.ref, *([f.arrow] if f.arrow else [])]
             if f.kind == "ramp":
                 ok = total is not None and f.direction is not None
@@ -1736,7 +2048,7 @@ def read_dxf(
                         f"{1 / settings.ramp_max_slope:g} limit; built as drawn",
                         sources=srcs))
                 ramps.append(Ramp(
-                    id=f.id, polygon=poly, direction=f.direction,
+                    id=f.id, polygon=f.polygon, direction=f.direction, turn=f.turn,
                     rise=total if ok else None,
                     thickness=Measured(value=slab_t, source=slab_p) if ok and slab_t else None,
                     slope=slope, sources=srcs))
@@ -1750,7 +2062,13 @@ def read_dxf(
                     sources=srcs))
             if total is not None and f.direction is not None and rise_p:
                 n = round(total.value / rise_p)
-                if n < 2:
+                if n > settings.max_risers:
+                    issues.append(Issue(
+                        code="stair_too_many_risers", severity="warning",
+                        message=f"{f.id}: total rise {total.value:g} mm over {rise_p:g} mm risers is {n} risers, "
+                        f"more than the limit of {settings.max_risers}; check the units and the stair rise "
+                        "parameter; no steps built", sources=srcs))
+                elif n < 2:
                     issues.append(Issue(
                         code="stair_too_low", severity="warning",
                         message=f"{f.id}: total rise {total.value:g} mm is under 1.5 risers of "
@@ -1767,7 +2085,7 @@ def read_dxf(
                             f"gives {going:g} mm treads, not the {run_p:g} mm stair run parameter "
                             "(more than the tolerance); built as drawn", sources=srcs))
             stairs.append(Stair(
-                id=f.id, polygon=poly, direction=f.direction, total_rise=total,
+                id=f.id, polygon=f.polygon, direction=f.direction, turn=f.turn, total_rise=total,
                 rise_param=None if rise_p is None else Measured(
                     value=rise_p, source="user_provided" if "stair_rise" in given else "defaulted"),
                 run_param=None if run_p is None else Measured(
@@ -1900,7 +2218,7 @@ def read_dxf(
     floor_polys = [Polygon(b.polygon) for b in boundaries]
     hard_solids = ([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
                    + [Polygon(b.polygon) for b in balconies] + [Polygon(r.polygon) for r in ramps]
-                   + [Polygon(c.polygon) if c.shape == "rect" else Point(c.centre).buffer(c.radius.value) for c in columns])
+                   + [Polygon(c.polygon) if c.polygon else Point(c.centre).buffer(c.radius.value) for c in columns])
     if not roof and given.get("roof_type") == "terrace" and not any(not s.roof_id for s in stairs) \
             and not (boundaries and ceil_h is not None and slab_param):
         issues.append(Issue(
@@ -1967,7 +2285,8 @@ def read_dxf(
             for b in boundaries
         ]
     if paired:  # spaces the walls enclose that no floor outline covers get no slab and no walking surface
-        floors_union = unary_union([Polygon(b.polygon) for b in boundaries]) if boundaries else Polygon()
+        # grown: beside turned walls an outline and its floor differ by coordinate noise along the whole edge
+        floors_union = unary_union([Polygon(b.polygon) for b in boundaries]).buffer(settings.diagonal_tol_mm, join_style="mitre")
         bare = [
             h for o in wall_outlines([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces], settings)
             for h in o.holes if Polygon(h).difference(floors_union).area > 1.0  # mm2: below that is float noise
@@ -2044,7 +2363,20 @@ def read_dxf(
         issues += build_facade(floor, True, settings).issues  # a floor read alone is its building's lowest, as the GLB export sees it
     if inferred_walls or reading.source:  # a drawing read as drawn keeps one issue per finding
         issues = _aggregate(issues, settings)
+    frame = [CheckFloor(floor_id=floor.id, scale=drawing_scale, offset=(ox, oy))]
+    if blank:
+        check = Check(floors=frame, reason="This floor was traced by hand, so there is no drawing to compare it with.")
+    elif scale_from_user:  # the document is our own conversion: it cannot disprove what the conversion lost
+        check = Check(floors=frame, reason="A PDF or picture has no wall layers to compare the model with.")
+    else:
+        check = check_drawing(
+            doc, floor, scale=drawing_scale, offset=(ox, oy), handles=only, elsewhere=scope.others if scope else (),
+            read_by_shape=inferred_walls,
+            wall_layers={strip_floor_prefix(s.layer, settings) for s in auto.segments} if inferred_walls else wall_layers,
+            opening_layers=opening_kind, scale_proven=from_user, slabs_wanted=bool(slab_param), issues=issues, edits=edits,
+            settings=settings)
     return Project(
         **project, buildings=[Building(id="bldg-0", floors=[floor])], issues=issues,
         parameters=parameters,
+        check=check,
     )

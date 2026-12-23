@@ -6,6 +6,7 @@ import { deleteAccount, EXPORT_URL, logout, me, MIN_PASSWORD, sendReauthCode, up
 import { RetryNotice } from "./RequireAuth";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Hint } from "./Hint";
+import { StoredUploads } from "./StoredUploads";
 import styles from "./profile.module.css";
 
 type Msg = { ok: boolean; text: string };
@@ -35,7 +36,7 @@ export function ProfileForm() {
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    me().then((r) => {
+    void me().then((r) => {
       if (!r.ok) return setLoadError(r.message);
       setUser(r);
       setName(r.display_name);
@@ -103,7 +104,7 @@ export function ProfileForm() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save("name", { display_name: name.trim() }, "Name updated.");
+            void save("name", { display_name: name.trim() }, "Name updated.");
           }}
         >
           <h2>Your name</h2>
@@ -117,7 +118,7 @@ export function ProfileForm() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save("pw", { current_password: pw.current || undefined, new_password: pw.next, code: code || undefined }, user.has_password ? "Password changed." : "Password set.");
+            void save("pw", { current_password: pw.current || undefined, new_password: pw.next, code: code || undefined }, user.has_password ? "Password changed." : "Password set.");
           }}
         >
           <h2>{user.has_password ? "Change password" : "Set a password"}</h2>
@@ -149,6 +150,7 @@ export function ProfileForm() {
             <Hint text="Also withdraws your consent. Drawings you added to other people's projects stay with those projects." />
           </span>
         </section>
+        <StoredUploads />
         <section className={styles.end}>
           <h2>This session</h2>
           <button

@@ -50,7 +50,8 @@ def _plug_world(seed):
             gap = rnd.choice([300.0, 400.0])
             if rnd.random() < 0.6:  # a wall of its own whose two faces are the end caps of its neighbours
                 s1, s2 = _seg(f"c{n}", (x + length, y - 100), (x + length, y + 100)), _seg(f"d{n}", (x + length + gap, y - 100), (x + length + gap, y + 100))
-                walls.append(PairedWall(f"p{n}", (x + length, y), (x + length + gap, y), 200.0, (s1, s2)))
+                mid = x + length + gap / 2
+                walls.append(PairedWall(f"p{n}", (mid, y - 100), (mid, y + 100), gap, (s1, s2)))
                 n += 1
             x += length + gap
     return walls
@@ -76,13 +77,9 @@ def _plugs_reference(walls, tol):
 def test_plugs_equal_the_triple_loop():
     for seed in range(4):
         walls = _plug_world(seed)
-        got = [(i.sources[0].entity_handle,) for i in _plugs(walls, TOL)]
         ref = _plugs_reference(walls, TOL)
         assert ref, "the world must contain jamb pairs"
-        assert [i.sources for i in _plugs(walls, TOL)] == [
-            [r for w in (next(x for x in walls if x.id == pid), next(x for x in walls if x.id == a), next(x for x in walls if x.id == b)) for r in _refs([w])]
-            for pid, a, b, _ in ref]
-        assert len(got) == len(ref)
+        assert [(p.id, g.a.id, g.b.id) for p, g, _ in _plugs(walls, [], [], TOL)] == [(p, a, b) for p, a, b, _ in ref]
 
 
 def _random_grid_walls(seed):

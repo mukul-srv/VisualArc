@@ -103,6 +103,8 @@ def _thousands(text: str) -> str:
 
 
 def _stated_mm(text: str) -> float | None:
+    if len(text) > 100:  # a stated size is short; bounds the regexes
+        return None
     text = _thousands(text)
     if m := _FEET.match(text):
         return int(m[1]) * UNIT_MM["ft"] + float(m[2] or 0) * UNIT_MM["in"]
@@ -186,7 +188,7 @@ def _wall_cue(segments: list[Segment], unit_mm: float, treads: set[tuple]) -> li
         for i, (c, lo, hi) in enumerate(lines):
             for other, a, b in lines[i + 1:i + 1 + T.max_scan]:  # the nearest line facing this one
                 d, shared = other - c, min(hi, b) - max(lo, a)
-                if d > reach:
+                if d > reach * (1 + 1e-9):  # rounding must not decide a wall at the limit: it differs per drawing unit
                     break
                 if d > 0 and shared >= T.wall_overlap_per_thickness * d:
                     pairs.append((d, shared))
@@ -274,7 +276,7 @@ def _gap_cue(segments: list[Segment], unit_mm: float) -> list[Candidate]:
 
 def _room_size(text: str) -> tuple[float, float] | None:
     """The two sides (mm) a room label states, e.g. 15 x 20, 14'2" x 18'-6", 3.6 x 4.2 m."""
-    if not (m := _ROOM.match(text.translate(_PRIMES))):
+    if len(text) > 100 or not (m := _ROOM.match(text.translate(_PRIMES))):
         return None
     a, b = m[1].strip(), m[2].strip()
     unit = re.search(r"(mm|cm|m|ft)$", b, re.IGNORECASE)  # "3.6 x 4.2 m": one suffix for both

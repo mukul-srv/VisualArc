@@ -1,3 +1,5 @@
+import { parseCheck, type CheckState } from "./findings";
+import { trimTrailingSlashes } from "./slashes";
 import { parseFurnishAs, type FurnishMap } from "./furnish-as";
 import { parseFurniture, type FurnitureMap } from "./furniture-edits";
 import { parseMaterials } from "./material-library";
@@ -23,7 +25,7 @@ export const can = (role: Role) => ({
   edit: role !== "viewer",
   manage: role === "owner",
 });
-export type Manifest = { id: string; name: string; floors: Floor[]; role?: Role; materials?: Record<string, string>; lighting?: SiteLighting; lightingDropped?: number; furnish_as?: FurnishMap; furniture?: FurnitureMap; viewpoints?: Viewpoint[] }; // materials: "<floor>/<element>" -> library id
+export type Manifest = { id: string; name: string; floors: Floor[]; check?: CheckState; role?: Role; materials?: Record<string, string>; lighting?: SiteLighting; lightingDropped?: number; furnish_as?: FurnishMap; furniture?: FurnitureMap; viewpoints?: Viewpoint[] }; // materials: "<floor>/<element>" -> library id
 
 const HEX32 = /^[0-9a-f]{32}$/;
 const PROVENANCES = ["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"];
@@ -44,7 +46,7 @@ export function parseManifest(x: unknown): Manifest | null {
       return null;
   }
   const role = ["owner", "editor", "viewer"].includes(m.role as string) ? { role: m.role } : {};
-  return { id: m.id, name: m.name, floors: m.floors, ...role, ...(m.materials ? { materials: parseMaterials(m.materials) } : {}), ...lightingPart(m.lighting), ...(m.furnish_as ? { furnish_as: parseFurnishAs(m.furnish_as) } : {}), ...(m.furniture ? { furniture: parseFurniture(m.furniture) } : {}), ...(m.viewpoints ? { viewpoints: parseViewpoints(m.viewpoints) } : {}) };
+  return { id: m.id, name: m.name, floors: m.floors, ...(m.floors.length ? { check: parseCheck(m.check) } : {}), ...role, ...(m.materials ? { materials: parseMaterials(m.materials) } : {}), ...lightingPart(m.lighting), ...(m.furnish_as ? { furnish_as: parseFurnishAs(m.furnish_as) } : {}), ...(m.furniture ? { furniture: parseFurniture(m.furniture) } : {}), ...(m.viewpoints ? { viewpoints: parseViewpoints(m.viewpoints) } : {}) };
 }
 
 const lightingPart = (x: unknown) => {
@@ -71,4 +73,4 @@ export const pickFloor = (m: Manifest, floorId: string | null): Floor | null =>
 export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** The full read-only share URL: nothing after the token, so a pasted link never picks up punctuation. */
-export const shareLink = (origin: string, projectId: string, token: string) => `${origin.replace(/\/+$/, "")}${viewerUrl(projectId, undefined, undefined, token)}`;
+export const shareLink = (origin: string, projectId: string, token: string) => `${trimTrailingSlashes(origin)}${viewerUrl(projectId, undefined, undefined, token)}`;

@@ -1,4 +1,5 @@
 import dataclasses
+import re
 from pathlib import Path
 
 import ezdxf
@@ -6,7 +7,7 @@ import pytest
 
 from api.engine.adapters.dxf.reader import InputError, read_dxf
 from api.engine.geometry2d.walls import Segment, pair_walls
-from api.engine.settings import DEFAULTS, Settings
+from api.engine.settings import CHECK, DEFAULTS, SCALE, Settings
 
 
 def dict_preset(wall, ceiling, door, window, sill, f2f, slab, roof, pitch, railing):
@@ -98,6 +99,7 @@ def test_defaults_match_document_08():
         "frame_min_segments": 5,
         "auto_walls_max_floor_prefixes": 1,
         "merge_across_layers": False,
+        "drawn_outlines": frozenset(),  # set by the reader for walls drawn as closed outlines
         "trace_jitter_share": 0.2,
         "trace_axis_tol_deg": 2.0,
         "trace_jitter_mm": (15.0, 30.0),
@@ -113,7 +115,12 @@ def test_defaults_match_document_08():
         "complete_virtual_max_mm": 1500.0,
         "close_rooms_when_none": True,
         "room_seed_closing_mm": (100.0, 200.0, 350.0, 450.0),
+        "room_void_area_m2": 0.1,
         "room_seed_area_m2": (2.0, 60.0),
+        "room_corridor_ratio": 2.0,
+        "room_outline_share": 0.9,
+        "room_outline_rooms_min": 2,
+        "room_outline_words": ("AREA", "ROOM", "SPACE", "ZONE", "RAUM"),
         "perception_max_segments": 20000,
         "perception_max_wall_lines": 2000,
         "auto_window_attempts": 6,
@@ -231,7 +238,10 @@ def test_defaults_match_document_08():
             ("PUERYVENTA", "door or window"), ("PUERTA", "door"), ("VENTANA", "window"), ("MURO", "wall"),
             ("DOOR", "door"), ("WINDOW", "window"), ("FENSTER", "window"), ("DØR", "door"),
             ("VINDUE", "window"), ("TÜR", "door"), ("ESQUADRIA", "door or window"), ("JANELA", "window"),
-            ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"),
+            ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"), ("A-WIND", "window"),
+            ("DUVAR", "wall"), ("KAPI", "door"), ("PENCERE", "window"), ("WAND", "wall"), ("WÄNDE", "wall"), ("WAENDE", "wall"),
+            ("MAUER", "wall"), ("CLOISON", "wall"), ("FENETRE", "window"), ("FENÊTRE", "window"), ("PARETE", "wall"), ("PARETI", "wall"),
+            ("FINESTR", "window"), ("СТЕН", "wall"), ("ДВЕР", "door"), ("ОКН", "window"),
         ),
         "plan_overlay_max_segments": 6000,
         "edit_match_tolerance_mm": 1.0,
@@ -241,6 +251,7 @@ def test_defaults_match_document_08():
         "diagonal_walls": True,
         "diagonal_angle_tol_deg": 0.05,
         "diagonal_tol_mm": 1.0,
+        "round_off_mm": 0.01,
         "arc_chord_sagitta_mm": 5.0,
         "arc_max_chords": 128,
         "arc_max_radius_mm": 1e9,
@@ -262,6 +273,7 @@ def test_defaults_match_document_08():
         "block_rel_tolerance": 0.10,
         "role_face_tolerance_mm": 1.0,
         "tolerance_mm": 1e-6,
+        "coordinate_noise_mm": 0.0025,
         "ifc_snap_mm": 0.5,
         "ifc_rect_fill": 0.98,
         "ifc_circle_fill": 0.97,
@@ -294,15 +306,21 @@ def test_defaults_match_document_08():
         "raster_snap_factor": 1.0,
         "max_ifc_elements": 2000,
         "max_parsers": 2,
+        "max_parsers_per_user": 1,
         "parser_timeout_s": 120.0,
         "parser_memory_bytes": 2 * 1024**3,
         "parser_result_max_bytes": 16 * 1024**2,
         "parser_wait_s": 5.0,
+        "parser_own_wait_s": 30.0,
+        "parser_own_queue": 4,
+        "parser_queue_total": 16,
         "max_entities": 20000,
         "max_wall_segments": 600,
         "max_opening_markers": 120,
         "max_block_expansion": 100_000,
         "max_block_depth": 8,
+        "max_risers": 200,
+        "terrace_max_cells": 40_000,
         "unmapped_ref_cap": 20,
         "floor_prefix_pattern": r"^(L\d+)\|",
         "floor_gap_mm": 5000.0,
@@ -343,6 +361,29 @@ def test_defaults_match_document_08():
             ("opening_glass", ("#9fd0e6", 0.1)),
             ("ceiling", ("#f4f4f0", 0.95)),
         ),
+        "check_tolerance_mm": 1.0,
+        "wall_min_size_mm": 1.0,
+        "floor_repair_rel_tol": 0.01,
+        "hidden_version_share": 0.3,
+        "hidden_version_reach": 0.001,
+        "plan_block_min_share": 0.25,
+        "plan_block_min_side_mm": 2000.0,
+        "plan_overlaid_share": 0.5,
+        "opening_marker_reach_mm": 300.0,
+        "opening_marker_turn_deg": 5.0,
+        "read_symbols": True,
+        "door_leaf_mm": (350.0, 1450.0),
+        "symbol_second_leaf_mm": 250.0,
+        "symbol_wide_swing_deg": 185.0,
+        "symbol_oval_ratio": 0.5, "symbol_fill_ratio": 0.8,
+        "symbol_reach_mm": 100.0,
+        "symbol_width_mm": (400.0, 6000.0),
+        "symbol_arc_min_deg": 20.0,
+        "symbol_arc_min_points": 6,
+        "symbol_panel_mm": (10.0, 60.0),
+        "symbol_slider_door_mm": 1700.0,
+        "symbol_dashes": (3, 0.8),
+        "symbol_panel_share": (0.35, 1.1, 0.2, 0.75),
     }
     with pytest.raises(dataclasses.FrozenInstanceError):
         DEFAULTS.tolerance_mm = 1.0
@@ -360,6 +401,22 @@ def test_defaults_match_document_08():
 def test_invalid_opening_defaults_rejected(bad):
     with pytest.raises(ValueError):
         Settings(**bad)
+
+
+def test_scale_thresholds_for_a_wrong_header():
+    assert (SCALE.min_unanimous_dimensions, SCALE.min_dimensions) == (2, 3)
+
+
+def test_check_thresholds_for_quiet_layers():
+    assert CHECK.service_words == ("EQUIPMENT", "MECHANICAL", "ELECTRICAL")
+    assert CHECK.hand_middle_ratio == 0.1
+    assert (CHECK.view_reach_mm, CHECK.service_layer_pattern) == (3000.0, r"^[EMP]-")
+    assert {"ELEV", "SECT", "DETL"} <= set(CHECK.view_words) and {"MESA", "BIRÔ", "SHELF"} <= set(CHECK.furniture_words)
+    assert re.match(CHECK.constraint_pattern, "iWALL4=iWALL1") and not re.match(CHECK.constraint_pattern, "d1=1500")
+    assert CHECK.garage_min_mm == 2400.0 and CHECK.door_mm == (500.0, 2000.0) and CHECK.crossings_max == 20_000
+    assert (CHECK.square_ratio, CHECK.part_min_mm) == (1.25, 900.0)
+    assert CHECK.overhead_words == (
+        "AREA", "OVHD", "OVERHEAD", "CLNG", "CEILING", "ELEC", "POWR", "HVAC", "LITE", "LIGHT", "MECH", "PLUMB")
 
 
 def _wall(thickness, dy=0.0):
@@ -397,8 +454,8 @@ def _dxf(tmp_path: Path, wall_layer: str, notes: int = 0) -> Path:
     msp = doc.modelspace()
     for a, b in [((0, 0), (1000, 0)), ((0, 200), (1000, 200))]:
         msp.add_line(a, b, dxfattribs={"layer": wall_layer})
-    for _ in range(notes):
-        msp.add_line((0, 900), (10, 900), dxfattribs={"layer": "NOTES"})
+    for n in range(notes):  # apart: an exact copy counts once
+        msp.add_line((0, 900 + n), (10, 900 + n), dxfattribs={"layer": "NOTES"})
     path = tmp_path / "t.dxf"
     doc.saveas(path)
     return path

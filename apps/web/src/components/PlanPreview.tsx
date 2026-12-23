@@ -14,7 +14,7 @@ export function PlanPreview({ projectId, version, floors, floorId }: { projectId
     const seen = new IntersectionObserver(([e]) => {
       if (!e.isIntersecting) return;
       seen.disconnect();
-      planPreview(projectId, version, floorId).then((p) => live && setGot(p));
+      void planPreview(projectId, version, floorId).then((p) => live && setGot(p));
     });
     seen.observe(box.current!);
     return () => {

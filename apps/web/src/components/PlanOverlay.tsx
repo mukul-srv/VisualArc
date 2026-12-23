@@ -21,7 +21,7 @@ export function PlanOverlay({ projectId = "", floors = [], share, overlay }: { p
   useEffect(() => {
     if (!floorId || overlay) return;
     let live = true;
-    getPlanOverlay(projectId, floorId, fetch, share).then((r) => {
+    void getPlanOverlay(projectId, floorId, fetch, share).then((r) => {
       if (!live) return;
       if (r.ok) {
         setData(r.overlay);

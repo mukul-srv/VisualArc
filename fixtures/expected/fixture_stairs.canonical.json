@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.18.0",
+  "schema_version": "0.22.0",
   "id": "fixture_stairs",
   "units": "mm",
   "source_file": "fixture_stairs.dxf",
@@ -463,6 +463,7 @@
                 ]
               ],
               "direction": "+x",
+              "turn": 0.0,
               "total_rise": {
                 "value": 3200.0,
                 "unit": "mm",
@@ -600,6 +601,7 @@
                 ]
               ],
               "direction": "+x",
+              "turn": 0.0,
               "rise": {
                 "value": 3200.0,
                 "unit": "mm",
@@ -777,5 +779,50 @@
       "unit": "mm",
       "source": "defaulted"
     }
+  },
+  "check": {
+    "completed": true,
+    "findings": [
+      {
+        "code": "reader_note",
+        "message": "ramp-001: rises 3200 mm (ceiling + slab, a full floor) over 4750 mm = 1:1.5, steeper than the 1:12 limit; built as drawn",
+        "floor_id": "floor-0",
+        "position": [
+          2825.0,
+          2500.0
+        ],
+        "sources": [
+          {
+            "format": "dxf",
+            "layer": "A-FLOR-RAMP",
+            "entity_handle": "3E"
+          },
+          {
+            "format": "dxf",
+            "layer": "A-FLOR-RAMP",
+            "entity_handle": "3F"
+          }
+        ]
+      },
+      {
+        "code": "scale_not_proven",
+        "message": "Nothing in the drawing proves its real size. Confirm one length.",
+        "floor_id": "floor-0",
+        "position": null,
+        "sources": []
+      }
+    ],
+    "reason": null,
+    "floors": [
+      {
+        "floor_id": "floor-0",
+        "scale": 1.0,
+        "offset": [
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "status": "to_check"
   }
 }

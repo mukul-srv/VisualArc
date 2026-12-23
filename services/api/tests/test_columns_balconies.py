@@ -7,6 +7,7 @@ import ezdxf
 import pytest
 from fastapi.testclient import TestClient
 from jobhelp import add_floor
+from shapely.geometry import Polygon
 
 from api import jobs
 from api.engine.adapters.dxf.reader import read_dxf
@@ -101,13 +102,29 @@ def _codes(p):
     return [i.code for i in p.issues]
 
 
+def test_a_column_of_any_straight_sided_outline_is_built(tmp_path):
+    turned = [(1000, 1000), (1200, 1100), (1100, 1300), (900, 1200)]
+    ell = [(2000, 1000), (2600, 1000), (2600, 1200), (2200, 1200), (2200, 1600), (2000, 1600)]
+    hexagon = [(3400 + 200 * math.cos(math.radians(a)), 1500 + 200 * math.sin(math.radians(a))) for a in range(10, 370, 60)]
+    midpoint = [(1000, 2000), (1150, 2000), (1300, 2000), (1300, 2300), (1000, 2300)]  # a rectangle with a spare vertex
+    outlines = [turned, ell, hexagon, midpoint]
+    p = _plan(tmp_path, cols=[(c, True) for c in outlines])
+    assert "invalid_column" not in _codes(p)
+    made = sorted(_floor(p).columns, key=lambda c: outlines.index(min(outlines, key=lambda o: Polygon(o).distance(Polygon(c.polygon)))))
+    assert [c.shape for c in made] == ["rect", "polygon", "polygon", "rect"]
+    meshes = build_meshes(_floor(p))
+    for c, drawn in zip(made, outlines, strict=True):
+        assert Polygon(c.polygon).symmetric_difference(Polygon(drawn)).area < 1e-3
+        assert meshes[c.id].is_watertight and meshes[c.id].volume == pytest.approx(Polygon(drawn).area * 3000)
+
+
 def test_unsupported_columns_and_balconies_are_reported_not_dropped(tmp_path):
-    rotated = [(1000, 1000), (1200, 1100), (1100, 1300), (900, 1200)]
-    triangle = [(1000, 1000), (1300, 1000), (1000, 1300)]
+    crossed = [(1000, 1000), (1300, 1300), (1300, 1000), (1000, 1300)]
+    flat = [(1000, 1000), (1300, 1000), (1600, 1000)]
     open_rect = [(1000, 1000), (1300, 1000), (1300, 1300), (1000, 1300)]
     p = _plan(
         tmp_path,
-        cols=[(rotated, True), (triangle, True), (open_rect, False)],
+        cols=[(crossed, True), (flat, True), (open_rect, False)],
         balc=[([(0, 0), (500, 0), (500, 500)], False)],
     )
     assert _codes(p).count("invalid_column") == 3 and not _floor(p).columns

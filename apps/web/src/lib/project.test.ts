@@ -17,7 +17,8 @@ test("sortFloors orders by elevation without mutating", () => {
 
 test("parseManifest accepts a valid manifest and rejects malformed ones", () => {
   const ok = { id: g("b"), name: "House", floors: [floor("floor-0", 0)] };
-  expect(parseManifest(ok)).toEqual(ok);
+  expect(parseManifest(ok)).toEqual({ ...ok, check: { status: "not_checked", open: 0, confirmed: 0 } }); // no check: never shown as checked
+  expect(parseManifest({ ...ok, floors: [] })).not.toHaveProperty("check");
   expect(parseManifest(null)).toBeNull();
   expect(parseManifest({ ...ok, floors: "x" })).toBeNull();
   expect(parseManifest({ ...ok, floors: [{ ...floor("f", 0), generation_id: "../x" }] })).toBeNull();

@@ -13,5 +13,5 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
-// pages only: not the API proxy, build assets or files in public/
-export const config = { matcher: "/((?!api/|_next/static|_next/image|.*\\.).*)" };
+// pages only: not the API proxy, build assets or known static file types in public/ (a dotted page path still gets the CSP)
+export const config = { matcher: "/((?!api/|_next/static|_next/image|.*\\.(?:glb|jpg|jpeg|png|webp|svg|ico|js|json|md|txt|wasm|css|map|woff2?)$).*)" };

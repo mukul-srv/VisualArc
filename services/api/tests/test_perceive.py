@@ -1,11 +1,15 @@
 """Layer-agnostic walls (engine/perceive/): a synthetic plan on a layer whose name says nothing."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import ezdxf
+import pytest
 
 from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.check_drawing import _Run
 from api.engine.conventions import resolve
+from api.engine.settings import DEFAULTS
 
 H = {"wall_height": 2700, "ceiling_height": 2700}
 LAYER = "SCAN_PAGE_1"
@@ -110,6 +114,7 @@ def test_wall_layers_of_two_states_are_read_one_at_a_time(tmp_path):
     assert len({w.thickness.value for w in floor.walls}) == 1 and len(floor.rooms) == 1
     note = _issue(p, "layer_states_separated")
     assert "OLD_WALLS" in note.message and "NEW_WALLS" in note.message  # the one left out is named too
+    assert ("the NEW state was used" in note.message) != ("the OLD state was used" in note.message)
 
 
 def test_cut_wall_hatching_infers_the_face_the_drawing_leaves_out():
@@ -182,3 +187,99 @@ def test_a_hatched_plan_is_read_by_its_hatching_when_other_lines_hide_its_walls(
     assert len(floor.rooms) == 1 and len(floor.walls) == 4
     assert _issue(p, "walls_from_hatching")
     assert "lone hatched strip" in _issue(p, "noise_segments_skipped").message
+
+
+@pytest.mark.parametrize("layer, says_wall", [("A-DUVAR", True), ("WAENDE", True), ("A-WALL-E-N", True), ("СТЕНЫ", True), (LAYER, False)])
+def test_a_layer_named_wall_in_any_language_is_read_alone_and_not_asked_about(tmp_path, layer, says_wall):
+    path = _plan(tmp_path, layer=layer)
+    doc = ezdxf.readfile(path)
+    for y in (6000, 6150):  # a double line of the grid, on a layer whose name says nothing
+        doc.modelspace().add_line((-1000, y), (7000, y), dxfattribs={"layer": "PRJ_7"})
+    doc.saveas(path)
+    p = read_dxf(path, **H)
+    codes = {f.code for f in p.check.findings}
+    assert (len(p.buildings[0].floors[0].walls) == 4) == says_wall
+    assert ("walls_read_by_shape" not in codes) == says_wall
+    assert "wall_like_lines_unread" in codes or not says_wall  # what was left out is still named
+
+
+def _house(tmp_path: Path, extra, layer: str = "WALLS") -> Path:
+    """An 8 x 5 m house with 200 mm walls on `layer` and its two dimensions; `extra(msp)` draws the rest."""
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for a, b, c, d in ((0, 0, 8000, 5000), (200, 200, 7800, 4800)):
+        msp.add_lwpolyline([(a, b), (c, b), (c, d), (a, d)], close=True, dxfattribs={"layer": layer})
+    for a in ({"base": (0, -1000), "p1": (0, 0), "p2": (8000, 0)}, {"base": (-1000, 0), "p1": (0, 0), "p2": (0, 5000), "angle": 90}):
+        msp.add_linear_dim(**a, dxfattribs={"layer": "A-ANNO-DIMS"}, override={"dimtxt": 150, "dimdec": 0}).render()
+    extra(msp)
+    path = tmp_path / "house.dxf"
+    doc.saveas(path)
+    return path
+
+
+def _partition(layer):
+    def draw(msp):
+        for x in (4000, 4100):
+            msp.add_line((x, 200), (x, 4800), dxfattribs={"layer": layer})
+    return draw
+
+
+@pytest.mark.parametrize("other, sure", [("WALLS", True), ("WALLS-INT", True), ("EXTERNAL WALLS", True),
+                                         ("INNENWÄNDE", True), ("HOUSE$0$WALLS", True), ("PAREDES EXTERNAS", True), ("WALL 200MM", True),
+                                         ("СТЕНЫ НАРУЖНЫЕ", True), ("HOUSE$0$WALLS-DEMO", False), ("WALLS-DEMO", False), ("WANDSCHRANK", False),
+                                         ("НАСТЕННЫЕ СВЕТИЛЬНИКИ", False)])
+def test_a_layer_name_that_says_more_than_wall_is_asked_about(tmp_path, other, sure):
+    p = read_dxf(_house(tmp_path, _partition(other)), **H)
+    assert len(p.buildings[0].floors[0].rooms) == 2
+    assert ("walls_read_by_shape" not in {f.code for f in p.check.findings}) == sure
+    assert (p.check.status == "checked") == sure
+
+
+def test_a_cupboard_on_a_layer_named_like_a_wall_does_not_replace_the_walls(tmp_path):
+    def cupboard(msp):
+        msp.add_lwpolyline([(1000, 200), (3800, 200), (3800, 650), (1000, 650)], close=True, dxfattribs={"layer": "WANDSCHRANK"})
+    p = read_dxf(_house(tmp_path, cupboard, layer="PLAN"), **H)
+    assert len(p.buildings[0].floors[0].rooms) == 1 and p.check.status == "to_check"
+
+
+@pytest.mark.parametrize("tick", [0, 40, 120])
+def test_a_loose_line_far_from_a_thick_corner_does_not_leave_it_open(tmp_path, tick):
+    doc = ezdxf.readfile(_house(tmp_path, lambda msp: None))
+    msp = doc.modelspace()
+    msp.delete_entity([e for e in msp.query("LWPOLYLINE")][1])
+    msp.add_lwpolyline([(1000, 300), (7700, 300), (7700, 4700), (300, 4700), (300, 1000), (1000, 1000)], close=True,
+                       dxfattribs={"layer": "WALLS"})
+    if tick:
+        msp.add_line((3000, 0), (3000, tick), dxfattribs={"layer": "WALLS"})
+    doc.saveas(tmp_path / "corner.dxf")
+    p = read_dxf(tmp_path / "corner.dxf", **H)
+    assert len(p.buildings[0].floors[0].rooms) == 1 and p.check.status == "checked"
+
+
+def test_a_ring_around_the_plot_does_not_join_walls_that_do_not_close(tmp_path):
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 5000), (0, 0), (8000, 0), (8000, 5000), (7800, 5000), (7800, 200), (200, 200), (200, 5000)], close=True,
+                       dxfattribs={"layer": "WALLS"})
+    for m in (4000, 4200):
+        msp.add_lwpolyline([(-m, -m), (8000 + m, -m), (8000 + m, 5000 + m), (-m, 5000 + m)], close=True, dxfattribs={"layer": "PLOT"})
+    doc.saveas(tmp_path / "plot.dxf")
+    walls = read_dxf(tmp_path / "plot.dxf", **H).buildings[0].floors[0].walls
+    assert len(walls) == 3 and all(0 <= x <= 8000 for w in walls for x in (w.centreline.start[0], w.centreline.end[0]))
+
+
+def test_a_room_name_that_wraps_in_its_column_names_the_room_it_stands_in(tmp_path):
+    def draw(msp):
+        for x in (1700, 1900):
+            msp.add_line((x, 200), (x, 4800), dxfattribs={"layer": "WALLS"})
+        msp.add_mtext("MASTER BEDROOM DRESSING", dxfattribs={
+            "layer": "A-ANNO-TEXT", "insert": (300, 2500), "char_height": 200, "width": 1300, "attachment_point": 1})
+    small, big = sorted(read_dxf(_house(tmp_path, draw), **H).buildings[0].floors[0].rooms, key=lambda r: min(r.polygon))
+    assert small.name == "MASTER BEDROOM DRESSING" != big.name
+
+
+def test_a_layer_named_after_both_doors_and_windows_claims_neither():
+    run = SimpleNamespace(layers={}, wall_layers=set(), opening_layers={}, s=DEFAULTS, annotation=lambda _: False)
+    assert [_Run.role(run, n) for n in ("KAPI-PENCERE", "PUERTAS-VENTANAS", "KAPI", "PENCERE")] == ["either", "either", "door", "window"]

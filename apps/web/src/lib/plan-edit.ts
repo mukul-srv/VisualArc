@@ -19,10 +19,10 @@ export const EDIT = {
 } as const;
 
 // --- ops: mirror services/api/src/api/engine/edits.py ----------------------------------------------------------
-export type Kind = "door" | "window";
+export type Kind = "door" | "window" | "opening"; // opening: an open passage, a hole from the floor up with no leaf or glass
 export type WallRef = { start: Pt; end: Pt; thickness: number; handles: string[] };
 export type OpeningRef = { kind: Kind; start: Pt; end: Pt; handles: string[] };
-export type OpSwing = { hinge: "start" | "end"; side: "left" | "right" }; // hinge/side against the op's own start -> end, y up
+export type OpSwing = { hinge: "start" | "end"; side: "left" | "right"; second_leaf?: number }; // hinge/side against the op's own start -> end, y up; second_leaf: a double door's other leaf, its share of the width
 type Dims = { height?: number; sill_height?: number; swing?: OpSwing }; // swing: doors only; omitted = keep the read one
 export type EditOp =
   | { op: "set_wall"; id: string; target: WallRef; start: Pt; end: Pt; thickness: number }
@@ -31,7 +31,8 @@ export type EditOp =
   | ({ op: "set_opening"; id: string; target: OpeningRef; kind: Kind; start: Pt; end: Pt } & Dims)
   | ({ op: "add_opening"; id: string; wall: WallRef; kind: Kind; start: Pt; end: Pt } & Dims)
   | { op: "remove_opening"; id: string; target: OpeningRef }
-  | { op: "rename_room"; id: string; point: Pt; name: string };
+  | { op: "rename_room"; id: string; point: Pt; name: string }
+  | { op: "ignore_finding"; id: string; code: string; message: string; position: Pt | null; handles: string[] }; // an answer to the drawing check: no geometry
 
 // --- the model the editor works on (from the plan overlay) -------------------------------------------------------
 export type EditWall = { id: string; start: Pt; end: Pt; thickness: number; handles: string[]; provenance: string };
@@ -46,24 +47,27 @@ const unit = (a: Pt, b: Pt): Pt => {
 };
 const TOWARD: Record<string, Pt> = { "+x": [1, 0], "-x": [-1, 0], "+y": [0, 1], "-y": [0, -1] };
 /** A read swing as hinge and side against the span's start -> end (y up); null when it is unknown or unreadable. */
-export function swingOf(start: Pt, end: Pt, s?: { hinge: "start" | "end"; opens_toward?: string | null; side?: "left" | "right" | null } | null): OpSwing | null {
+export function swingOf(start: Pt, end: Pt, s?: { hinge: "start" | "end"; opens_toward?: string | null; side?: "left" | "right" | null; second_leaf?: number | null } | null): OpSwing | null {
   if (!s) return null;
-  if (s.side) return { hinge: s.hinge, side: s.side };
+  const two = s.second_leaf ? { second_leaf: s.second_leaf } : {};
+  if (s.side) return { hinge: s.hinge, side: s.side, ...two };
   const t = s.opens_toward && Object.hasOwn(TOWARD, s.opens_toward) ? TOWARD[s.opens_toward] : null;
   const d = unit(start, end);
-  return t ? { hinge: s.hinge, side: d[0] * t[1] - d[1] * t[0] > 0 ? "left" : "right" } : null;
+  return t ? { hinge: s.hinge, side: d[0] * t[1] - d[1] * t[0] > 0 ? "left" : "right", ...two } : null;
 }
 /** The same door with its hinge on the other jamb (still opening to the same side of the wall) or opening to the other side. */
 export const flippedSwing = (s: OpSwing, which: "hinge" | "side"): OpSwing =>
   which === "hinge" ? { ...s, hinge: s.hinge === "start" ? "end" : "start" } : { ...s, side: s.side === "left" ? "right" : "left" };
 
-/** A door's plan symbol: the hinge, the closed leaf's free end, the open leaf's free end and the arc between (plan mm). */
-export function doorSymbol(o: Pick<EditOpening, "start" | "end" | "swing">, steps = 12): { hinge: Pt; closed: Pt; open: Pt; arc: Pt[] } | null {
-  if (!o.swing) return null;
-  const len = lengthOf(o.start, o.end);
+/** A door's plan symbol: the hinge, the closed leaf's free end, the open leaf's free end and the arc between (plan mm).
+ *  `second`: of a double door's second leaf, null when there is none. */
+export function doorSymbol(o: Pick<EditOpening, "start" | "end" | "swing">, second = false, steps = 12): { hinge: Pt; closed: Pt; open: Pt; arc: Pt[] } | null {
+  const share = o.swing?.second_leaf ?? 0;
+  if (!o.swing || (second && !share)) return null;
+  const len = lengthOf(o.start, o.end) * (second ? share : 1 - share);
   if (!len) return null;
   const d = unit(o.start, o.end);
-  const atStart = o.swing.hinge === "start";
+  const atStart = (o.swing.hinge === "start") !== second;
   const hinge = atStart ? o.start : o.end;
   const u: Pt = atStart ? d : [-d[0], -d[1]]; // hinge -> free end
   const n: Pt = o.swing.side === "left" ? [-d[1], d[0]] : [d[1], -d[0]]; // the side it opens to
@@ -307,11 +311,14 @@ export const setWallOp = (id: string, w: EditWall, g: Geom, thickness = w.thickn
 export const addWallOp = (id: string, start: Pt, end: Pt, thickness: number = EDIT.defaultThicknessMm): EditOp | null =>
   lengthOf(start, end) >= EDIT.minWallMm && thickness > 0 ? { op: "add_wall", id, start, end, thickness } : null;
 export const removeWallOp = (id: string, w: EditWall): EditOp => ({ op: "remove_wall", id, target: wallRef(w) });
-export const setOpeningOp = (id: string, o: EditOpening, patch: Partial<Geom> & { kind?: Kind } & Dims = {}): EditOp => ({
-  op: "set_opening", id, target: openingRef(o), kind: patch.kind ?? o.kind, start: patch.start ?? o.start, end: patch.end ?? o.end,
-  ...(patch.height === undefined ? {} : { height: patch.height }), ...(patch.sill_height === undefined ? {} : { sill_height: patch.sill_height }),
-  ...(patch.swing === undefined ? {} : { swing: patch.swing }),
-});
+export const setOpeningOp = (id: string, o: EditOpening, patch: Partial<Geom> & { kind?: Kind } & Dims = {}): EditOp => {
+  const kind = patch.kind ?? o.kind, open = kind === "opening"; // the server refuses a sill or a swing on an open passage
+  return {
+    op: "set_opening", id, target: openingRef(o), kind, start: patch.start ?? o.start, end: patch.end ?? o.end,
+    ...(patch.height === undefined ? {} : { height: patch.height }), ...(open || patch.sill_height === undefined ? {} : { sill_height: patch.sill_height }),
+    ...(open || patch.swing === undefined ? {} : { swing: patch.swing }),
+  };
+};
 export const removeOpeningOp = (id: string, o: EditOpening): EditOp => ({ op: "remove_opening", id, target: openingRef(o) });
 export const renameRoomOp = (id: string, r: EditRoom, name: string): EditOp | null =>
   name.trim() ? { op: "rename_room", id, point: r.label_point, name: name.trim() } : null;
@@ -353,9 +360,9 @@ export function dragOpeningOp(id: string, host: EditWall, kind: Kind, a: Pt, b: 
   return { op: "add_opening", id, wall: wallRef(host), kind, start: at(ax, s, c), end: at(ax, e, c), ...dims };
 }
 
-/** Height and sill fields of the tool (empty = the project's default, set by the server). Door sill is always 0. */
+/** Height and sill fields of the tool (empty = the project's default, set by the server). A door or open passage has its sill at 0. */
 export function openingDims(kind: Kind, height: string, sill: string): Parsed<Dims> {
-  const h = height.trim() === "" ? undefined : parse(height), s = sill.trim() === "" || kind === "door" ? undefined : parse(sill);
+  const h = height.trim() === "" ? undefined : parse(height), s = sill.trim() === "" || kind !== "window" ? undefined : parse(sill);
   if (h === null || s === null || (h !== undefined && !(h > 0)) || (s !== undefined && s < 0)) return { ok: false, error: "Height must be above 0 and the sill 0 or more." };
   return { ok: true, value: { ...(h === undefined ? {} : { height: h }), ...(kind === "door" ? { sill_height: 0 } : s === undefined ? {} : { sill_height: s }) } };
 }
@@ -422,14 +429,16 @@ export function applyOps(base: EditModel, ops: EditOp[]): EditModel {
       if (w) m = { ...m, walls: m.walls.filter((x) => x !== w), openings: m.openings.filter((o) => o.wall_id !== w.id) };
     } else if (op.op === "set_opening") {
       const o = matchOpening(m, op.target);
-      if (o) m = { ...m, openings: m.openings.map((x) => (x === o ? { ...o, kind: op.kind, start: op.start, end: op.end, width: lengthOf(op.start, op.end), height: op.height ?? o.height, sill: op.sill_height ?? o.sill, handles: [op.id], provenance: "user_modified", swing: op.swing ?? o.swing } : x)) };
+      // between a window and an open passage nothing of the old size fits: until the server answers, its default is not known
+      const swapped = o && o.kind !== op.kind && [o.kind, op.kind].every((k) => k !== "door");
+      if (o) m = { ...m, openings: m.openings.map((x) => (x === o ? { ...o, kind: op.kind, start: op.start, end: op.end, width: lengthOf(op.start, op.end), height: op.height ?? (swapped ? null : o.height), sill: op.kind === "opening" ? 0 : op.sill_height ?? (swapped ? null : o.sill), handles: [op.id], provenance: "user_modified", swing: op.kind === "opening" ? null : op.swing ?? o.swing } : x)) };
     } else if (op.op === "add_opening") {
       const host = matchWall(m, op.wall);
-      m = { ...m, openings: [...m.openings, { id: `new-${op.id}`, kind: op.kind, start: op.start, end: op.end, wall_id: host?.id ?? "", width: lengthOf(op.start, op.end), height: op.height ?? null, sill: op.sill_height ?? null, provenance: "user_modified", handles: [op.id], swing: op.swing ?? null }] };
+      m = { ...m, openings: [...m.openings, { id: `new-${op.id}`, kind: op.kind, start: op.start, end: op.end, wall_id: host?.id ?? "", width: lengthOf(op.start, op.end), height: op.height ?? null, sill: op.kind === "opening" ? 0 : op.sill_height ?? null, provenance: "user_modified", handles: [op.id], swing: op.swing ?? null }] };
     } else if (op.op === "remove_opening") {
       const o = matchOpening(m, op.target);
       if (o) m = { ...m, openings: m.openings.filter((x) => x !== o) };
-    } else {
+    } else if (op.op === "rename_room") {
       const r = m.rooms.find((x) => pointInPolygon(op.point, x.polygon));
       if (r) m = { ...m, rooms: m.rooms.map((x) => (x === r ? { ...r, name: op.name, name_source: "user_modified" } : x)) };
     }

@@ -86,8 +86,8 @@ def test_non_finite_bounded_height_rejected_on_generations(client):
 
 def test_blocking_issue_is_409_and_nothing_appended(client):
     pid = _pid(client)
-    r = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_openings.dxf"), "floor_name": "G",
-              "elevation": 0, "door_height": 9000},
+    r = add_floor(client, pid, json={"upload_id": _upload(client, "fixture_f.dxf"), "floor_name": "G",
+              "elevation": 0},  # two plans on one sheet, not split yet
     )
     assert r.status_code == 409 and r.json()["issues"]
     assert client.get(f"{P}/{pid}").json()["floors"] == []
@@ -253,8 +253,16 @@ def test_project_list_is_paged_in_sql_newest_first(client):
     full = client.get(P).json()
     mine = [p["id"] for p in full if p["id"] in ids]
     assert mine == ids[::-1]  # newest first
-    assert all({"id", "role", "name", "floor_count", "version", "updated_at", "thumbnail"} == set(p) for p in full)
+    assert all({"id", "role", "name", "floor_count", "version", "updated_at", "thumbnail", "check"} == set(p) for p in full)
     first = client.get(f"{P}?limit=1").json()
     assert [p["id"] for p in first] == [full[0]["id"]]
     assert [p["id"] for p in client.get(f"{P}?limit=1&offset=1").json()] == [full[1]["id"]]
     assert client.get(f"{P}?limit=0").status_code == 422 and client.get(f"{P}?limit=501").status_code == 422
+
+
+def test_pinned_versions_have_a_hard_cap(client, monkeypatch):
+    monkeypatch.setenv("MAX_PINNED_VERSIONS", "2")
+    pid = _pid(client)
+    assert _add(client, pid, floor="G").status_code == 201
+    r = _add(client, pid, floor="First", elev=3000)
+    assert r.status_code == 422 and "floor-set versions" in r.text

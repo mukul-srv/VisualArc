@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import * as THREE from "three";
-import { createFpsMeter, createWalker, walkFov } from "./walk-controller";
+import { createFpsMeter, createWalker, turnDirection, walkFov } from "./walk-controller";
 import { animate, buildDoors, DOOR } from "./doors";
 import { WALK } from "./walk";
 import { buildPiece } from "./furniture";
@@ -147,11 +147,11 @@ test("the fps meter reports each window and starts over after a pause", () => {
 });
 
 // the same floor, with a wall at z = -2 that has a 1 m doorway (plan y = 2000 mm) and its leaf
-function doorway() {
+function doorway(kind = "door") {
   const { root, wall } = room();
   root.remove(wall);
   root.userData.floorRoot = true;
-  const opening = { id: "d1", kind: "door", span: { start: [-500, 2000], end: [500, 2000] }, sill_height: { value: 0 }, height: { value: 2100 }, swing: { hinge: "start", opens_toward: "+y" } };
+  const opening = { id: "d1", kind, span: { start: [-500, 2000], end: [500, 2000] }, sill_height: { value: 0 }, height: { value: 2100 }, swing: { hinge: "start", opens_toward: "+y" } };
   const box = (w: number, x: number, d: number, userData: object) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, 2.1, d), new THREE.MeshStandardMaterial());
     m.position.set(x, 1.05, -2);
@@ -160,7 +160,7 @@ function doorway() {
   };
   box(2.5, -1.75, 0.2, { type: "wall", thickness: { value: 200 }, openings: [opening] });
   box(2.5, 1.75, 0.2, { type: "wall" });
-  box(1, 0, 0.04, { type: "opening_part", part: "leaf", opening });
+  if (kind === "door") box(1, 0, 0.04, { type: "opening_part", part: "leaf", opening });
   root.updateMatrixWorld(true);
   const doors = buildDoors(root);
   const camera = new THREE.PerspectiveCamera();
@@ -182,6 +182,14 @@ test("a tap on a closed door goes to the door, not into a walk", () => {
   run();
   expect(opened).toEqual(["d1"]);
   expect(walker.pos).toEqual(from);
+});
+
+test("a tap through an open passage walks through it", () => {
+  const { walker, opened, tap, run } = doorway("opening");
+  tap();
+  run();
+  expect(opened).toEqual([]);
+  expect(walker.pos!.z).toBeCloseTo(-2.8, 1);
 });
 
 test("a tap through an open doorway walks through it", () => {
@@ -357,4 +365,13 @@ test("left and right arrows turn in place, A and D strafe", () => {
   walker.keyDown("d");
   run(0.5);
   expect(walker.pos!.distanceTo(p)).toBeGreaterThan(0.1);
+});
+
+test("Q and the left arrow turn left; R and the right arrow turn right; both cancel", () => {
+  expect(turnDirection(new Set(["q"]))).toBe(1);
+  expect(turnDirection(new Set(["arrowleft"]))).toBe(1);
+  expect(turnDirection(new Set(["r"]))).toBe(-1);
+  expect(turnDirection(new Set(["arrowright"]))).toBe(-1);
+  expect(turnDirection(new Set(["q", "r"]))).toBe(0);
+  expect(turnDirection(new Set(["e"]))).toBe(0); // E opens doors
 });

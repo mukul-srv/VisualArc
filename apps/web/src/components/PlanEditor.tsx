@@ -19,6 +19,8 @@ import { API_BASE, canonicalUrl, glbUrl } from "../lib/api";
 import { calibrationScale, imageRect, planToPx, putCalibration, pxToPlan } from "../lib/underlay";
 import { onEditCommand } from "../lib/shell-events";
 import { InspectorPortal, useInShell, useReportIssues, useTabAnchor, useTabElement, useTabFocused } from "./shell/slots";
+import { answersFor, parseCheck, type Finding } from "../lib/findings";
+import { FindingPins, FindingsList } from "./PlanFindings";
 import { EditorToolbar, PlanInspector, type Tool } from "./PlanEditorParts";
 import { ProvenancePanel, useCanonical } from "./ProvenancePanel";
 import { planElement } from "../lib/provenance-why";
@@ -30,7 +32,7 @@ const DEFAULT_SIZE = { w: 720, h: 520 }; // logical canvas units until the conta
 type Drag =
   | { kind: "move" | "start" | "end"; wall: EditWall; origin: Pt; cur: Pt }
   | { kind: "slide"; opening: EditOpening; host: EditWall; origin: Pt; cur: Pt }
-  | { kind: "draw"; host: EditWall; open: "door" | "window"; dims: { height?: number; sill_height?: number }; origin: Pt; cur: Pt }
+  | { kind: "draw"; host: EditWall; open: EditOpening["kind"]; dims: { height?: number; sill_height?: number }; origin: Pt; cur: Pt }
   | { kind: "pan"; last: [number, number] }
   | { kind: "box"; origin: Pt; cur: Pt }; // shift + drag: accept the suggested walls inside
 
@@ -108,8 +110,9 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       const q = imageRect(r.overlay.underlay);
       b = b ? { minX: Math.min(b.minX, q.x0), minY: Math.min(b.minY, q.y0), maxX: Math.max(b.maxX, q.x1), maxY: Math.max(b.maxY, q.y1) } : { minX: q.x0, minY: q.y0, maxX: q.x1, maxY: q.y1 };
     }
+    const same = JSON.stringify(b) === JSON.stringify(bounds.current); // an answer that changed no geometry keeps the zoom
     bounds.current = b;
-    if (b) setView(fit(b, size.w, size.h));
+    if (b && !same) setView(fit(b, size.w, size.h));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new generation is a new plan
   }, [projectId, floor.id, floor.generation_id]);
   useEffect(() => {
@@ -122,6 +125,15 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
   const committed = useMemo(() => (base ? applyOps(base, hist.done) : null), [base, hist.done]);
   const transient = drag && committed && view ? dragOp(drag, committed, nextId(allOps), view.scale, mode) : null;
   const now = useMemo(() => (committed ? (transient ? applyOps(committed, [transient]) : committed) : null), [committed, transient]);
+  const check = useMemo(() => parseCheck(data?.check), [data]);
+  const [open, confirmed] = useMemo(() => {
+    const all = data?.check?.findings ?? [];
+    return [all.filter((f) => !f.confirmed_by), all.filter((f) => f.confirmed_by)];
+  }, [data]);
+  const answers = useMemo(() => (base && data ? open.map((f) => answersFor(f, base, data.source.segments, existing)) : []), [open, base, data, existing]);
+  const [pick, setPick] = useState<Finding | null>(null); // the finding looked at; gone once the plan is loaded again
+  const picked = pick ? open.indexOf(pick) : -1;
+  const findings = useRef<HTMLElement>(null);
   const roomName = (sel?.kind === "room" && now?.rooms.find((r) => r.id === sel.id)?.name) || null;
   useEffect(() => {
     onRoomChange?.(roomName);
@@ -255,8 +267,9 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.beginPath();
       path([o.start, o.end], false);
       ctx.stroke();
-      const sym = o.kind === "door" ? doorSymbol(o) : null; // leaf and arc from the swing, the same one the 3D door opens by
-      if (sym) {
+      for (const second of [false, true]) {
+        const sym = o.kind === "door" ? doorSymbol(o, second) : null; // leaf and arc from the swing, the same one the 3D door opens by
+        if (!sym) continue;
         ctx.lineWidth = 1;
         ctx.beginPath();
         path([sym.hinge, sym.open], false);
@@ -303,6 +316,13 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.stroke();
       ctx.setLineDash([]);
     }
+    for (const f of open) { // the drawn lines each finding is about
+      ctx.strokeStyle = f === pick ? color.accent : themeColor("warn");
+      ctx.lineWidth = f === pick ? 5 : 3;
+      ctx.beginPath();
+      for (const s of data.source.segments) if (s.handle && f.handles.includes(s.handle)) path([[s.p[0], s.p[1]], [s.p[2], s.p[3]]], false);
+      ctx.stroke();
+    }
     const w = sel?.kind === "wall" ? now.walls.find((x) => x.id === sel.id) : undefined;
     if (w) {
       ctx.fillStyle = color.accent;
@@ -317,7 +337,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev, showCheck, toCheck, ghosts, drag, size, dpr]);
+  }, [data, now, base, view, sel, tool, anchor, hover, allOps, under, img, hideImg, opacity, calib, mode, committed, themeRev, showCheck, toCheck, ghosts, drag, size, dpr, open, pick]);
 
   const point = (e: RPointerEvent<HTMLCanvasElement>): { s: [number, number]; p: Pt } | null => {
     const c = canvas.current;
@@ -392,7 +412,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       commit(addWallOp(id, anchor, constrain(anchor, at, mode), Number(thickness) || EDIT.defaultThicknessMm));
       return setAnchor(null);
     }
-    if (tool === "door" || tool === "window") {
+    if (tool === "door" || tool === "window" || tool === "opening") {
       const host = hit?.kind === "wall" ? hostOf(hit) : undefined; // press on a bare wall; an opening there is edited with Select
       const dims = openingDims(tool, height, sill);
       if (!dims.ok) return setError(dims.error);
@@ -444,7 +464,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     const r = acceptPlan(list, found, allOps, existing.length + hist.done.length, EDIT.maxEdits);
     if (!r.ok) return setError(r.error);
     setError(null);
-    setHist(r.ops.reduce(push, hist));
+    setHist(r.ops.reduce((h, o) => push(h, o), hist));
     setGhosts(r.rest);
     if (track) setReview(r.ops.map((o) => o.id));
   }
@@ -491,12 +511,27 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
     onSaved();
   }
 
-  async function save(ops: EditOp[] = allOps) {
+  /** Show a finding on the plan, bringing it into sight when it is outside the view. */
+  function look(i: number) {
+    const f = open[i];
+    setPick(f);
+    if (!f.position || !view) return;
+    const [x, y] = toScreen(view, f.position[0], f.position[1]);
+    if (x < 0 || y < 0 || x > size.w || y > size.h) setView(panBy(view, size.w / 2 - x, size.h / 2 - y));
+  }
+
+  /** An answer is one saved edit; the list is loaded again, and focus stays there although the button is gone. */
+  async function answer(ops: EditOp[]) {
+    await save(ops, existing.map((o) => o.id));
+    findings.current?.focus({ preventScroll: true });
+  }
+
+  async function save(ops: EditOp[] = allOps, builtOn?: string[]) {
     setBusy(true);
     setBlocked(null);
     setSaved(null);
     setError(null);
-    const r = await saveEditsJob(projectId, floor.id, ops, setJob, undefined, undefined, abort.current?.signal);
+    const r = await saveEditsJob(projectId, floor.id, ops, setJob, undefined, undefined, abort.current?.signal, builtOn);
     setBusy(false);
     setJob(null);
     if (r.ok) {
@@ -602,7 +637,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
         </div>
       )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <div ref={box} style={{ position: "relative", flex: "1 1 480px", minWidth: 0, height: "max(360px, calc(100dvh - 260px))", lineHeight: 0 }}>
+        <div ref={box} style={{ position: "relative", flex: "4 1 340px", minWidth: 0, height: "min(110vw, max(360px, calc(100dvh - 260px)))", lineHeight: 0 }}>
         <canvas ref={canvas} width={Math.round(size.w * dpr)} height={Math.round(size.h * dpr)} tabIndex={0} onKeyDown={onKey} aria-label="Editable plan (Tab selects, arrows nudge, Delete removes)" style={{ background: "var(--raised)", width: size.w, height: size.h, display: "block", border: "1px solid var(--hair-strong)", touchAction: "none", cursor: tool === "select" ? "default" : "crosshair" }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)} />
         {view && !drag && chips(labels, committed).map((c) => { // room names read from the picture, offered inside the room they fall in
@@ -613,7 +648,10 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
               onClick={() => { commit({ op: "rename_room", id: nextId(allOps), point: c.point, name: c.text }); setLabels(labels.filter((l) => l.text !== c.text || l.at !== c.at)); }}>{c.text}</button>
           );
         })}
+        {view && !drag && <FindingPins open={open} view={view} size={size} sel={picked < 0 ? null : picked} onSel={look} />}
         </div>
+        <FindingsList check={check} open={open} confirmed={confirmed} answers={answers} allOps={existing} sel={picked < 0 ? null : picked} onSel={look}
+          onAnswer={(ops) => answer([...existing, ...ops])} onUndo={(id) => answer(existing.filter((o) => o.id !== id))} dirty={dirty} busy={busy} region={findings} />
         {side(<PlanInspector base={base} committed={committed} now={now} sel={sel} allOps={allOps} onOp={commit} disabled={busy} />)}
       </div>
     </section>

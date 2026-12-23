@@ -12,7 +12,7 @@ OUTER = [(0, 0), (4400, 0), (4400, 3400), (0, 3400)]  # 200 mm walls: clear room
 INNER = [(200, 200), (4200, 200), (4200, 3200), (200, 3200)]
 
 
-def _box(tmp_path, labels=(), skip_top=False, extra=(), shift=0):
+def _box(tmp_path, labels=(), skip_top=False, extra=(), shift=0, height=2.5):
     doc = ezdxf.new("R2018", setup=False)
     doc.header["$INSUNITS"] = 4
     msp = doc.modelspace()
@@ -27,7 +27,7 @@ def _box(tmp_path, labels=(), skip_top=False, extra=(), shift=0):
         msp.add_line(a, b, dxfattribs={"layer": "A-WALL"})
     for kind, text, at in labels:
         if kind == "TEXT":
-            msp.add_text(text, dxfattribs={"layer": "A-ANNO-TEXT", "insert": at})
+            msp.add_text(text, height=height, dxfattribs={"layer": "A-ANNO-TEXT", "insert": at})
         else:
             msp.add_mtext(text, dxfattribs={"layer": "A-ANNO-TEXT", "insert": at})
     path = tmp_path / "box.dxf"
@@ -69,6 +69,24 @@ def test_several_labels_take_first_in_reading_order_and_warn_with_all(tmp_path):
     assert room.name == "Upper" and len(room.label_sources) == 2
     (issue,) = [i for i in p.issues if i.code == "room_name_ambiguous"]
     assert issue.severity == "warning" and "Lower" in issue.message and "Upper" in issue.message
+
+
+def test_every_room_name_in_an_open_plan_names_the_space(tmp_path):
+    p = _box(tmp_path, [("TEXT", "Dining", (2500, 600)), ("TEXT", "Kitchen", (500, 2500)), ("TEXT", "Tiles", (500, 1500)),
+                        ("TEXT", "KITCHEN", (2500, 500))])
+    assert p.buildings[0].floors[0].rooms[0].name == "Kitchen / Dining" and "room_name_ambiguous" in _codes(p)
+
+
+def test_a_word_for_furniture_never_names_a_room(tmp_path):
+    p = _box(tmp_path, [("TEXT", "ESTANTE 2", (500, 2500))])
+    (room,) = p.buildings[0].floors[0].rooms
+    assert (room.name, room.name_source) == ("Room 1", "defaulted")
+    (issue,) = [i for i in p.issues if i.code == "room_name_defaulted"]
+    assert "ESTANTE 2" in issue.message  # still told
+    p = _box(tmp_path, [("TEXT", "ESTANTE", (500, 2500)), ("TEXT", "Atelier", (500, 600))])
+    assert p.buildings[0].floors[0].rooms[0].name == "Atelier"
+    p = _box(tmp_path, [("TEXT", "Bench Room", (500, 600))])
+    assert p.buildings[0].floors[0].rooms[0].name == "Bench Room"
 
 
 def test_label_outside_and_unclosed_walls_are_reported(tmp_path):
@@ -144,7 +162,7 @@ def _front(tmp_path, glazing=(), noise=0.0):
 
 def test_a_wide_glazed_front_closes_the_room_and_a_bare_gap_does_not(tmp_path):
     p = _front(tmp_path, glazing=(60, 140))
-    assert len(p.buildings[0].floors[0].rooms) == 1 and "room_closed_over_gaps" in _codes(p)
+    assert len(p.buildings[0].floors[0].rooms) == 1 and "opening_from_symbol" in _codes(p)  # its glass is read as a window
     assert not _front(tmp_path).buildings[0].floors[0].rooms
     assert not _front(tmp_path, glazing=(60,)).buildings[0].floors[0].rooms  # one line: a threshold, not a window
 
@@ -160,3 +178,32 @@ def test_an_opening_word_never_names_a_room(tmp_path):
     assert room.name == "Kitchen"
     assert "room_label_opening_skipped" in _codes(p)
     assert "room_label_unplaced" not in _codes(p)
+
+
+def test_a_name_that_starts_in_the_next_room_names_the_room_it_sits_in(tmp_path):
+    # two rooms 1900 mm wide with 200 mm between them: the right one's name starts inside the left one
+    wall = [((2100, 200), (2100, 3200)), ((2300, 200), (2300, 3200))]
+    p = _box(tmp_path, [("TEXT", "Kitchen", (400, 1000)), ("TEXT", "Bathroom suite", (2000, 2000))], extra=wall, height=250)
+    assert [r.name for r in sorted(p.buildings[0].floors[0].rooms, key=lambda r: min(r.polygon))] == ["Kitchen", "Bathroom suite"]
+
+
+@pytest.mark.parametrize("size", ["8'2\" x 8'1\"", "2.5m x 3.1m", "3500 x 4000", "12.5 m²", "3.2 м²"])
+def test_a_size_never_names_a_room(tmp_path, size):
+    p = _box(tmp_path, [("TEXT", size, (500, 2500))])
+    assert p.buildings[0].floors[0].rooms[0].name == "Room 1"
+    p = _box(tmp_path, [("TEXT", size, (500, 2500)), ("TEXT", "Atelier", (500, 600))])
+    assert p.buildings[0].floors[0].rooms[0].name == "Atelier" and "room_name_ambiguous" not in _codes(p)
+
+
+@pytest.mark.parametrize("name", ["WC 1.2 m²", "M1", "Bed 2"])
+def test_a_name_with_a_number_in_it_stays_a_name(tmp_path, name):
+    assert _box(tmp_path, [("TEXT", name, (500, 2500))]).buildings[0].floors[0].rooms[0].name == name
+
+
+def test_a_tiny_closed_space_is_a_void_unless_it_is_named(tmp_path):
+    # a 200 x 300 mm shaft in the corner, closed off by 100 mm walls
+    shaft = [((200, 500), (400, 500)), ((400, 500), (400, 200)), ((200, 600), (500, 600)), ((500, 600), (500, 200))]
+    p = _box(tmp_path, [("TEXT", "Kitchen", (2000, 2000))], extra=shaft)
+    assert [r.name for r in p.buildings[0].floors[0].rooms] == ["Kitchen"] and "room_region_unusable" in _codes(p)
+    p = _box(tmp_path, [("TEXT", "Kitchen", (2000, 2000)), ("TEXT", "Shaft", (290, 340))], extra=shaft, height=10)
+    assert {r.name for r in p.buildings[0].floors[0].rooms} == {"Kitchen", "Shaft"}

@@ -1,4 +1,5 @@
 import { API_BASE, send, wrapJson } from "./api";
+import type { CheckState, Finding } from "./findings";
 import type { Underlay } from "./underlay";
 
 // Plan overlay: the source drawing's linework (grey) under what the engine built (coloured), one floor.
@@ -12,10 +13,11 @@ export type OverlayData = {
     // handles, provenance, wall_id, width/height/sill and rooms come with the backend's editing support (older data lacks them)
     walls: { id: string; start: [number, number]; end: [number, number]; thickness: number; handles?: string[]; provenance?: string }[];
     junctions: [number, number][][];
-    openings: { id: string; kind: string; start: [number, number]; end: [number, number]; inferred: boolean; wall_id?: string; width?: number; height?: number; sill?: number; provenance?: string; handles?: string[]; swing?: { hinge: "start" | "end"; opens_toward?: string | null; side?: "left" | "right" | null; provenance?: string } | null }[];
+    openings: { id: string; kind: string; start: [number, number]; end: [number, number]; inferred: boolean; wall_id?: string; width?: number; height?: number; sill?: number; provenance?: string; handles?: string[]; swing?: { hinge: "start" | "end"; opens_toward?: string | null; side?: "left" | "right" | null; second_leaf?: number | null; provenance?: string } | null }[];
     boundaries: { polygon: [number, number][]; inferred: boolean }[];
     rooms?: { id: string; polygon: [number, number][]; name: string; name_source: string; area: number; label_point: [number, number] }[];
   };
+  check?: { findings?: Finding[] } & CheckState; // the drawing check next to the stored answers
   edits?: unknown[]; // the floor's stored edit ops, in order
   underlay?: Underlay | null; // a floor made from an image to trace over
 };

@@ -6,7 +6,7 @@ import ezdxf
 import pytest
 
 from api.cli import main
-from api.engine.adapters.dxf.reader import InputError, read_dxf
+from api.engine.adapters.dxf.reader import InputError, load_doc, read_dxf
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures"
 FIXTURE_A = FIXTURES / "input" / "fixture_a.dxf"
@@ -109,7 +109,8 @@ def _plan(tmp_path: Path, floor=None, extra=()) -> tuple[Path, dict]:
 
 
 def _line(msp, layer):
-    return msp.add_line((0, 5000), (100, 5000), dxfattribs={"layer": layer})
+    y = 5000 + len(msp)  # each line in its own place: exact copies count once
+    return msp.add_line((0, y), (100, y), dxfattribs={"layer": layer})
 
 
 def _circle(msp, layer):
@@ -147,13 +148,14 @@ def test_unmapped_layer_refs_capped_with_total(tmp_path: Path):
         [(0, 0), (500, 0), (1000, 0)],  # collinear, zero area
     ],
 )
-def test_invalid_floor_is_blocking_and_excluded(tmp_path: Path, ring):
+def test_invalid_floor_is_reported_and_excluded(tmp_path: Path, ring):
     path, h = _plan(tmp_path, floor=ring)
     p = read_dxf(path, 3000, ceiling_height=3000)
     (issue,) = _by_code(p, "invalid_floor_boundary")
-    assert issue.severity == "blocking"
+    assert issue.severity == "warning"
     assert [s.entity_handle for s in issue.sources] == [h["floor"]]
-    assert p.buildings[0].floors[0].boundaries == []
+    assert p.buildings[0].floors[0].boundaries == []  # one wall closes nothing: no floor can be inferred either
+    assert [i.severity for i in _by_code(p, "floor_boundary_not_inferred")] == ["warning"]
 
 
 def test_clockwise_floor_is_valid(tmp_path: Path):
@@ -163,13 +165,12 @@ def test_clockwise_floor_is_valid(tmp_path: Path):
     assert [b.polygon for b in p.buildings[0].floors[0].boundaries] == [ring]
 
 
-def test_build_blocked_on_bow_tie_floor(tmp_path: Path):
+def test_a_bow_tie_floor_does_not_stop_the_build(tmp_path: Path):
     path, _ = _plan(tmp_path, floor=[(0, 0), (1000, 1000), (1000, 0), (0, 1000)])
     out = tmp_path / "out"
-    with pytest.raises(SystemExit) as exc:
-        main(["build", str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
-    assert exc.value.code == 1
-    assert {p.name for p in out.iterdir()} == {"t.canonical.json", "t.report.md"}
+    main(["build", str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
+    assert {"t.canonical.json", "t.report.md", "t.glb"} <= {p.name for p in out.iterdir()}
+    assert "invalid_floor_boundary" in (out / "t.report.md").read_text(encoding="utf-8")
 
 
 def test_no_walls_carries_unpaired_refs(tmp_path: Path):
@@ -259,15 +260,15 @@ def _hdr(tmp_path: Path, raw: str) -> Path:
 
 
 @pytest.mark.parametrize("code", [21, 22, 99, -1, 10**6])
-def test_unsupported_insunits_blocks_cleanly(tmp_path: Path, code):
+def test_an_unknown_unit_code_is_asked_like_a_missing_one(tmp_path: Path, code):
     p = read_dxf(_dxf(tmp_path, code, [((0, 0), (1, 0))]), 3000, ceiling_height=3000)
-    assert [i.code for i in p.issues] == ["units_unsupported"] and p.buildings == []
+    assert [i.code for i in p.issues] == ["units_missing"] and p.buildings == []
     assert p.issues[0].severity == "blocking" and str(code) in p.issues[0].message
 
 
-def test_unsupported_insunits_with_units_flag_is_conflict(tmp_path: Path):
-    p = read_dxf(_dxf(tmp_path, 21, [((0, 0), (1, 0))]), 3000, ceiling_height=3000, user_units="m")
-    assert [i.code for i in p.issues] == ["units_conflict"]
+def test_the_users_units_replace_an_unknown_unit_code(tmp_path: Path):
+    p = read_dxf(_dxf(tmp_path, 21, [((0, 0), (1, 0)), ((0, 0.2), (1, 0.2))]), 3000, ceiling_height=3000, user_units="m")
+    assert _eq_walls(p).thickness.value == pytest.approx(200) and "21" in _by_code(p, "units_user_provided")[0].message
 
 
 @pytest.mark.parametrize("raw", ["abc", "", "9" * 40])
@@ -277,7 +278,7 @@ def test_malformed_insunits_never_tracebacks(tmp_path: Path, raw):
         p = read_dxf(path, 3000, ceiling_height=3000)
     except InputError:
         return  # rejected at load: clean exit 3
-    assert [i.code for i in p.issues] == ["units_unsupported"]
+    assert [i.code for i in p.issues] == ["units_missing"]
 
 
 def test_unsupported_insunits_cli_exit_1(tmp_path: Path, capsys):
@@ -287,7 +288,7 @@ def test_unsupported_insunits_cli_exit_1(tmp_path: Path, capsys):
         with pytest.raises(SystemExit) as e:
             main([cmd, str(path), "--wall-height", "3000", "--ceiling-height", "3000", "--out", str(out)])
         assert e.value.code == 1
-    assert "units_unsupported" in capsys.readouterr().err
+    assert "units_missing" in capsys.readouterr().err
     with pytest.raises(SystemExit) as e:
         main(["interpret", str(_hdr(tmp_path, "abc")), "--wall-height", "3000", "--ceiling-height", "3000"])
     assert e.value.code in (1, 3)
@@ -490,6 +491,7 @@ def test_drawing_without_plan_layers_says_so(tmp_path: Path):
     doc.saveas(path)
     p = read_dxf(path, 3000, ceiling_height=3000)  # no units either
     assert [(i.code, i.severity) for i in p.issues] == [("no_plan_geometry", "blocking"), ("units_missing", "blocking")]
+    assert "it holds 1 LWPOLYLINE on layer 0, nothing on a wall or floor layer" in p.issues[0].message
     p = read_dxf(path, 3000, ceiling_height=3000, user_units="m")
     assert "no_plan_geometry" in [i.code for i in p.issues] and "no_walls" in [i.code for i in p.issues]
 
@@ -516,6 +518,29 @@ def test_polylines_without_subclass_markers_are_read_with_a_warning(tmp_path):
     project = read_dxf(bad, 3000, ceiling_height=3000)
     assert "dxf_read_tolerantly" in [i.code for i in project.issues]
     assert "dxf_read_tolerantly" not in [i.code for i in read_dxf(path, 3000, ceiling_height=3000).issues]
+
+
+def test_polylines_without_markers_in_a_file_with_no_version_keep_their_layer_and_closed_flag(tmp_path):
+    ring = "".join(f"10\n{x}\n20\n{y}\n" for x, y in ((0, 0), (4000, 0), (4000, 200), (0, 200)))
+    path = tmp_path / "old.dxf"
+    path.write_text(f"0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nA-WALL\n90\n4\n70\n1\n{ring}0\nENDSEC\n0\nEOF\n")
+    (e,) = load_doc(path).modelspace()
+    assert (e.dxf.layer, e.closed, len(e)) == ("A-WALL", True, 4)
+
+
+@pytest.mark.parametrize("version", [None, "AC1009", "AC1015"])
+@pytest.mark.parametrize("case", ["entity marker only", "xdata", "flag before count", "no count"])
+def test_polylines_without_a_polyline_marker_keep_all_they_say(tmp_path, version, case):
+    ring = "".join(f"10\n{x}\n20\n{y}\n" for x, y in ((0, 0), (4000, 0), (4000, 200), (0, 200)))
+    entity = "100\nAcDbEntity\n" if case == "entity marker only" else ""
+    counts = {"flag before count": "70\n1\n90\n4\n", "no count": "70\n1\n"}.get(case, "90\n4\n70\n1\n")
+    extra = "1001\nACAD\n1070\n90\n1000\n8\n" if case == "xdata" else ""
+    header = f"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n{version}\n0\nENDSEC\n" if version else ""
+    path = tmp_path / "old.dxf"
+    path.write_text(f"{header}0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n{entity}8\nA-WALL\n62\n3\n{counts}{ring}{extra}"
+                    "0\nENDSEC\n0\nEOF\n")
+    (e,) = load_doc(path).modelspace()
+    assert (e.dxf.layer, e.dxf.color, e.closed, len(e)) == ("A-WALL", 3, True, 4)
 
 
 def test_implausible_units_carry_a_units_suggestion_and_change_nothing(tmp_path: Path):

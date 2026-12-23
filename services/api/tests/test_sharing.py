@@ -156,10 +156,10 @@ def test_password_register_does_not_claim_invite(proj, owner, tmp_path, monkeypa
     assert c.post("/api/v1/auth/register", json={"email": email, "password": "correct horse 1", "consent": True}).status_code == 201
     assert c.get(f"{P}/{proj}").status_code == 404  # unverified email: no access
     v = owner.get(f"{P}/{proj}/access").json()
-    assert v["invites"] == [{"email": email, "role": "editor", "can_comment": True}] and v["collaborators"] == []
+    assert v["collaborators"] == [{"email": email, "role": "editor", "can_comment": True}]
     # owner invites again after registration: real grant, stale invite gone
     v = _grant(owner, proj, email, "viewer").json()
-    assert v["invites"] == [] and [x["email"] for x in v["collaborators"]] == [email]
+    assert [x["email"] for x in v["collaborators"]] == [email]
     assert c.get(f"{P}/{proj}").json()["role"] == "viewer"
 
 
@@ -182,16 +182,16 @@ def test_pending_invite_converts_on_oauth_first_login(proj, owner):
     user = user_for_profile("github", OAuthProfile("gh-1", email, True, "N"))
     assert not isinstance(user, str)
     v = owner.get(f"{P}/{proj}/access").json()
-    assert v["invites"] == [] and v["collaborators"][0]["user_id"] == user.id
+    assert [c["email"] for c in v["collaborators"]] == [user.email]
 
 
 def test_an_expired_invite_is_not_claimed(proj, owner):
     from datetime import UTC, datetime, timedelta
 
-    from sqlalchemy import update
+    from sqlalchemy import select, update
 
     from api.auth import OAuthProfile, user_for_profile
-    from api.db import ProjectInviteRow
+    from api.db import ProjectGrantRow, ProjectInviteRow
 
     email = "oauth-late@example.com"
     _grant(owner, proj, email, "viewer")
@@ -201,7 +201,10 @@ def test_an_expired_invite_is_not_claimed(proj, owner):
         db.commit()
     user = user_for_profile("github", OAuthProfile("gh-late", email, True, "N"))
     assert not isinstance(user, str)
-    assert owner.get(f"{P}/{proj}/access").json()["collaborators"] == []
+    with session() as db:
+        assert db.scalar(select(ProjectGrantRow).where(ProjectGrantRow.user_id == user.id)) is None
+    # still listed, as the pending invite it is
+    assert owner.get(f"{P}/{proj}/access").json()["collaborators"] == [{"email": email, "role": "viewer", "can_comment": True}]
 
 
 
@@ -319,7 +322,7 @@ def test_switch_survives_invites(proj, owner, tmp_path, monkeypatch):
     emails = [f"{new_id()}@test.example" for _ in range(2)]
     for e in emails:
         r = owner.put(f"{P}/{proj}/access", json={"email": e, "role": "viewer", "can_comment": False})
-    assert [i["can_comment"] for i in r.json()["invites"]] == [False, False]
+    assert [i["can_comment"] for i in r.json()["collaborators"]] == [False, False]
     uids = [new_id(), new_id()]
     with session() as db, db.begin():
         users = [UserRow(id=u, email=e, display_name="n", email_verified_at=datetime.now(UTC)) for u, e in zip(uids, emails, strict=True)]
@@ -393,5 +396,5 @@ def test_sharing_with_an_unverified_account_makes_an_invite(proj, owner, tmp_pat
                                               "display_name": "Trusted Admin", "consent": True})
     assert r.status_code == 202, r.text
     v = _grant(owner, proj, email, "editor").json()
-    assert v["collaborators"] == [] and v["invites"] == [{"email": email, "role": "editor", "can_comment": True}]
+    assert v["collaborators"] == [{"email": email, "role": "editor", "can_comment": True}]
     assert "Trusted Admin" not in str(v)

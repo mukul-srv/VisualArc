@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { generateJob } from "./jobs";
@@ -27,6 +27,8 @@ const root = path.resolve(__dirname, "../../../..");
 const ORIGIN = "http://localhost:3000";
 let server: ChildProcess;
 let base: string;
+vi.setConfig({ testTimeout: 60_000 }); // every test here starts real parser processes
+
 let api: typeof import("./api");
 let afterAllRestore = () => {};
 let dataDir = "";
@@ -163,7 +165,7 @@ test("review: a draft stores nothing and reports blocking issues; accept generat
   const accepted = await jobs.generateJob({ upload_id: up.upload_id, building_type: "commercial" }, undefined, fetch, 50);
   expect(accepted.ok).toBe(true);
   expect((await recent()).length).toBe(before + 1);
-}, 60_000);
+});
 
 test("plan editing: the overlay feeds the editor model, a saved edit is replayed, a blocking edit saves nothing", async () => {
   const jobs = await import("./jobs");
@@ -185,24 +187,26 @@ test("plan editing: the overlay feeds the editor model, a saved edit is replayed
   const model = edit.toEditModel(await load());
   expect(model?.openings.length).toBeGreaterThan(0);
   const o = model!.openings[0];
-  // a blocking edit (taller than its wall) is a failed job with issues, and nothing is stored
-  const bad = await jobs.saveEditsJob(pid, fid, [edit.setOpeningOp("e1", o, { height: 3500 })], undefined, fetch, 100);
+  // a blocking edit (a new wall as far from its neighbour as that is thick) is a failed job with issues, and nothing is stored
+  const near = model!.walls.find((w) => w.id === o.wall_id)!;
+  const beside = near.start[1] + 2 * near.thickness;
+  const bad = await jobs.saveEditsJob(pid, fid, [edit.addWallOp("e1", [near.start[0], beside], [near.end[0], beside], near.thickness)!], undefined, fetch, 100);
   expect(bad).toMatchObject({ ok: false, kind: "blocked" });
   expect((await load()).edits).toEqual([]);
-  // a dragged window taller than its wall is refused with the blocking issue; a fitting one is saved
+  // a dragged window taller than its wall is built to fit under the wall top, and the save says so
   const host = model!.walls.find((w) => w.id === o.wall_id)!;
   const free = (h: number) => edit.dragOpeningOp("e1", host, "window", [host.start[0] + 1700, host.start[1]], [host.start[0] + 2900, host.start[1]], model!.openings, { height: h, sill_height: 900 })!;
   const tall = await jobs.saveEditsJob(pid, fid, [free(3500)], undefined, fetch, 100);
-  expect(tall).toMatchObject({ ok: false, kind: "blocked" });
-  expect(!tall.ok && tall.issues.map((i) => i.code)).toContain("opening_exceeds_wall_height");
-  expect((await load()).edits).toEqual([]);
+  expect(tall.ok).toBe(true);
+  const built = (await load()).model.openings.find((x) => x.handles?.[0] === "e1");
+  expect([built?.sill, built?.height]).toEqual([900, 2100]);
   // removing an opening is saved, replayed and visible in the next overlay
   const ok = await jobs.saveEditsJob(pid, fid, [edit.removeOpeningOp("e1", o)], undefined, fetch, 100);
   expect(ok.ok).toBe(true);
   const after = await load();
   expect(after.edits).toHaveLength(1);
   expect(after.model.openings).toHaveLength(model!.openings.length - 1);
-}, 60_000);
+});
 
 test("2-floor project: create, add floors, manifest, each floor GLB sits at its elevation", async () => {
   const { parseManifest, sortFloors } = await import("./project");
@@ -229,7 +233,7 @@ test("2-floor project: create, add floors, manifest, each floor GLB sits at its 
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3); // the elevation is the base: slab and walls start there
   }
-}, 60_000);
+});
 
 test("consolidated DXF: preflight lists floors, generation blocks, confirm creates a 2-floor project", async () => {
   const { parseManifest, sortFloors } = await import("./project");
@@ -255,7 +259,7 @@ test("consolidated DXF: preflight lists floors, generation blocks, confirm creat
     const box = buildingBox((await loadGlb(api.glbUrl(f.generation_id))).scene);
     expect(box.min.y).toBeCloseTo(f.elevation.value / 1000, 3);
   }
-}, 60_000);
+});
 
 test("failure paths: non-DXF rejected cleanly; unknown upload and generation are 404", async () => {
   const bad = await api.uploadDxf(new Blob(["not a dxf at all"]));
@@ -305,7 +309,7 @@ test("changing a parameter regenerates the floor and the served GLB changes (rea
   expect(surface((await loadGlb(api.glbUrl(gid1))).scene)).toBeCloseTo(0.4, 3); // ...the finished floor rises with the 400 mm slab
   const p = await projects.getParameters(pid);
   expect(p).toMatchObject({ ok: true, slab_thickness: { value: 400, source: "user_provided" } });
-}, 60_000);
+});
 
 // --- the viewer's own logic on real engine output (real server, real GLB) ---
 async function generated(name: string, extra: Record<string, unknown> = {}) {

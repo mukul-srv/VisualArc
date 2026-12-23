@@ -237,7 +237,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     close,
     // tabs of a deleted project go; the caller navigates (to Welcome)
     unsavedPlans: (id: string) => keysOfProject(tabs, id).filter((k) => dirty.has(k)).length,
-    closeProject: (id: string) => setTabs((s) => keysOfProject(s, id).reduce(closeKeepingWelcome, s)),
+    closeProject: (id: string) => setTabs((s) => keysOfProject(s, id).reduce((t, k) => closeKeepingWelcome(t, k), s)),
     setDirty: (key: string, d: boolean) => setDirtyKeys((s) => withKey(s, key, d)),
   };
   const [stars, setStars] = useState(() => loadStars(userId));
@@ -311,7 +311,7 @@ export function Shell({ userId, userName }: { userId: string; userName: string }
     updateWorkspace: apply,
     sideHref: side,
     openSide: () => {
-      const u = side ? new URL(side, "http://shell.local") : null;
+      const u = side ? new URL(side, "http://shell.local") /* NOSONAR S5332: base for URL parsing only, never fetched */ : null;
       const tab = u && tabFromUrl(u.pathname, u.search);
       if (tab) apply((w) => openToSide(w, tab));
     },

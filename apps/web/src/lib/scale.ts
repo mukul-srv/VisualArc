@@ -1,4 +1,5 @@
 import type { DrawingScale, Issue } from "./api";
+import { UNITS } from "./params";
 
 // Presentation of the drawing's scale (real size / size in the drawing's units). The engine decides it; nothing here
 // reads geometry beyond measuring the two points the user clicked.
@@ -37,6 +38,10 @@ export function commonScale(list: (DrawingScale | null | undefined)[]): DrawingS
 export const suggestedScale = (issues: Issue[]): number | null =>
   parseRatio(issues.find((i) => i.code === "scale_unconfirmed")?.suggestions?.find((s) => s.kind === "scale")?.value ?? "");
 
+/** The unit the drawing makes sense in, when the engine has to ask for it. */
+export const suggestedUnit = (issues: Issue[]): string | null =>
+  issues.flatMap((i) => i.suggestions ?? []).find((s) => s.kind === "units" && (UNITS as readonly string[]).includes(s.value))?.value ?? null;
+
 /** The ratio that makes the clicked distance (plan mm, drawn at `planRatio`) measure `realMm`. */
 export function measuredRatio(planRatio: number, a: [number, number], b: [number, number], realMm: number): number | null {
   const drawn = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -49,6 +54,8 @@ const CHECK_CODES = new Set([
   "ambiguous_pairing", "unpaired_segment", "partial_wall_gap", "overlapping_wall_lines", "unmarked_wall_gap",
   "gap_closed_by_jamb_pair", "non_orthogonal_segment", "block_symbol_ambiguous", "block_element_inferred",
   "window_from_inner_lines", "unmarked_gap_bridged", "opening_cut_into_wall",
+  "opening_marker_mismatch", "opening_marker_without_gap", "opening_marker_outside_wall", "opening_spans_multiple_gaps",
+  "multiple_opening_markers", "opening_host_mismatch", "invalid_opening_marker",
 ]);
 
 /** Source entity handles worth a look in the plan editor. */

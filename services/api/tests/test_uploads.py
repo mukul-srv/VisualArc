@@ -198,3 +198,38 @@ def test_large_page_is_rendered_smaller_not_refused():
 
     im = render_first_page(PDF.read_bytes(), replace(DEFAULTS, underlay_max_pixels=10_000))
     assert 0 < im.width * im.height <= 10_000 * 1.05
+
+
+def test_delete_upload_frees_the_quota_slot_and_files(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("MAX_USER_UPLOADS", "1")
+    body = FIXTURE_A.read_bytes()
+    uid = client.post(URL, content=body).json()["upload_id"]
+    assert [u["id"] for u in client.get(URL).json()["uploads"]] == [uid]
+    assert client.post(URL, content=body).status_code == 429
+    assert client.delete(f"{URL}/{uid}").status_code == 204
+    assert _stored(tmp_path) == [] or not any(uid in str(p) for p in _stored(tmp_path))
+    assert client.get(URL).json() == {"uploads": []}
+    assert client.delete(f"{URL}/{uid}").status_code == 404
+    assert client.post(URL, content=body).status_code == 201
+    assert TestClient(app).delete(f"{URL}/{uid}").status_code in (401, 404)  # another account cannot
+
+
+def test_delete_of_an_upload_behind_a_built_model_is_409_and_keeps_files(client, tmp_path):
+    from api.db import GenerationRow, session
+    from api.storage import new_id
+    uid = client.post(URL, content=FIXTURE_A.read_bytes()).json()["upload_id"]
+    with session() as db, db.begin():
+        db.add(GenerationRow(id=new_id(), blob_prefix="generations/x", request={"upload_id": uid}))
+    assert client.delete(f"{URL}/{uid}").status_code == 409
+    assert (tmp_path / f"{uid}.dxf").is_file()
+
+
+def test_content_length_over_the_kind_cap_stops_streaming(client, monkeypatch):
+    from api.engine.settings import DEFAULTS
+    body = b"%PDF-1.4\n" + b"0" * 5000
+    import dataclasses
+
+    from api import uploads
+    monkeypatch.setattr(uploads, "DEFAULTS", dataclasses.replace(DEFAULTS, max_pdf_bytes=2000))
+    r = client.post(URL, content=body)
+    assert r.status_code == 413 and "is limited to" in r.json()["detail"] and "this one is" not in r.json()["detail"]  # stopped while streaming

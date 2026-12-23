@@ -59,6 +59,7 @@ class FloorScope:
     handles: frozenset[str]
     offset: tuple[float, float]  # mm; plan = source - offset
     notes: tuple[Issue, ...] = ()  # content_not_reconstructed, carried into the floor
+    others: frozenset[str] = frozenset()  # what the other built floors of the file hold; their own checks look at it
 
 
 def strip_floor_prefix(layer: str, settings: Settings = DEFAULTS) -> str:

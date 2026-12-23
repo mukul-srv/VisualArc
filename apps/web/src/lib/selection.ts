@@ -11,7 +11,7 @@ type Pt = [number, number];
 
 export type OpeningData = {
   id: string;
-  kind: "door" | "window";
+  kind: "door" | "window" | "opening";
   wall_id: string;
   span: { start: Pt; end: Pt };
   offset: Measured;
@@ -19,7 +19,7 @@ export type OpeningData = {
   height: Measured;
   sill_height: Measured;
   sources: SourceRef[];
-  swing?: { hinge: "start" | "end"; opens_toward?: "+x" | "-x" | "+y" | "-y" | null; side?: "left" | "right" | null; provenance?: "source_extracted" | "user_provided"; source: SourceRef } | null; // doors
+  swing?: { hinge: "start" | "end"; opens_toward?: "+x" | "-x" | "+y" | "-y" | null; side?: "left" | "right" | null; second_leaf?: number | null; provenance?: "source_extracted" | "user_provided"; source: SourceRef } | null; // doors
   detail?: { frame_width: Measured; panel: "leaf" | "glass"; panel_thickness: Measured } | null;
 };
 
@@ -39,13 +39,14 @@ export type ElementData = {
   elevation?: Measured; // ceiling: floor elevation + ceiling height
   boundary_id?: string | null; // slab: the floor boundary it sits under
   floor_offset_mm?: number; // wall: its base to the finished floor (the slab thickness); openings count from there
-  shape?: "rect" | "circle"; // column
+  shape?: "rect" | "polygon" | "circle"; // column
   centre?: Pt;
   radius?: Measured | null;
   railing_height?: Measured | null; // balcony
   railing_thickness?: Measured | null;
   balcony_id?: string; // balcony_railing
   direction?: string | null; // stair, ramp: towards the top
+  turn?: number; // stair, ramp: degrees the flight (and its direction) stands turned in the plan
   kind?: "flat" | "gable" | "hip" | "shed" | "terrace"; // roof: what was built
   requested?: "flat" | "gable" | "hip" | "shed" | "terrace"; // roof: what the parameters asked for
   outline_source?: "roof_layer" | "walls";
@@ -116,7 +117,7 @@ export function pickOpening(
 
 export function describeOpening(o: OpeningData): Panel {
   return {
-    title: o.kind === "door" ? "Door opening" : "Window opening",
+    title: o.kind === "door" ? "Door opening" : o.kind === "window" ? "Window opening" : "Opening",
     id: o.id,
     rows: [
       { label: "Host wall", value: o.wall_id },
@@ -127,8 +128,8 @@ export function describeOpening(o: OpeningData): Panel {
       ...(o.kind === "door"
         ? [
             o.swing
-              ? { label: "Swing", value: `hinge at span ${o.swing.hinge}, opens ${o.swing.opens_toward ? `toward ${o.swing.opens_toward}` : `to the ${o.swing.side}`} (leaf drawn closed)`, provenance: o.swing.provenance ?? ("source_extracted" as const) }
-              : { label: "Swing", value: "not set (no swing arc found in the drawing)" },
+              ? { label: "Swing", value: `${o.swing.second_leaf ? "double door, wider leaf hinged" : "hinge"} at span ${o.swing.hinge}, opens ${o.swing.opens_toward ? `toward ${o.swing.opens_toward}` : `to the ${o.swing.side}`} (${o.swing.second_leaf ? "leaves" : "leaf"} drawn closed)`, provenance: o.swing.provenance ?? ("source_extracted" as const) }
+              : { label: "Swing", value: "not set (no swing arc or open leaf found in the drawing)" },
           ]
         : []),
       ...(o.detail
@@ -136,7 +137,7 @@ export function describeOpening(o: OpeningData): Panel {
             measured("Frame width", o.detail.frame_width),
             measured(o.detail.panel === "leaf" ? "Leaf thickness" : "Glass thickness", o.detail.panel_thickness),
           ]
-        : [{ label: "Frame and panel", value: "not modelled (opening too small)" }]),
+        : o.kind === "opening" ? [] : [{ label: "Frame and panel", value: "not modelled (opening too small)" }]),
     ],
     sourcesLabel: "Source entities (marker first, then jamb lines, then swing arc)",
     sources: refs([...(o.sources ?? []), ...(o.swing ? [o.swing.source] : [])]),
@@ -178,6 +179,9 @@ const metres = (v: number) => `${Number(v.toFixed(3))} m`;
 const ENTRANCE_WHY = "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.";
 const FACADE_WHY: Record<string, string> = { step: ENTRANCE_WHY, canopy: ENTRANCE_WHY, post: ENTRANCE_WHY };
 
+const heading = (ud: ElementData) =>
+  ud.direction ? ud.direction + (ud.turn ? `, turned ${ud.turn.toFixed(1)}°` : "") : "not set (no usable arrow line)";
+
 /** `size` (metres, measured from the part's mesh by the viewer): height, and how far it sticks out of the wall. */
 export function describeElement(ud: ElementData, size?: { height: number; projection?: number }, floorName?: string): Panel {
   const where: Row[] = ud.floor_id ? [{ label: "Floor", value: ud.floor_id }] : [];
@@ -187,7 +191,7 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
       id: ud.id,
       rows: [
         ...where,
-        { label: "Shape", value: ud.shape === "circle" ? "circle" : "rectangle" },
+        { label: "Shape", value: ud.shape === "rect" ? "rectangle" : (ud.shape ?? "rectangle") },
         ...(ud.shape === "circle" ? [measured("Radius", ud.radius)] : []),
         measured("Height (ceiling-height parameter)", ud.height),
       ],
@@ -238,7 +242,7 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
       id: ud.id,
       rows: [
         ...where,
-        { label: "Direction (towards the top)", value: ud.direction ?? "not set (no usable arrow line)" },
+        { label: "Direction (towards the top)", value: heading(ud) },
         measured("Total rise (ceiling + slab, to the next floor)", ud.total_rise),
         measured("Target riser height (parameter)", ud.rise_param),
         measured("Target tread depth (parameter)", ud.run_param),
@@ -256,7 +260,7 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
       id: ud.id,
       rows: [
         ...where,
-        { label: "Direction (towards the top)", value: ud.direction ?? "not set (no usable arrow line)" },
+        { label: "Direction (towards the top)", value: heading(ud) },
         measured("Rise (ceiling + slab, to the next floor)", ud.rise),
         measured("Slab thickness", ud.thickness),
         { label: "Slope", value: ud.slope == null ? "not built (see issues)" : `${(ud.slope * 100).toFixed(1)} % (1:${(1 / ud.slope).toFixed(1)})` },

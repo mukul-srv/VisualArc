@@ -1,12 +1,18 @@
 """Single-line walls (read only when the double-line walls leave rooms open) and the unit suggestion."""
 
 import sys
+import time
+from itertools import pairwise
 from pathlib import Path
 
 import ezdxf
+import pytest
+from shapely.geometry import LineString
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.edits import EditsRequest
+from api.engine.geometry2d.singles import _once
+from api.engine.geometry2d.walls import Segment
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -124,3 +130,65 @@ def test_a_plan_drawn_only_in_single_lines_is_read_from_them(tmp_path):
         assert "no double-line walls" in used.message
         assert len(f.rooms) == 2 and all(w.thickness.source == "defaulted" for w in f.walls)
         assert not [i for i in p.issues if i.severity == "blocking"]
+
+
+def _twice(tmp_path, draw, turned=False):
+    """Two rooms in single lines; `draw(line)` adds more lines."""
+    doc = ezdxf.new("R2018", setup=False)
+    doc.header["$INSUNITS"] = 4
+
+    def line(a, b):
+        if turned:
+            a, b = (-a[1], a[0]), (-b[1], b[0])
+        doc.modelspace().add_line(a, b, dxfattribs={"layer": "0"})
+
+    ring = [(0, 0), (8000, 0), (8000, 6000), (0, 6000), (0, 0)]
+    for a, b in pairwise(ring):
+        line(a, b)
+    line((4000, 0), (4000, 6000))
+    draw(line)
+    for name, x, y in (("BEDROOM", 1500, 3000), ("KITCHEN", 5500, 3000)):
+        doc.modelspace().add_text(name, dxfattribs={"insert": (-y, x) if turned else (x, y), "height": 200})
+    path = tmp_path / f"twice{turned}.dxf"
+    doc.saveas(path)
+    return _floor(read_dxf(path, **H))
+
+
+def _again(line):
+    # the south and west walls once more, in pieces and from the other end, too many for a wall if they counted as hatch
+    for d in (1e-9, 2e-9, 3e-9, 4e-9):
+        line((4000 - d, 0), (0, 0))
+        line((4000, d), (8000, d))
+        line((0, 6000 - d), (0, 0))
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_wall_drawn_again_in_the_same_place_is_one_wall(tmp_path, turned):
+    f = _twice(tmp_path, _again, turned)
+    assert len(f.walls) == 5 and len(f.rooms) == 2
+    assert max(len(w.sources) for w in f.walls) > 1  # every line drawn there is cited
+
+
+def test_a_parallel_line_beside_a_wall_is_not_the_same_wall(tmp_path):
+    f = _twice(tmp_path, lambda line: line((0, 2000), (4000, 2000)))
+    assert len(f.walls) == 6 and len(f.rooms) == 3
+
+
+def test_a_wall_of_exactly_the_shortest_length_is_kept_whatever_the_rounding(tmp_path):
+    def nook(x):  # a 1000 mm deep room at the east side, closed only by its two short walls
+        def draw(line):
+            line((8000, 2000), (x, 2000))
+            line((x, 2000), (x, 4000))
+            line((x, 4000), (8000, 4000))
+        return draw
+    assert len(_twice(tmp_path, nook(8999.9999999)).rooms) == 3
+    assert len(_twice(tmp_path, nook(8999)).rooms) == 2
+
+
+def test_many_single_lines_are_checked_for_copies_in_good_time():
+    lines = [Segment(str(n), "0", (n % 50 * 1000.0, n // 50 * 1000.0), (n % 50 * 1000.0 + 900, n // 50 * 1000.0))
+             for n in range(3000)]
+    began = time.perf_counter()
+    kept, covers = _once([(s, "h", LineString([s.start, s.end])) for s in [*lines, *lines[:10]]], 1.0)
+    assert time.perf_counter() - began < 5  # every line against every other took half a minute
+    assert len(kept) == 3000 and sum(len(c) for c in covers.values()) == 10

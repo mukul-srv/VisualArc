@@ -37,7 +37,7 @@ export type TabActions = {
 };
 
 function Body({ tab, active, focused, welcomeKey, actions, focusTabOf }: { tab: Tab; active: boolean; focused: boolean; welcomeKey: string; actions: TabActions; focusTabOf: (href: string) => void }) {
-  const u = new URL(tab.href, "http://shell.local");
+  const u = new URL(tab.href, "http://shell.local") /* NOSONAR S5332: base for URL parsing only, never fetched */;
   const parts = u.pathname.split("/").map(decodeURIComponent); // ["", "app", "projects", id, "plan", floor] | ["", "app", "models", gid]
   const id = parts[3] ?? "";
   switch (tab.kind) {
@@ -116,7 +116,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
     document.getElementById(tabId(state.active))?.focus();
   }, [state.active]);
   const focusTabOf = (href: string) => {
-    const u = new URL(href, "http://shell.local");
+    const u = new URL(href, "http://shell.local") /* NOSONAR S5332: base for URL parsing only, never fetched */;
     focusNext.current = tabFromUrl(u.pathname, u.search)?.key ?? null;
   };
   // tab i and its × (or unpin) button are separate elements in one grid cell: both accept the drop
@@ -165,7 +165,7 @@ export function EditorArea({ state, dirty, welcomeKey, actions, onSelect, onClos
     const name = split ? (g ? "Right group" : "Left group") : null;
     return (
       <div key={g} className={styles.strip} style={{ gridColumn: g ? 3 : 1 }} data-focused={split ? groupOf(split, state.active) === g : undefined}>
-        <div role="tablist" aria-label={name ? `${name} tabs` : "Open tabs"} className={styles.tabs} onKeyDown={onKeyDown(g)}>
+        <div role="tablist" tabIndex={-1} aria-label={name ? `${name} tabs` : "Open tabs"} className={styles.tabs} onKeyDown={onKeyDown(g)}>
           {mates.map((t, i) => (
             <button key={t.key} type="button" role="tab" style={{ gridColumn: i + 1, gridRow: 1, paddingRight: 28 }} id={tabId(t.key)} tabIndex={shown.includes(t.key) ? 0 : -1} aria-selected={shown.includes(t.key)} aria-controls={panelId(t.key)}
               aria-label={dirty.has(t.key) ? `${t.title} (unsaved changes)` : undefined} title={t.pinned ? "Pinned" : undefined} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" onClick={() => onSelect(t.key)}

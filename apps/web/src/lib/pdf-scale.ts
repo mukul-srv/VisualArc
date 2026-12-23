@@ -27,7 +27,7 @@ export type PdfBody = {
   scale: { kind: "ratio"; ratio: number } | { kind: "two_points"; p1: [number, number]; p2: [number, number]; distance_mm: number };
 };
 
-const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
+const num = (s: string) => (s.trim() === "" ? Number.NaN : Number(s));
 
 /** The scale is never applied unless the user ticked the confirmation; suggestions only fill the ratio field. */
 export function buildPdfBody(f: PdfScaleForm): { ok: true; body: PdfBody } | { ok: false; errors: string[] } {

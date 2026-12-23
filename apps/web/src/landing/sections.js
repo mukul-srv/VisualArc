@@ -41,7 +41,7 @@ function reveal() {
     pending.delete(el);
     if (el.matches('[data-lines]') && !calm) {
       const restore = lines(el);
-      el.offsetWidth;  // lay out the hidden lines before they rise
+      void el.offsetWidth;  // lay out the hidden lines before they rise
       setTimeout(restore, 1300);
     }
     el.classList.add('in');
@@ -121,6 +121,6 @@ addEventListener('resize', relayout);
 wide.addEventListener('change', relayout);
 // the hero grows to its scroll length after load, so layout is read again when the page height changes
 new ResizeObserver(tick).observe(document.body);
-document.fonts.ready.then(relayout);
+void document.fonts.ready.then(relayout);
 relayout();
 export {}; // loaded for its side effects

@@ -16,7 +16,7 @@
     </div>
     <div class="setout" aria-hidden="true"><svg></svg></div>
     <img class="poster" fetchpriority="high" src="/landing/poster/hero-day-1440.webp" alt="3D cutaway of a sample villa's ground floor, furnished for display.">
-    <canvas tabindex="0" role="application" aria-roledescription="3D view" aria-label="3D cutaway of a sample villa's ground floor, furnished for display. Arrow keys turn the view."></canvas>
+    <canvas tabindex="0" role="application" aria-roledescription="3D view" aria-label="3D cutaway of a sample villa's ground floor, furnished for display. Arrow keys turn the view."></canvas> <!-- NOSONAR S6843: a canvas is the only host for the WebGL view; the role names it -->
     <div class="vignette" aria-hidden="true"><i></i><i></i></div>
     <div class="bar" aria-hidden="true"><i></i></div>
     <p class="status" role="status"></p>
@@ -119,7 +119,7 @@
   <div class="who-pin">
     <picture><source media="(max-width: 900px)" srcset="/landing/sections/sample-end-day-390.webp"><img class="poster day" src="/landing/sections/sample-end-day.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="An illustrative sample home: a floor plan on a table becomes a furnished 3D model."></picture>
     <picture><source media="(max-width: 900px)" srcset="/landing/sections/sample-end-eve-390.webp"><img class="poster eve" src="/landing/sections/sample-end-eve.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="An illustrative sample home: a floor plan on a table becomes a furnished 3D model."></picture>
-    <canvas role="img" aria-label="An illustrative sample home: a floor plan on a table becomes a furnished 3D model."></canvas>
+    <canvas role="img" aria-label="An illustrative sample home: a floor plan on a table becomes a furnished 3D model."></canvas> <!-- NOSONAR S6843: a canvas is the only host for the WebGL view; the role names it -->
     <div class="who-copy">
     <div class="intro card">
       <h2 id="who-title" data-lines>For anyone holding a floor plan and a question.</h2>

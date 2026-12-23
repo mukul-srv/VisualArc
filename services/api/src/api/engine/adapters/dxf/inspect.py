@@ -3,9 +3,9 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from ezdxf import bbox
+from ezdxf.math import BoundingBox
 
-from api.engine.adapters.dxf.reader import _unit_label, load_doc
+from api.engine.adapters.dxf.reader import _unit_label, entity_extents, load_doc
 from api.engine.settings import DEFAULTS
 
 
@@ -21,7 +21,7 @@ def build_inventory(path: Path, max_bytes: int = DEFAULTS.max_dxf_bytes, doc=Non
         counts[kind] += 1
         handles[layer][kind].append(e.dxf.handle)
 
-    ext = bbox.extents(msp)
+    ext = BoundingBox(p for box in entity_extents(msp) for p in (box.extmin, box.extmax))
     return {
         "source": path.name,
         "dxf_version": doc.dxfversion,

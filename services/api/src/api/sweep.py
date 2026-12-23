@@ -5,7 +5,9 @@ email codes, unverified users that never owned anything (7 days), finished job r
 A generation any project version used (project_generations) is never touched.
 Also: projects and standalone models soft-deleted over 30 days ago are purged with their rows and files, along
 with generations no project links any more, bake directories and underlay pictures nothing references, and
-invites older than 30 days (AD-06, SA-08). Counts are logged.
+invites older than 30 days (AD-06, SA-08). Uploads no model was built from and no job uses, over 30 days old,
+are dropped (their files follow as orphans); export cache files go with their model or after 30 days unread-by-rebuild
+(an export is rebuilt on demand). Counts are logged.
 """
 
 import logging
@@ -13,7 +15,7 @@ import re
 import shutil
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from api.access import INVITE_DAYS
 from api.bakes import delete_bakes
@@ -74,6 +76,41 @@ def _purge(db, now: datetime, found: dict[str, list[str]]) -> None:
     if invites:
         db.execute(delete(ProjectInviteRow).where(ProjectInviteRow.created_at < invite_cutoff))
     found["projects"], found["generations"], found["invites"] = pids, gids, invites
+    # abandoned uploads (G8): no model built from them, no job running on them; the files go as orphans below
+    used = select(1).where(GenerationRow.request["upload_id"].astext == UploadRow.id)
+    in_job = select(1).where(JobRow.request["upload_id"].astext == UploadRow.id, JobRow.status.in_(("queued", "running")))
+    # legacy generations (no stored request) cannot say which upload they came from: their owner's uploads stay
+    legacy = select(1).where((GenerationRow.owner_id == UploadRow.owner_id) & (
+        GenerationRow.request.is_(None) | (func.jsonb_typeof(GenerationRow.request) == "null")))
+    in_floor = _floor_uploads(db)
+    stale = ((UploadRow.created_at < cutoff) & ~used.exists() & ~in_job.exists() & ~legacy.exists()
+             & UploadRow.id.not_in(in_floor))
+    found["uploads"] = list(db.scalars(select(UploadRow.id).where(stale)))
+    if found["uploads"]:
+        db.execute(delete(UploadRow).where(stale))
+
+
+def _export_orphans(root, known_gens: set[str], day: datetime, month: datetime) -> list[str]:
+    """exports/{generation_id}/{key}.{fmt}: the folder of a gone model, and cache files last written over a month ago
+    (age is the file's mtime, the write time; reads do not refresh it).
+    Loose files directly in exports/ are the old flat layout; they go after a day."""
+    out: list[str] = []
+    for e in root.iterdir() if root.is_dir() else []:
+        if e.is_file():
+            if _old(e, day):
+                out.append(e.name)
+        elif e.is_dir():
+            if e.name not in known_gens and _old(e, day):
+                out.append(e.name)
+            else:
+                out += [f"{e.name}/{f.name}" for f in e.iterdir() if f.is_file() and _old(f, month)]
+    return out
+
+
+def _floor_uploads(db) -> set[str]:
+    """Upload ids that a project floor (current or in a saved version) still regenerates from."""
+    docs = [*db.scalars(select(ProjectRow.data)), *db.scalars(select(ProjectVersionRow.snapshot))]
+    return {u for d in docs for f in d.get("floors", []) if (u := (f.get("request") or {}).get("upload_id"))}
 
 
 def _used_underlays(db) -> set[str]:
@@ -88,7 +125,7 @@ def sweep(apply: bool = False, now: datetime | None = None) -> dict[str, list[st
     day = now - timedelta(days=1)
     found: dict[str, list[str]] = {k: [] for k in
                                    ("generation_dirs", "upload_files", "sessions", "email_codes", "users", "jobs",
-                                    "projects", "generations", "invites", "bake_dirs", "underlays")}
+                                    "projects", "generations", "invites", "bake_dirs", "underlays", "uploads", "export_files")}
     try:
         with session() as db, db.begin():
             _sweep_db(db, apply, now, day, found)
@@ -103,6 +140,9 @@ def sweep(apply: bool = False, now: datetime | None = None) -> dict[str, list[st
         for name in found["upload_files"]:
             (data_dir() / name).unlink(missing_ok=True)
         delete_bakes(found["bake_dirs"])
+        for rel in found["export_files"]:
+            p = blob_path(f"exports/{rel}")
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
         for name in found["underlays"]:
             blob_path(f"underlays/{name}").unlink(missing_ok=True)
         logging.getLogger("uvicorn.error").info("sweep applied: %s", {k: len(v) for k, v in found.items() if v})
@@ -120,6 +160,7 @@ def _sweep_db(db, apply: bool, now: datetime, day: datetime, found: dict[str, li
     bake_root, under_root = blob_path("bakes"), blob_path("underlays")
     found["bake_dirs"] = [d.name for d in (bake_root.iterdir() if bake_root.is_dir() else []) if d.is_dir()
                           and valid_id(d.name) and d.name not in known_gens and (_old(d, day) or d.name in found["generations"])]
+    found["export_files"] = _export_orphans(blob_path("exports"), known_gens, day, now - timedelta(days=30))
     used = _used_underlays(db)
     found["underlays"] = [f.name for f in (under_root.iterdir() if under_root.is_dir() else [])
                           if f.is_file() and f.suffix == ".png" and f.stem not in used and _old(f, day)]

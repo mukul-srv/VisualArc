@@ -13,7 +13,7 @@ const render = (d: DraftResult) => renderToStaticMarkup(<ReviewPanel onClose={()
 
 test("shows stats, the plan canvas and a fix button per actionable issue", () => {
   const html = render(draft([issue("unmapped_layer", "warning")], false));
-  expect(html).toContain("8 walls, 3 doors and windows, 2 rooms, 25.0 m² total room area");
+  expect(html).toContain("8 walls, 3 openings, 2 rooms, 25.0 m² total room area");
   expect(html).toContain("<canvas");
   expect(html).toContain("Map layers");
   expect(html).toContain("Check again");
@@ -42,5 +42,5 @@ test("the review is a named dialog with a way back to the settings", () => {
 test("counts use singular forms", () => {
   const d = draft([], false);
   d.floors[0].stats = { walls: 1, openings: 1, rooms: 1, area: 1_000_000 };
-  expect(render(d)).toContain("1 wall, 1 door or window, 1 room, ");
+  expect(render(d)).toContain("1 wall, 1 opening, 1 room, ");
 });

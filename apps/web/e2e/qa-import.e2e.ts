@@ -51,18 +51,18 @@ test("layer conventions: a changed role changes the rebuilt result and is saved 
   await expect(role("WALLS")).toBeVisible();
   const stats = review(page).locator("p").filter({ hasText: /^\d+ walls,/ });
 
-  // walls alone: the door and window gaps are ambiguous jamb pairs, so the build is blocked
+  // walls alone: the door and window gaps are read as unmarked openings, so the plan can be built
   await role("WALLS").selectOption({ label: "wall" });
-  await expect(page.getByText(/Blocking issues \(\d+\)/)).toBeVisible(SLOW);
-  await expect(page.getByRole("button", { name: "Check my plan", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Check my plan", exact: true })).toBeEnabled(SLOW);
+  await expect(page.getByText(/Blocking issues \(\d+\)/)).toHaveCount(0);
 
-  // mapping the opening layers clears it and the rebuilt result has the openings
+  // mapping the opening layers says which gap is a door and which a window
   await role("DOORS").selectOption({ label: "door" });
   await role("WINDOWS").selectOption({ label: "window" });
   await expect(page.getByRole("button", { name: "Check my plan", exact: true })).toBeEnabled(SLOW);
   await expect(page.getByText(/Blocking issues \(\d+\)/)).toHaveCount(0);
   await check(page);
-  await expect(stats).toContainText(/[1-9]\d* doors and windows/);
+  await expect(stats).toContainText(/[1-9]\d* openings/);
 
   // saved on the project: build it into a new project, then read the mapping back on the project page
   await review(page).getByRole("button", { name: "Back to settings" }).click();

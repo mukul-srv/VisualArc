@@ -68,7 +68,7 @@ def send(body: str) -> None:
         s.send_message(msg)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # NOSONAR false positive: entry point returns the exit status; failures exit via sys.exit, so 0 is the only return value
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="print the digest instead of mailing it")
     ap.add_argument("--hours", type=int, default=24)

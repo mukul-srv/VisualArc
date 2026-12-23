@@ -61,7 +61,7 @@ export function ProjectTabs({ role, tab, onSelect }: { role: Role; tab: TabId; o
   };
   return (
     <>
-      <div role="tablist" aria-label="Project sections" data-segmented className={styles.row} onKeyDown={onKeyDown}>
+      <div role="tablist" tabIndex={-1} aria-label="Project sections" data-segmented className={styles.row} onKeyDown={onKeyDown}>
         {tabsFor(role).map((t) => (
           <button key={t.id} role="tab" type="button" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1}
             style={{ fontWeight: tab === t.id ? 700 : 400 }} onClick={() => onSelect(t.id)} {...about(t.help)}>
@@ -100,7 +100,7 @@ export function FloorList(p: {
           {renaming?.id === f.id ? (
             <form className={styles.row} onSubmit={(e) => { e.preventDefault(); p.onRename(f.id, renaming.name.trim()); setRenaming(null); }}>
               <input aria-label={`New name for ${f.name}`} value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ id: f.id, name: e.target.value })} />
-              <button disabled={p.busy || !renaming.name.trim() || renaming.name.trim() === f.name}>Save</button>
+              <button type="submit" disabled={p.busy || !renaming.name.trim() || renaming.name.trim() === f.name}>Save</button>
               <button type="button" onClick={() => setRenaming(null)}>Cancel</button>
             </form>
           ) : (

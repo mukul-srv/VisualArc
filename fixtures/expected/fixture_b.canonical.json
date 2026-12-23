@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.18.0",
+  "schema_version": "0.22.0",
   "id": "fixture_b",
   "units": "mm",
   "source_file": "fixture_b.dxf",
@@ -666,5 +666,29 @@
       "unit": "mm",
       "source": "user_provided"
     }
+  },
+  "check": {
+    "completed": true,
+    "findings": [
+      {
+        "code": "scale_not_proven",
+        "message": "Nothing in the drawing proves its real size. Confirm one length.",
+        "floor_id": "floor-0",
+        "position": null,
+        "sources": []
+      }
+    ],
+    "reason": null,
+    "floors": [
+      {
+        "floor_id": "floor-0",
+        "scale": 1.0,
+        "offset": [
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "status": "to_check"
   }
 }

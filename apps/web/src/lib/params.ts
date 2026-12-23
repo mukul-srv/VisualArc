@@ -22,14 +22,11 @@ const FORM_RESOLVABLE = ["units_missing", "floor_split_unconfirmed"];
 /** True when the drawing's size looks wrong for its units: the form then offers the units override. */
 export const unitsDoubtful = (pre: Pick<Preflight, "issues">) =>
   pre.issues.some((i) => DOUBTFUL.includes(i.code));
-// scale_unconfirmed / units_corrected: the size was asked or worked out, and the real unit can be chosen instead
-const DOUBTFUL = ["units_implausible", "units_overridden", "units_corrected", "scale_unconfirmed"];
+// scale_unconfirmed / units_corrected / units_inferred: the size was asked or worked out, and the real unit can be chosen instead
+const DOUBTFUL = ["units_implausible", "units_overridden", "units_corrected", "units_inferred", "scale_unconfirmed"];
 
-// Blocking issues a wrong unit can cause (walls too thin or too small to pair, markers missing their gaps)
-const UNIT_SYMPTOMS = [
-  "no_walls", "overlapping_wall_lines", "partial_wall_gap", "opening_marker_without_gap",
-  "opening_marker_mismatch", "opening_marker_outside_wall", "opening_spans_multiple_gaps", "opening_host_mismatch",
-];
+// Blocking issues a wrong unit can cause (walls too thin or too small to pair)
+const UNIT_SYMPTOMS = ["no_walls", "overlapping_wall_lines"];
 
 /** Blocking issues the user cannot fix from the form. When the units look wrong, the geometry symptoms
  *  of reading them wrongly are not final (choosing the real units gets a fresh read); any other blocking

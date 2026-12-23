@@ -116,6 +116,13 @@ test("panel text spells out provenance, incl. defaulted opening dimensions", () 
   expect(html).toContain(o.wall_id);
 });
 
+test("an open passage names no leaf, glass or swing", () => {
+  const m = (value: number) => ({ value, unit: "mm", source: "defaulted" as const });
+  const p = describeOpening({ id: "o1", kind: "opening", wall_id: "w1", span: { start: [0, 0], end: [900, 0] }, offset: m(0), width: m(900), height: m(2100), sill_height: m(0), sources: [] } as unknown as OpeningData);
+  expect(p.title).toBe("Opening");
+  expect(p.rows.map((r) => r.label)).toEqual(["Host wall", "Offset along host", "Width", "Height", "Sill height"]);
+});
+
 test("empty selection prompts instead of showing stale data", () => {
   expect(renderToStaticMarkup(<MetadataPanel panel={null} />)).toContain("Click a wall");
 });
@@ -223,6 +230,8 @@ test("describeElement shows a stair's steps, a flight without steps, and a ramp'
   expect(stair.rows.find((r) => r.label === "Risers")?.value).toBe("20 (19 treads)");
   expect(stair.rows.find((r) => r.label === "Riser height")).toMatchObject({ value: "160 mm", provenance: "inferred" });
   expect(stair.rows.find((r) => r.label.startsWith("Target riser"))).toMatchObject({ provenance: "user_provided" });
+  const turned = describeElement({ id: "stair-003", type: "stair", direction: "-y", turn: 30, sources: [] });
+  expect(turned.rows.find((r) => r.label.startsWith("Direction"))?.value).toBe("-y, turned 30.0°");
   const bare = describeElement({ id: "stair-002", type: "stair", direction: null, sources: [{ layer: "A-FLOR-STRS", entity_handle: "1" }] });
   expect(bare.rows.find((r) => r.label === "Steps")?.value).toContain("not built");
   expect(bare.rows.find((r) => r.label.startsWith("Direction"))?.value).toContain("not set");

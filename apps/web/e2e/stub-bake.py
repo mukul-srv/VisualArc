@@ -12,7 +12,7 @@ import struct
 import sys
 
 work = pathlib.Path(sys.argv[sys.argv.index("--") + 1])
-data = (work / "input.glb").read_bytes()
+data = (work / "input.glb").read_bytes()  # NOSONAR: test stub; the path is the e2e harness's own argument
 json_len = struct.unpack_from("<I", data, 12)[0]
 doc = json.loads(data[20:20 + json_len])
 binary = data[28 + json_len:]
@@ -32,7 +32,7 @@ doc["buffers"] = [{"byteLength": len(binary)}]
 head = json.dumps(doc).encode()
 head += b" " * (-len(head) % 4)
 out = work / "out"
-out.mkdir()
+out.mkdir()  # NOSONAR: test stub, same argument
 (out / "model.glb").write_bytes(
     b"glTF" + struct.pack("<IIII", 2, 28 + len(head) + len(binary), len(head), 0x4E4F534A) + head
     + struct.pack("<II", len(binary), 0x004E4942) + binary)

@@ -112,7 +112,7 @@ class WallRef(_M):
 
 
 class OpeningRef(_M):
-    kind: Literal["door", "window"]
+    kind: Literal["door", "window", "opening"]
     start: Pt
     end: Pt
     handles: list[str] = Field(min_length=1, max_length=200)  # marker first, as in the model's sources
@@ -141,6 +141,7 @@ class OpSwing(_M):
 
     hinge: Literal["start", "end"]
     side: Literal["left", "right"]
+    second_leaf: Annotated[float | None, Field(gt=0, le=0.5, allow_inf_nan=False)] = None  # as in the model's Swing
 
 
 class _Dims(_M):
@@ -183,7 +184,7 @@ class RemoveWall(_Op):
 class SetOpening(_Op, _Dims):
     op: Literal["set_opening"]
     target: OpeningRef
-    kind: Literal["door", "window"]
+    kind: Literal["door", "window", "opening"]
     start: Pt
     end: Pt
 
@@ -192,6 +193,8 @@ class SetOpening(_Op, _Dims):
         _need_line(self.start, self.end, "an opening")
         if self.swing and self.kind != "door":
             raise ValueError("only a door has a swing")
+        if self.kind == "opening" and self.sill_height:
+            raise ValueError("an open passage has no sill")
         if not _parallel(self.start, self.end, self.target.start, self.target.end):
             raise ValueError("an opening stays on its wall: its span must keep its direction")
         return self
@@ -200,7 +203,7 @@ class SetOpening(_Op, _Dims):
 class AddOpening(_Op, _Dims):
     op: Literal["add_opening"]
     wall: WallRef
-    kind: Literal["door", "window"]
+    kind: Literal["door", "window", "opening"]
     start: Pt
     end: Pt
 
@@ -209,6 +212,8 @@ class AddOpening(_Op, _Dims):
         _need_line(self.start, self.end, "an opening")
         if self.swing and self.kind != "door":
             raise ValueError("only a door has a swing")
+        if self.kind == "opening" and self.sill_height:
+            raise ValueError("an open passage has no sill")
         if not _parallel(self.start, self.end, self.wall.start, self.wall.end):
             raise ValueError("an opening must run along its wall")
         return self
@@ -232,8 +237,19 @@ class RenameRoom(_Op):
         return v
 
 
+class IgnoreFinding(_Op):
+    """The user's answer "this is right" to one finding of the drawing check. It changes no geometry and never
+    reaches the engine; `api.check_status` matches it to the finding again after each generation."""
+
+    op: Literal["ignore_finding"]
+    code: str = Field(min_length=1, max_length=100)
+    message: str = Field(max_length=2000)
+    position: Pt | None = None  # model mm
+    handles: list[Annotated[str, Field(max_length=100)]] = Field(default=[], max_length=200)
+
+
 EditOp = Annotated[
-    SetWall | AddWall | RemoveWall | SetOpening | AddOpening | RemoveOpening | RenameRoom,
+    SetWall | AddWall | RemoveWall | SetOpening | AddOpening | RemoveOpening | RenameRoom | IgnoreFinding,
     Field(discriminator="op"),
 ]
 
@@ -262,7 +278,7 @@ def rescale(edits: list[dict], factor: float) -> list[dict]:
     out = []
     typed: set[str] = set()  # ids of the edits whose wall has the user's thickness, also after later moves
     for op in edits:
-        new = {**op, **{k: pt(op[k]) for k in ("start", "end", "point") if k in op}}
+        new = {**op, **{k: pt(op[k]) for k in ("start", "end", "point", "position") if op.get(k)}}
         for key in ("target", "wall"):
             if ref := op.get(key):
                 moved = {**ref, "start": pt(ref["start"]), "end": pt(ref["end"])}
@@ -476,17 +492,31 @@ def _wall(start: Pt, end: Pt, t: float):
     return "v", c, lo, hi, (c - t / 2, lo, c + t / 2, hi)
 
 
+def _goes_on(span: tuple[float, float], others: list[tuple[float, float]], tol: float) -> bool:
+    """Lines on the same line go on from both ends of the span: it is a piece of a crossing wall's face, no end cap."""
+    lo, hi = span
+    return any(a < lo - tol <= b for a, b in others) and any(a <= hi + tol < b for a, b in others)
+
+
 def _drop_across(segs: list[Segment], axis: str, rect: Rect, tol: float) -> list[Segment]:
     """Remove the lines running across a wall from one face to the other inside `rect` (jambs, end caps): what
-    they closed is gone. A crossing wall's own lines are longer than that or run along the wall, so they stay."""
+    they closed is gone. One drawn in pieces has them on the end of `rect`. A crossing
+    wall's own lines are longer than that or run along the wall, so they stay."""
     cross = (rect[3] - rect[1]) if axis == "h" else (rect[2] - rect[0])
+    ends = (rect[0], rect[2]) if axis == "h" else (rect[1], rect[3])
 
     def across(s: Segment) -> bool:
         a = _seg(s, tol)
-        return (a is not None and a[0] != axis and a[3] - a[2] >= cross - tol
+        return (a is not None and a[0] != axis
+                and (a[3] - a[2] >= cross - tol or min(abs(a[1] - e) for e in ends) <= tol)
                 and inside(rect, s.start, tol) and inside(rect, s.end, tol))
 
-    return [s for s in segs if not across(s)]
+    def cap(s: Segment) -> bool:
+        a = _seg(s, tol)
+        return not _goes_on(a[2:4], [b[2:4] for o in segs if o is not s and (b := _seg(o, tol)) and b[0] == a[0]
+                                     and abs(b[1] - a[1]) <= tol], tol)
+
+    return [s for s in segs if not (across(s) and cap(s))]
 
 
 def _clip(segs: list[Segment], ref: WallRef, tol: float):
@@ -517,6 +547,16 @@ def _markers_in(markers: list[Marker], rect: Rect, tol: float) -> list[Marker]:
 def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, layer: str, handle: str, tol: float):
     """Make the wall solid again across [lo, hi]: join the face lines either side of the gap (or extend one)."""
     for c in faces:
+        runs = [(s, a) for s in segs if (a := _seg(s, tol)) and a[0] == axis and abs(a[1] - c) <= tol]
+        if whole := next((x for x in runs if x[1][2] <= lo + tol and x[1][3] >= hi - tol), None):
+            # a line already runs across it (an added opening never broke the face): one line with those it touches
+            _, (_, _, a, b) = whole
+            met = [x for x in runs if x is not whole and x[1][2] <= b + tol and x[1][3] >= a - tol]
+            if met:
+                gone, s = {id(x[0]) for x in (whole, *met)}, max(met, key=lambda x: x[1][3] - x[1][2])[0]  # keeps the wall's own handle
+                segs = [*(x for x in segs if id(x) not in gone),
+                        _make(s.handle, s.layer, axis, c, min(a, *(x[1][2] for x in met)), max(b, *(x[1][3] for x in met)))]
+            continue
         left = right = None
         for i, s in enumerate(segs):
             a = _seg(s, tol)
@@ -532,8 +572,7 @@ def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, laye
             segs = [*keep, _make(segs[left].handle, segs[left].layer, axis, c, _seg(segs[left], tol)[2], hi)]
         elif right is not None:
             segs = [*keep, _make(segs[right].handle, segs[right].layer, axis, c, lo, _seg(segs[right], tol)[3])]
-        elif not any((a := _seg(s, tol)) and a[0] == axis and abs(a[1] - c) <= tol and a[2] <= lo + tol and a[3] >= hi - tol
-                     for s in segs):  # unless a line already runs across it: an added opening never broke the face
+        else:
             segs = [*segs, _make(handle, layer, axis, c, lo, hi)]
     return segs
 
@@ -555,12 +594,13 @@ def _bounds(pts) -> Rect:
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def _marker_at(kind: str, ref: SourceRef, fr: _Frame, a: float, b: float, v0: float, v1: float, inferred=False, pane=False) -> Marker:
+def _marker_at(kind: str, ref: SourceRef, fr: _Frame, a: float, b: float, v0: float, v1: float, inferred=False, pane=False,
+               placed=False) -> Marker:
     """A marker over s in [a, b] across v0..v1 of the frame: a turned one when the frame is, else axis-aligned."""
     quad = _quad(fr, a, b, v0, v1)
     if _axis(fr.at(0, 0), fr.at(1, 0)) is None:
-        return Marker(kind, ref, _bounds(quad), inferred, quad, pane)
-    return Marker(kind, ref, _bounds(quad), inferred, pane=pane)
+        return Marker(kind, ref, _bounds(quad), inferred, quad, pane, placed=placed)
+    return Marker(kind, ref, _bounds(quad), inferred, pane=pane, placed=placed)
 
 
 def _clip_diag(segs: list[Segment], ref: WallRef, tol: float):
@@ -584,18 +624,38 @@ def _clip_diag(segs: list[Segment], ref: WallRef, tol: float):
 
 def _drop_across_diag(segs: list[Segment], poly: Polygon, fr: _Frame, across: float, tol: float) -> list[Segment]:
     """_drop_across for a turned rectangle: lines not along it, as long as it is wide, lying inside it."""
-    box = poly.buffer(tol)
+    box, at = poly.buffer(tol), [fr.to(p)[0] for p in poly.exterior.coords]
+
+    def on_end(sg: Segment) -> bool:
+        return any(all(abs(fr.to(p)[0] - e) <= tol for p in (sg.start, sg.end)) for e in (min(at), max(at)))
 
     def crossing(sg: Segment) -> bool:
-        return (_par(sg, fr, tol) is None and math.dist(sg.start, sg.end) >= across - tol
+        return (_par(sg, fr, tol) is None and (math.dist(sg.start, sg.end) >= across - tol or on_end(sg))
                 and box.contains(Point(sg.start)) and box.contains(Point(sg.end)))
 
-    return [sg for sg in segs if not crossing(sg)]
+    def up(sg: Segment) -> tuple[float, float, float] | None:
+        (s0, v0), (s1, v1) = fr.to(sg.start), fr.to(sg.end)
+        return (s0, min(v0, v1), max(v0, v1)) if abs(s0 - s1) <= tol else None
+
+    def cap(sg: Segment) -> bool:
+        a = up(sg)
+        return a is None or not _goes_on(a[1:], [b[1:] for o in segs if o is not sg and (b := up(o)) and abs(b[0] - a[0]) <= tol], tol)
+
+    return [sg for sg in segs if not (crossing(sg) and cap(sg))]
 
 
 def _close_gap_diag(segs: list[Segment], fr: _Frame, lo: float, hi: float, faces, layer: str, handle: str, tol: float):
     """_close_gap in the frame: make the wall solid again across [lo, hi] on each face line v."""
     for v in faces:
+        runs = [(sg, a) for sg in segs if (a := _par(sg, fr, tol)) and abs(a[0] - v) <= tol]
+        if whole := next((x for x in runs if x[1][1] <= lo + tol and x[1][2] >= hi - tol), None):  # see _close_gap
+            _, (_, a, b) = whole
+            met = [x for x in runs if x is not whole and x[1][1] <= b + tol and x[1][2] >= a - tol]
+            if met:
+                gone, sg = {id(x[0]) for x in (whole, *met)}, max(met, key=lambda x: x[1][2] - x[1][1])[0]
+                segs = [*(x for x in segs if id(x) not in gone), Segment(sg.handle, sg.layer, fr.at(min(a, *(x[1][1] for x in met)), v),
+                                                                         fr.at(max(b, *(x[1][2] for x in met)), v))]
+            continue
         left = right = None
         for i, sg in enumerate(segs):
             a = _par(sg, fr, tol)
@@ -613,8 +673,8 @@ def _close_gap_diag(segs: list[Segment], fr: _Frame, lo: float, hi: float, faces
             segs = [*keep, Segment(segs[left].handle, segs[left].layer, fr.at(_par(segs[left], fr, tol)[1], v), fr.at(hi, v))]
         elif right is not None:
             segs = [*keep, Segment(segs[right].handle, segs[right].layer, fr.at(lo, v), fr.at(_par(segs[right], fr, tol)[2], v))]
-        elif not any((a := _par(sg, fr, tol)) and abs(a[0] - v) <= tol and a[1] <= lo + tol and a[2] >= hi - tol for sg in segs):
-            segs = [*segs, Segment(handle, layer, fr.at(lo, v), fr.at(hi, v))]  # unless a line already runs across it
+        else:
+            segs = [*segs, Segment(handle, layer, fr.at(lo, v), fr.at(hi, v))]
     return segs
 
 
@@ -746,9 +806,9 @@ def apply_geometry_edits(
 
     def marker_of(t) -> Marker | None:
         """The marker an opening op targets: the first with a target handle. The panes of a faceted window share
-        one, so among panes the nearest."""
+        one, as do the openings of one marker over several gaps: of those the nearest."""
         hits = [m for m in mks if m.ref.entity_handle in t.handles]
-        if not hits or not hits[0].pane:
+        if len(hits) < 2:
             return hits[0] if hits else None
         mid = ((t.start[0] + t.end[0]) / 2, (t.start[1] + t.end[1]) / 2)
         return min(hits, key=lambda m: math.dist(centre(m), mid))
@@ -808,7 +868,8 @@ def apply_geometry_edits(
                     if a < -tol or b > new.length + tol:
                         issues.append(_gone(op, m, "it no longer fits the edited wall"))
                         continue
-                    mks.append(_marker_at(m.kind, m.ref, new, a, b, -h, h, m.inferred, m.pane))
+                    mks.append(replace(_marker_at(m.kind, m.ref, new, a, b, -h, h, m.inferred, m.pane), guessed=m.guessed,
+                                       placed=m.placed))
             elif op.op == "add_opening":
                 w = op.wall
                 if not _clip_diag(segs, w, tol)[2]:
@@ -816,7 +877,7 @@ def apply_geometry_edits(
                     continue
                 fr, half = _Frame(w.start, w.end), w.thickness / 2
                 a, b = sorted(fr.to(p)[0] for p in (op.start, op.end))
-                layer = settings.door_layer if op.kind == "door" else settings.window_layer
+                layer = settings.window_layer if op.kind == "window" else settings.door_layer
                 mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=layer, entity_handle=op.id), fr, a, b, -half, half))
             else:  # remove_opening / set_opening
                 t = op.target
@@ -836,7 +897,8 @@ def apply_geometry_edits(
                 mks.remove(m)
                 if op.op == "set_opening":
                     a, b = sorted(fr.to(p)[0] for p in (op.start, op.end))
-                    mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), fr, a, b, v0, v1, pane=m.pane))
+                    mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), fr, a, b, v0, v1, pane=m.pane,
+                                          placed=m.placed))
             continue
         if op.op in ("remove_wall", "set_wall"):
             t = op.target
@@ -862,7 +924,7 @@ def apply_geometry_edits(
                     continue
                 a, b = m_lo + shift, m_hi + shift
                 moved = (a, n_rect[1], b, n_rect[3]) if n_axis == "h" else (n_rect[0], a, n_rect[2], b)
-                mks.append(Marker(m.kind, m.ref, moved, m.inferred, pane=m.pane))
+                mks.append(replace(m, rect=moved, quad=None))
         elif op.op == "add_wall":
             segs += (faces_of if _axis(op.start, op.end, tol) else _faces_any)(op.id, wall_layer, op.start, op.end, op.thickness)
         elif op.op == "add_opening":
@@ -875,7 +937,7 @@ def apply_geometry_edits(
             a, b = sorted((op.start[i], op.end[i]))
             half = w.thickness / 2
             rect = (a, c - half, b, c + half) if axis == "h" else (c - half, a, c + half, b)
-            layer = settings.door_layer if op.kind == "door" else settings.window_layer
+            layer = settings.window_layer if op.kind == "window" else settings.door_layer
             mks.append(Marker(op.kind, SourceRef(format="edit", layer=layer, entity_handle=op.id), rect))
         elif op.op in ("remove_opening", "set_opening"):
             t = op.target
@@ -893,25 +955,30 @@ def apply_geometry_edits(
                 i = 0 if axis == "h" else 1
                 a, b = sorted((op.start[i], op.end[i]))
                 rect = (a, faces[0], b, faces[1]) if axis == "h" else (faces[0], a, faces[1], b)
-                mks.append(Marker(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), rect, pane=m.pane))
+                mks.append(Marker(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), rect, pane=m.pane, placed=m.placed))
     return segs, mks, issues
 
 
 def user_swing(op, span: tuple[Pt, Pt], settings: Settings = DEFAULTS) -> Swing:
     """The swing an edit sets on the opening it made (`span` = the built opening's span, start -> end). The op's hinge
     and side are read against the op's own start -> end (a drag can run either way), so a reversed op is mapped."""
+    return swing_on(span, (op.start, op.end), op.swing.hinge, op.swing.side, op.swing.second_leaf, "user_provided", _ref(op.id), settings)
+
+
+def swing_on(span: tuple[Pt, Pt], run: tuple[Pt, Pt], hinge: str, side: str, second: float | None, provenance: str,
+             source: SourceRef, settings: Settings = DEFAULTS) -> Swing:
+    """The swing of the opening over `span`, from a hinge and a side that are said against the direction of `run`."""
     (sx, sy), (ex, ey) = span
-    flip = (op.end[0] - op.start[0]) * (ex - sx) + (op.end[1] - op.start[1]) * (ey - sy) < 0
-    hinge = {"start": "end", "end": "start"}[op.swing.hinge] if flip else op.swing.hinge
-    side = {"left": "right", "right": "left"}[op.swing.side] if flip else op.swing.side
+    if (run[1][0] - run[0][0]) * (ex - sx) + (run[1][1] - run[0][1]) * (ey - sy) < 0:
+        hinge = {"start": "end", "end": "start"}[hinge]
+        side = {"left": "right", "right": "left"}[side]
     sign = 1 if side == "left" else -1
     lx, ly = -(ey - sy) * sign, (ex - sx) * sign  # the side's direction, perpendicular to the span
     toward = None
     if _axis(span[0], span[1], settings.edit_match_tolerance_mm):  # axis host: the enum names the side
         toward = f"{'+' if lx + ly > 0 else '-'}{'x' if abs(lx) > abs(ly) else 'y'}"
     return Swing(
-        hinge=hinge, opens_toward=toward, side=None if toward else side,
-        provenance="user_provided", source=_ref(op.id),
+        hinge=hinge, opens_toward=toward, side=None if toward else side, second_leaf=second, provenance=provenance, source=source,
     )
 
 

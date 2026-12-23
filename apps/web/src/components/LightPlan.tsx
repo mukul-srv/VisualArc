@@ -54,7 +54,7 @@ export function LightPlan({ projectId, floors, share, lights, selectedId, onSele
   useEffect(() => {
     if (!key || !projectId || !floorId) return;
     let live = true;
-    getPlanOverlay(projectId, floorId, fetch, share).then((r) => live && setLoaded({ key, data: r.ok ? r.overlay : null, error: r.ok ? null : r.message }));
+    void getPlanOverlay(projectId, floorId, fetch, share).then((r) => live && setLoaded({ key, data: r.ok ? r.overlay : null, error: r.ok ? null : r.message }));
     return () => {
       live = false;
     };
