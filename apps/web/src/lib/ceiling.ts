@@ -133,7 +133,7 @@ export function ceilingPlan(floor: CeilingFloor, pendants: Pt[]): RoomCeiling[] 
         const b = mid[(i + 1) % mid.length], n = Math.max(1, Math.round(dist(a, b) / LIGHT.pitch));
         return Array.from({ length: n }, (_, k): Pt => [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
       });
-    } else if (types.length ? !is("store") : room.name_source === "defaulted") { // a named room we do not know is left alone
+    } else if (!is("store") && !/\bstor(e|age)|\bshaft|\bduct/i.test(room.name)) { // whatever its name, a room under a ceiling is lit
       // a room too narrow for the grid's rows still gets its middle line
       for (let pitch = is("bedroom") ? 2400 : LIGHT.pitch; ; pitch *= 1.25) {
         plan.lights = grid(rings, pitch, LIGHT.wall).filter(free);
@@ -168,6 +168,17 @@ const SECTION: [number, number][] = [[0, 1], [0.16, 1], [0.16, 0.84], ...[1, 2, 
   return [0.16 + 0.68 * (1 - Math.cos(t)), 0.84 - 0.68 * Math.sin(t)];
 }), [0.84, 0.16], [1, 0.16], [1, 0]];
 
+// a fan blade seen from above: slim at the iron, wider outwards, its tip rounded
+const blade = (() => {
+  const s = new THREE.Shape(), R = FAN.radius / 1000;
+  s.moveTo(0.17, -0.045);
+  s.lineTo(R - 0.06, -0.068);
+  s.quadraticCurveTo(R, -0.068, R, -0.01);
+  s.quadraticCurveTo(R, 0.068, R - 0.07, 0.068);
+  s.lineTo(0.17, 0.045);
+  return s;
+})();
+
 const flat = (g: THREE.BufferGeometry) => { // bare triangles, so unlike shapes merge
   const n = g.index ? g.toNonIndexed() : g;
   if (n !== g) g.dispose();
@@ -182,7 +193,7 @@ export function buildCeiling(floor: CeilingFloor, y: number, colour: string, pie
   group.userData = { decor: true, noAO: true };
   const plans = ceilingPlan(floor, pieces.filter((p) => p.kind === "pendant").map((p): Pt => [p.x, p.y]));
   const white = new Faces(), warm = new Faces(), halo = new Faces();
-  const whites: THREE.BufferGeometry[] = [], lit: THREE.BufferGeometry[] = [], fans: THREE.BufferGeometry[] = [];
+  const whites: THREE.BufferGeometry[] = [], lit: THREE.BufferGeometry[] = [], fans: THREE.BufferGeometry[] = [], baffles: THREE.BufferGeometry[] = [];
   const mix = (a: Pt, b: Pt, t: number): Pt => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   for (const r of plans) {
     for (const c of r.cornice) {
@@ -211,12 +222,13 @@ export function buildCeiling(floor: CeilingFloor, y: number, colour: string, pie
     const under = y - (r.tray ? TRAY.drop / 1000 : 0);
     for (const p of r.lights) {
       const [x, , z] = P(p, 0), R = LIGHT.r / 1000;
-      whites.push(flat(new THREE.CylinderGeometry(R * 1.25, R * 1.15, 0.006, 24)).translate(x, under - 0.003, z));
+      whites.push(flat(new THREE.CylinderGeometry(R * 1.35, R * 1.25, 0.008, 32)).translate(x, under - 0.004, z));
+      baffles.push(flat(new THREE.CylinderGeometry(R * 1.05, R * 1.05, 0.002, 32)).translate(x, under - 0.0085, z)); // the shaded ring round the lens
       for (let k = 0; k < 16; k++) { // the pool of light it leaves on the ceiling
         const at = (i: number, r: number) => [x + r * Math.cos((i * Math.PI) / 8), under - 0.002, z + r * Math.sin((i * Math.PI) / 8)] as const;
         halo.quad([at(k, R), at(k + 1, R), at(k + 1, R * 5), at(k, R * 5)], [0.45, 0.45, 0, 0]);
       }
-      lit.push(flat(new THREE.CylinderGeometry(R * 0.85, R * 0.85, 0.004, 24)).translate(x, under - 0.006, z));
+      lit.push(flat(new THREE.CylinderGeometry(R * 0.8, R * 0.8, 0.003, 32)).translate(x, under - 0.0095, z));
     }
     for (const p of r.fans) {
       const [x, , z] = P(p, 0), h = y - FAN.drop / 1000;
@@ -226,8 +238,9 @@ export function buildCeiling(floor: CeilingFloor, y: number, colour: string, pie
       put(new THREE.CylinderGeometry(0.085, 0.11, 0.06, 28), h + 0.04);
       put(new THREE.CylinderGeometry(0.11, 0.06, 0.035, 28), h - 0.008);
       for (let k = 0; k < 3; k++) {
-        const blade = new THREE.BoxGeometry(FAN.radius / 1000 - 0.1, 0.006, 0.13).rotateX(0.2).translate(FAN.radius / 2000 + 0.05, h + 0.02, 0);
-        fans.push(flat(blade).rotateY((k * 2 * Math.PI) / 3 + 0.3).translate(x, 0, z));
+        const turn = (g: THREE.BufferGeometry) => fans.push(flat(g).rotateX(0.2).translate(0, h + 0.022, 0).rotateY((k * 2 * Math.PI) / 3 + 0.3).translate(x, 0, z));
+        turn(new THREE.ExtrudeGeometry(blade, { depth: 0.008, bevelEnabled: false, curveSegments: 10 }).rotateX(-Math.PI / 2));
+        turn(new THREE.BoxGeometry(0.2, 0.012, 0.045).translate(0.18, -0.006, 0)); // the iron that carries it, from inside the motor
       }
     }
   }
@@ -245,6 +258,7 @@ export function buildCeiling(floor: CeilingFloor, y: number, colour: string, pie
   make(white, whites, () => new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9, side }));
   make(warm, lit, () => new THREE.MeshBasicMaterial({ color: "#fff1d6", side }));
   make(halo, [], () => new THREE.MeshBasicMaterial({ color: "#ffe2b0", vertexColors: true, transparent: true, depthWrite: false, side }));
+  make(null, baffles, () => new THREE.MeshStandardMaterial({ color: "#8f8a80", roughness: 0.6 }));
   make(null, fans, () => new THREE.MeshStandardMaterial({ color: "#6b4a35", roughness: 0.45, metalness: 0.1 }));
   return group;
 }

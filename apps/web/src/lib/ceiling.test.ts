@@ -64,6 +64,7 @@ test("recessed lights are even, clear of walls, pendants and fans, and few", () 
   const [bed] = ceilingPlan(in_("indian", floor("Bedroom")), []);
   for (const p of bed.lights) for (const q of bed.fans) expect(Math.hypot(p[0] - q[0], p[1] - q[1])).toBeGreaterThan(FAN.radius);
   expect(ceilingPlan(in_("indian", floor("Store")), [])[0].lights).toEqual([]);
+  expect(ceilingPlan(in_("european", floor("Room 4")), [])[0].lights.length).toBeGreaterThan(0); // an unknown name is lit
 });
 
 test("the built ceiling stays between the drop and the ceiling, is drawn only while walking and cannot be picked", () => {
