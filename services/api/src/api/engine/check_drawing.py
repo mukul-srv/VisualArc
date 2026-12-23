@@ -433,7 +433,7 @@ class _Run:
             if layer in self.s.floor_layers | self.s.roof_layers or layer in self.ignored:
                 self.quiet[layer] = "own"
             else:
-                self.quiet[layer] = self.says(layer) or (
+                self.quiet[layer] = self.says(layer) or ("thing" if re.match(self.c.service_layer_pattern, layer) and not self.building(layer) else "") or (
                     "note" if self.annotation(layer) and not self.named(layer) and not set(_words(layer)) & set(self.c.building_words) else "")
         return self.quiet[layer]
 
@@ -943,8 +943,7 @@ class _Run:
             self.tick()
             if not w.edited:
                 self.opening_edges(i)
-        for near in _near([w.body().bounds for w in self.guessed], self.c.group_mm, self.c.group_max_mm):
-            guessed = [self.guessed[n] for n in near]
+        if guessed := self.guessed:
             self.add("wall_thickness_assumed", f"{len(guessed)} wall{'s are' if len(guessed) > 1 else ' is'} drawn as one line, "
                      "so the thickness is assumed.", guessed[0].at(guessed[0].length / 2), [r for w in guessed for r in w.refs])
         self.walls_twice()
@@ -1518,8 +1517,19 @@ class _Run:
             return True
         said = set(words[-1:]) | set(words) - set(self.c.place_words)  # LEVEL 2 LOUNGE is a lounge
         return (0 < len(words) <= self.c.name_max_words and max(map(len, words)) >= 3 and not re.search('[=:"]', t.text)
-                and not said & {*self.c.title_words, *self.c.harmless_blocks} and not any(
+                and not said & {*self.c.title_words, *self.c.harmless_blocks, *self.c.furniture_words} and not any(
                     w.startswith(starts) or w in full or w.removesuffix("S") in full for w in said for _, starts, full in self.c.harmless_words))
+
+    def other_note(self, t: _Text) -> bool:
+        """Whether the drawing shows that a text without a room word names something else: its layer is for pipes, wires or
+        furniture, or it stands among the lines of an elevation, a section or a detail beside the plan."""
+        if self.layer_kind(t.ref.layer.upper()) == "thing":
+            return True
+        plan = self.plan()
+        if plan.distance(Point(t.at)) <= self.c.annex_reach_mm:
+            return False
+        near = [self.d.segs[int(n)] for n in self.all_tree.query(Point(t.mid), predicate="dwithin", distance=self.c.view_reach_mm)]
+        return any(self.view(s, plan) for s in near)
 
     def rooms(self) -> None:
         renamed = [Point(e.point) for e in self.edits.values() if e.op == "rename_room"]
@@ -1536,13 +1546,14 @@ class _Run:
                          t.at, [t.ref])
         # what the reader took for a name and could not place, or found next to another name
         asked = {r.entity_handle for i in self.issues if i.code in ("room_label_unplaced", "room_name_ambiguous") for r in i.sources}
-        strange = [t for t in self.d.texts if t.ref.entity_handle in asked and not self.words(t.text) and self.named_so(t)]
+        strange = [t for t in self.d.texts if t.ref.entity_handle in asked and not self.words(t.text) and self.named_so(t) and not self.other_note(t)]
         lost = [t for t in strange if not any(p.covers(Point(q)) for p in [*(p for _, p in rooms), *outside] for q in (t.mid, t.at))
                 and not self.excuse(t.at)]
         if lost:
             self.add("room_missing", f"{', '.join(t.text for t in lost[:5])}{', ...' if len(lost) > 5 else ''}: written in the drawing, but in no "
                      "closed room of the model.", lost[0].at, [t.ref for t in lost])
         twice: list[list[_Text]] = []
+        doubted: list[tuple[str, Pt, list[SourceRef]]] = []
         for i, (r, p) in enumerate(rooms):
             at = p.representative_point().coords[0]
             here = inside.get(i, [])
@@ -1563,7 +1574,12 @@ class _Run:
                 self.add("room_name_differs", f"This room is \"{r.name}\" in the model and \"{here[0][0].text}\" in the drawing.", at,
                          [here[0][0].ref])
             elif named and not here:
-                self.add("room_name_unsure", f"\"{r.name}\" was taken as a room name, but it may be another note.", at, r.label_sources)
+                doubted.append((r.name, at, r.label_sources))
+        if doubted:
+            names = _grouped(doubted, lambda x: x[0])
+            self.add("room_name_unsure", ", ".join(f"\"{n}\"" + (f" ({len(g)} times)" if len(g) > 1 else "") for n, g in names.items()) + (
+                " was taken as a room name, but it may be another note." if len(names) == 1 else " were taken as room names, but they may be other notes."),
+                doubted[0][1], [x for *_, refs in doubted for x in refs])
         if twice:  # one question: most of these are a piece of furniture
             self.add("rooms_joined", "More than one name stands in one room: " + "; ".join(" and ".join(t.text for t in g) for g in twice[:5])
                      + ("; ..." if len(twice) > 5 else "") + ". If they are rooms, a wall between them is missing.", twice[0][0].at,
@@ -1599,8 +1615,9 @@ class _Run:
         floor = unary_union([Polygon(b.polygon).buffer(self.tol) for b, _ in bounds])  # a hole is a stairwell
         inside = unary_union([*rooms, *self.spaces, *(Polygon(g.exterior) for g in _polygons(self.body))]).buffer(self.tol)
         small = self.c.floor_gap_mm / 2
-        for g in _polygons(unary_union([*rooms, *self.spaces]).difference(floor).buffer(-small)):
-            self.add("floor_missing", "The model has no floor here, inside its walls.", g.representative_point().coords[0])
+        if bare := _polygons(unary_union([*rooms, *self.spaces]).difference(floor).buffer(-small)):
+            self.add("floor_missing", "The model has no floor here, inside its walls." + (f" ({len(bare)} places)" if len(bare) > 1 else ""),
+                     bare[0].representative_point().coords[0])
         for g in _polygons(floor.difference(inside).buffer(-small)):
             self.add("floor_beyond_walls", "The floor of the model goes past its walls here.", g.representative_point().coords[0])
         slabs = {s.boundary_id: Polygon(s.polygon, s.holes) for s in self.floor.slabs}
@@ -1617,7 +1634,7 @@ class _Run:
         good, bad, plain, loose = [], [], [], []
         # shortcut: a text without any number (EQ, SEE NOTE) claims no length, so it neither proves nor contradicts one
         for length, text, at, ref in dims:
-            if length * self.k < self.s.dimension_min_mm:
+            if length * self.k < self.s.dimension_min_mm or re.match(self.c.constraint_pattern, text):
                 continue
             got = _stated(text)
             if got is None:

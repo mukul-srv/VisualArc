@@ -1316,6 +1316,10 @@ def _wrong(monkeypatch, alter):
     monkeypatch.setattr(reader, "check_drawing", lambda doc, floor, **k: real(doc, floor.model_copy(update=alter(floor)), **k))
 
 
+def _text(doc, text, at, layer="A-ANNO-TEXT"):
+    doc.modelspace().add_text(text, height=150, dxfattribs={"layer": layer}).set_placement(at)
+
+
 @pytest.mark.parametrize("alter", [_with(lambda o: {"kind": "window"}), _span(0, 400), _span(300, 300)])
 def test_a_note_on_a_door_read_from_its_symbol_is_settled_by_the_same_door(read, monkeypatch, alter):
     doc = _draw()
@@ -1356,6 +1360,44 @@ def test_a_note_on_a_loose_wall_end_is_settled_where_it_is_drawn_closed(read, mo
         msp.add_line((x1, 1000), (x1, 1100), dxfattribs={"layer": "A-WALL"})
     _noted(monkeypatch, "room_outline_open", *lines)
     assert _doubted(read(doc), *lines) is not settled
+
+
+def test_a_rule_between_two_names_is_no_stated_length(read):
+    doc = _draw()
+    _dimension(doc, (0, H + 900), (W, H + 900), f"iWALL{W * 3 // 4}=iWALL1")
+    assert read(doc).check.status == "checked"
+    _dimension(doc, (0, H + 1800), (W, H + 1800), "d1=9000")
+    assert "dimension_differs" in _codes(read(doc))
+
+
+@pytest.mark.parametrize("layer", ["A-ELEV", "A-SECT", "A-DETL"])
+def test_another_view_of_the_house_is_quiet_beside_the_plan_only(read, layer):
+    def draw(x):
+        doc = _draw()
+        for dx, dy, w in ((0, 0, 3000), (0, 100, 3000), (400, 300, 700), (400, 400, 700)):
+            doc.modelspace().add_line((x + dx, 1200 + dy), (x + dx + w, 1200 + dy), dxfattribs={"layer": layer})
+        _text(doc, "LAP SIDING", (x + 400, 1700))
+        return doc
+    assert read(draw(20000)).check.status == "checked"
+    assert _codes(read(draw(4400))) & {"drawn_not_used", "wall_like_lines_unread"}
+
+
+@pytest.mark.parametrize(("layer", "status"), [("E-TRAY", "checked"), ("TRAY", "to_check"), ("E-WALL", "to_check")])
+def test_lines_of_a_service_sheet_are_quiet_but_not_an_unknown_layer(read, layer, status):
+    doc = _draw()
+    for y in (1000, 1100):
+        _line(doc, (4700, y), (7000, y), layer)
+    assert read(doc).check.status == status
+    from_a_wall = _codes(read(_with_partition(layer, x1=7000)))  # there it may be a wall, whatever its layer says
+    assert "wall_like_lines_unread" in from_a_wall
+
+
+@pytest.mark.parametrize(("text", "layer", "found"), [
+    ("ATELIER", "A-ANNO-TEXT", True), ("MESA", "A-ANNO-TEXT", False), ("TRAY A", "E-TRAY", False), ("TRAY A", "A-ANNO-TEXT", True)])
+def test_only_a_text_that_can_name_a_room_is_a_second_room(read, text, layer, found):
+    doc = _draw()
+    _text(doc, text, (1500, 1200), layer)
+    assert ("rooms_joined" in _codes(read(doc))) is found
 
 
 # ---- symbols drawn another way ---------------------------------------------------------------------------------------------
