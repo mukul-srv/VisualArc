@@ -106,7 +106,7 @@ CASES = {
     "gap_closed_by_jamb_pair": (
         {"gaps": [(2000, 2500)], "markers": [], "extra": [(2000, 0, 2000, 200), (2500, 0, 2500, 200)]},
         {"gaps": [(2000, 2500)], "markers": [("A-GLAZ", (2000, 0, 2500, 200))]},
-        [("window", 2000, 100, 2500, 100)]),
+        [("opening", 2000, 100, 2500, 100)]),  # nothing says it is a window
     "opening_marker_outside_wall": (
         {"gaps": GAP, "markers": [("A-DOOR", (2000, -250, 2900, -50))]}, {"gaps": GAP, "markers": DOOR}, SPAN),
     "invalid_opening_marker": (
@@ -119,7 +119,9 @@ def test_the_faulty_marker_is_built_and_the_rest_is_unchanged(tmp_path, code):
     bad, good, spans = CASES[code]
     p, clean = _read(_house(tmp_path, name="bad", **bad)), _read(_house(tmp_path, name="good", **good))
     assert _codes(p, "warning")[code] >= 1 and not _codes(p, "blocking") and code not in _codes(clean)
-    assert _bottom(p) == _bottom(clean) == spans
+    assert _bottom(p) == spans
+    # an unmarked gap is a passage; its marker says window
+    assert _bottom(clean) == [("window" if k == "opening" else k, *at) for k, *at in spans]
     assert _rest(p) == _rest(clean)
     assert {o.width.source for o in _floor(p).openings if _flat(o) in spans} <= {"inferred", "source_extracted"}
     if code not in ("partial_wall_gap", "multiple_opening_markers"):  # there the marker fits the opening exactly
@@ -247,7 +249,7 @@ turned = pytest.mark.parametrize("turn", [0, 30])
 def test_jambs_drawn_in_pieces_are_the_sides_of_the_opening(tmp_path, turn, how, marked):
     p = _read(_house(tmp_path, [(2000, 2500)], [("A-GLAZ", (2000, 0, 2500, 200))] if marked else [], name="split",
                      extra=_jambs(2000, 2500, how), turn=turn))
-    assert _low(p, turn) == [("window", 2000, 2500)] and len(_floor(p).walls) == 4
+    assert _low(p, turn) == [("window" if marked else "opening", 2000, 2500)] and len(_floor(p).walls) == 4
     (o,) = [o for o in _floor(p).openings if o.width.value == pytest.approx(500, abs=0.5)]
     assert o.width.source == ("source_extracted" if marked else "inferred")
 

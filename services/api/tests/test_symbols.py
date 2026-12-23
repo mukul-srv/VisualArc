@@ -124,6 +124,12 @@ def _beside_stub(*spans):
     return _both(_stub, lambda pen: pen.line(*spans))
 
 
+def _hung_off(pen):
+    """A door hung 110 mm off the wall's face, its arc drawn only as far as the wall."""
+    pen.arc(2785, 310, math.hypot(785, 110), 90, 180 + math.degrees(math.atan2(110, 785)))
+    pen.line((2785, 310, 2785, 310 + math.hypot(785, 110)))
+
+
 CASES = {
     "swing in a gap": ([GAP], _swing(2000, 900), _low("door", *GAP)),
     "swing as a polyline": ([GAP], _swing(2000, 900, how="polyline"), _low("door", *GAP)),
@@ -141,7 +147,9 @@ CASES = {
         [], _both(_swing(2000, 900, y=100), lambda pen: pen.line((2000, 100, 2900, 100))), _low("door", *GAP)),
     "passage with its edges dashed": (
         [(2000, 3200)], lambda pen: pen.line(*((x, y, x + 100, y) for y in (0, 200) for x in range(2000, 3200, 150))),
-        _low("door", 2000, 3200)),
+        _low("opening", 2000, 3200)),
+    "panel slid open past the gap": ([(2000, 3500)], lambda pen: pen.rect(3000, 215, 4500, 245), _low("door", 2000, 3500)),
+    "swing hung off the wall and cut at its face": ([(2000, 2800)], _hung_off, _low("door", 2000, 2800)),
     "door between a wall's end and the wall across": (
         [], _both(_stub, lambda pen: (pen.arc(3000, 200, 1000, 90, 180), pen.line((3000, 200, 2000, 200)))),
         [("door", 3050, 200, 3050, 1200)]),
@@ -205,7 +213,14 @@ def test_what_is_no_symbol_makes_no_opening(tmp_path, name, turn):
 @turned
 def test_an_empty_gap_is_no_symbol(tmp_path, turn):
     p = _read(_house(tmp_path, lambda pen: None, [GAP], turn))
-    assert [x[1:] for x in _plan(p, turn)] == [(2000, 100, 2900, 100)] and not _codes(p)["opening_from_symbol"]
+    assert _plan(p, turn) == _low("opening", *GAP) and not _codes(p)["opening_from_symbol"]
+
+
+@turned
+@pytest.mark.parametrize("draw", [lambda pen: pen.rect(3550, 215, 5000, 245), _hung_off])
+def test_a_panel_beside_or_a_swing_not_from_jamb_to_jamb_makes_no_door(tmp_path, turn, draw):
+    p = _read(_house(tmp_path, draw, [(2000, 3500)], turn))
+    assert _plan(p, turn) == _low("opening", 2000, 3500)
 
 
 @turned

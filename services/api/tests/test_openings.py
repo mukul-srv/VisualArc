@@ -200,7 +200,7 @@ def test_2_narrow_jambs_without_marker_leave_a_gap(tmp_path):
     assert issue.severity == "warning" and not _codes(p, "blocking")
     assert {d.h["j1"], d.h["j2"]} <= set(_handles(issue.sources))
     assert _lines(p) == [((0, 100), (5000, 100))]  # no 500 mm wall across the gap
-    assert _spans(p) == [("window", (2000, 100), (2500, 100))]  # read like any other unmarked gap
+    assert _spans(p) == [("opening", (2000, 100), (2500, 100))]  # read like any other unmarked gap
 
 
 # --- 3. a marker that does not fill its gap --------------------------------------------------
@@ -371,18 +371,19 @@ def test_8_unmarked_gap_is_a_warning_when_not_bridged(tmp_path):
     assert set(_handles(issue.sources)) == {d.h[n] for n in ("b1", "t1", "b2", "t2")}
 
 
-def test_8_unmarked_gap_of_plausible_width_is_bridged_as_an_inferred_opening(tmp_path):
+def test_8_unmarked_gap_of_plausible_width_is_bridged_as_an_inferred_open_passage(tmp_path):
     # supersedes the old "unmarked gap stays a void" rule for gaps within the plausible opening width
     d = _wall_with_gap(Drawing(), 1000, 1900, jambs=False)
     p = read_dxf(d.save(tmp_path), 2700, ceiling_height=2700)
     assert "unmarked_wall_gap" not in _codes(p) and not _codes(p, "blocking")
     (w,) = _floor(p).walls  # one continuous wall now
     (o,) = _floor(p).openings
-    assert (o.kind, o.span.start, o.span.end, o.width.value) == ("window", (1000, 100), (1900, 100), 900)
+    assert (o.kind, o.span.start, o.span.end, o.width.value) == ("opening", (1000, 100), (1900, 100), 900)
     assert (o.width.source, o.offset.source) == ("inferred", "inferred")
-    assert (o.sill_height.value, o.sill_height.source) == (900, "defaulted")
+    assert (o.sill_height.value, o.sill_height.source, o.height.source) == (0, "defaulted", "defaulted")
+    assert o.swing is None and o.detail is None
     note = _issue(p, "unmarked_gap_bridged")
-    assert note.severity == "warning" and "window" in note.message and "no door-swing arc" in note.message
+    assert note.severity == "warning" and "open passage" in note.message and "no swing, leaf or glass" in note.message
     assert w.id in note.message
 
 

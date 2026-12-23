@@ -79,12 +79,12 @@ def test_when_windows_never_settle_the_valid_ones_stay_and_the_rest_are_reported
     assert "1 line(s)" in issues["window_lines_not_read"].message and issues["window_lines_not_read"].sources
 
 
-def test_a_gap_with_jambs_is_a_door(tmp_path):
+def test_a_gap_with_jambs_and_nothing_else_is_an_open_passage(tmp_path):
     bottom = [((0, 0), (2000, 0)), ((2900, 0), (6000, 0)), ((200, 200), (2000, 200)), ((2900, 200), (5800, 200)),
               ((2000, 0), (2000, 200)), ((2900, 0), (2900, 200))]
     floor, issues = _read(tmp_path, _open_bottom() + bottom)
-    assert [(o.kind, o.width.value) for o in floor.openings] == [("door", 900)]
-    assert "jamb lines" in issues["unmarked_gap_bridged"].message and len(floor.rooms) == 1
+    assert [(o.kind, o.width.value) for o in floor.openings] == [("opening", 900)]
+    assert "open passage" in issues["unmarked_gap_bridged"].message and len(floor.rooms) == 1
 
 
 def test_dashes_drawn_as_pieces_are_not_walls(tmp_path):

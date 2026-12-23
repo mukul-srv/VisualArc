@@ -107,7 +107,7 @@ from api.engine.geometry2d.walls import Segment, find_junctions, heal_gaps, pair
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
-from api.engine.perceive.complete import complete, doors_from_jambs
+from api.engine.perceive.complete import complete
 from api.engine.perceive.primitives import (
     _flatten,
     _poly,
@@ -1441,7 +1441,10 @@ def read_dxf(
         if not res0.walls and not keep_singles and (other := from_any_layer()):
             return other
         # an edit acts on the opening the user saw
-        markers, read_as, left_out = as_built(markers, res0, any(e.op in ("add_wall", "set_wall") for e in edits))
+        spots = [tuple((a + b) / 2 for a, b in zip(e.target.start, e.target.end, strict=True))
+                 for e in edits if e.op in ("set_opening", "remove_opening")]
+        markers, read_as, left_out = as_built(markers, res0, any(e.op in ("add_wall", "set_wall") for e in edits),
+                                              spots, settings.edit_match_tolerance_mm)
         segments = [*segments, *res0.fills]
         issues += left_out
         segments, markers, edit_issues = apply_geometry_edits(segments, markers, edits, settings)
@@ -1478,7 +1481,6 @@ def read_dxf(
                                        "read as single-line walls (single_line_walls_used)"})
                   if i.code == "unmapped_layer" and i.sources and on[i.sources[0].layer] else i for i in issues]
     if inferred_walls:
-        doors_from_jambs(res, markers)
         fills, virtual, completion_issues = complete(paired, pieces, settings)
         pieces = [*pieces, *fills]
         issues += completion_issues
@@ -1604,7 +1606,7 @@ def read_dxf(
     openings, opening_issues = build_openings(
         res.openings,
         wall_height,
-        {"door": (door_h, None), "window": (window_h, window_sill)},
+        {"door": (door_h, None), "window": (window_h, window_sill), "opening": (door_h, None)},
         from_user,
         settings,
         opening_dimensions(edits, settings),
