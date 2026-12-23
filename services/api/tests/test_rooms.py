@@ -71,6 +71,12 @@ def test_several_labels_take_first_in_reading_order_and_warn_with_all(tmp_path):
     assert issue.severity == "warning" and "Lower" in issue.message and "Upper" in issue.message
 
 
+def test_every_room_name_in_an_open_plan_names_the_space(tmp_path):
+    p = _box(tmp_path, [("TEXT", "Dining", (2500, 600)), ("TEXT", "Kitchen", (500, 2500)), ("TEXT", "Tiles", (500, 1500)),
+                        ("TEXT", "KITCHEN", (2500, 500))])
+    assert p.buildings[0].floors[0].rooms[0].name == "Kitchen / Dining" and "room_name_ambiguous" in _codes(p)
+
+
 def test_label_outside_and_unclosed_walls_are_reported(tmp_path):
     p = _box(tmp_path, [("TEXT", "Garden", (9000, 9000))])
     assert "room_label_unplaced" in _codes(p)

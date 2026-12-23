@@ -16,7 +16,7 @@ from shapely.ops import unary_union
 
 from api.engine.canonical.model import Issue, Point2, SourceRef
 from api.engine.geometry2d.walls import JunctionPiece, PairedWall, _ring, normal
-from api.engine.settings import DEFAULTS, Settings
+from api.engine.settings import CHECK, DEFAULTS, Settings
 
 _OPENING_WORDS = re.compile(r"\b(door|doors|window|windows|sliding|dr|wd)\b", re.IGNORECASE)
 _WORD = re.compile(r"[^\W\d_]{3}")  # a name, not a size or an area
@@ -215,16 +215,22 @@ def find_rooms(
         ))
 
     rooms, unnamed = [], []
+    word = re.compile(r"(?<!\w)(" + "|".join(map(re.escape, (*settings.room_words, *CHECK.room_words))) + r")(?!\w)", re.IGNORECASE)
     for i, g in enumerate(regions):
         rid, labs = f"room-{i + 1:03d}", sorted(inside[i], key=_reading)
         labs = [x for x in labs if not x.inferred] or labs
         if labs:
-            name = labs[0].text
+            # an open plan holds several rooms in one space: every one of them names it
+            names: dict[str, str] = {}
+            for x in labs:
+                if word.search(x.text):
+                    names.setdefault(x.text.casefold(), x.text)
+            name = " / ".join(names.values()) or labs[0].text
             if len(labs) > 1:
                 issues.append(Issue(
                     code="room_name_ambiguous", severity="warning",
                     message=f"{rid} holds {len(labs)} labels ({'; '.join(_where(x) for x in labs)}); "
-                    f"named {name!r}, the first in reading order",
+                    f"named {name!r}, " + ("after every label that is a room's name" if names else "the first in reading order"),
                     sources=[x.ref for x in labs],
                 ))
         else:
