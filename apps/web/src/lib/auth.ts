@@ -1,7 +1,7 @@
 import { send, type Result } from "./api";
 
 type Fetch = typeof fetch;
-export type User = { id: string; email: string; display_name: string; has_password: boolean; consent_current?: boolean };
+export type User = { id: string; email: string; display_name: string; has_password: boolean; notify_email?: boolean; consent_current?: boolean };
 export type Providers = { github: boolean; google: boolean };
 export const MIN_PASSWORD = 10; // mirrors the API rule; the API is the authority
 
@@ -96,7 +96,7 @@ export const logout = async (f: Fetch = fetch) => {
 };
 
 export const updateProfile = (
-  body: { display_name?: string; current_password?: string; new_password?: string; code?: string },
+  body: { display_name?: string; current_password?: string; new_password?: string; code?: string; notify_email?: boolean },
   f: Fetch = fetch,
 ) => send<User>(() => call("/profile", "PATCH", body, f));
 

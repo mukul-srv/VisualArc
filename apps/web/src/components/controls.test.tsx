@@ -82,10 +82,11 @@ test("a hint is visible text linked to its mark (hover and keyboard focus), not 
 
 test("viewer toolbar offers OBJ and IFC export only when the model has an API source", () => {
   expect(dock()).not.toContain("Export");
-  const html = dock({ exports: { obj: "/x/obj", ifc: "/x/ifc", glb: () => {} } });
+  const html = dock({ exports: { obj: "/x/obj", ifc: "/x/ifc", csv: "/x/csv", glb: () => {} } });
   expect(html).toContain('href="/x/obj"');
   expect(html).toContain("Export IFC");
   expect(html).toContain("Export GLB");
+  expect(html).toContain('href="/x/csv"');
 });
 
 test("walk is disabled with a plain reason when the model has no floor outline", () => {
