@@ -362,7 +362,7 @@ class Settings:
     roof_gutter_drop_mm: float = 15.0  # its rim below the top of the roof edge
     roof_parapet_mm: float = 600.0  # flat roof: parapet top (coping included) above the slab top; 0 = none
     roof_parapet_thickness_mm: float = 150.0
-    roof_band_mm: float = 40.0  # flat roof: the slab edge stands this far out of the wall face, as a drip course
+    roof_band_mm: float = 75.0  # flat roof: the slab edge stands this far out of the wall face, as a drip course
     roof_coping_mm: float = 75.0  # precast or stone
     roof_coping_overhang_mm: float = 50.0
     # Gable only on an outline that fills its minimum rotated rectangle this much and whose long

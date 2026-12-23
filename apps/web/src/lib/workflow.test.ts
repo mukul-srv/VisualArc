@@ -126,10 +126,10 @@ test("success path: openings fixture -> viewer-loadable GLB with metadata", asyn
   const gltf = await loadGlb(api.glbUrl(gen.generation_id));
   const size = buildingBox(gltf.scene).getSize(new THREE.Vector3()); // without the facade parts (plinth, sills, canopy)
   // the default gable roof (30 deg): 300 mm verge along the ridge, 500 mm eaves across it, a ridge of 4.0 / 2 x tan 30 deg
-  // above the eaves plane, 120 mm of roof edge under it and an 80 mm ridge cap (settings.py roof_*)
+  // above the eaves plane, 150 mm of roof edge under it, a 45 mm ridge cap and a 120 mm gutter along each eave (settings.py roof_*)
   expect(size.x).toBeCloseTo(9.6 + 0.6, 3);
-  expect(size.y).toBeCloseTo(0.2 + 3.0 + 0.12 + 2.0 * Math.tan(Math.PI / 6) + 0.08, 3); // slab + walls + roof
-  expect(size.z).toBeCloseTo(4.0 + 1.0, 3);
+  expect(size.y).toBeCloseTo(0.2 + 3.0 + 0.15 + 2.0 * Math.tan(Math.PI / 6) + 0.045, 3); // slab + walls + roof
+  expect(size.z).toBeCloseTo(4.0 + 1.0 + 0.24, 3);
 
   // opening metadata made it through API -> GLB -> three.js userData
   let openings = 0;
