@@ -43,6 +43,7 @@ from api.engine.canonical.model import (
     Issue,
     SourceRef,
 )
+from api.engine.conventions import layer_hint_role
 from api.engine.geometry2d.union import unary_union
 from api.engine.perceive.text import text_place
 from api.engine.settings import CHECK, DEFAULTS, CheckThresholds, Settings
@@ -664,8 +665,8 @@ class _Run:
         return any(a <= s <= b for a, b in self.own.get(i, [])) or self.gone.intersects(Point(self.walls[i].at(s)))
 
     def trust_notes(self) -> None:
-        if self.read_by_shape:
-            names = sorted({s.ref.layer for s in self.wall_segs})
+        names = sorted({s.ref.layer for s in self.wall_segs})
+        if self.read_by_shape and any(layer_hint_role(n, self.s) != "wall" for n in names or [""]):
             self.add("walls_read_by_shape", "No layer name says which lines are walls, so they were recognised by their shape, "
                      f"on: {', '.join(names)}. Compare the walls with your drawing.", None, [s.ref for s in self.wall_segs])
         for kind, group in sorted(_grouped(self.d.unread, lambda u: u[0]).items()):

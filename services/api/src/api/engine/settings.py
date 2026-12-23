@@ -161,6 +161,7 @@ class CheckThresholds:
         "ZIMMER", "WOHNEN", "WOHNZIMMER", "SCHLAFEN", "SCHLAFZIMMER", "KINDERZIMMER", "KIND", "KÜCHE", "BAD", "FLUR", "DIELE",
         "ESSEN", "ABSTELLRAUM", "HWR", "GARDEROBE", "BÜRO", "EINGANG", "TERRASSE", "BALKON", "WINDFANG", "KELLER",
         "SALA", "QUARTO", "SUITE", "SUÍTE", "COZINHA", "BANHEIRO", "BANHO", "LAVABO", "VARANDA", "GARAGEM", "ESCRITÓRIO",
+        "YATAK", "ODASI", "MUTFAK", "BANYO", "HOL", "GİRİŞ", "GIRIS",
         "DORMITORIO", "COCINA", "BAÑO", "COMEDOR", "ESTAR", "PASILLO", "TERRAZA", "LAVANDERIA",
         "CHAMBRE", "CUISINE", "SALON", "SÉJOUR", "COULOIR", "TOILETTES",
         "КУХНЯ", "СПАЛЬНЯ", "ГОСТИНАЯ", "КОРИДОР", "ВАННАЯ", "САНУЗЕЛ", "ВЕРАНДА", "ТЕРРАСА", "БАЛКОН", "ПРИХОЖАЯ", "ТУАЛЕТ",
@@ -210,7 +211,7 @@ class CheckThresholds:
     # whole word: CASE is a cupboard, CASEMENT a window. Lines that look like a building are reported on these layers too.
     harmless_words: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
         ("thing", (  # as large as a column, or larger
-            "FURN", "MOEB", "MÖB", "MOBEL", "MOBILI", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "CARPET", "FIXT", "SANI", "SANR",
+            "FURN", "MOEB", "MÖB", "MOBEL", "MOBILI", "MOBILYA", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "CARPET", "FIXT", "SANI", "SANR",
             "PLUMB", "PFIX", "LOUCA", "LOUÇA", "САНТЕХ", "TOILET", "BATHTUB", "EQPM", "EQUIP", "APPL", "KITCHEN", "KÜCHE", "ELEC", "POWR",
             "HVAC", "SYMB", "CLNG", "CEILING", "PLANTING", "LANDSC", "VEGET"),
          ("MOB", "TABLE", "DESK", "RUG", "SINK", "SHOWER", "BASIN", "CASE", "CASEWORK", "COUNTER", "LITE", "LIGHT", "LIGHTING", "MECH", "MECHANICAL",
@@ -219,7 +220,7 @@ class CheckThresholds:
             "FINISH", "PAVE", "THRESH"),
          ("AREA", "FLOR", "FLOORING", "TILE", "TILING", "PISO", "OVHD", "OVERHEAD")),
         ("note", ("ANNO", "BEMASS", "LEGEND", "TITLE", "TTLB", "SCHRIFTFELD", "CARIMBO", "MARGEN", "MARGEM", "VIEWPORT", "VPORT"),
-         ("AXIS", "AXES", "ACHSE", "ACHSEN", "EIXO", "EJE", "ОСИ", "GRID", "GRIDLINE", "NOTE", "TEXT", "TAG", "COTA", "SECTION",
+         ("AKS", "METIN", "OLCU", "ÖLÇÜ", "ANTET", "AXIS", "AXES", "ACHSE", "ACHSEN", "EIXO", "EJE", "ОСИ", "GRID", "GRIDLINE", "NOTE", "TEXT", "TAG", "COTA", "SECTION",
           "BORDER", "SHEET", "LOGO", "NORTH", "SITE", "KERB", "CURB", "ROAD", "PLOT", "PROPERTY")),
     )
     # Whole words of a label on a piece of furniture; as a layer name some mean something else (ARM: reinforcement)
@@ -509,7 +510,10 @@ class Settings:
         ("PUERYVENTA", "door or window"), ("PUERTA", "door"), ("VENTANA", "window"), ("MURO", "wall"),
         ("DOOR", "door"), ("WINDOW", "window"), ("FENSTER", "window"), ("DØR", "door"),
         ("VINDUE", "window"), ("TÜR", "door"), ("ESQUADRIA", "door or window"), ("JANELA", "window"),
-        ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"),
+        ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"), ("A-WIND", "window"),
+        ("DUVAR", "wall"), ("KAPI", "door"), ("PENCERE", "window"), ("WAND", "wall"), ("WÄNDE", "wall"), ("WAENDE", "wall"),
+        ("MAUER", "wall"), ("CLOISON", "wall"), ("FENETRE", "window"), ("FENÊTRE", "window"), ("PARETE", "wall"), ("PARETI", "wall"),
+        ("FINESTR", "window"), ("СТЕН", "wall"), ("ДВЕР", "door"), ("ОКН", "window"),
     )
 
     # Layer-agnostic walls (engine/perceive/): used only when nothing lies on a mapped wall or floor layer.
