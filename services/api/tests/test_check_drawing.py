@@ -1291,3 +1291,55 @@ def test_many_lines_on_one_spot_are_checked_in_time(read):
     for k in range(600):  # thin boxes over each other, beside a wall
         _pline(doc, _box(2050, 300 + k * .6, 2900, 330 + k * .6), "0", close=True)
     assert read(doc).check.status != "not_checked"
+
+
+FOLDED = [(4000 + 150 * (n % 2), n / 8) for n in range(9)]
+IN_THE_GAP = {
+    "a line on the wall face, wall layer": ("A-WALL", [(4000, 0), (4000, 1)]),
+    "a line on the wall face, glass layer": ("GLASS", [(4000, 0), (4000, 1)]),
+    "a line on the wall face, other layer": ("PARTITION", [(4000, 0), (4000, 1)]),
+    "a folding door": ("MISC", FOLDED),
+    "a solid hatch": ("MISC", None),
+}
+
+
+def _open_gap(span, layer=None, points=None, capped=True):
+    """The drawing with an empty gap in the inner wall instead of its door, and what is drawn in it (x, share of the gap)."""
+    doc = _draw(door=span)
+    msp = doc.modelspace()
+    at = lambda x, share: (x, span[0] + share * (span[1] - span[0]))
+    for e in msp.query('LWPOLYLINE[layer=="A-DOOR"]'):
+        msp.delete_entity(e)
+    for e in msp.query("LINE"):
+        a, b = e.dxf.start, e.dxf.end
+        if a == b or not capped and a.y == b.y in span and {a.x, b.x} == {4000, 4100}:
+            msp.delete_entity(e)
+    if layer and points:
+        msp.add_lwpolyline([at(*p) for p in points], dxfattribs={"layer": layer})
+    elif layer:
+        msp.add_hatch(dxfattribs={"layer": layer}).paths.add_polyline_path(
+            [at(4000, 0), at(4100, 0), at(4100, 1), at(4000, 1)], is_closed=True)
+    return doc
+
+
+@pytest.mark.parametrize("span", [(T, 1100), (2000, 2900)], ids=["corner", "middle"])
+@pytest.mark.parametrize("name", IN_THE_GAP)
+def test_something_drawn_in_an_open_passage_is_doubted_there(read, name, span):
+    p = read(_open_gap(span, *IN_THE_GAP[name], capped=False))
+    assert [o.kind for o in _floor(p).openings if o.span.start[0] == o.span.end[0]] == ["opening"]  # still built
+    assert p.check.status == "to_check" and _near(p, "drawn_in_passage", 4050, sum(span) / 2, 500)
+
+
+@pytest.mark.parametrize("capped", [True, False])
+@pytest.mark.parametrize("span", [(T, 1100), (2000, 2900)], ids=["corner", "middle"])
+def test_an_empty_passage_or_a_floor_edge_in_it_is_checked(read, span, capped):
+    for drawn in ((), ("A-FLOR-PATT", [(4000, 0), (4000, 1)]), ("THRESHOLD", [(4000, 0), (4000, 1)])):
+        p = read(_open_gap(span, *drawn, capped=capped))
+        assert (p.check.status, len(_floor(p).openings), len(_floor(p).rooms)) == ("checked", 2, 2), _codes(p)
+
+
+def test_a_closed_stretch_beside_a_corner_passage_is_still_reported(read):
+    doc = _open_gap((T, 1100))
+    doc.modelspace().add_solid([(4000, T), (4100, T), (4000, 1100), (4100, 1100)], dxfattribs={"layer": "A-WALL"})
+    p = read(doc)
+    assert p.check.status == "to_check" and "closed_stretch_in_wall" in _codes(p)

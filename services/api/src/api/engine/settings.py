@@ -204,7 +204,7 @@ class CheckThresholds:
          ("MOB", "TABLE", "DESK", "RUG", "SINK", "SHOWER", "BASIN", "CASE", "CASEWORK", "COUNTER", "LITE", "LIGHT", "LIGHTING", "MECH", "MECHANICAL",
           "CAR", "PEOPLE", "PLANT", "TREE", "GRASS")),
         ("finish", (  # drawn from wall to wall, on the floor or overhead
-            "FINISH", "PAVE"),
+            "FINISH", "PAVE", "THRESH"),
          ("AREA", "FLOR", "FLOORING", "TILE", "TILING", "PISO", "OVHD", "OVERHEAD")),
         ("note", ("ANNO", "BEMASS", "LEGEND", "TITLE", "TTLB", "SCHRIFTFELD", "CARIMBO", "MARGEN", "MARGEM", "VIEWPORT", "VPORT"),
          ("AXIS", "AXES", "ACHSE", "ACHSEN", "EIXO", "EJE", "ОСИ", "GRID", "GRIDLINE", "NOTE", "TEXT", "TAG", "COTA", "SECTION",

@@ -60,7 +60,7 @@ _NO_GEOMETRY = {"DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION", "LEADER"
 
 # What may be wrong with one opening, the clearest first.
 _OPENING_CODES = ("symbol_without_opening", "opening_type_differs", "opening_size_differs", "opening_without_symbol", "door_swing_differs",
-                  "opening_place_unsure", "opening_edge_differs", "closed_stretch_in_wall", "opening_note_differs")
+                  "opening_place_unsure", "drawn_in_passage", "opening_edge_differs", "closed_stretch_in_wall", "opening_note_differs")
 
 
 def _a(kind: str) -> str:
@@ -993,7 +993,9 @@ class _Run:
             (a, va), (b, vb) = w.to(s.a), w.to(s.b)
             mid = (a + b) / 2
             if abs(a - b) <= self.tol and min(va, vb) <= self.tol - w.t / 2 and max(va, vb) >= w.t / 2 - self.tol and (
-                    any(p[0] + self.c.near_tols * self.tol < mid < p[1] - self.c.near_tols * self.tol for p in solid) or self.runs_on(w, mid)):
+                    any(p[0] + self.c.near_tols * self.tol < mid < p[1] - self.c.near_tols * self.tol for p in solid)
+                    # at its very end: a closed piece of a longer wall, not the edge of a gap that is open from there on
+                    or any(p[0] - self.c.near_tols * self.tol <= mid <= p[1] + self.c.near_tols * self.tol for p in solid) and self.runs_on(w, mid)):
                 at.append(mid)
                 refs.append(s.ref)
         places = [p for p in _merge([(a, a) for a in at], self.c.symbol_gap_mm) if not self.users(i, p[0])]
@@ -1201,6 +1203,18 @@ class _Run:
                 return True
         return False
 
+    def drawn_in(self, w: _Wall, span: Span) -> list[SourceRef]:
+        """What is drawn in a gap of a wall, between its ends and its faces, but for the floor and notes."""
+        lo, hi, half = span[0] + self.c.near_tols * self.tol, span[1] - self.c.near_tols * self.tol, w.t / 2 + self.tol
+        if lo >= hi:
+            return []
+        gap, total, refs = Polygon([w.at(lo, -half), w.at(hi, -half), w.at(hi, half), w.at(lo, half)]), 0.0, []
+        for s in [self.d.segs[int(n)] for n in self.all_tree.query(gap, predicate="intersects")] + self.d.arcs:
+            if self.kind(s) not in ("finish", "note", "own") and (n := gap.intersection(LineString([s.a, s.b])).length):
+                total += n
+                refs.append(s.ref)
+        return refs if total > self.c.bare_mm else []
+
     def symbols(self) -> None:
         self.all_tree = STRtree([LineString([s.a, s.b]) for s in self.d.segs])
         found: list[_Symbol] = []
@@ -1241,6 +1255,9 @@ class _Run:
             if i not in got:
                 if o.kind != "opening" and not by & {"kind", "place"}:  # an open passage has no symbol
                     self.add("opening_without_symbol", f"The model has a {o.kind} here, but the drawing shows only a gap.", at, o.sources)
+                elif o.kind == "opening" and not by & {"kind", "place"} and (refs := self.drawn_in(self.walls[w], span)):
+                    self.add("drawn_in_passage", "The model has an open passage here, but something is drawn in it. It may be a door, "
+                             "glass or a wall.", at, refs)
                 continue
             j, p = got[i]
             s, width = found[j], span[1] - span[0]
