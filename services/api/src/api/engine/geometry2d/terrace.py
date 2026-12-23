@@ -180,9 +180,9 @@ def infer_inside(
     length, width = (n - 1) * run_p.value, s.terrace_stair_width_mm
     floor_union = unary_union(floors)
     free = floor_union.difference(unary_union(hard).buffer(s.terrace_stair_clearance_mm) if hard else Polygon())
-    # inside, a window needs only the stair clearance; a door keeps a landing in front of it
+    # inside, a window needs only the stair clearance; a door or open passage keeps a landing in front of it
     soft = unary_union([LineString([o.span.start, o.span.end]).buffer(
-        s.terrace_landing_mm if o.kind == "door" else s.terrace_stair_clearance_mm) for o in openings]) if openings else Polygon()
+        s.terrace_stair_clearance_mm if o.kind == "window" else s.terrace_landing_mm) for o in openings]) if openings else Polygon()
     if free.is_empty:
         return None
     edge = floor_union.boundary

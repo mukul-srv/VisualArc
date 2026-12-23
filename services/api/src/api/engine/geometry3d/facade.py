@@ -296,7 +296,7 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
                 code="facade_entrance_inferred", severity="warning",
                 message=f"Main entrance chosen by rule: {o.id} on the longest exterior face (not drawn)"))
 
-    if ground:  # plinth band round the outline; gaps at exterior doors (wider at the entrance step)
+    if ground:  # plinth band round the outline; gaps at exterior doors and open passages (wider at the entrance step)
         band = footprint.buffer(s.facade_plinth_proud_mm, join_style="mitre",
                                 mitre_limit=s.facade_mitre_limit).difference(footprint)
         cuts = []
@@ -326,4 +326,4 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
 
 
 def floor_door(floor: Floor, oid: str) -> bool:
-    return any(o.id == oid and o.kind == "door" for o in floor.openings)
+    return any(o.id == oid and o.kind != "window" for o in floor.openings)
