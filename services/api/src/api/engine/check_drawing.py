@@ -704,7 +704,38 @@ class _Run:
 
         steps = {s.ref.entity_handle for s in self.treads([s for s in self.d.segs if self.steps.covers(LineString([s.a, s.b]))])}
 
+        sure = {r.entity_handle for r in self.told} | {r.entity_handle for n in self.right for r in self.openings[n][2].sources}
+        lines = _grouped(self.wall_segs, lambda s: s.ref.entity_handle)
+        whole = [w.body(self.tol) for w in self.walls if w.length >= self.c.opening_min_mm]
+
+        def pier(i: Issue) -> bool:
+            """Whether short lines beside an opening are the end of a wall that is built up to them, not a pier on its own."""
+            short = [LineString([s.a, s.b]) for r in i.sources for s in lines.get(r.entity_handle, ()) if s.length < self.c.opening_min_mm]
+            return bool(short) and all(self.body.boundary.distance(s) <= self.tol and any(b.intersects(s) for b in whole) for s in short)
+
+        def closed(i: Issue) -> bool:
+            """Whether every wall of a note about a loose end is drawn closed there, with no wall ahead that it should meet."""
+            walls = [w for w in self.walls if set(w.refs) & set(i.sources)]
+            for w in walls:
+                for s, way in ((0.0, -1), (w.length, 1)):
+                    past = w.at(s + way * self.c.near_tols * self.tol)
+                    if self.body.covers(Point(past)):
+                        continue  # joined
+                    cap = sum(b - a for a, b in self.along(w.at(s, -w.t / 2), w.at(s, w.t / 2), self.tol))
+                    if cap < self.c.single_line_ratio * w.t or LineString([past, w.at(s + way * self.c.door_gap_mm)]).buffer(
+                            w.t, cap_style="flat").intersects(self.body):
+                        return False
+            return bool(walls)
+
         def settled(i: Issue) -> bool:  # about a mark that the check itself matched with an opening of the model
+            if i.code == "opening_from_symbol":
+                return len(self.right) == len(self.openings) or bool(i.sources) and sure.issuperset(r.entity_handle for r in i.sources)
+            if i.code == "short_cross_pair_unexplained":
+                return pier(i)
+            if i.code == "room_outline_open":
+                return closed(i) and not any(f.code.startswith(("room", "space")) for f in self.findings)
+            if i.code == "slab_hole_without_floor":  # the same as a floor that the check misses itself
+                return any(f.code == "floor_missing" for f in self.findings)
             marks = [r.entity_handle for r in i.sources if self.role(r.layer or "") != "wall"]
             if i.code == "stair_direction_ambiguous":  # its own steps were taken for arrows
                 return len(i.sources) > self.c.treads_min and steps.issuperset(r.entity_handle for r in i.sources[1:])

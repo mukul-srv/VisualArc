@@ -248,7 +248,7 @@ class CheckThresholds:
         "elevation_defaulted", "ceiling_height_defaulted", "ceiling_above_walls", "walls_above_ceiling", "wall_height_defaulted",
         "wall_height_below_standard", "slab_thickness_defaulted", "opening_dimension_defaulted", "opening_detail_skipped",
         "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed",
-        "facade_entrance_inferred", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
+        "facade_entrance_inferred", "facade_entrance_no_room", "facade_canopy_skipped", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
         # what the check compares itself, on its own evidence
         "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred",
         "floor_boundary_not_inferred", "unpaired_segment", "noise_segments_skipped", "overlapping_wall_lines", "wall_gap_healed",
@@ -256,7 +256,7 @@ class CheckThresholds:
         "arc_tessellated", "arc_treated_straight", "arc_unpaired", "block_exploded", "block_element_inferred", "block_symbol_recognised",
         "opening_from_block", "opening_cut_into_wall", "unmarked_gap_bridged", "opening_symbol_ignored", "window_from_inner_lines",
         "door_swing_not_found", "room_name_defaulted", "room_names_from_text", "room_label_unplaced", "room_name_ambiguous",
-        "dimension_text_unreadable", "dimension_unit_interpreted",
+        "dimension_text_unreadable", "dimension_unit_interpreted", "units_corrected",
         # nothing of the plan is lost
         "duplicates_counted_once", "hidden_content_not_built", "cad_tags_ignored", "degenerate_segment",
         # the user's own choice

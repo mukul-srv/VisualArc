@@ -13,7 +13,7 @@ from shapely.geometry import Polygon, box
 from api.engine import check_drawing as cd
 from api.engine.adapters.dxf import reader
 from api.engine.adapters.dxf.split import FloorScope
-from api.engine.canonical.model import Column, Issue
+from api.engine.canonical.model import Column, Issue, SourceRef
 from api.engine.edits import EditsRequest
 from api.engine.settings import CHECK
 
@@ -394,7 +394,8 @@ def test_walls_outside_the_chosen_floor_are_reported(read):
         "opening_exceeds_wall_height", "invalid_opening_marker", "wall_layers_hidden", "plan_only_in_paper_space", "units_conflict",
         "units_implausible", "invalid_floor_boundary", "hidden_walls_built", "plan_read_from_paper", "units_inferred",
         "floor_boundary_repaired", "layer_states_separated", "a_code_of_tomorrow")),
-    *((c, "checked") for c in ("cad_tags_ignored", "unmapped_layer", "roof_type_unknown", "units_user_provided")),
+    *((c, "checked") for c in ("cad_tags_ignored", "unmapped_layer", "roof_type_unknown", "units_user_provided",
+                                    "units_corrected", "facade_canopy_skipped", "facade_entrance_no_room")),
 ])
 def test_a_doubt_of_the_reader_keeps_the_model_from_checked(read, monkeypatch, code, status):
     real = cd.check_drawing
@@ -1293,8 +1294,68 @@ def test_many_lines_on_one_spot_are_checked_in_time(read):
 
 
 # ---- what the check settles itself, and beside each the model that is wrong at that spot -----------------------------------
+def _noted(monkeypatch, code, *lines):
+    """The reader gives one more note, about these objects of the drawing."""
+    real, refs = cd.check_drawing, [SourceRef(layer=e.dxf.layer, entity_handle=e.dxf.handle) for e in lines]
+    note = Issue(code=code, severity="warning", message="planted", sources=refs)
+    monkeypatch.setattr(reader, "check_drawing", lambda *a, issues, **k: real(*a, issues=[*issues, note], **k))
+
+
 def _messages(p):
     return [f.message for f in p.check.findings]
+
+
+def _doubted(p, *lines):
+    """Whether a finding points at one of these objects."""
+    return bool({e.dxf.handle for e in lines} & {r.entity_handle for f in p.check.findings for r in f.sources})
+
+
+def _wrong(monkeypatch, alter):
+    """The model of the drawing, changed after it was read; the notes stay."""
+    real = reader.check_drawing
+    monkeypatch.setattr(reader, "check_drawing", lambda doc, floor, **k: real(doc, floor.model_copy(update=alter(floor)), **k))
+
+
+@pytest.mark.parametrize("alter", [_with(lambda o: {"kind": "window"}), _span(0, 400), _span(300, 300)])
+def test_a_note_on_a_door_read_from_its_symbol_is_settled_by_the_same_door(read, monkeypatch, alter):
+    doc = _draw()
+    marks = [e for e in doc.modelspace() if e.dxf.layer == "A-DOOR"]
+    _noted(monkeypatch, "opening_from_symbol", *marks)
+    assert read(doc).check.status == "checked"
+    _wrong(monkeypatch, alter)
+    assert _doubted(read(doc), *marks)
+
+
+def test_a_note_on_an_open_passage_is_settled_by_the_same_gap(read, monkeypatch):
+    doc = _draw(door_layer="A-AREA")
+    marks = [e for e in doc.modelspace() if e.dxf.layer == "A-WALL" and e.dxf.start.x == 4000]
+    _noted(monkeypatch, "opening_from_symbol", *marks)
+    passage = _with(lambda o: {"kind": "opening"})
+    _wrong(monkeypatch, passage)
+    assert not _doubted(read(doc), *marks)
+    _wrong(monkeypatch, _with(lambda o: {"span": o.span.model_copy(update={"end": (o.span.end[0], o.span.end[1] + 400)})}, "opening"))
+    assert _doubted(read(doc), *marks)
+
+
+def test_a_note_on_short_lines_is_settled_only_at_the_end_of_a_wall(read, monkeypatch):
+    doc = _draw()
+    jambs = [e for e in doc.modelspace().query("LINE") if e.dxf.layer == "A-WALL" and (e.dxf.end - e.dxf.start).magnitude < 150]
+    _noted(monkeypatch, "short_cross_pair_unexplained", *jambs)
+    assert len(jambs) == 2 and read(doc).check.status == "checked"
+    alone = [doc.modelspace().add_line((x, 2000), (x, 2100), dxfattribs={"layer": "A-WALL"}) for x in (5000, 5150)]
+    _noted(monkeypatch, "short_cross_pair_unexplained", *alone)
+    assert _doubted(read(doc), *alone)
+
+
+@pytest.mark.parametrize(("closed", "x1", "settled"), [(True, 5500, True), (False, 5500, False), (True, 6800, False)])
+def test_a_note_on_a_loose_wall_end_is_settled_where_it_is_drawn_closed(read, monkeypatch, closed, x1, settled):
+    doc = _with_partition("A-WALL", x1=x1)  # at 6800 the outer wall stands ahead, as far away as a door is wide
+    msp = doc.modelspace()
+    lines = [msp[-1], msp[-2]]
+    if closed:
+        msp.add_line((x1, 1000), (x1, 1100), dxfattribs={"layer": "A-WALL"})
+    _noted(monkeypatch, "room_outline_open", *lines)
+    assert _doubted(read(doc), *lines) is not settled
 
 
 # ---- symbols drawn another way ---------------------------------------------------------------------------------------------
