@@ -578,7 +578,129 @@ def test_two_doors_that_run_into_each_other_make_one_and_the_other_is_named(tmp_
     assert len(_plan(p, turn)) == 1 and _codes(p, "warning")["opening_symbol_unplaced"] == 1
 
 
+def _framed(lo, hi, way=1, leaf="line"):
+    """A door in a frame: a 50 mm post from face to face at each end, the leaf drawn as one line or as a rectangle."""
+    x, r = lo + 50 if way > 0 else hi - 50, hi - lo - 100
+
+    def draw(pen):
+        pen.rect(lo, 0, lo + 50, 200)
+        pen.rect(hi - 50, 0, hi, 200)
+        pen.arc(x, 200, r, *((0, 90) if way > 0 else (90, 180)))
+        if leaf == "line":
+            pen.line((x, 200, x, 200 + r))
+        else:
+            pen.rect(min(x, x + 40 * way), 200, max(x, x + 40 * way), 200 + r)
+    return draw
+
+
+def _leaf(lo, hi, way=1):
+    return _swing(lo if way > 0 else hi, hi - lo, way)
+
+
+# what each end of the gap may hold: (kind, width, how it is drawn from lo to hi, which way it is hung)
+SIDES = {"door": ("door", 900, _leaf), "framed": ("door", 1000, _framed),
+         "window": ("window", 1200, lambda lo, hi, way: _on("A-GLAZ", _glazing(lo, hi))),
+         "one line": ("window", 1200, lambda lo, hi, way: _on("A-GLAZ", lambda pen: pen.line((lo, 0, lo, 200), (hi, 0, hi, 200), (lo, 100, hi, 100))))}
+
+
+@turned
+@pytest.mark.parametrize("gap", [True, False], ids=["gap", "through"])
+@pytest.mark.parametrize("ways", [(1, 1), (1, -1), (-1, 1), (-1, -1)])
+@pytest.mark.parametrize("pair", [("door", "door"), ("framed", "framed"), ("window", "window"), ("door", "window"),
+                                  ("window", "door"), ("door", "one line"), ("framed", "window")], ids="+".join)
+def test_two_symbols_side_by_side_are_two_openings(tmp_path, pair, ways, gap, turn):
+    if pair == ("door", "door") and ways == (1, -1):
+        pytest.skip("hinges at the outer ends: one double door, tested below")
+    (kind, wide, draw), (kind2, wide2, draw2) = (SIDES[x] for x in pair)
+    mid = 1500 + wide
+    p = _read(_house(tmp_path, _both(draw(1500, mid, ways[0]), draw2(mid, mid + wide2, ways[1])), [(1500, mid + wide2)] if gap else [], turn))
+    assert _plan(p, turn) == sorted(_low(kind, 1500, mid) + _low(kind2, mid, mid + wide2))
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[(2000, 3800)], []], ids=["gap", "through"])
+@pytest.mark.parametrize("mid", [2900, 3000, 3400])
+def test_two_leaves_that_meet_are_one_double_door(tmp_path, mid, gaps, turn):
+    p = _read(_house(tmp_path, _both(_leaf(2000, mid), _leaf(mid, 3800, -1)), gaps, turn))
+    assert _plan(p, turn) == _low("door", 2000, 3800)
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[(2000, 3250)], []], ids=["gap", "through"])
+def test_a_second_leaf_of_just_the_least_width_counts(tmp_path, gaps, turn):
+    p = _read(_house(tmp_path, _both(_leaf(2000, 3000), _leaf(3000, 3250, -1)), gaps, turn))
+    assert _plan(p, turn) == _low("door", 2000, 3250)
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[(2000, 3000)], []], ids=["gap", "through"])
+@pytest.mark.parametrize("way", [1, -1])
+@pytest.mark.parametrize("leaf", ["line", "rect"])
+@pytest.mark.parametrize("layer", ["X-1", "A-DOOR"])
+def test_the_posts_of_a_frame_are_part_of_its_door(tmp_path, layer, leaf, way, gaps, turn):
+    p = _read(_house(tmp_path, _on(layer, _framed(2000, 3000, way, leaf)), gaps, turn))
+    assert _plan(p, turn) == _low("door", 2000, 3000)
+
+
 @turned
 def test_an_outline_as_narrow_as_a_post_makes_no_opening(tmp_path, turn):
     p = _read(_house(tmp_path, _on("A-DOOR", lambda pen: pen.rect(2000, 0, 2050, 200)), turn=turn))
     assert _plan(p, turn) == []
+
+
+@turned
+@pytest.mark.parametrize("gaps", [True, False], ids=["gap", "through"])
+@pytest.mark.parametrize("layer, wide, kind", [("X-1", 1800, "door"), ("A-DOOR", 2400, "door"), ("A-GLAZ", 2400, "window"), ("X-1", 1200, "window")])
+def test_two_sashes_with_no_jambs_are_a_slider(tmp_path, layer, wide, kind, gaps, turn):
+    span = (2000, 2000 + wide)
+    p = _read(_house(tmp_path, _on(layer, _sashes(*span)), [span] if gaps else [], turn))
+    assert _plan(p, turn) == _low(kind, *span)
+
+
+@turned
+def test_a_slider_in_a_block_drawn_in_metres_is_a_door(tmp_path, turn):
+    def draw(pen):
+        def how(msp, at, turn, a):
+            b = msp.doc.blocks.new("SL")
+            for x0, y0, x1, y1 in ((0, 0.06, 1.225, 0.1), (1.175, 0.1, 2.4, 0.14)):
+                b.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True)
+            msp.add_blockref("SL", at(2000, 0), dxfattribs=a | {"xscale": 1000, "yscale": 1000, "rotation": turn})
+        pen._add(how)
+    assert _plan(_read(_house(tmp_path, draw, [(2000, 4400)], turn)), turn) == _low("door", 2000, 4400)
+
+
+def _shutter(pen):
+    pen.line((2000, 75, 4500, 75), (2000, 125, 4500, 125))
+
+
+@turned
+@pytest.mark.parametrize("layer, gaps, want", [
+    ("X-1", True, _low("window", 2000, 4500)), ("A-DOOR", True, _low("door", 2000, 4500)), ("A-DOOR", False, _low("door", 2000, 4500)),
+    ("A-GLAZ", True, _low("window", 2000, 4500)), ("X-1", False, [])])
+def test_one_wide_leaf_in_the_wall_is_a_garage_door(tmp_path, layer, gaps, want, turn):
+    p = _read(_house(tmp_path, _on(layer, _shutter), [(2000, 4500)] if gaps else [], turn))
+    assert _plan(p, turn) == want
+    assert not gaps or layer == "A-GLAZ" or "opening_from_symbol" in _codes(p, "warning")
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[(2000, 4400)], []], ids=["gap", "through"])
+def test_a_bay_on_a_window_layer_is_a_window(tmp_path, gaps, turn):
+    p = _read(_house(tmp_path, _on("A-GLAZ", lambda pen: pen._add(lambda m, at, t, a: m.add_lwpolyline(
+        [at(*q) for q in ((2000, 0), (2360, -600), (4040, -600), (4400, 0))], dxfattribs=a))), gaps, turn))
+    assert _plan(p, turn) == _low("window", 2000, 4400)
+
+
+@turned
+@pytest.mark.parametrize("name, kind", [("DOOR900", "door"), ("WINDOW900", "window")])
+@pytest.mark.parametrize("gaps", [[GAP], []], ids=["gap", "through"])
+def test_the_name_of_its_block_says_what_a_plain_outline_is(tmp_path, name, kind, gaps, turn):
+    p = _read(_house(tmp_path, lambda pen: pen.rect(GAP[0], 0, GAP[1], 200), gaps, turn, block=name))
+    assert _plan(p, turn) == _low(kind, *GAP)
+
+
+@turned
+def test_a_door_on_a_window_layer_stays_a_door_at_the_edge_of_the_floor(tmp_path, turn):
+    floor = _on("FLOOR", lambda pen: pen.line((2000, 0, 2900, 0), (2000, 200, 2900, 200)))
+    p = _read(_house(tmp_path, _both(floor, _on("A-GLAZ", _swing(2000, 900))), [GAP], turn))
+    assert _plan(p, turn) == _low("door", *GAP)
