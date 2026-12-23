@@ -86,7 +86,7 @@ def test_reset_code_does_not_verify_and_verify_code_does_not_reset(client, sent)
     with session() as db:
         purposes = set(db.scalars(select(EmailCodeRow.purpose).where(EmailCodeRow.email == "r4@reset.example")))
     assert purposes == {"reset"}
-    assert client.post(f"{A}/verify", json={"email": "r4@reset.example", "code": _code(sent)}).status_code == 400
+    assert client.post(f"{A}/verify", json={"email": "r4@reset.example", "password": PW, "code": _code(sent)}).status_code == 400
 
 
 def test_reset_request_answers_204_for_known_and_unknown_and_sends_only_for_known(sent, client):

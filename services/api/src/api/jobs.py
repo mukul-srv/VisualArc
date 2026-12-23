@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, update
 
-from api import bakes
+from api import bakes, notify
 from api.access import owned, project_role
 from api.auth import CurrentUser, current_user, mutation_rate_limit
 from api.db import (
@@ -158,6 +158,7 @@ def execute(job_id: str) -> None:
         _fail(job_id, f"{what} failed during {stage}. Try again; if it keeps failing, contact the operator.")
     finally:
         beat_done.set()
+    notify.job_finished(job_id)
 
 
 def recover_jobs() -> int:

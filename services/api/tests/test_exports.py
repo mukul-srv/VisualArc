@@ -1,5 +1,7 @@
 """OBJ and IFC exports (Phase 1/21): engine output re-read, and the download endpoints."""
 
+import csv
+import io
 from pathlib import Path
 
 import ifcopenshell
@@ -7,11 +9,14 @@ import ifcopenshell.geom
 import pytest
 from fastapi.testclient import TestClient
 from jobhelp import generate
+from PIL import Image
 
 from api.engine.canonical.model import Project
 from api.engine.exporters.glb import build_scene
 from api.engine.exporters.ifc import build_ifc
 from api.engine.exporters.obj import build_obj
+from api.engine.exporters.poster import build_poster
+from api.engine.exporters.schedule import build_schedule
 from api.main import app
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures"
@@ -137,3 +142,49 @@ def test_export_version_is_part_of_the_cache_key(client, monkeypatch):
     monkeypatch.setattr(ex, "EXPORT_VERSION", ex.EXPORT_VERSION + 1)
     b = client.get(f"/api/v1/projects/{pid}/export/obj")
     assert a.headers["etag"] != b.headers["etag"]  # a fixed exporter is never answered from the old cache
+
+
+def _rows(text: str) -> list[list[str]]:
+    return list(csv.reader(io.StringIO(text.removeprefix("\ufeff"))))
+
+
+def test_schedule_lists_every_room_with_its_area():
+    p = _project("fixture_openings")
+    rooms = [r for b in p.buildings for f in b.floors for r in f.rooms]
+    rows = _rows(build_schedule([(p, (0, 0))], ["Ground"]))
+    assert rooms and len(rows) == len(rooms) + 1
+    assert [(r[0], r[1], float(r[2])) for r in rows[1:]] == [("Ground", r.name, round(r.area.value / 1e6, 2)) for r in rooms]
+
+
+@pytest.mark.parametrize("bad", ["=1+1", "+cmd", "-2", "@SUM(A1)", " =1", "\t=1"])
+def test_schedule_never_starts_a_cell_with_a_formula(bad):
+    data = _project("fixture_openings").model_dump()
+    data["buildings"][0]["floors"][0]["rooms"][0]["name"] = bad
+    p = Project.model_validate(data)
+    row = _rows(build_schedule([(p, (0, 0))], [bad]))[1]
+    assert row[0] == row[1] == f"'{bad}"
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_poster_shows_the_model(name):
+    im = Image.open(io.BytesIO(build_poster([(_project(name), (0, 0))])))
+    assert im.format == "PNG" and im.size == (1200, 630)
+    assert im.getpixel((0, 0)) == (0x17, 0x18, 0x1A) and len(im.getcolors(1 << 20)) > 20
+
+
+def test_schedule_and_poster_downloads(client):
+    pid = _project_id(client)
+    url = f"/api/v1/projects/{pid}/export"
+    a = client.get(f"{url}/csv")
+    assert a.status_code == 200 and a.headers["content-type"].startswith("text/csv")
+    fid = client.get(f"/api/v1/projects/{pid}").json()["floors"][0]["id"]
+    assert client.patch(f"/api/v1/projects/{pid}/floors/{fid}", json={"name": "Garden level"}).status_code == 200
+    assert "Garden level" in client.get(f"{url}/csv").text  # a rename is not served from the cache
+    token = client.post(f"/api/v1/projects/{pid}/link").json()["token"]
+    anon = TestClient(app, headers={})
+    anon.cookies.clear()
+    png = anon.get(f"{url}/png", params={"share": token})
+    assert png.status_code == 200 and png.headers["content-type"] == "image/png"
+    assert png.headers["content-disposition"].startswith("inline")
+    assert client.delete(f"/api/v1/projects/{pid}/link").status_code == 204
+    assert anon.get(f"{url}/png", params={"share": token}).status_code == 404

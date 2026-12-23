@@ -15,6 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from api.engine import memcap
 from api.engine.adapters.dxf.reader import InputError
 from api.engine.limits import parser_slot
 from api.engine.settings import DEFAULTS
@@ -80,14 +81,11 @@ def find_converter() -> Path | None:
 
 
 _OUT_TAIL = 64 * 1024  # what is kept of a child's stdout and stderr; the rest is dropped
-# POSIX only: run `argv` after setting a CPU-time and a written-file-size limit (the converter's output)
-_LIMITS = ("import os,resource,sys;t,f,*a=sys.argv[1:];"
-           "resource.setrlimit(resource.RLIMIT_CPU,(int(t),int(t)));"
-           "resource.setrlimit(resource.RLIMIT_FSIZE,(int(f),int(f)));os.execv(a[0],a)")
+_MEMCAP = str(Path(memcap.__file__).resolve())
 
 
-def _limited(argv: list[str], timeout: float, max_file: int) -> list[str]:
-    return [sys.executable, "-I", "-c", _LIMITS, str(int(timeout) + 5), str(max_file), *argv]
+def _limited(argv: list[str], timeout: float, max_file: int, memory: int) -> list[str]:
+    return [sys.executable, "-I", _MEMCAP, str(int(timeout) + 5), str(max_file), str(memory), *argv]
 
 
 def _tail(f) -> str:
@@ -96,14 +94,15 @@ def _tail(f) -> str:
     return f.read().decode("utf-8", "replace")
 
 
-def _run(argv: list[str], timeout: float, max_file: int | None = None, **kw) -> subprocess.CompletedProcess:
+def _run(argv: list[str], timeout: float, max_file: int | None = None,
+         memory: int = DEFAULTS.parser_memory_bytes, **kw) -> subprocess.CompletedProcess:
     """subprocess.run, but on POSIX the converter gets its own process group and a timeout kills the whole
     group (the converter's helper processes included), not just the converter. Output goes to temp files, of
-    which only the last `_OUT_TAIL` bytes are read (a pipe would buffer all of it in memory). `max_file`
-    (POSIX): the child gets a CPU limit and may not write a file larger than this."""
+    which only the last `_OUT_TAIL` bytes are read (a pipe would buffer all of it in memory). `max_file`:
+    the child runs under the limits of `memcap`, `memory` bytes and (POSIX) a CPU limit and this file size."""
     group = os.name == "posix"
-    if max_file is not None and group:
-        argv = _limited(argv, timeout, max_file)
+    if max_file is not None:
+        argv = _limited(argv, timeout, max_file, memory)
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         # false positive: the rule is about Python < 3.6
         with subprocess.Popen(argv, stdout=out, stderr=err,  # nosemgrep: python.lang.compatibility.python36.python36-compatibility-Popen1  # NOSONAR: argv is the configured converter or this interpreter plus fixed names; no client string

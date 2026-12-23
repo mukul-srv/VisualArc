@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { credentialErrors, deleteAccount, sendReauthCode, getProviders, login, loginUrl, me, oauthUrl, register, safeNext, updateProfile } from "./auth";
+import { credentialErrors, deleteAccount, sendReauthCode, getProviders, login, loginUrl, me, oauthUrl, register, safeNext, updateProfile, verifyEmail } from "./auth";
 
 const reply = (status: number, body: unknown) =>
   (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
@@ -79,6 +79,15 @@ test("register sends the consent; deleting the account answers null or the reaso
   expect(body).toEqual({ email: "a@b.co", password: "longenoughpw", consent: true });
   expect(await deleteAccount({ password: "x" }, (async () => new Response(null, { status: 204 })) as unknown as typeof fetch)).toBeNull();
   expect(await deleteAccount({ password: "x" }, reply(409, { detail: "A job is still running." }))).toBe("A job is still running.");
+});
+
+test("verifying the email sends the password typed in this browser", async () => {
+  let body: unknown;
+  await verifyEmail("a@b.co", "123456", "longenoughpw", (async (_: string, init: RequestInit) => {
+    body = JSON.parse(String(init.body));
+    return new Response("{}");
+  }) as unknown as typeof fetch);
+  expect(body).toEqual({ email: "a@b.co", code: "123456", password: "longenoughpw" });
 });
 
 test("password reset helpers: request is ok on 204, confirm returns null or the API message", async () => {

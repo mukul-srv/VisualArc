@@ -61,6 +61,9 @@ async function stubFindings(page: Page, pid: string) {
   });
 }
 
+// a request still in a stub when the test ends must not fail it
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
 /** The plan is drawn again for the narrow page, so its marks are where they belong. */
 const fitsPhone = (page: Page) => expect.poll(async () => (await page.getByLabel("Editable plan").boundingBox())!.width).toBeLessThanOrEqual(390);
 

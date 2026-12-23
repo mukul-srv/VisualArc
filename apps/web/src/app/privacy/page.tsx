@@ -11,7 +11,7 @@ export default function PrivacyPage() {
 
       <h2>What is stored</h2>
       <ul>
-        <li>Account: email address, display name, a hash of your password (never the password), and when you accepted this notice and which version.</li>
+        <li>Account: email address, display name, a hash of your password (never the password), and when you accepted this notice and which version, and whether you want notification emails.</li>
         <li>Google or GitHub sign-in, if you use it: your account identifier there, and the email and name it shares.</li>
         <li>Sign-in: a hash of each session token and its expiry, and a hash of a pending email code.</li>
         <li>Your work: uploaded drawings, pictures and file names, the models and projects built from them, their settings and history, comments, and the email addresses of people you share with or invite.</li>
@@ -19,7 +19,7 @@ export default function PrivacyPage() {
       </ul>
 
       <h2>Why</h2>
-      <p>To run your account and turn your plans into 3D models (your consent, and the service you asked for), and to keep the service secure and working (legitimate interest). There is no advertising, no analytics and no sale of data.</p>
+      <p>To run your account and turn your plans into 3D models (your consent, and the service you asked for), and to keep the service secure and working (legitimate interest). Notification emails (new comments, long jobs that finished) can be switched off in your profile. There is no advertising, no analytics and no sale of data.</p>
 
       <h2>Cookies and browser storage</h2>
       <p>Only essential cookies: one keeps you signed in (up to 30 days), and one lasts 10 minutes while you sign in with Google or GitHub. Your browser also keeps your preferences, such as theme, layout, shortcuts and starred projects. Nothing tracks you, so there is no cookie banner.</p>
@@ -27,7 +27,7 @@ export default function PrivacyPage() {
       <h2>Who receives it</h2>
       <ul>
         <li>Google or GitHub, only if you choose to sign in with them.</li>
-        <li>The email (SMTP) provider that delivers your sign-up code.</li>
+        <li>The email (SMTP) provider that delivers your codes, invitations and notifications.</li>
         <li>The hosting provider that runs the server.</li>
         <li>People you share a project with, and anyone holding a share link you create.</li>
       </ul>

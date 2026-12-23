@@ -51,8 +51,10 @@ export function ProfileForm() {
     setBusy(null);
     if (r.ok) {
       setUser(r);
-      setPw({ current: "", next: "" });
-      setCode("");
+      if (body.new_password) {
+        setPw({ current: "", next: "" });
+        setCode("");
+      }
     }
     setMsg(key, { ok: r.ok, text: r.ok ? done : r.message });
   }
@@ -142,6 +144,15 @@ export function ProfileForm() {
           <button type="submit" disabled={busy !== null}>{busy === "pw" ? "Saving…" : user.has_password ? "Change password" : "Set password"}</button>
           <Note m={msgs.pw} />
         </form>
+        <section>
+          <h2>Emails</h2>
+          <label>
+            <input type="checkbox" checked={user.notify_email ?? true} disabled={busy !== null} onChange={(e) => void save("notify", { notify_email: e.target.checked }, "Saved.")} />
+            Email me about my homes
+          </label>{" "}
+          <Hint text="Invitations, new comments, and work that took a while and is done. Sign-in codes always arrive." />
+          <Note m={msgs.notify} />
+        </section>
         <section>
           <h2>Your data</h2>
           <a data-button href={EXPORT_URL} download>Download my data</a>

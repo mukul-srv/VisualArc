@@ -43,6 +43,7 @@ class UserRow(Base):
     # accepted the privacy notice and terms (18+); None: account made before consent was recorded
     consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consent_version: Mapped[str | None] = mapped_column(String(20))
+    notify_email: Mapped[bool] = mapped_column(Boolean, server_default=true())  # optional emails (api.notify)
 
 
 class EmailCodeRow(Base):

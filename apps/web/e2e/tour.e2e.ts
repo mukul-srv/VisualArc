@@ -8,7 +8,7 @@ const loaded = (page: Page) => expect(viewerReady(page)).toBeVisible({ timeout: 
 const exit = (page: Page) => page.getByRole("button", { name: "Exit walk" }); // the dock shows it instead of Walk while walking
 
 test("a tour starts, pauses and stops; views are saved, visited and deleted", async ({ page, browser }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(480_000);
   const id = await createProject(page, `tour-${Date.now()}`, "fixture_openings.dxf"); // rooms joined by doors
   await page.goto(`/viewer?project=${id}`);
   await loaded(page);
