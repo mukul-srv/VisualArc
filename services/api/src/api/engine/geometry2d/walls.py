@@ -810,7 +810,7 @@ def pair_walls(
             lower, upper = sorted((a, b), key=lambda s: s.c)
             raw.append((start, end, abs(a.c - b.c), (lower.seg, upper.seg)))
 
-    raw, box_issues = _one_wall_per_box(raw, tol)
+    raw, box_issues = _one_wall_per_box(raw, max(tol, settings.coordinate_noise_mm))
     issues += box_issues
     raw, fragments = _merge_fragments(raw, settings, tol, keep_open)
     if fragments:
