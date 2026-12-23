@@ -1251,3 +1251,15 @@ def test_finishes_and_furniture_stay_excused(read, layer, add, turn):
     add(doc, layer)
     p = read(_turned(doc, turn))
     assert p.check.findings == [] and p.check.status == "checked"
+
+
+@pytest.mark.parametrize("layer", ["SITE", "GRID", "FLOR", "TABLE", "NOTES", "CASE"])
+def test_one_line_along_the_middle_of_a_wall_is_reported(read, layer):
+    def check(x0, x1, on=layer, **more):
+        doc = _draw(window=None)
+        _line(doc, (x0, 100), (x1, 100), on, **more)
+        return read(doc).check
+    assert [f.code for f in check(200, 7800).findings] == ["drawn_not_used"]
+    assert check(-1000, 9000).status == "checked"  # an axis runs on
+    assert check(200, 7800, linetype="CENTER").status == "checked"
+    assert check(200, 7800, on="A-AREA").status == "checked"  # areas are measured to the middle of the walls

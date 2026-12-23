@@ -1148,6 +1148,15 @@ class _Run:
                     continue
                 out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2),
                                    tuple(dict.fromkeys(r for _, r, *_ in mine))))
+        for s in self.d.segs:  # the middle line of a whole wall, on a layer for something else; an axis runs on
+            if s.length < self.c.opening_min_mm or s.axis or s.fill or s.closed or self.overhead(s.layer) or self.kind(s) in ("", "own"):
+                continue
+            for w, p, _ in self.on_walls(s.a, s.b, 0.0, inside=True)[:1]:
+                x, half = self.walls[w], self.c.half_ratio * self.walls[w].t
+                if (x not in self.guessed and -half <= p[0] and p[1] <= x.length + half and p[1] - p[0] >= self.c.single_line_ratio * x.length
+                        and max(abs(x.to(q)[1]) for q in (s.a, s.b)) <= self.tol and not self.users(w, sum(p) / 2)
+                        and not any(v == w and _overlap(p, span) > 0 for v, span, _ in self.openings)):
+                    self.left.append(s)
         return out
 
     def crossed_at(self, w: int, s: float) -> bool:
