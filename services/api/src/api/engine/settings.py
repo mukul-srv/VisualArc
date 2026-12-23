@@ -192,6 +192,8 @@ class CheckThresholds:
     door_gap_mm: float = 1200.0  # a door gap this wide leaves such a space closed
     pair_joined_min_mm: float = 1000.0  # the same where the line starts at a wall that was built
     sill_mm: float = 300.0  # the sill or the opened sash of a window reaches this far from its wall
+    # Whole words of a layer that holds another view of the building; quiet only where it lies beside the plan
+    view_words: tuple[str, ...] = ("ELEV", "ELEVATION", "ELEVATIONS", "SECT", "SECTION", "SECTIONS", "DETL", "DETAIL", "DETAILS")
     axis_linetypes: tuple[str, ...] = ("*CENTER*", "*DASHDOT*", "*DASH_DOT*", "*MITTE*", "*EIXO*")
     # Words of a layer or block name that say its lines are no part of the building: (what they are, how such a word starts,
     # whole words). Everything else that the model does not show is reported (`drawn_not_used`). A short word stands only as a
