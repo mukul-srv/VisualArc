@@ -21,10 +21,11 @@ Sources (read this before trusting a preset):
 - `custom`: the AIA names stay recognised and the user maps every other layer.
 """
 
+import re
 from dataclasses import dataclass, replace
 
 from api.engine.adapters.dxf.split import strip_floor_prefix
-from api.engine.settings import DEFAULTS, Settings
+from api.engine.settings import CHECK, DEFAULTS, Settings
 
 ROLES: tuple[str, ...] = ("wall", "wall_exterior", "wall_interior", "floor", "door", "window", "column", "balcony", "stair", "ramp", "roof", "ignore")
 
@@ -112,6 +113,18 @@ def resolve(preset: str, mapping: dict[str, str] | None = None) -> Settings:
         ramp_extra=tuple(extra["ramp"]),
         ignore_layers=tuple(extra["ignore"]),
     )
+
+
+def says_wall(layer: str, settings: Settings = DEFAULTS) -> bool:
+    """Whether every word of a layer's name says wall, or nothing against it: WALLS-DEMO and WANDSCHRANK do not."""
+    hints = [w for w, r in settings.layer_name_hints if r == "wall"]
+    more = CHECK.wall_layer_words
+    # the name of a linked file in front (HOUSE|WALLS, HOUSE$0$WALLS once bound) says nothing about the lines
+    own = re.split(r"\||\$\d+\$", strip_floor_prefix(layer, settings).upper())[-1]
+    words = re.findall(r"[^\W\d_]+", own)
+    said = [any(p.startswith(h) and len(p) <= len(h) + CHECK.word_ending for h in hints
+                for p in (w, *(w.removeprefix(m) for m in more))) for w in words]  # AUSSENWAND
+    return any(said) and all(s or len(w) == 1 or w in more for w, s in zip(words, said))
 
 
 def layer_hint(layer: str, settings: Settings = DEFAULTS) -> str | None:

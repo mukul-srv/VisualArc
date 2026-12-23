@@ -12,7 +12,7 @@ from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue, SourceRef
-from api.engine.conventions import known_roles, layer_hint_role
+from api.engine.conventions import known_roles, layer_hint_role, says_wall
 from api.engine.geometry2d.floor import closed_outer_perimeter
 from api.engine.geometry2d.openings import Marker, resolve_openings
 from api.engine.geometry2d.rooms import find_rooms
@@ -240,7 +240,7 @@ def find_walls(entities, mm, settings: Settings) -> Found:
                 used, found, tiny = r
                 # a layer named WANDSCHRANK holds a cupboard: its walls close no building and stand in a small part of
                 # the one all layers close. Walls across most of it are the walls, though an end of them is open.
-                if chosen != set(layers) and not any(map(closed_by, found)):
+                if chosen != set(layers) and not all(says_wall(n, settings) for n in chosen) and not any(map(closed_by, found)):
                     every = attempt(set(layers))
                     whole = [c.area for h in every[1] if (c := closed_by(h))] if isinstance(every, tuple) else []
                     if whole and max(map(reach, found)) < max(whole) / 2:
