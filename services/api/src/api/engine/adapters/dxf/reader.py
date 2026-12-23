@@ -120,6 +120,7 @@ from api.engine.perceive.primitives import (
     _wcs_xy,
     edges,
     floor_prefixes,
+    steady,
 )
 from api.engine.perceive.reading import (
     Reading,
@@ -165,13 +166,13 @@ def _infer_boundaries(paired, pieces, rooms, settings: Settings):
     inferred and an issue says so. The boundary's sources are the walls that enclose it."""
     cap = settings.unmapped_ref_cap
     out = []
-    inside = closed_outer_perimeter(paired, pieces, settings)
+    inside, near = closed_outer_perimeter(paired, pieces, settings), settings.diagonal_tol_mm  # turned walls meet a room to coordinate noise
     for p in rooms if inside is not None else []:
         ring = Polygon(p.polygon)
-        if not ring.is_valid or ring.area <= settings.tolerance_mm or not inside.buffer(settings.tolerance_mm).covers(ring):
+        if not ring.is_valid or ring.area <= settings.tolerance_mm or not inside.buffer(near).covers(ring):
             continue
         refs = list(dict.fromkeys(
-            s.ref for w in paired if w.rect().distance(ring) <= settings.tolerance_mm for s in w.sources))
+            s.ref for w in paired if w.rect().distance(ring) <= near for s in w.sources))
         out.append(FloorBoundary(id=f"fb-{len(out) + 1:03d}", polygon=p.polygon, sources=refs[:cap],
                                  source="inferred"))
     if not out:
@@ -962,6 +963,7 @@ def read_dxf(
     entities = [e for e in doc.modelspace() if only is None or e.dxf.handle in only]
     entities, exploded = _explode_plan_inserts(entities, wall_layers | floor_layers, settings)
     issues += exploded
+    mm = steady(entities, mm, settings)
     if not scope:
         issues += reading.leftover
     zero_scaled: dict[str, list] = {}  # block name -> its INSERTs with a zero scale (no geometry: skipped, reported)
@@ -2109,7 +2111,8 @@ def read_dxf(
             for b in boundaries
         ]
     if paired:  # spaces the walls enclose that no floor outline covers get no slab and no walking surface
-        floors_union = unary_union([Polygon(b.polygon) for b in boundaries]) if boundaries else Polygon()
+        # grown: beside turned walls an outline and its floor differ by coordinate noise along the whole edge
+        floors_union = unary_union([Polygon(b.polygon) for b in boundaries]).buffer(settings.diagonal_tol_mm, join_style="mitre")
         bare = [
             h for o in wall_outlines([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces], settings)
             for h in o.holes if Polygon(h).difference(floors_union).area > 1.0  # mm2: below that is float noise

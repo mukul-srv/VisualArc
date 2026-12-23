@@ -22,6 +22,7 @@ from itertools import pairwise
 
 import numpy as np
 import trimesh
+from shapely import union_all
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
@@ -106,7 +107,8 @@ def _faces(floor: Floor, base: float, lift: float, s: Settings):
     tops = {e[0]: e[2] for e in elements}
     for j in sorted(floor.junctions, key=lambda j: j.id):
         elements.append((j.id, Polygon(j.polygon), max((tops[i] for i in j.wall_ids if i in tops), default=base), None))
-    footprint = _footprint(floor, unary_union([e[1] for e in elements]), s)
+    # joined on a fine grid: turned walls meet to round-off, and a hairline between them would read as an outer face
+    footprint = _footprint(floor, union_all([e[1] for e in elements], grid_size=tol / 1000), s)
     near, covs, tree = footprint.boundary.buffer(tol), [], None
     faces: list[_Face] = []
     for el_id, poly, top, wall in elements:
