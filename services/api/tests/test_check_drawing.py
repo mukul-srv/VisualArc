@@ -2,6 +2,7 @@
 by reading a changed drawing and comparing that model with the unchanged one."""
 
 import math
+import time
 from dataclasses import replace
 
 import ezdxf
@@ -1722,3 +1723,29 @@ def test_a_corrected_unit_is_doubted_unless_the_dimensions_agree(read, dims, cod
 def test_numbers_that_repeat_a_wrong_unit_do_not_prove_it(read, insunits, k, dims, door, right):
     p = read(_in_unit(insunits, k, dims, door=door))
     assert ("scale_not_proven" in _codes(p)) is not right and (p.check.status == "checked") is right
+
+
+def _half_turns(doc):
+    for i in range(400):
+        doc.modelspace().add_arc((2000 + i / 50, T), 900, 0, 180, dxfattribs={"layer": "A-DOOR"})
+        _line(doc, (2000, T), (1100, T + i / 50), "A-DOOR")
+
+
+def _tangle(doc):
+    for i in range(600):
+        _line(doc, (i * 13 % 7000 + 300, 300), (i * 29 % 7000 + 300, 4700), "FURNITURE")
+
+
+@pytest.mark.parametrize("draw", [_half_turns, _tangle])
+def test_a_crowded_spot_does_not_break_the_time_budget(read, monkeypatch, draw):
+    doc, spent, real = _draw(), [], cd.check_drawing
+
+    def timed(*a, **k):
+        start = time.perf_counter()
+        out = real(*a, **k, limits=replace(CHECK, max_seconds=1.0))
+        spent.append(time.perf_counter() - start)
+        return out
+    draw(doc)
+    monkeypatch.setattr(reader, "check_drawing", timed)
+    assert read(doc).check.status != "checked"
+    assert max(spent) < 5  # one step that nothing can stop may still run on for a moment

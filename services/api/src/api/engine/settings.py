@@ -128,6 +128,7 @@ class CheckThresholds:
     outline_tol_mm: float = 1.0  # jogs of the built outline up to this are rounding
     smooth_turn_deg: float = 30.0  # pieces of a line that turn less than this go on as one curve
     tick_every: int = 200  # items between two looks at the clock
+    crossings_max: int = 20_000  # lines of one layer that cross more often take too long to join, and nothing can stop that
     bare_mm: float = 40.0  # a shorter stretch of face without a line is a pen gap
     treads_min: int = 4  # this many equal lines at the steps of a stair (Settings.tread_spacing_mm) are treads, not walls
     stub_mm: float = 60.0  # wall lines shorter than this in all, outside every wall, are an overshoot

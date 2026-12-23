@@ -1098,6 +1098,7 @@ class _Run:
         reads = []
         self.d.swings = [s for s in self.d.swings if not s.loose or self.has_leaf(s)]
         for s in self.d.swings:
+            self.tick()
             places = []
             for end in s.ends:
                 if hits := self.on_walls(s.centre, end, self.c.swing_reach_ratio * self.t):
@@ -1108,21 +1109,22 @@ class _Run:
             if len(framed := [p for p in places if self.own_frame(s, self.walls[p[2]], p[3])]) == 1:
                 places = framed
             if len(places) == 2:  # in a corner: the leaf is drawn open, so the door is in the other wall
-                shut = [p for p in places if not any(self.role(g.layer) != "wall" and LineString([g.a, g.b]).distance(Point(p[4])) <= self.c.symbol_gap_mm
-                                                     for g in self.leaf_lines(s))]
+                leaf = [LineString([g.a, g.b]) for g in self.leaf_lines(s) if self.role(g.layer) != "wall"]
+                shut = [p for p in places if not any(g.distance(Point(p[4])) <= self.c.symbol_gap_mm for g in leaf)]
                 if len(shut) != 1:  # or its mark fills one of the two walls
                     shut = [p for p in places if self.marked(self.walls[p[2]], p[3])]
                 places = shut if len(shut) == 1 else [p for p in places if p[0] == min(q[0] for q in places)]
             reads.append([p[2:] for p in sorted(places, key=lambda p: p[:3])])
         for i, s in enumerate(self.d.swings):
+            self.tick()
             if i in used:
                 continue
             for j in range(i + 1, len(self.d.swings)):  # two leaves that meet are one door
                 other = self.d.swings[j]
-                pair = next(((p, q) for p in reads[i] for q in reads[j] if p[0] == q[0]
+                pair = j not in used and next(((p, q) for p in reads[i] for q in reads[j] if p[0] == q[0]
                              and math.dist(p[2], q[2]) <= self.c.leaf_meet_ratio * min(s.radius, other.radius)
                              and math.dist(s.centre, other.centre) > max(s.radius, other.radius)), None)
-                if j not in used and pair:
+                if pair:
                     used |= {i, j}
                     p, q = pair
                     span = (min(p[1][0], q[1][0]), max(p[1][1], q[1][1]))
@@ -1185,9 +1187,9 @@ class _Run:
         return any(self.role(self.d.segs[int(n)].layer) in ("door", "either") for n in near)
 
     def leaf_lines(self, s: _Swing) -> list[_Seg]:
-        near = self.all_tree.query(Point(s.centre), predicate="dwithin", distance=self.c.symbol_gap_mm)
-        return [g for g in (self.d.segs[int(n)] for n in sorted(near))
-                if any(LineString([g.a, g.b]).distance(Point(e)) <= self.c.symbol_gap_mm for e in s.ends)]
+        self.tick()
+        points, near = self.all_tree.query([Point(p) for p in (s.centre, *s.ends)], predicate="dwithin", distance=self.c.symbol_gap_mm)
+        return [self.d.segs[n] for n in np.intersect1d(near[points == 0], near[points > 0]).tolist()]
 
     def line_symbols(self, swings: Sequence[_Symbol]) -> list[_Symbol]:
         """Doors and windows drawn with lines: anything on their layers or in their blocks, and lines inside a wall."""
@@ -1986,6 +1988,17 @@ class _Run:
                     out[k] = p
         return out
 
+    def thick(self, lines, by: float):
+        """Lines with a width. Each on its own first: one buffer around thousands of crossing lines takes minutes, and no clock stops it."""
+        lines = list(getattr(lines, "geoms", lines))
+        tree, met = STRtree(lines), 0
+        for n in range(0, len(lines), self.c.tick_every):
+            self.tick()
+            met += tree.query(lines[n:n + self.c.tick_every], predicate="crosses").shape[1] / 2
+            if met > self.c.crossings_max:
+                raise _OutOfTime
+        return unary_union([g.buffer(by, quad_segs=4) for g in lines])
+
     def closed_shapes(self, segs: Sequence[_Seg], free: Sequence[_Seg]) -> list[Polygon]:
         """The rectangles and circles that lines close, alone or with a wall: closed lines as drawn, and what `free` cuts off."""
         def large(p: Polygon) -> bool:
@@ -1996,12 +2009,17 @@ class _Run:
         out = [Polygon([s.a for s in g]) for g in whole.values() if len(g) > 2]
         out = [p for p in out if p.is_valid and p.area and large(p) and p.difference(self.built).area >= p.area / 2]
         thin = self.c.outline_tol_mm
-        lines = _thick(MultiLineString([(s.a, s.b) for s in free]), thin)
-        holes = [p for g in _polygons(unary_union([lines, self.built])) for r in g.interiors for p in _polygons(Polygon(r).buffer(thin, join_style="mitre"))]
-        # the rest are rooms of the model
-        ink, tree = lines.buffer(thin), STRtree(out)
-        out += [p for p in holes if large(p) and p.exterior.intersection(ink).length >= self.c.drawn_share * p.length and not any(
-            p.symmetric_difference(q).area <= (1 - self.c.solid_fill) * p.area for q in tree.geometries[tree.query(p)])]
+        ink = [LineString([s.a, s.b]) for s in free]
+        lines, near = self.thick(ink, thin), STRtree(ink)
+        holes, tree = [r for g in _polygons(unary_union([lines, self.built])) for r in g.interiors], STRtree(out)
+        for n, r in enumerate(holes):  # the rest are rooms of the model
+            if n % self.c.tick_every == 0:
+                self.tick()
+            for p in _polygons(Polygon(r).buffer(thin, join_style="mitre")):
+                if (large(p) and p.exterior.intersection(self.thick(near.geometries[near.query(p, predicate="dwithin", distance=2 * thin)], 2 * thin)
+                                                         ).length >= self.c.drawn_share * p.length
+                        and not any(p.symmetric_difference(q).area <= (1 - self.c.solid_fill) * p.area for q in tree.geometries[tree.query(p)])):
+                    out.append(p)
         return out
 
     def full(self, p: Polygon) -> bool:
@@ -2035,11 +2053,11 @@ class _Run:
         """Spaces as large as a room that lines close beside the plan, some of them open for a door."""
         half, out = self.c.door_gap_mm / 2, []
         # a shape that hangs on a line all around the plan is a cell of the title table, or a part of the plot
-        sheet = [g for g in _polygons(_thick(ink, self.c.outline_tol_mm)) if any(Polygon(r).contains(plan) for r in g.interiors)]
-        drawn, inner = _thick(ink, self.c.symbol_gap_mm), plan.buffer(-self.t)
+        sheet = [g for g in _polygons(self.thick(ink, self.c.outline_tol_mm)) if any(Polygon(r).contains(plan) for r in g.interiors)]
+        drawn, inner = self.thick(ink, self.c.symbol_gap_mm), plan.buffer(-self.t)
         for grow in (self.c.outline_tol_mm, half):
             self.tick()
-            solid = unary_union([_thick(ink, grow), self.built] if grow < half else [_thick(ink, grow)])
+            solid = unary_union([self.thick(ink, grow), self.built] if grow < half else [self.thick(ink, grow)])
             for p in (p for g in _polygons(solid) for r in g.interiors
                       if Polygon(r).area >= (self.c.annex_mm - 2 * grow) ** 2 / 2 for p in _polygons(Polygon(r).buffer(grow, join_style="mitre"))):
                 if (not p.intersects(inner) and p.distance(plan) <= self.c.annex_reach_mm
@@ -2052,7 +2070,7 @@ class _Run:
 
     def rings(self, ink, plan) -> list[Polygon]:
         """The two faces of a wall all around the plan, nearer than the frame of a sheet."""
-        around = [Polygon(r) for g in _polygons(_thick(ink, self.c.outline_tol_mm)) for r in g.interiors]
+        around = [Polygon(r) for g in _polygons(self.thick(ink, self.c.outline_tol_mm)) for r in g.interiors]
         around = sorted((p for p in around if p.contains(plan) and p.exterior.distance(plan) < self.c.lone_space_mm), key=lambda p: p.area)
         return [q for a, b in pairwise(around) for p in (a, b) for q in _polygons(p.buffer(self.c.outline_tol_mm, join_style="mitre"))
                 if self.s.wall_thickness_min_mm <= a.exterior.distance(b.exterior) <= self.widest()]
@@ -2210,11 +2228,6 @@ class _Run:
 
 def _words(name: str) -> list[str]:
     return re.findall(r"[^\W\d_]+", name)
-
-
-def _thick(lines, by: float):
-    """Lines with a width. Each on its own first: one buffer around thousands of crossing lines takes minutes."""
-    return unary_union([g.buffer(by, quad_segs=4) for g in getattr(lines, "geoms", [lines])])
 
 
 def _sides(p: Polygon) -> list[float]:
