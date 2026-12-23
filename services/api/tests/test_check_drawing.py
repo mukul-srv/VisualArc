@@ -1157,3 +1157,10 @@ def test_the_steps_of_a_built_stair_are_no_arrows(read):
     p = read(doc)
     assert _floor(p).stairs
     assert "reader_note" not in _codes(p)
+
+
+def test_many_lines_on_one_spot_are_checked_in_time(read):
+    doc = _draw()
+    for k in range(600):  # thin boxes over each other, beside a wall
+        _pline(doc, _box(2050, 300 + k * .6, 2900, 330 + k * .6), "0", close=True)
+    assert read(doc).check.status != "not_checked"
