@@ -413,3 +413,88 @@ def test_a_plan_block_inside_a_double_sheet_frame_is_opened(tmp_path):
     d.modelspace().add_blockref("PLAN", (0, 0))
     p, _ = _read(d, tmp_path)
     assert _issues(p, "block_exploded") and len(p.buildings[0].floors[0].rooms) >= 2
+
+
+STRAY, GARAGE = [((7000, 0), (7000, 3000))], _faces(x=7000, w=3000)
+
+
+@pytest.mark.parametrize("code", [4, 0])
+@pytest.mark.parametrize("beside", [STRAY, GARAGE])
+def test_a_plan_block_is_opened_whatever_is_drawn_outside_it(tmp_path, beside, code):
+    d = _plan_in_a_block(False)
+    d.header["$INSUNITS"] = code
+    for a, b in beside:
+        d.modelspace().add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    path = tmp_path / "d.dxf"
+    d.saveas(path)
+    p = read_dxf(path, building_type="residential", user_units=None if code else "mm")
+    assert _issues(p, "block_exploded") and len(_walls(p)) == (4 if beside is STRAY else 8)
+    assert len(p.buildings[0].floors[0].rooms) == (1 if beside is STRAY else 2)
+    if beside is STRAY:
+        assert p.check.status != "checked"  # the stray line is no wall
+
+
+def test_a_plan_block_on_no_wall_layer_is_opened_beside_a_stray_wall_line(tmp_path):
+    d = _plan_in_a_block(False, "0")
+    d.modelspace().add_line(*STRAY[0], dxfattribs={"layer": "A-WALL"})
+    p, _ = _read(d, tmp_path)
+    assert _issues(p, "block_exploded") and len(_walls(p)) == 4 and p.check.status != "checked"
+
+
+def test_furniture_beside_walls_in_single_lines_stays_a_block(tmp_path):
+    d = _new()
+    _boxes(d.modelspace(), [(0, 0, 12000, 9000)], "A-WALL")
+    _shelves(d.blocks.new("UNIT"))
+    d.modelspace().add_blockref("UNIT", (4200, 4000))
+    p, _ = _read(d, tmp_path)
+    assert not _issues(p, "block_exploded")
+
+
+def test_every_unit_of_a_repeated_plan_block_is_opened_and_a_drawn_copy_adds_nothing(tmp_path):
+    d = _plan_in_a_block(False)
+    d.modelspace().add_blockref("PLAN", (3800, 0))  # the units share a wall
+    _room(d.modelspace())  # and the first is also drawn
+    p, _ = _read(d, tmp_path)
+    assert len(p.buildings[0].floors[0].rooms) == 2 and len(_walls(p)) == 7
+
+
+def _pieces_of(kind):
+    """Lines on the wall layer in a block that is no plan."""
+    ring = [((0, 0), (1, 0)), ((1, 0), (1, 1)), ((1, 1), (0, 1)), ((0, 1), (0, 0))]
+
+    def box(x, y, w, h):
+        return [((x + a * w, y + b * h), (x + c * w, y + e * h)) for (a, b), (c, e) in ring]
+
+    return {"door": [((0, 0), (0, 200)), ((900, 0), (900, 200))],
+            "table": [*box(0, 0, 900, 1500), ((0, 700), (900, 700))],
+            "window": box(0, 0, 1200, 200),
+            "column": box(0, 0, 400, 400),
+            "bath": [*box(0, 0, 1700, 750), *box(60, 60, 1580, 630)],
+            "legend": [line for n in range(6) for line in box(0, n * 700, 2500, 200)],
+            "corner": [((0, 0), (3000, 0)), ((200, 200), (3000, 200)), ((0, 0), (0, 3000)), ((200, 200), (200, 3000))],
+            "key plan": [((a[0] / 10, a[1] / 10), (b[0] / 10, b[1] / 10)) for a, b in _faces(w=30000, h=30000)],
+            "title": [*box(0, 0, 9000, 1500), ((0, 700), (9000, 700))]}[kind]
+
+
+@pytest.mark.parametrize("kind", ["door", "table", "window", "column", "bath", "legend", "corner", "key plan", "title", "DETAIL 3"])
+def test_a_block_with_pieces_on_a_wall_layer_does_not_disturb_the_plan(tmp_path, kind):
+    d = _new()
+    _room(d.modelspace())
+    block = d.blocks.new(kind if kind == "DETAIL 3" else "THING")
+    for a, b in _faces() if kind == "DETAIL 3" else _pieces_of(kind):
+        block.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    d.modelspace().add_blockref(block.name, (6000, 1000))
+    p, _ = _read(d, tmp_path)
+    assert not _issues(p, "block_exploded")
+    _same_as_drawn(p, tmp_path)
+
+
+def test_a_symbol_beside_a_plan_block_stays_a_block(tmp_path):
+    d = _plan_in_a_block(False)
+    door = d.blocks.new("DOOR")
+    for a, b in _pieces_of("door"):
+        door.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    d.modelspace().add_blockref("DOOR", (1000, 0))
+    p, path = _read(d, tmp_path)
+    assert "DOOR" in {e.dxf.name for e in load_doc(path).modelspace() if e.dxftype() == "INSERT"}
+    assert "PLAN" in _issues(p, "block_exploded")[0].message
