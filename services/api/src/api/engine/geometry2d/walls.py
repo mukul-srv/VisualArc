@@ -899,6 +899,11 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
     def same(i: int, j: int) -> bool:
         return rects[i].buffer(tol).covers(rects[j]) and rects[j].buffer(tol).covers(rects[i])
 
+    def corner(i: int, left: Polygon) -> bool:
+        """What is left of pair i is no more than the corner another wall ends in."""
+        x0, y0, x1, y1 = left.bounds
+        return max(x1 - x0, y1 - y0) <= math.dist(raw[i][0], raw[i][1]) + tol
+
     def note(code: str, i: int, others: list[int], why: str) -> Issue:
         r = raw[i]
         return Issue(
@@ -931,9 +936,11 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
         close = near(i)
         under = [j for j in close if j in real_set and rects[j].intersection(rects[i]).area > tol]
         twin = next((j for j in close if j < i and cross[j] and j not in drop and same(i, j)), None)
+        stub = next((j for j in close if cross[j] and j not in drop and rects[i].buffer(tol).covers(rects[j]) and not same(i, j)
+                     and corner(i, rects[i].difference(rects[j]))), None)
         left = rects[i].difference(covered)  # what no wall covers: nothing, or at most one corner square of
         # the walls' own thickness (the cross pair's length), which junction detection fills
-        gap = left.is_empty or max(left.bounds[2] - left.bounds[0], left.bounds[3] - left.bounds[1]) <= math.dist(raw[i][0], raw[i][1]) + tol
+        gap = left.is_empty or corner(i, left)
         if gap and rects[i].area - left.area > tol:
             drop.add(i)
             issues.append(note("short_cross_pair_ignored", i, under, "its material is covered by walls "
@@ -941,6 +948,9 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
         elif twin is not None:
             drop.add(i)
             issues.append(note("short_cross_pair_ignored", i, [twin], "the same footprint as another pair, kept once"))
+        elif stub is not None:
+            drop.add(i)
+            issues.append(note("short_cross_pair_ignored", i, [stub], "it is a short wall and the corner that wall ends in; not a second wall"))
         else:
             issues.append(note("short_cross_pair_unexplained", i, under, "no wall covers this material, so "
                                "it is built as a wall (a pier drawn by its two short sides?); check it"))

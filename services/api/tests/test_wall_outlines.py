@@ -179,3 +179,10 @@ def test_an_outline_flat_against_a_wall_is_reported():
         walls, issues = _read([*wall, *beside])
         assert len(walls) == 2
         assert [s.entity_handle for i in issues if i.code == "outline_beside_wall" for s in i.sources] == said
+
+
+def test_a_short_stub_in_a_t_is_one_wall_with_its_corner():
+    points = [(0, 250), (475, 250), (475, 150), (625, 150), (625, 250), (1500, 250), (1500, 350), (625, 350), (475, 350), (0, 350)]
+    walls = _walls(_outline("T", *points))
+    assert [w for w in walls if min(w[0][1], w[1][1]) < 250] == [((550, 150), (550, 250), 150)]  # along its own axis
+    assert not [w for w in walls if w[0][1] == w[1][1] and w[2] > 150]  # and no second wall across it
