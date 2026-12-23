@@ -97,8 +97,9 @@ def test_one_user_cannot_hold_two_parser_slots(monkeypatch):
     assert as_user("u1", quick) == "ok" and not limits._users
 
 
-def test_a_read_waits_for_the_users_own_earlier_one_but_only_a_few_may_wait(monkeypatch):
-    monkeypatch.setattr(limits, "DEFAULTS", replace(limits.DEFAULTS, parser_wait_s=0.05, parser_own_wait_s=10, parser_own_queue=1))
+@pytest.mark.parametrize("cap", [{"parser_own_queue": 1}, {"parser_queue_total": 1}])  # per user, and over all users
+def test_a_read_waits_for_the_users_own_earlier_one_but_only_a_few_may_wait(cap, monkeypatch):
+    monkeypatch.setattr(limits, "DEFAULTS", replace(limits.DEFAULTS, parser_wait_s=0.05, parser_own_wait_s=10, **cap))
     inside, release, done = threading.Event(), threading.Event(), []
 
     @limits.parser_slot

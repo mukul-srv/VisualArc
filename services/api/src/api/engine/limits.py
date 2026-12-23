@@ -31,7 +31,9 @@ def _user_share(user: str | None):
     with _users_lock:
         gate = _users.setdefault(user, [threading.BoundedSemaphore(DEFAULTS.max_parsers_per_user), 0])
         gate[1] += 1
-        full = gate[1] > DEFAULTS.max_parsers_per_user + DEFAULTS.parser_own_queue
+        queued = [max(0, g[1] - DEFAULTS.max_parsers_per_user) for g in _users.values()]
+        behind = gate[1] - DEFAULTS.max_parsers_per_user
+        full = behind > 0 and (behind > DEFAULTS.parser_own_queue or sum(queued) > DEFAULTS.parser_queue_total)
     held = False
     try:
         held = not full and gate[0].acquire(timeout=DEFAULTS.parser_own_wait_s)
