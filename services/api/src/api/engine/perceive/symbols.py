@@ -20,7 +20,7 @@ from api.engine.canonical.model import Issue, Point2, SourceRef
 from api.engine.conventions import layer_hint_role
 from api.engine.geometry2d.openings import FoundOpening, Marker, Resolution
 from api.engine.geometry2d.walls import JunctionPiece, PairedWall, Segment
-from api.engine.perceive.primitives import _flatten, edges
+from api.engine.perceive.primitives import _nested, edges
 from api.engine.settings import Settings
 
 
@@ -86,11 +86,11 @@ def collect(entities, mm, settings: Settings) -> tuple[list[Segment], list[Swing
         if e.dxftype() == "INSERT" and (kind := _named("", e.dxf.name, settings)):
             names[e.dxf.handle] = kind
         try:
-            for v in _flatten(e, settings.max_block_depth) if e.dxftype() == "INSERT" else (e,):
+            for v, path in _nested(e, settings.max_block_depth) if e.dxftype() == "INSERT" else ((e, ()),):
                 layer = e.dxf.layer if v.dxf.layer == "0" else v.dxf.layer
                 ref = SourceRef(layer=layer, entity_handle=e.dxf.handle)
                 if got := edges(v, mm, settings):
-                    lines += [Segment(ref.entity_handle, layer, s.start, s.end) for s in got[0]]
+                    lines += [Segment(ref.entity_handle, layer, s.start, s.end, path=path) for s in got[0]]
                 role = _named(layer, e.dxf.name if e.dxftype() == "INSERT" else "", settings)
                 swings += [replace(a, role=role) for a in _swings(v, ref, mm, settings)]
         except (ValueError, TypeError, AttributeError, ZeroDivisionError, ezdxf.DXFError):  # a zero-scale block
@@ -647,13 +647,22 @@ def _slider(h: Host, lo: float, hi: float, near, settings: Settings) -> list[Sou
 
 
 def _sliding_sets(h: Host, lo: float, hi: float, lines: _Lines, settings: Settings) -> list[tuple[float, float]]:
-    """Where in a gap whole sliding doors or windows lie side by side, each inserted as a block of its own."""
+    """Where in a gap whole sliding doors or windows lie side by side, each inserted as a block of its own, also when one
+    block holds them all."""
     slack, own = settings.role_face_tolerance_mm, {}
     for x in lines.near(h, lo - slack, hi + slack, 0.0):
         if _parallel(x[1], x[2], slack) and abs(x[1][1]) < h.half - slack:
             own.setdefault(x[0].handle, []).append(x)
-    sets = sorted(((min(p[0] for _, p, _ in on), max(q[0] for *_, q in on), on) for on in own.values() if len(on) > 1), key=lambda x: x[:2])
-    out = [(a, b) for a, b, on in sets if b - a >= settings.symbol_width_mm[0] and _slider(h, a, b, on, settings)]
+
+    def sets(on, depth: int = 1) -> list[tuple[float, float]]:
+        inner: dict[tuple[int, ...], list] = {}
+        for x in on:
+            inner.setdefault(x[0].path[:depth], []).append(x)
+        found = [s for part in inner.values() for s in sets(part, depth + 1)] if any(len(x[0].path) >= depth for x in on) else []
+        a, b = min(p[0] for _, p, _ in on), max(q[0] for *_, q in on)
+        return found if len(found) > 1 else [(a, b)] if b - a >= settings.symbol_width_mm[0] and _slider(h, a, b, on, settings) else found
+
+    out = sorted(s for on in own.values() for s in sets(on))
     return out if all(a[1] <= b[0] + slack for a, b in pairwise(out)) else []
 
 
@@ -696,7 +705,8 @@ def _outlines(h: Host, near, names: dict[str, str], settings: Settings) -> list[
     named: dict[str, list] = {}
     for x in near:
         ref = (x[0].ref,)
-        if re.search(settings.glass_wall_pattern, x[0].layer.upper()):
+        layer = x[0].layer.upper()
+        if layer not in settings.wall_layers | settings.door_layers | settings.window_layers and re.search(settings.glass_wall_pattern, layer):
             named.setdefault("glass", []).append(x)
         elif kind := names.get(x[0].handle) or ("window" if _named_window(ref, settings) else "door" if _named_door(ref, settings) else None):
             named.setdefault(kind, []).append(x)

@@ -9,7 +9,7 @@ union of the same points, nothing measured changes) and reported as a warning.
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import combinations, pairwise
 
 from shapely import set_precision, union_all
@@ -29,6 +29,7 @@ class Segment:
     start: Point2
     end: Point2
     step: bool = False  # a short line an edit added where two wall faces in line part: not a wall face
+    path: tuple[int, ...] = field(default=(), compare=False)  # the INSERTs inside its block that hold it, the outermost first
 
     @property
     def ref(self) -> SourceRef:

@@ -1897,6 +1897,17 @@ def test_a_door_the_drawing_leaves_out_is_asked_about(read, change, code, words,
     assert len(_floor(p).openings) == 3 - len(change)  # and none is made up
 
 
+def test_a_door_that_leads_nowhere_is_not_called_missing(read):
+    doc = _draw(inner=False, front=None)
+    msp = doc.modelspace()
+    for lo, hi in ((1000, 1700), (2600, 2900)):  # a screen that stands free in the room, with a door in it
+        msp.add_lwpolyline(_box(2000, lo, 2100, hi), close=True, dxfattribs={"layer": "A-WALL"})
+    msp.add_lwpolyline(_box(2000, 1700, 2100, 2600), close=True, dxfattribs={"layer": "A-DOOR"})
+    p = read(doc)
+    assert sorted(o.kind for o in _floor(p).openings) == ["door", "window"]
+    assert [f.message for f in p.check.findings if f.code == "rooms_without_door"] == ["No door in this plan leads into a room."]
+
+
 @pytest.mark.parametrize("turn", [0, 30])
 @pytest.mark.parametrize(("front", "found"), [((6700, 7600), True), ((5600, 7600), False)])
 def test_a_gap_that_leads_outside_is_asked_about_unless_it_is_too_wide_for_a_door(read, front, found, turn):
@@ -1930,11 +1941,15 @@ def _slides(msp, *spans):
         msp.add_blockref(b.name, (0, 0), dxfattribs={"layer": "A-DOOR-FRNT"})
 
 
+@pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("turn", [0, 30])
-def test_two_sliding_doors_in_one_gap_built_as_one_are_reported(read, turn):
+def test_two_sliding_doors_in_one_gap_built_as_one_are_reported(read, turn, nested):
     doc = _draw(front=(4400, 7200))
     doc.modelspace().delete_entity(doc.modelspace().query('LWPOLYLINE[layer=="A-DOOR-FRNT"]').first)
-    _slides(doc.modelspace(), (4400, 5800), (5800, 7200))
+    pair = doc.blocks.new("PAIR") if nested else doc.modelspace()
+    _slides(pair, (4400, 5800), (5800, 7200))
+    if nested:
+        doc.modelspace().add_blockref("PAIR", (0, 0), dxfattribs={"layer": "A-DOOR-FRNT"})
     doc = _turned(doc, turn)
     p = read(doc)
     assert [o.kind for o in _floor(p).openings].count("door") == 3 and p.check.findings == []

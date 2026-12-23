@@ -88,6 +88,7 @@ class _Seg:
     fill: bool = False  # the edge of a hatch
     closed: int = 0  # the closed line it is a piece of
     filled: bool = False  # the edge of something filled: a hatch or a solid
+    inserts: tuple[int, ...] = ()  # the INSERTs it is drawn in, the innermost last
 
     @property
     def length(self) -> float:
@@ -316,6 +317,8 @@ class _Run:
         self.findings: list[CheckFinding] = []
         self.layers: dict[str, str | None] = {}
         self.blocks: tuple[str, ...] = ()  # the blocks around the entity that is being read
+        self.inserts: tuple[int, ...] = ()  # and their INSERTs, numbered as they are read
+        self.inserted = 0
         self.quiet: dict[str, str] = {}
         self.ignored = {strip_floor_prefix(r.layer, settings).upper() for i in issues if i.code == "layer_ignored_by_user"
                         for r in i.sources if r.layer}
@@ -459,7 +462,7 @@ class _Run:
                 self.tick()
             try:
                 if wanted(e.dxf.handle):
-                    self.blocks = ()
+                    self.blocks = self.inserts = ()
                     self.entity(d, e, n, e.dxf.layer, None, 0)
             except _OutOfTime:
                 raise
@@ -499,8 +502,10 @@ class _Run:
                 name = e.dxf.name.upper()
                 d.group_kind[group] = next((k for w, k in self.s.block_name_hints if w in name), None)
             parts = e.multi_insert() if e.mcount > 1 else [e]
-            around, self.blocks = self.blocks, (*self.blocks[:depth], e.dxf.name.upper())
+            around, self.blocks, outer = self.blocks, (*self.blocks[:depth], e.dxf.name.upper()), self.inserts[:depth]
             for part in parts:
+                self.inserted += 1
+                self.inserts = (*outer, self.inserted)
                 for a in part.attribs:
                     self.entity(d, a, group, raw, top or e, depth + 1)
                 failed: list = []
@@ -512,7 +517,7 @@ class _Run:
                     except Exception:  # noqa: BLE001 - as in read()
                         d.unread.append((v.dxftype(), self.mm(e.dxf.insert), ref))
                 d.unread += [(x.dxftype(), self.mm(e.dxf.insert), ref) for x in failed if x.dxftype() not in _NO_GEOMETRY]
-            self.blocks = around
+            self.blocks, self.inserts = around, outer
         elif kind in _TEXTS:
             raw = e.plain_text() if kind != "ATTRIB" else e.dxf.text
             text = " ".join(raw.split())
@@ -572,7 +577,7 @@ class _Run:
                     runs.append([(a, b)])
             for run in runs:
                 d.runs += 1
-                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring, filled) for a, b in run]
+                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring, filled, self.inserts) for a, b in run]
 
     def axis(self, e) -> bool:
         name = e.dxf.get("linetype", "BYLAYER").upper()
@@ -1278,7 +1283,7 @@ class _Run:
                 continue  # it may lie along the wall beside its door, and is no opening there
             role = self.role(s.layer)
             kind = role if role in ("door", "window", "either") else self.d.group_kind.get(s.group)
-            if re.search(self.s.glass_wall_pattern, s.layer):
+            if s.layer not in self.opening_layers and s.layer not in self.s.wall_layers and re.search(self.s.glass_wall_pattern, s.layer):
                 kind = "either"
             if kind in ("door", "window", "either"):
                 by_kind.setdefault(kind, []).append(s)
@@ -1369,7 +1374,7 @@ class _Run:
         of two ends in one place the file may keep one line, and then their glass ends there too. A bar has glass on both sides. A block that holds a whole
         sliding door, its panels side by side at different depths, is one too."""
         w, across, along = self.walls[i], [], []
-        blocks: dict[object, list[tuple[float, float, float]]] = {}
+        blocks: dict[tuple[int, ...], list[tuple[float, float, float]]] = {}
         for n in self.all_tree.query(LineString([w.at(p[0]), w.at(p[1])]).buffer(w.t / 2, cap_style="flat"), predicate="intersects"):
             s = self.d.segs[int(n)]
             if self.role(s.layer) == "wall" or self.harmless(s):
@@ -1380,7 +1385,8 @@ class _Run:
             elif abs(va - vb) <= self.tol and max(abs(va), abs(vb)) < w.t / 2 - self.tol:
                 along.append((min(a, b), max(a, b), s.ref))
                 if s.block:
-                    blocks.setdefault(s.group, []).append((min(a, b), max(a, b), va))
+                    for depth in range(len(s.inserts)):
+                        blocks.setdefault(s.inserts[:depth + 1], []).append((min(a, b), max(a, b), va))
         cuts = [p[0]]
         for a, b in _merge(((a, a) for a, _ in across), self.tol):
             x = (a + b) / 2
@@ -1391,8 +1397,15 @@ class _Run:
             if len({r for y, r in across if a <= y <= b}) > 1 or before and after and not before & after and not any(
                     lo < x - self.tol and x + self.tol < hi for lo, hi, _ in along):
                 cuts.append(x)
-        slides = sorted((min(a for a, *_ in on), max(b for _, b, _ in on)) for on in blocks.values() if any(
-            c - a >= self.c.half_ratio * (b - a) and d > b and abs(u - v) > self.tol for a, b, u in on for c, d, v in on))
+
+        def whole(key: tuple[int, ...]) -> list[Span]:
+            """The sliding doors in a block: those of the blocks in it if they are more than one, else the block itself."""
+            on = blocks[key]
+            inner = [x for k in blocks if k[:-1] == key for x in whole(k)]
+            return inner if len(inner) > 1 or not any(c - a >= self.c.half_ratio * (b - a) and d > b and abs(u - v) > self.tol
+                                                      for a, b, u in on for c, d, v in on) else [(min(a for a, *_ in on), max(b for _, b, _ in on))]
+
+        slides = sorted(x for k in blocks if len(k) == 1 for x in whole(k))
         if len(slides) > 1 and all(a[1] <= b[0] + self.tol for a, b in pairwise(slides)):
             for x in (x for s in slides for x in s):
                 if all(abs(x - y) >= self.c.opening_min_mm for y in (*cuts, p[1])):
@@ -1780,7 +1793,8 @@ class _Run:
         if not rooms:
             return
         if not ways:
-            self.add("rooms_without_door", "No door is drawn in this plan, so no way leads into its rooms.")
+            self.add("rooms_without_door", "No door in this plan leads into a room." if any(kind != "window" for *_, kind, _ in built)
+                     else "No door is drawn in this plan, so no way leads into its rooms.")
             return
         groups: list[set[int]] = []
         for start in (-1, *range(len(spaces))):

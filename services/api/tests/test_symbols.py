@@ -5,6 +5,7 @@ read as drawn, turned 30 degrees, and with its entities doubled and in the oppos
 import itertools
 import math
 import time
+from dataclasses import replace
 from itertools import combinations
 
 import ezdxf
@@ -14,6 +15,7 @@ from test_openings import _codes, _floor
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.edits import EditsRequest
+from api.engine.settings import DEFAULTS
 
 GAP = (2000, 2900)
 turned = pytest.mark.parametrize("turn", [0, 30])
@@ -82,9 +84,9 @@ def _house(tmp_path, draw, gaps=(), turn=0, odd=False, block=False, joint=()):
     return path
 
 
-def _read(path, edits=()):
+def _read(path, edits=(), **more):
     ops = EditsRequest.model_validate({"edits": list(edits)}).edits
-    return read_dxf(path, 2700, ceiling_height=2700, **({"edits": ops} if edits else {}))
+    return read_dxf(path, 2700, ceiling_height=2700, **({"edits": ops} if edits else {}), **more)
 
 
 def _plan(p, turn=0):
@@ -691,6 +693,20 @@ def test_a_glass_wall_is_built_and_asked_about(tmp_path, wide, kind, gaps, turn)
     p = _read(_house(tmp_path, _on("A-CURT-WALL", lambda pen: pen.rect(2000, 0, 2000 + wide, 200)), gaps, turn))
     assert _plan(p, turn) == _low(kind, 2000, 2000 + wide)
     assert "opening_type_differs" in {f.code for f in p.check.findings}
+
+
+@pytest.mark.parametrize("kind, wide", [("window", 2400), ("door", 1200)])
+def test_a_glass_wall_layer_is_what_the_user_says(tmp_path, kind, wide):
+    path = _house(tmp_path, _on("A-CURT-WALL", lambda pen: pen.rect(2000, 0, 2000 + wide, 200)), [], 0)
+    p = _read(path, settings=replace(DEFAULTS, **{f"{kind}_extra": ("A-CURT-WALL",)}))
+    assert _plan(p, 0) == _low(kind, 2000, 2000 + wide)
+    assert "opening_type_differs" not in {f.code for f in p.check.findings}
+
+
+def test_a_glass_wall_layer_the_user_maps_as_a_wall_is_no_opening(tmp_path):
+    path = _house(tmp_path, _on("A-CURT-WALL", lambda pen: pen.rect(2000, 0, 4400, 200)), [], 0)
+    p = _read(path, settings=replace(DEFAULTS, wall_extra=("A-CURT-WALL",)))
+    assert _plan(p, 0) == [] and "opening_type_differs" not in {f.code for f in p.check.findings}
 
 
 def _shutter(pen):
