@@ -1791,9 +1791,12 @@ class _Run:
         for unit in (1.0, 10.0, 1000.0):
             f = median(value * unit / (length * self.k) for length, value, *_ in plain)
             doors = [s[1] - s[0] for _, s, _ in self.openings]
+            leaves = [s[1] - s[0] for _, s, o in self.openings if o.kind == "door"]
             lo, hi = self.s.wall_thickness_min_mm, self.s.wall_thickness_max_mm
             if lo <= self.t * f <= hi and self.c.building_mm[0] <= size * f <= self.c.building_mm[1] and (
-                    not doors or self.c.opening_mm[0] <= median(doors) * f <= self.c.opening_mm[1]):
+                    not doors or self.c.opening_mm[0] <= median(doors) * f <= self.c.opening_mm[1]) and (
+                    # feet taken for metres and inches for centimetres agree with their own numbers, but not with a door
+                    not leaves or self.c.door_mm[0] <= median(leaves) * f <= self.c.door_mm[1]):
                 fits.append(unit)
         return fits[0] if len(fits) == 1 else None
 

@@ -1684,3 +1684,41 @@ def test_two_outlined_rooms_without_a_wall_between_them_are_doubted(read, layer,
     p = read(doc)
     assert len(_floor(p).rooms) == 1
     assert ("rooms_joined" in _codes(p)) is found and (p.check.status == "to_check") is found
+
+
+def _in_unit(insunits, k, dims=(), stair=False, **change):
+    """The drawing in a unit of 1 / k mm under a header that names `insunits`, with these numbers as its dimensions."""
+    doc = _draw(k=k, dims=False, **change)
+    doc.header["$INSUNITS"] = insunits
+    if stair:
+        for i in range(10):
+            _line(doc, (500 * k, (500 + 275 * i) * k), (1500 * k, (500 + 275 * i) * k), "STAIRS")
+        for x in (500, 1500):
+            _line(doc, (x * k, 500 * k), (x * k, 2975 * k), "STAIRS")
+    for (a, b, angle), text in zip((((0, H), (W, H), 0), ((W, 0), (W, H), 90)), dims):
+        a, b = [(x * k, y * k) for x, y in (a, b)]
+        doc.modelspace().add_linear_dim(base=(b[0] + 800 * k, b[1] + 800 * k), p1=a, p2=b, angle=angle, text=text,
+                                        dxfattribs={"layer": "A-ANNO-DIMS"}).render()
+    return doc
+
+
+@pytest.mark.parametrize(("dims", "codes"), [
+    (("8", "5"), set()),
+    ((), {"scale_not_proven"}),
+    (("12", "7.5"), {"dimension_differs", "scale_not_proven"}),
+])
+def test_a_corrected_unit_is_doubted_unless_the_dimensions_agree(read, dims, codes):
+    p = read(_in_unit(4, 1 / 1000, dims, stair=True))  # metres under a header that says millimetres
+    assert "units_corrected" in {i.code for i in p.issues}
+    assert _codes(p) - {"drawn_not_used"} == codes  # the treads that gave the unit are no stair of the model
+
+
+@pytest.mark.parametrize(("insunits", "k", "dims", "door", "right"), [
+    (6, 0.6 / 304.8, ("15.75", "9.84"), (2000, 3500), False),  # feet read as metres: a door of 0.9 m becomes 3 m
+    (5, 1.5 / 25.4, ("472.4", "295.3"), (2000, 2600), False),  # inches read as centimetres: it becomes 0.35 m
+    (6, 1 / 1000, ("8", "5"), (2000, 2900), True),
+    (5, 1 / 10, ("800", "500"), (2000, 2900), True),
+])
+def test_numbers_that_repeat_a_wrong_unit_do_not_prove_it(read, insunits, k, dims, door, right):
+    p = read(_in_unit(insunits, k, dims, door=door))
+    assert ("scale_not_proven" in _codes(p)) is not right and (p.check.status == "checked") is right
