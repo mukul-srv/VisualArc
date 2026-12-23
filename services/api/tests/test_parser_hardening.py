@@ -69,7 +69,7 @@ def test_inside_stair_search_stays_bounded_with_a_tiny_cell_cap(tmp_path):
 
 
 def test_one_user_cannot_hold_two_parser_slots(monkeypatch):
-    cfg = replace(limits.DEFAULTS, parser_wait_s=0.2)
+    cfg = replace(limits.DEFAULTS, parser_own_wait_s=0.2)
     monkeypatch.setattr(limits, "DEFAULTS", cfg)
     inside, release = threading.Event(), threading.Event()
 
@@ -95,6 +95,37 @@ def test_one_user_cannot_hold_two_parser_slots(monkeypatch):
     release.set()
     t.join(5)
     assert as_user("u1", quick) == "ok" and not limits._users
+
+
+def test_a_read_waits_for_the_users_own_earlier_one_but_only_a_few_may_wait(monkeypatch):
+    monkeypatch.setattr(limits, "DEFAULTS", replace(limits.DEFAULTS, parser_wait_s=0.05, parser_own_wait_s=10, parser_own_queue=1))
+    inside, release, done = threading.Event(), threading.Event(), []
+
+    @limits.parser_slot
+    def hold():
+        inside.set()
+        release.wait(5)
+
+    @limits.parser_slot
+    def quick():
+        done.append("ok")
+
+    def as_user(fn):
+        limits.slot_owner.set(lambda: "u1")
+        fn()
+
+    first, second = (threading.Thread(target=as_user, args=(f,)) for f in (hold, quick))
+    first.start()
+    assert inside.wait(5)
+    second.start()
+    second.join(0.3)  # past parser_wait_s: still waiting, not refused
+    assert second.is_alive() and limits._users["u1"][1] == 2
+    with pytest.raises(limits.Busy, match="already have"):  # the queue is full: refused at once
+        as_user(quick)
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert done == ["ok"] and not limits._users
 
 
 def test_child_output_is_read_as_a_bounded_tail():

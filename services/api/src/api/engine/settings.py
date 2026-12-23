@@ -779,6 +779,10 @@ class Settings:
     max_parsers: int = 2
     max_parsers_per_user: int = 1  # of those, one signed-in user may hold this many, so one user cannot take them all
     parser_wait_s: float = 5.0
+    # Behind the user's own earlier read the wait is longer: each read costs about 2.5 s to start, so the last page's
+    # two would already refuse the next upload. The queue is short because each one waiting holds a server thread.
+    parser_own_wait_s: float = 30.0
+    parser_own_queue: int = 4
     max_entities: int = 20000  # all modelspace entities; backstop (PROVISIONAL: the 3 vector PDFs of 5.7k-14k read in 7-25 s)
     max_wall_segments: int = 600  # LINEs + polyline edges on the wall layer. Kept: after the EC-11 STRtree fixture_d reads in 0.7 s (1.1 s before) but a 2x tiling took 3.0 s read, so growth is still superlinear (pairing), not safe to lift
     max_opening_markers: int = 120  # LWPOLYLINEs and INSERTs on door/window layers (ratio-derived)

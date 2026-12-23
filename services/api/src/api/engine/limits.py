@@ -24,16 +24,17 @@ class Busy(Exception):
 
 @contextlib.contextmanager
 def _user_share(user: str | None):
-    """Hold this user's share while the parser runs; Busy when they wait too long for their own earlier one."""
+    """Hold this user's share while the parser runs; Busy when too many of their own are waiting, or for too long."""
     if not user:
         yield
         return
     with _users_lock:
         gate = _users.setdefault(user, [threading.BoundedSemaphore(DEFAULTS.max_parsers_per_user), 0])
         gate[1] += 1
+        full = gate[1] > DEFAULTS.max_parsers_per_user + DEFAULTS.parser_own_queue
     held = False
     try:
-        held = gate[0].acquire(timeout=DEFAULTS.parser_wait_s)
+        held = not full and gate[0].acquire(timeout=DEFAULTS.parser_own_wait_s)
         if not held:
             raise Busy("you already have a file being read; wait for it to finish")
         yield

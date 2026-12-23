@@ -311,6 +311,8 @@ def test_defaults_match_document_08():
         "parser_memory_bytes": 2 * 1024**3,
         "parser_result_max_bytes": 16 * 1024**2,
         "parser_wait_s": 5.0,
+        "parser_own_wait_s": 30.0,
+        "parser_own_queue": 4,
         "max_entities": 20000,
         "max_wall_segments": 600,
         "max_opening_markers": 120,
