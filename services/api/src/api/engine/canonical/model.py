@@ -60,7 +60,10 @@ from api.engine.settings import DEFAULTS
 # each floor. Absent reads as "not checked". Older files read unchanged.
 # 0.20.0: Opening.kind gains "opening", an open passage: a hole down to the floor with no swing and no detail. Older
 # files read unchanged.
-SCHEMA_VERSION = "0.20.0"
+# 0.21.0: turned flights and other column outlines. Stair and Ramp gain `turn` (degrees): `direction` is then read in the
+# flight's own frame, which stands turned by that much in the plan. Column.shape gains "polygon" (a closed outline that
+# is no rectangle). Older files read unchanged.
+SCHEMA_VERSION = "0.21.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -209,13 +212,13 @@ class Slab(_Model):
 
 
 class Column(_Model):
-    """Column from a closed axis-aligned rectangle or a circle on the column layer, extruded
+    """Column from a closed outline (at any angle) or a circle on the column layer, extruded
     from the floor elevation to the ceiling-height parameter."""
 
     id: str
     type: Literal["column"] = "column"
-    shape: Literal["rect", "circle"]
-    polygon: list[Point2] | None = None  # rect: the 4 corners
+    shape: Literal["rect", "polygon", "circle"]
+    polygon: list[Point2] | None = None  # rect: the 4 corners; polygon: the outline (L, hexagon...)
     centre: Point2 | None = None  # circle
     radius: Measured | None = None  # circle
     height: Measured | None  # ceiling height (None only when that is missing: blocking)
@@ -223,9 +226,9 @@ class Column(_Model):
 
     @model_validator(mode="after")
     def _check(self) -> "Column":
-        rect = self.shape == "rect"
-        own = (self.polygon,) if rect else (self.centre, self.radius)
-        other = (self.centre, self.radius) if rect else (self.polygon,)
+        outline = self.shape != "circle"
+        own = (self.polygon,) if outline else (self.centre, self.radius)
+        other = (self.centre, self.radius) if outline else (self.polygon,)
         if any(v is None for v in own) or any(v is not None for v in other):
             raise ValueError(f"{self.id}: {self.shape} column needs exactly its own footprint fields")
         if self.radius is not None and self.radius.value <= 0:
@@ -254,12 +257,14 @@ class Stair(_Model):
     """Straight flight from a rectangle on the stair layer. `direction` (towards the top) comes
     from the arrow line; without it (or without the heights) nothing is built and an issue says
     why. Steps are solid blocks: `riser_count` risers of `riser_height`, `riser_count - 1`
-    treads of `tread_depth` (the top riser meets the floor above)."""
+    treads of `tread_depth` (the top riser meets the floor above). A flight at an angle has a `turn`:
+    turned back by it about the origin, `polygon` is axis-aligned and `direction` holds."""
 
     id: str
     type: Literal["stair"] = "stair"
     polygon: list[Point2]  # the 4 corners of the drawn flight
     direction: Direction | None = None
+    turn: float = Field(0.0, allow_inf_nan=False)  # degrees, counterclockwise
     total_rise: Measured | None = None  # ceiling height + slab thickness: up to the next finished floor (inferred)
     rise_param: Measured | None = None  # target riser height used to count the steps
     run_param: Measured | None = None  # nominal tread depth, compared with the drawing
@@ -282,12 +287,13 @@ class Stair(_Model):
 
 
 class Ramp(_Model):
-    """Inclined slab over a rectangle on the ramp layer, rising `rise` towards `direction`."""
+    """Inclined slab over a rectangle on the ramp layer, rising `rise` towards `direction` (`turn` as for a Stair)."""
 
     id: str
     type: Literal["ramp"] = "ramp"
     polygon: list[Point2]
     direction: Direction | None = None
+    turn: float = Field(0.0, allow_inf_nan=False)
     rise: Measured | None = None  # ceiling height + slab thickness (inferred)
     thickness: Measured | None = None  # slab thickness parameter
     slope: float | None = None  # rise / drawn length, unitless

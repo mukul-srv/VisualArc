@@ -95,10 +95,9 @@ FAULTS = {  # what is wrong in the model: (how it was read, what the check must 
 
 @pytest.mark.parametrize("turn", [0, 30])
 def test_the_right_model_is_checked(check, turn):
-    square = not turn  # a turned stair or column is not built (the reader says so), so the turned plan has none
-    plan = _plan(turn, stair=square, column=square)
+    plan = _plan(turn)
     floor, found = check(plan, plan)
-    assert (len(floor.openings), len(floor.rooms), len(floor.stairs), len(floor.columns)) == (2, 3, square, square)
+    assert (len(floor.openings), len(floor.rooms), len(floor.stairs), len(floor.columns)) == (2, 3, 1, 1)
     assert found.findings == [] and found.status == "checked"
 
 
