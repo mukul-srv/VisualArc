@@ -628,7 +628,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const toggleOpening = (o: OpeningData, pool: Door[]) => {
       const why = whyNoToggle(o, pool);
       if (why) return notify(why);
-      const d = doorFor(pool, o.id)!;
+      const d = doorFor(pool, o.id);
+      if (!d) return;
       const pos = walker.pos;
       if (pos && distanceToOpening(d, pos) > DOOR.reach) return notify("Too far from the door: walk closer.");
       if (pos && d.open && !canClose(d, pos)) return notify("Step out of the doorway first.");

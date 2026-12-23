@@ -583,10 +583,10 @@ export function furnish(floor: FloorIn): Result {
       const mid: Pt = [(sx + ex) / 2, (sy + ey) / 2];
       if (!inside(mid, poly) && poly.every((p, i) => distToSeg(mid, p, poly[(i + 1) % poly.length]) > 400)) return [];
       const rot = Math.atan2(ey - sy, ex - sx) - Math.PI / 2;
-      const door = o.kind === "door";
+      const door = o.kind !== "window"; // a way through: a door or an open passage
       return [{ box: corners({ x: mid[0], y: mid[1], rot, w: o.width.value + (door ? 300 : 0), d: door ? 2 * Math.max(900, o.width.value) : 300 }), tall: !door }];
     });
-    const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind === "door"));
+    const walk = startWalk(poly, [...(room.holes ?? []), ...blocks], floor.openings.filter((o) => o.kind !== "window"));
     const ctx: Ctx = { room, poly, blocks, zones, placed: [], walk, out: pieces, n: 0, ceil: roomHeight(floor, poly), limited: 0 };
     const run: Record<RoomType, (c: Ctx) => void> = { living, bedroom, kitchen, bath, study, hall, dining, store };
     types.forEach((t) => run[t](ctx));
