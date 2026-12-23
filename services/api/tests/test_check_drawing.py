@@ -15,6 +15,7 @@ from api.engine.adapters.dxf import reader
 from api.engine.adapters.dxf.split import FloorScope
 from api.engine.canonical.model import Column, Issue
 from api.engine.edits import EditsRequest
+from api.engine.geometry2d import union
 from api.engine.settings import CHECK
 
 W, H, T = 8000, 5000, 200
@@ -1275,14 +1276,14 @@ def test_two_axes_are_no_wall_unless_as_near_as_its_faces(read, apart, status):
 
 
 def test_a_union_that_rounding_defeats_is_made_on_a_fine_grid(monkeypatch):
-    exact = cd.union_all
+    exact = union.union_all
 
     def fails(shapes, grid_size=None):
         if grid_size is None:
             raise GEOSException("TopologyException: side location conflict")
         return exact(shapes, grid_size=grid_size)
-    monkeypatch.setattr(cd, "union_all", fails)
-    assert cd.unary_union(Polygon([(x, 0), (x + 2, 0), (x + 2, 2), (x, 2)]) for x in (0, 1)).area == pytest.approx(6)
+    monkeypatch.setattr(union, "union_all", fails)
+    assert union.unary_union(Polygon([(x, 0), (x + 2, 0), (x + 2, 2), (x, 2)]) for x in (0, 1)).area == pytest.approx(6)
 
 
 def test_many_lines_on_one_spot_are_checked_in_time(read):

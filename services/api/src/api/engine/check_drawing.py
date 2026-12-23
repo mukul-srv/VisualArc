@@ -22,7 +22,6 @@ import numpy as np
 from ezdxf import path as ezpath
 from ezdxf.tools.text import fast_plain_mtext
 from shapely import (
-    GEOSException,
     STRtree,
     box,
     contains,
@@ -30,7 +29,6 @@ from shapely import (
     line_interpolate_point,
     linestrings,
     prepare,
-    union_all,
 )
 from shapely.geometry import LineString, MultiLineString, MultiPoint, Point, Polygon
 from shapely.ops import polygonize
@@ -45,6 +43,7 @@ from api.engine.canonical.model import (
     Issue,
     SourceRef,
 )
+from api.engine.geometry2d.union import unary_union
 from api.engine.settings import CHECK, DEFAULTS, CheckThresholds, Settings
 
 log = logging.getLogger(__name__)
@@ -70,15 +69,6 @@ def _a(kind: str) -> str:
 
 class _OutOfTime(Exception):
     pass
-
-
-def unary_union(shapes):
-    """The union; edges of a turned plan that miss each other by rounding can defeat the exact one, so then on a 1 um grid."""
-    shapes = list(shapes)
-    try:
-        return union_all(shapes)
-    except GEOSException:
-        return union_all(shapes, grid_size=DEFAULTS.role_face_tolerance_mm / 1000)
 
 
 @dataclass(frozen=True)
