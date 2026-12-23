@@ -319,13 +319,14 @@ def find_rooms(
     for i, g in enumerate(regions):
         rid, labs = f"room-{i + 1:03d}", sorted(inside[i], key=_reading)
         labs = [x for x in labs if not x.inferred] or labs
-        if labs:
+        say = [x for x in labs if not set(re.findall(r"[^\W\d_]+", x.text.upper()) or [""]) <= set(CHECK.furniture_words)]
+        if say:
             # an open plan holds several rooms in one space: every one of them names it
             names: dict[str, str] = {}
             for x in labs:
                 if word.search(x.text):
                     names.setdefault(x.text.casefold(), x.text)
-            name = " / ".join(names.values()) or labs[0].text
+            name = " / ".join(names.values()) or say[0].text
             if len(labs) > 1:
                 issues.append(Issue(
                     code="room_name_ambiguous", severity="warning",
@@ -335,9 +336,9 @@ def find_rooms(
                 ))
         else:
             name = f"Room {i + 1}"
-            unnamed.append(name)
+            unnamed.append(name + (f" (only furniture is named there: {'; '.join(_where(x) for x in labs)})" if labs else ""))
         holes = [_ring(Polygon(h)) for h in g.interiors]
-        rooms.append(RoomPiece(rid, name, bool(labs), _ring(Polygon(g.exterior)), holes, g.area, labs,
+        rooms.append(RoomPiece(rid, name, bool(say), _ring(Polygon(g.exterior)), holes, g.area, labs,
                                bool(labs) and labs[0].inferred))
     if unnamed:
         issues.append(Issue(
