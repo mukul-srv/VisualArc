@@ -399,6 +399,7 @@ def test_check_thresholds_for_quiet_layers():
     assert (CHECK.view_reach_mm, CHECK.service_layer_pattern) == (3000.0, r"^[EMP]-")
     assert {"ELEV", "SECT", "DETL"} <= set(CHECK.view_words) and {"MESA", "BIRÔ", "SHELF"} <= set(CHECK.furniture_words)
     assert re.match(CHECK.constraint_pattern, "iWALL4=iWALL1") and not re.match(CHECK.constraint_pattern, "d1=1500")
+    assert CHECK.garage_min_mm == 2400.0
     assert (CHECK.square_ratio, CHECK.part_min_mm) == (1.25, 900.0)
     assert CHECK.overhead_words == (
         "AREA", "OVHD", "OVERHEAD", "CLNG", "CEILING", "ELEC", "POWR", "HVAC", "LITE", "LIGHT", "MECH", "PLUMB")

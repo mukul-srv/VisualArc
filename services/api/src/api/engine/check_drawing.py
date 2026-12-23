@@ -157,6 +157,7 @@ class _Symbol:
     # per place: its hinge along the wall (nan for a double door), the side it opens to
     leaves: tuple[tuple[float, float], ...] = ()
     unsure: bool = False  # in a corner, and nothing says in which of the two walls
+    panel: bool = False  # one thin panel on a layer that says nothing, as wide as a garage door
 
 
 def check_drawing(
@@ -1127,7 +1128,7 @@ class _Run:
                     span = (min(p[1][0], q[1][0]), max(p[1][1], q[1][1]))
                     w = self.walls[p[0]]
                     sides = [w.to(next(e for e in x.ends if e != y[2]))[1] - w.to(x.centre)[1] for x, y in ((s, p), (other, q))]
-                    out.append(_Symbol("door", ((p[0], span),), w.at(sum(span) / 2), (s.ref, other.ref), True,
+                    out.append(_Symbol("window" if s.kind == other.kind == "window" and self.pane(p[0], span) else "door", ((p[0], span),), w.at(sum(span) / 2), (s.ref, other.ref), True,
                                        ((math.nan, sides[0]),) if sides[0] * sides[1] > 0 else ()))
                     break
             if i in used:
@@ -1138,13 +1139,24 @@ class _Run:
                 for n, _, end in reads[i]:
                     free = next(e for e in s.ends if e != end)
                     leaves.append((self.walls[n].to(s.centre)[0], self.walls[n].to(free)[1] - self.walls[n].to(s.centre)[1]))
-                out.append(_Symbol("door", tuple((p[0], p[1]) for p in reads[i]),
+                out.append(_Symbol("window" if s.kind == "window" and self.pane(*reads[i][0][:2]) else "door", tuple((p[0], p[1]) for p in reads[i]),
                                    self.walls[reads[i][0][0]].at(sum(reads[i][0][1]) / 2), (s.ref,), True, tuple(leaves), len(leaves) > 1))
             elif s.loose and any(math.dist(s.centre, self.walls[n].at(sum(p) / 2)) <= s.radius for n, p, _ in self.openings):
                 continue  # it belongs to this door, which its other lines place
             elif s.kind in ("door", "either") or (leaf or s.loose) and s.kind is None and not self.annotation(s.ref.layer.upper()):
                 out.append(_Symbol("door", (), s.centre, (s.ref,), True))
         return out
+
+    def pane(self, i: int, p: Span) -> bool:
+        """Whether glass of a window is drawn from side to side: a swing without it may be a door on the layer of the windows."""
+        w = self.walls[i]
+        for n in self.all_tree.query(LineString([w.at(p[0]), w.at(p[1])]), predicate="dwithin", distance=w.t / 2 + self.tol):
+            s = self.d.segs[int(n)]
+            (a, va), (b, vb) = w.to(s.a), w.to(s.b)
+            if ("window" in (self.role(s.layer), self.d.group_kind.get(s.group)) and abs(va - vb) <= self.tol
+                    and _overlap((min(a, b), max(a, b)), p) >= self.c.single_line_ratio * (p[1] - p[0])):
+                return True
+        return False
 
     def has_leaf(self, s: _Swing) -> bool:
         """Whether an unusual arc starts at a wall and a leaf that is no wall line runs from its centre to its other end."""
@@ -1252,8 +1264,11 @@ class _Run:
                     if not (p[0] < -half and p[1] > n + half or any(v == w and p[0] < a and b < p[1] for v, (a, b), _ in self.openings)):
                         self.left += [s for *_, s in mine]  # an axis runs on into the corners or through the openings; glass does not
                     continue
-                out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2),
-                                   tuple(dict.fromkeys(r for _, r, *_ in mine))))
+                across = [self.walls[w].to(q)[1] for *_, s in mine for q in (s.a, s.b)]
+                out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2), tuple(dict.fromkeys(r for _, r, *_ in mine)),
+                                   panel=p[1] - p[0] >= self.c.garage_min_mm and self.tol < max(across) - min(across) <= self.c.leaf_max_mm))
+        out = [replace(s, places=((w, q),), at=self.walls[w].at(sum(q) / 2)) if q != p else s
+               for s in out for w, p in s.places for q in self.parts(w, p)] + [s for s in out if not s.places]
         for s in self.d.segs:  # the middle line of a whole wall, on a layer for something else; an axis runs on
             if s.length < self.c.opening_min_mm or s.axis or s.fill or s.closed or self.overhead(s.layer) or self.kind(s) in ("", "own"):
                 continue
@@ -1264,6 +1279,31 @@ class _Run:
                         and not any(v == w and _overlap(p, span) > 0 for v, span, _ in self.openings)):
                     self.left.append(s)
         return out
+
+    def parts(self, i: int, p: Span) -> list[Span]:
+        """The windows or doors in one stretch of wall. Two that touch each have an end of their own, a line from face to face;
+        of two ends in one place the file may keep one line, and then their glass ends there too. A bar has glass on both sides."""
+        w, across, along = self.walls[i], [], []
+        for n in self.all_tree.query(LineString([w.at(p[0]), w.at(p[1])]).buffer(w.t / 2, cap_style="flat"), predicate="intersects"):
+            s = self.d.segs[int(n)]
+            if self.role(s.layer) == "wall" or self.harmless(s):
+                continue
+            (a, va), (b, vb) = w.to(s.a), w.to(s.b)
+            if abs(a - b) <= self.tol and max(abs(min(va, vb) + w.t / 2), abs(max(va, vb) - w.t / 2)) <= self.tol:
+                across.append(((a + b) / 2, s.ref))
+            elif abs(va - vb) <= self.tol and max(abs(va), abs(vb)) < w.t / 2 - self.tol:
+                along.append((min(a, b), max(a, b), s.ref))
+        cuts = [p[0]]
+        for a, b in _merge(((a, a) for a, _ in across), self.tol):
+            x = (a + b) / 2
+            if x - cuts[-1] < self.c.opening_min_mm or p[1] - x < self.c.opening_min_mm:
+                continue
+            before = {r for _, hi, r in along if abs(hi - x) <= self.tol}
+            after = {r for lo, _, r in along if abs(lo - x) <= self.tol}
+            if len({r for y, r in across if a <= y <= b}) > 1 or before and after and not before & after and not any(
+                    lo < x - self.tol and x + self.tol < hi for lo, hi, _ in along):
+                cuts.append(x)
+        return list(zip(cuts, [*cuts[1:], p[1]], strict=True))
 
     def wall_face(self, s: _Seg) -> bool:
         """Whether a line of a wall layer is the face of a wall in the model, and only looks like glass in the end of the next one."""
@@ -1331,7 +1371,8 @@ class _Run:
             return []
         gap, total, refs = Polygon([w.at(lo, -half), w.at(hi, -half), w.at(hi, half), w.at(lo, half)]), 0.0, []
         for s in [self.d.segs[int(n)] for n in self.all_tree.query(gap, predicate="intersects")] + self.d.arcs:
-            if self.kind(s) not in ("finish", "note", "own") and (n := gap.intersection(LineString([s.a, s.b])).length):
+            solid = self.role(s.layer) == "wall" and not s.axis and not s.fill  # whatever else the name of its layer says
+            if (solid or self.kind(s) not in ("finish", "note", "own")) and (n := gap.intersection(LineString([s.a, s.b])).length):
                 total += n
                 refs.append(s.ref)
         return refs if total > self.c.bare_mm else []
@@ -1401,6 +1442,9 @@ class _Run:
                 known = s.kind in ("door", "window")
                 self.add("opening_type_differs", f"The drawing shows a {s.kind} here, the model has {_a(o.kind)}." if known else
                          f"The drawing does not say whether this is a door or a window; the model has {_a(o.kind)}.", at, s.refs)
+            elif s.panel and "kind" not in by:
+                self.add("opening_type_differs", f"Only a thin panel of {p[1] - p[0]:.0f} mm is drawn here. It may be a garage door, the "
+                         f"model has {_a(o.kind)}.", at, s.refs)
             loose = max(self.c.opening_tol_mm, self.c.opening_tol_ratio * width) if s.swing else max(self.tol, self.c.symbol_gap_mm)
             # a frame on one side only moves the middle by half of what it takes from the width
             shift, wide = (loose / 2, loose) if s.swing else (loose, 2 * loose)

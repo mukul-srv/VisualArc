@@ -136,6 +136,7 @@ class CheckThresholds:
     # Doors and windows
     symbol_gap_mm: float = 25.0  # lines of one symbol are this close; also the play of a drawn rectangle in its gap
     opening_min_mm: float = 300.0  # a narrower line in a wall is no door or window
+    garage_min_mm: float = 2400.0  # one thin panel as wide as this, on a layer that says nothing, may be a garage door
     opening_mm: tuple[float, float] = (400.0, 4000.0)  # a possible median width of the doors and windows of a plan
     swing_radius_mm: tuple[float, float] = (400.0, 2000.0)  # one door leaf
     # An arc of another turn or size is a door only with its leaf drawn: a line from its centre to its open end.

@@ -1580,3 +1580,90 @@ def test_the_face_of_the_next_wall_is_no_glass(read):
     _line(doc, (4400, 1050), (5300, 1050), "A-WALL")
     _line(doc, (4400, 1100), (5300, 1100), "A-WALL")
     assert _near(read(_draw(), drawn=doc, alter=walls), "symbol_without_opening", 4850, 1075)
+
+
+# ---- openings that the drawing shows as another thing, and beside each its right twin ----------------------------------------
+@pytest.mark.parametrize("span", [(1000, 1600), (1000, 1900), (1000, 3400)])
+@pytest.mark.parametrize("layer", ["A-WALL", "FLOOR FINISH"])
+def test_a_passage_invented_in_a_solid_wall_is_found(read, monkeypatch, span, layer):
+    solid = _draw(door=None)
+    for e in solid.modelspace().query('LINE[layer=="A-WALL"]'):
+        e.dxf.layer = layer
+    real = cd.check_drawing
+    monkeypatch.setattr(cd, "check_drawing", lambda *a, wall_layers, **k: real(*a, wall_layers={layer}, **k))
+    p = read(_open_gap(span), drawn=solid)
+    assert p.check.status == "to_check" and _near(p, "drawn_in_passage", 4050, sum(span) / 2, 500)
+
+
+def _windows(*spans, layer="A-GLAZ", mullions=(), once=False):
+    """The drawing with these windows in one gap of the south wall: two lines of glass and a line across at each end."""
+    doc = _draw(window=(spans[0][0], spans[-1][1]), window_layer="A-AREA")
+    for a, b in spans:
+        for y in (50, 150):
+            _line(doc, (a, y), (b, y), layer)
+        for x in (b,) if once and a != spans[0][0] else (a, b):
+            _line(doc, (x, 0), (x, T), layer)
+    for x in mullions:
+        _line(doc, (x, 0), (x, T), layer)
+    return doc
+
+
+def _as_windows(*spans):
+    def alter(f):
+        w = next(o for o in f.openings if o.kind != "door")
+        return {"openings": [*(o for o in f.openings if o.kind == "door"), *(w.model_copy(update={
+            "id": f"w{a}", "kind": "window", "width": w.width.model_copy(update={"value": float(b - a)}),
+            "span": w.span.model_copy(update={"start": (a, T / 2), "end": (b, T / 2)})}) for a, b in spans)]}
+    return alter
+
+
+FAULTY = {"symbol_without_opening", "opening_without_symbol", "opening_size_differs", "opening_type_differs"}
+
+
+@pytest.mark.parametrize("once", [False, True], ids=["two ends", "one line left of two"])
+@pytest.mark.parametrize("layer", ["A-GLAZ", "0"])
+def test_two_windows_in_one_gap_are_not_one(read, layer, once):
+    two = (1000, 2200), (2200, 3400)
+    built = _draw(window=(1000, 3400))
+    assert _codes(read(built, drawn=_windows(*two, layer=layer, once=once), alter=_as_windows((1000, 3400)))) & FAULTY
+    assert not _codes(read(built, drawn=_windows(*two, layer=layer, once=once), alter=_as_windows(*two))) & FAULTY
+    one = _windows((1000, 3300), layer=layer, mullions=(2150,))  # one line is a bar of one window, not the ends of two
+    assert not _codes(read(built, drawn=one, alter=_as_windows((1000, 3300)))) & FAULTY
+
+
+def test_two_doors_in_one_gap_are_not_one(read):
+    def draw():
+        doc = _draw(door=(2000, 3800), door_layer="A-AREA")
+        return _hung(_hung(doc, layer="0"), layer="0", y0=2900)
+    built = _draw(door=(2000, 3800))
+    assert _codes(read(built, drawn=draw())) & FAULTY
+
+
+@pytest.mark.parametrize("glass", [True, False])
+@pytest.mark.parametrize("leaves", [1, 2])
+def test_a_window_that_swings_is_no_door(read, leaves, glass):
+    doc = _draw(door=(2000, 3200), door_layer="A-AREA")
+    if glass:
+        _line(doc, (4050, 2000), (4050, 3200), "A-GLAZ")
+    msp, r = doc.modelspace(), 1200 / leaves
+    msp.add_arc((4100, 2000), r, 0, 90, dxfattribs={"layer": "A-GLAZ"})
+    _line(doc, (4100, 2000), (4100 + r, 2000), "A-GLAZ")
+    if leaves == 2:
+        msp.add_arc((4100, 3200), r, 270, 360, dxfattribs={"layer": "A-GLAZ"})
+        _line(doc, (4100, 3200), (4100 + r, 3200), "A-GLAZ")
+    wrong = read(_draw(door=(2000, 3200)), drawn=doc)
+    assert _near(wrong, "opening_type_differs", 4050, 2600) is glass  # without it, a door on the layer of the windows
+    if not glass:
+        return
+    right = read(_draw(door=(2000, 3200)), drawn=doc, alter=_with(lambda o: {"kind": "window", "swing": None}))
+    assert not _codes(right) & FAULTY
+
+
+@pytest.mark.parametrize(("width", "layer", "apart", "found"), [
+    (2500, "0", 50, True), (2500, "A-GLAZ", 50, False), (1500, "0", 50, False), (2500, "0", 100, False)])
+def test_a_wide_thin_panel_on_a_layer_without_a_name_may_be_a_garage_door(read, width, layer, apart, found):
+    doc = _draw(window=(1000, 1000 + width), window_layer="A-AREA")
+    for y in (100 - apart / 2, 100 + apart / 2):
+        _line(doc, (1000, y), (1000 + width, y), layer)
+    p = read(_draw(window=(1000, 1000 + width)), drawn=doc)
+    assert _near(p, "opening_type_differs", 1000 + width / 2, 100) is found
