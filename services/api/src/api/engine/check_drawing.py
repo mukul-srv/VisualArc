@@ -366,7 +366,7 @@ class _Run:
         self.place_openings()
         self.edit_zones()
         self.trust_notes()
-        for step in (self.not_built, self.not_drawn, self.symbols, self.closed_stretches, self.asked, self.rooms, self.floors, self.scale,
+        for step in (self.not_built, self.not_drawn, self.flights, self.symbols, self.closed_stretches, self.asked, self.rooms, self.floors, self.scale,
                      self.left_over, self.not_used, self.notes):
             self.tick()
             step()
@@ -831,6 +831,70 @@ class _Run:
                 if len(found) >= self.c.treads_min - 1:
                     steps.update([i] * len(step), *(f.tolist() for f in found))
         return [segs[i] for i in sorted(steps)]
+
+    def flights(self) -> None:
+        """Every stair and ramp stands on its drawn outline, has the drawn steps and climbs the way its arrow points."""
+        tree = STRtree([LineString([s.a, s.b]) for s in self.d.segs])
+        for x in (*self.floor.stairs, *self.floor.ramps):
+            if getattr(x, "roof_id", None) or any(r.format == "edit" for r in x.sources):
+                continue  # not from the drawing: the reader or the user added it
+            pts, at = [tuple(p) for p in x.polygon], Polygon(x.polygon).centroid.coords[0]
+            what = "stair" if x.type == "stair" else "ramp"
+            inside = [self.d.segs[i] for i in tree.query(Polygon(pts).buffer(self.tol), predicate="contains")]
+            for a, b in pairwise([*pts, pts[0]]):
+                spans = [(min(p, q), max(p, q)) for s in inside for (p, u), (q, v) in [(_rel(a, b, s.a), _rel(a, b, s.b))]
+                         if max(abs(u), abs(v)) <= self.tol]
+                if sum(q - p for p, q in _merge(spans)) < self.c.half_ratio * math.dist(a, b):
+                    self.add("stair_not_drawn", f"The {what} in the model is not where the drawing shows one, or not of that size.", at, x.sources)
+                    break
+            if x.direction is None:
+                continue
+            turn = math.radians(x.turn + {"+x": 0, "+y": 90, "-x": 180, "-y": 270}[x.direction])
+            up = math.cos(turn), math.sin(turn)
+            foot = min(pts, key=lambda p: p[0] * up[0] + p[1] * up[1])
+            top = foot[0] + up[0], foot[1] + up[1]
+            if (way := self.arrow_way(x, inside)) is not None and way[0] * up[0] + way[1] * up[1] < 0:
+                self.add("stair_direction_differs", f"The arrow of the drawing points the other way than the {what} in the model climbs.", at, x.sources)
+            if getattr(x, "riser_count", None) is None:
+                continue
+            ends = [_rel(foot, top, p) for p in pts]
+            long, wide = max(p for p, _ in ends), max(q for _, q in ends) - min(q for _, q in ends)
+            rows = sorted((p + q) / 2 for s in inside for (p, u), (q, v) in [(_rel(foot, top, s.a), _rel(foot, top, s.b))]
+                          if abs(p - q) <= self.c.symbol_gap_mm and abs(u - v) >= self.c.half_ratio * wide)
+            lo, hi = self.s.tread_spacing_mm
+            apart = [q - p for p, q in pairwise(rows)]
+            gaps = [g for g in apart if lo <= g <= hi]
+            if len(gaps) < self.c.treads_min - 1:
+                gaps = apart  # lines at even distances are steps, also when the steps are of an odd size
+                if len(gaps) < self.c.treads_min - 1 or max(gaps) - min(gaps) > 2 * self.tol:
+                    continue  # no steps are drawn
+            drawn, built = round(long / median(gaps)), x.riser_count - 1
+            if abs(drawn - built) > 1:  # the last step may be the floor above or a line of its own
+                self.add("stair_steps_differ", f"The drawing shows a stair of about {drawn} steps, the model has {built}. Check the "
+                         "ceiling height and the stair rise.", at, x.sources)
+
+    def arrow_way(self, x, inside: Sequence[_Seg]) -> Pt | None:
+        """The way up that the head of a stair's arrow shows: two short strokes that lean back from one end of its line."""
+        drawn, zone = {r.entity_handle for r in x.sources[1:]}, Polygon(x.polygon)
+        said = {w for t in self.d.texts if zone.covers(Point(t.at)) for w in _words(t.text.upper())}
+        if said & set(self.c.down_words) and said & set(self.c.up_words):
+            return None
+        for s in (s for s in inside if s.ref.entity_handle in drawn):
+            heads = []
+            for tail, tip in ((s.a, s.b), (s.b, s.a)):
+                sides = set()
+                for o in inside:
+                    for near, far in ((o.a, o.b), (o.b, o.a)):
+                        if o is not s and math.dist(near, tip) <= self.c.symbol_gap_mm and o.length <= self.c.half_ratio * s.length:
+                            along, side = _rel(tip, tail, far)
+                            if abs(side) > self.c.outline_tol_mm and along >= abs(side) / 2:
+                                sides.add(side > 0)
+                heads += [(tail, tip)] if len(sides) == 2 else []
+            if len(heads) == 1:
+                (a, b), = heads
+                down = bool(said & set(self.c.down_words))
+                return (a[0] - b[0], a[1] - b[1]) if down else (b[0] - a[0], b[1] - a[1])
+        return None
 
     # ---- 2. built but not drawn --------------------------------------------------------------------------------------
     def along(self, a: Pt, b: Pt, tol: float, proof: bool = False) -> list[Span]:
@@ -2088,10 +2152,42 @@ class _Run:
         return [q for a, b in pairwise(around) for p in (a, b) for q in _polygons(p.buffer(self.c.outline_tol_mm, join_style="mitre"))
                 if self.s.wall_thickness_min_mm <= a.exterior.distance(b.exterior) <= self.widest()]
 
+    def in_line(self, segs: Sequence[_Seg]) -> list[list[_Seg]]:
+        """Straight lines grouped with those that go on from them, across a doorway at most and never through a wall:
+        a wall may be drawn in pieces."""
+        def split(items: list, key, tol: float) -> list[list]:
+            items = sorted(items, key=key)
+            cuts = [0, *(n for n in range(1, len(items)) if key(items[n]) - key(items[n - 1]) > tol), len(items)]
+            return [items[p:q] for p, q in pairwise(cuts)]
+
+        if not segs:
+            return []
+        out, shut = [[s] for s in segs if s.curved or not s.length], prep(self.built)
+        zero = segs[0].a  # near the plan, so that a tiny turn moves no line sideways
+        for same in _grouped((s for s in segs if not s.curved and s.length), lambda s: (s.layer, s.axis)).values():
+            for turned in split(same, lambda s: (math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]) + 0.01) % math.pi, self.c.parallel_ratio / 10):
+                turn = math.atan2(turned[0].b[1] - turned[0].a[1], turned[0].b[0] - turned[0].a[0])
+                ahead = zero[0] + math.cos(turn), zero[1] + math.sin(turn)
+                for row in split(turned, lambda s, to=ahead: _rel(zero, to, _on(s.a, s.b, s.length / 2))[1], self.c.outline_tol_mm):
+                    spans = sorted(((*sorted((_rel(zero, ahead, s.a)[0], _rel(zero, ahead, s.b)[0])), n) for n, s in enumerate(row)))
+                    chain, end = [row[spans[0][2]]], spans[0][1]
+                    for p, q, n in spans[1:]:
+                        if p - end > self.c.door_mm[1] or p > end and shut.intersects(Point(_on(zero, ahead, (p + end) / 2))):
+                            out.append(chain)
+                            chain = []
+                        chain, end = [*chain, row[n]], max(end, q)
+                    out.append(chain)
+        return out
+
     def between_walls(self, segs: Sequence[_Seg]) -> list[_Seg]:
         """Single lines from one wall to another that stop at both: an axis goes on, a line for a floor finish says so."""
-        shut, out = prep(self.built), []
-        for s in segs:
+        shut, out, whole = prep(self.built), [], list(segs)
+        for row in self.in_line(segs):
+            a = max((p for s in row for p in (s.a, s.b)), key=lambda p: math.dist(p, row[0].a))
+            b = max((p for s in row for p in (s.a, s.b)), key=lambda p: math.dist(p, a))
+            if len(row) > 1 and sum(s.length for s in row) >= self.c.half_ratio * math.dist(a, b):
+                whole.append(replace(max(row, key=lambda s: s.length), a=a, b=b))
+        for s in whole:
             line = LineString([s.a, s.b])
             if s.length >= self.c.pair_joined_min_mm and not s.curved and not s.axis and shut.intersects(Point(s.a)) and shut.intersects(Point(s.b)) and (
                     line.intersection(self.built).length <= 2 * self.c.near_tols * self.tol) and not self.steps.intersects(line):
@@ -2166,6 +2262,9 @@ class _Run:
         """Double lines as far apart as the faces of a wall. `kind`: on a layer for notes or furniture, where only a pair
         that starts at a wall counts."""
         drawn_on = bool(kind)
+        if kind:
+            row = {id(s): g[0].run for g in self.in_line(segs) for s in g}
+            segs = [replace(s, run=row[id(s)]) for s in segs]
         shapes = [LineString([s.a, s.b]) for s in segs]
         tree = STRtree(shapes)
         lo, hi = self.s.wall_thickness_min_mm - self.c.face_tol_mm, (self.widest() if drawn_on else self.s.wall_thickness_max_mm) + self.c.face_tol_mm

@@ -607,3 +607,19 @@ def test_the_users_unit_or_scale_is_never_corrected(tmp_path, given):
     _, path = _read(_header_says(6), tmp_path)
     p = read_dxf(path, building_type="residential", **given)
     assert not _issues(p, "units_corrected")
+
+
+@pytest.mark.parametrize(("at", "told"), [((0, 0), True), ((300, 200), True), ((20000, 0), False)])
+def test_two_plan_blocks_on_top_of_each_other_may_be_two_versions(tmp_path, at, told):
+    d = _new()
+    for name, x in (("OPTION A", 4000), ("OPTION B", 7000)):
+        _boxes(d.blocks.new(name), [(0, 0, 12000, 9000)], "A-WALL")
+        for i in (0, 200):
+            d.blocks.get(name).add_line((x + i, 200), (x + i, 8800), dxfattribs={"layer": "A-WALL"})
+    d.modelspace().add_blockref("OPTION A", (0, 0))
+    d.modelspace().add_blockref("OPTION B", at)
+    path = tmp_path / "d.dxf"
+    d.saveas(path)
+    p = read_dxf(path, building_type="residential")
+    assert bool(_issues(p, "plans_overlaid")) == told
+    assert not told or p.check is None or p.check.status != "checked"

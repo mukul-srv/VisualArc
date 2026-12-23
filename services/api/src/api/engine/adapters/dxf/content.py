@@ -16,6 +16,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from functools import lru_cache
+from itertools import combinations
 from pathlib import PureWindowsPath
 
 import shapely
@@ -51,6 +52,7 @@ class SetAside:
     sheet_size: bool = False  # its lines would fit on a sheet of paper: they are not at real size
     other_pages: list[str] = field(default_factory=list)  # paper layouts with lines that were not read
     opened: dict[str, tuple[int, SourceRef]] = field(default_factory=dict)  # plan block on a layer without a role -> its pieces, its INSERT
+    overlaid: set[str] = field(default_factory=set)  # opened blocks on top of another plan: two versions of it may be drawn
 
 
 @dataclass
@@ -418,6 +420,13 @@ def _open_plan_blocks(doc, entities: list, aside: SetAside, settings: Settings) 
             opened |= _unnamed_plans(doc, [e for e in blocks if id(e) not in plans], plain, drawn, bool(plans) or outside, settings)
         if not opened:
             break
+        # shortcut: by their boxes, so two buildings that interlock are doubted too; compare the walls if that ever happens
+        plots = [(e.dxf.name, _box(lines)) for e in blocks if id(e) in opened and (lines := _edges(linework(e), settings))]
+        plots += [("", _box(drawn))] if drawn else []
+        for (a, p), (b, q) in combinations(plots, 2):
+            shared = max(0.0, min(p[2], q[2]) - max(p[0], q[0])) * max(0.0, min(p[3], q[3]) - max(p[1], q[1]))
+            if shared >= settings.plan_overlaid_share * max((r[2] - r[0]) * (r[3] - r[1]) for r in (p, q)) > 0:
+                aside.overlaid |= {a, b} - {""}
         out = []
         for e in entities:
             if id(e) not in opened:
@@ -533,6 +542,12 @@ def content_issues(doc, settings: Settings) -> list[Issue]:
             code="block_exploded", severity="warning",
             message=f"block {name} on layer {ref.layer} holds the plan, so it was read through its contents ({count} entities, "
             f"first INSERT handle {ref.entity_handle}); each source is <insert handle>/<entity number>", sources=[ref]))
+    if aside.overlaid:
+        out.append(Issue(
+            code="plans_overlaid", severity="warning",
+            message=f"block {', '.join(sorted(aside.overlaid))} lies on top of another plan and both were built, so the model may mix two versions of "
+            "the building. If so, hide or remove one of them in the CAD file and upload it again",
+            sources=[aside.opened[n][1] for n in sorted(aside.overlaid)][:settings.unmapped_ref_cap]))
     if aside.hidden or aside.hidden_in_blocks:
         groups: dict[tuple[str, str], list[str]] = {}
         for e, why in aside.hidden:
