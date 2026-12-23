@@ -98,7 +98,12 @@ from api.engine.geometry2d.openings import (
 from api.engine.geometry2d.role import resolve_roles
 from api.engine.geometry2d.roof_style import flat_roof_label
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
-from api.engine.geometry2d.rooms import Label, find_rooms, wrongly_closed
+from api.engine.geometry2d.rooms import (
+    Label,
+    corridor_edges,
+    find_rooms,
+    wrongly_closed,
+)
 from api.engine.geometry2d.singles import single_line_walls
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.stairwell import stairwell_holes
@@ -1497,7 +1502,13 @@ def read_dxf(
                                        "read as single-line walls (single_line_walls_used)"})
                   if i.code == "unmapped_layer" and i.sources and on[i.sources[0].layer] else i for i in issues]
     if inferred_walls:
-        fills, virtual, completion_issues = complete(paired, pieces, settings, _drawn_lines(entities, mm, settings))
+        drawn, avoid = _drawn_lines(entities, mm, settings), []
+        while True:
+            fills, virtual, completion_issues = complete(paired, pieces, settings, drawn, avoid)
+            closed, _ = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, [(s.start, s.end) for s in segments])
+            if not (cut := [c for c in corridor_edges(closed, virtual, drawn, settings) if c not in avoid]):
+                break
+            avoid += cut
         pieces = [*pieces, *fills]
         issues += completion_issues
     for e in swings:
@@ -1714,7 +1725,8 @@ def read_dxf(
                 break
             last = len(fills) + len(virtual)
             closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines, steps)
-            if not found or not (wrong := wrongly_closed(found, closed, settings)):
+            wrong = corridor_edges(closed, virtual, drawn, settings) + (wrongly_closed(found, closed, settings) if found else [])
+            if not wrong:
                 break
             avoid += wrong
         if len(closed) > len(found):

@@ -150,7 +150,7 @@ def _front(tmp_path, glazing=(), noise=0.0):
 
 def test_a_wide_glazed_front_closes_the_room_and_a_bare_gap_does_not(tmp_path):
     p = _front(tmp_path, glazing=(60, 140))
-    assert len(p.buildings[0].floors[0].rooms) == 1 and "room_closed_over_gaps" in _codes(p)
+    assert len(p.buildings[0].floors[0].rooms) == 1 and "opening_from_symbol" in _codes(p)  # its glass is read as a window
     assert not _front(tmp_path).buildings[0].floors[0].rooms
     assert not _front(tmp_path, glazing=(60,)).buildings[0].floors[0].rooms  # one line: a threshold, not a window
 

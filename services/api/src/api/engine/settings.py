@@ -554,6 +554,8 @@ class Settings:
     # is plausible. PROVISIONAL: round values.
     room_seed_closing_mm: tuple[float, ...] = (100.0, 200.0, 350.0, 450.0)
     room_seed_area_m2: tuple[float, float] = (2.0, 60.0)
+    # A space as wide as the undrawn gap into it is the rest of a corridor when it is at least this many times longer than wide.
+    room_corridor_ratio: float = 2.0
     # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
     merge_across_layers: bool = False
     # Set by the reader: (line handle, outline id) of the lines that draw one wall footprint (`drawn_outlines`).

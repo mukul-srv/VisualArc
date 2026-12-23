@@ -1362,7 +1362,7 @@ def _resolve(
                 if any(_on(segments[i], e, tol) for e in m.edges(ax))
             )
             lo, hi = (g.lo, g.hi) if len(mine) == 1 and not m.placed else _sides(m.rect, ax)[:2]
-            found.append(FoundOpening(m.kind, host.id, ax, c, lo, hi, lo - wlo, m, jambs))
+            found.append(FoundOpening(m.kind, host.id, ax, c, lo, hi, max(lo - wlo, 0.0), m, jambs))
         ends = [g.lo, *(v for o in sorted(found[-len(mine):], key=lambda o: o.lo) for v in (o.lo, o.hi)), g.hi]
         for lo, hi in zip(ends[::2], ends[1::2], strict=True):
             if hi - lo > tol:
@@ -1381,7 +1381,7 @@ def _resolve(
             host = final[id(host_of[id(a.wall)])]
             ax, c, wlo, _ = _geom(host)
             lo, hi = _sides(m.rect, ax)[:2]
-            found.append(FoundOpening(m.kind, host.id, ax, c, lo, hi, lo - wlo, m, (), in_wall=True))
+            found.append(FoundOpening(m.kind, host.id, ax, c, lo, hi, max(lo - wlo, 0.0), m, (), in_wall=True))
 
     junctions, junction_issues = find_junctions(pair_in + closures, out_walls, settings)
     jpolys = [Polygon(j.polygon) for j in junctions]

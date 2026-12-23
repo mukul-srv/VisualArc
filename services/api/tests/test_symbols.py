@@ -3,9 +3,12 @@ a gap of the bottom wall, on the wall drawn through, and between a wall's end an
 read as drawn, turned 30 degrees, and with its entities doubled and in the opposite order."""
 
 import math
+import time
+from itertools import combinations
 
 import ezdxf
 import pytest
+from shapely.geometry import LineString
 from test_openings import _codes, _floor
 
 from api.engine.adapters.dxf.reader import read_dxf
@@ -49,14 +52,15 @@ class Pen:
         self._add(lambda msp, at, turn, a: msp.add_text(s, height=150, rotation=turn, dxfattribs=a).set_placement(at(x, y)))
 
 
-def _house(tmp_path, draw, gaps=(), turn=0, odd=False, block=False):
-    """The house with what `draw` puts on a pen; `odd`: everything twice and last first."""
+def _house(tmp_path, draw, gaps=(), turn=0, odd=False, block=False, joint=()):
+    """The house with what `draw` puts on a pen; `odd`: everything twice and last first; `joint`: where the inner face
+    of the bottom wall is broken for a wall that joins it."""
     walls, pen = Pen("A-WALL"), Pen()
     walls.line((0, 5000, 6000, 5000), (200, 4800, 5800, 4800), (0, 0, 0, 5000), (200, 200, 200, 4800), (6000, 0, 6000, 5000),
                (5800, 200, 5800, 4800))
     cuts = [v for g in gaps for v in g]
-    for y, x0, x1 in ((0, 0, 6000), (200, 200, 5800)):
-        ends = [x0, *cuts, x1]
+    for y, x0, x1, own in ((0, 0, 6000, ()), (200, 200, 5800, joint)):
+        ends = [x0, *sorted([*cuts, *own]), x1]
         walls.line(*((a, y, b, y) for a, b in zip(ends[::2], ends[1::2], strict=True)))
     draw(pen)
     c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
@@ -67,10 +71,11 @@ def _house(tmp_path, draw, gaps=(), turn=0, odd=False, block=False):
     for how in (walls.todo + pen.todo)[::-1] * 2 if odd else walls.todo + ([] if block else pen.todo):
         how(msp, at, turn)
     if block:
-        b = doc.blocks.new("thing")
+        name = block if isinstance(block, str) else "thing"
+        b = doc.blocks.new(name)
         for how in pen.todo:
             how(b, lambda x, y: (x, y), 0)
-        msp.add_blockref("thing", (0, 0), dxfattribs={"layer": "X-1", "rotation": turn})
+        msp.add_blockref(name, (0, 0), dxfattribs={"layer": "X-1", "rotation": turn})
     path = tmp_path / "house.dxf"
     doc.saveas(path)
     return path
@@ -238,6 +243,10 @@ NOTHING = {
     "dimension line": _dimension,
     "text on the wall": lambda pen: pen.text(2000, 20, "WALL 200"),
     "one line along the wall": lambda pen: pen.line((2000, 100, 3200, 100)),
+    "column in the wall": lambda pen: pen.rect(3000, 40, 3500, 160),
+    "text box in the wall": lambda pen: pen.rect(3000, 20, 4200, 180),
+    "dimension in the wall": lambda pen: pen.line((3000, 100, 4200, 100), (3000, 60, 3000, 140), (4200, 60, 4200, 140)),
+    "brickwork in the wall": lambda pen: pen.line((2000, 100, 4150, 100), *((x, 0, x, 200) for x in range(2000, 4151, 215))),
     "large swing on a wall drawn through": _swing(2000, 2500),
     "swing between walls that pass each other": _facing(900),
     "a wall's end with nothing beside it": _stub,
@@ -341,3 +350,158 @@ def test_an_edit_leaves_the_openings_read_from_symbols_as_they_were(tmp_path, na
     target = {"kind": o.kind, "start": o.span.start, "end": o.span.end, "handles": [x.entity_handle for x in o.sources]}
     gone = _read(path, [{"op": "remove_opening", "id": "e1", "target": target}])
     assert _plan(gone, turn) == want and len(_floor(gone).walls) == len(_floor(p).walls)
+
+
+@turned
+@pytest.mark.parametrize("slip", [0.001, 0.5, 1.0])
+def test_two_symbols_that_overlap_by_a_drawing_slip_both_stay(tmp_path, slip, turn):
+    p = _read(_house(tmp_path, _both(_swing(2000, 900), _glazing(2900 - slip, 4000)), turn=turn))
+    assert _plan(p, turn) == _low("door", *GAP) + _low("window", 2900, 4000)
+
+
+@pytest.mark.parametrize("turn", [*range(8, 360, 45), 49, 63, 139, 147])
+@pytest.mark.parametrize("draw, gaps", [(_swing(200, 900), ()), (lambda pen: None, [GAP])], ids=["corner door", "gap"])
+def test_a_house_turned_by_any_angle_is_built(tmp_path, draw, gaps, turn):
+    p = _read(_house(tmp_path, draw, gaps, turn))
+    assert len(_plan(p, turn)) == 1 and not _codes(p, "blocking")
+
+
+@turned
+def test_the_cavity_between_two_gaps_is_no_window(tmp_path, turn):
+    gaps = [(1500, 2500), (4000, 5000)]
+    cavity = lambda pen: pen.line(*((a, y, b, y) for a, b in ((200, 1500), (2500, 4000), (5000, 5800)) for y in (70, 130)),
+                                  *((x, 0, x, 200) for g in gaps for x in g))
+    assert [x[1:] for x in _plan(_read(_house(tmp_path, cavity, gaps, turn)), turn)] == [(a, 100, b, 100) for a, b in gaps]
+
+
+@turned
+def test_a_wall_centre_line_does_not_hide_the_window_on_it(tmp_path, turn):
+    draw = _both(_glazing(2000, 3200), lambda pen: pen.line((-300, 100, 6300, 100)))
+    assert _plan(_read(_house(tmp_path, draw, turn=turn)), turn) == _low("window", 2000, 3200)
+
+
+def _on(layer, draw):
+    def on(pen):
+        old, pen.layer = pen.layer, layer
+        draw(pen)
+        pen.layer = old
+    return on
+
+
+WIDE = (2000, 3200)
+CASEMENT = _both(_glazing(*WIDE), _swing(2000, 600, y=130), _swing(3200, 600, -1, y=130))
+
+
+@turned
+@pytest.mark.parametrize("draw", [
+    _both(_glazing(*WIDE), lambda pen: pen.rect(2050, 210, 3150, 250)),
+    _both(_glazing(*WIDE), lambda pen: pen.rect(2000, -50, 3200, 0)),
+    lambda pen: (pen.rect(2000, 80, 2600, 120), pen.rect(2600, 80, 3200, 120)),
+    _sashes(*WIDE),
+], ids=["radiator", "sill", "two casements", "sliding window"])
+def test_glass_in_a_gap_is_a_window_whatever_lies_beside_it(tmp_path, draw, turn):
+    assert _plan(_read(_house(tmp_path, draw, [WIDE], turn)), turn) == _low("window", *WIDE)
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[WIDE], []], ids=["gap", "through"])
+@pytest.mark.parametrize("layer, block", [("A-GLAZ", False), ("X-1", "WINDOW1200")], ids=["layer", "block"])
+def test_a_window_with_its_sashes_drawn_open_is_a_window(tmp_path, layer, block, gaps, turn):
+    p = _read(_house(tmp_path, _on(layer, CASEMENT), gaps, turn, block=block))
+    assert _plan(p, turn) == _low("window", *WIDE) and not _codes(p)["opening_symbol_unplaced"]
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[WIDE], []], ids=["gap", "through"])
+def test_glass_and_swings_with_no_name_are_marked(tmp_path, gaps, turn):
+    p = _read(_house(tmp_path, CASEMENT, gaps, turn))
+    assert _plan(p, turn) == _low("door", *WIDE) and _codes(p, "warning")["opening_symbol_unplaced"] == 1
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[GAP], []], ids=["gap", "through"])
+def test_a_door_beside_its_glazed_sidelight_stays_a_door(tmp_path, gaps, turn):
+    p = _read(_house(tmp_path, _both(_swing(2000, 900), _on("A-GLAZ", _glazing(2900, 3600))), gaps, turn))
+    assert _plan(p, turn) == _low("door", *GAP) + _low("window", 2900, 3600)
+
+
+@turned
+def test_one_swing_shuts_one_gap(tmp_path, turn):
+    # the leaf stands open along the bottom wall, over the window beside the door
+    door = lambda pen: (pen.arc(3100, 200, 1000, 0, 90), pen.line((3100, 200, 4100, 200)))
+    p = _read(_house(tmp_path, _both(_stub, door, _glazing(3200, 4100)), [(3200, 4100)], turn))
+    assert _plan(p, turn) == [("door", 3050, 200, 3050, 1200), *_low("window", 3200, 4100)]
+
+
+@turned
+def test_an_arc_with_no_leaf_does_not_make_a_window_a_door(tmp_path, turn):
+    p = _read(_house(tmp_path, _both(_glazing(*GAP), lambda pen: pen.arc(2000, 200, 900, 0, 90)), [GAP], turn))
+    assert _plan(p, turn) == _low("window", *GAP)
+
+
+@turned
+def test_two_doors_in_one_block_are_both_read(tmp_path, turn):
+    p = _read(_house(tmp_path, _both(_swing(1500, 900), _swing(4000, 900)), turn=turn, block=True))
+    assert _plan(p, turn) == _low("door", 1500, 2400) + _low("door", 4000, 4900)
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[GAP], []], ids=["gap", "through"])
+def test_a_door_with_no_glass_on_a_window_layer_stays_a_door(tmp_path, gaps, turn):
+    assert _plan(_read(_house(tmp_path, _on("A-GLAZ", _swing(2000, 900)), gaps, turn)), turn) == _low("door", *GAP)
+
+
+@turned
+@pytest.mark.parametrize("joint", [(), (3000, 3100)], ids=["face unbroken", "face broken at the joint"])
+@pytest.mark.parametrize("change, want", [
+    ({"height": 2000}, ("door", 200, 1200)), ({"kind": "window"}, ("window", 200, 1200)), ({"by": 200}, ("door", 400, 1400)),
+], ids=["height", "kind", "move"])
+def test_an_edit_keeps_the_width_of_a_door_beside_a_crossing_wall(tmp_path, change, want, joint, turn):
+    cap = _on("A-WALL", lambda pen: pen.line((3000, 200, 3100, 200))) if joint else (lambda pen: None)
+    path = _house(tmp_path, _both(_stub, cap, lambda pen: (pen.arc(3000, 200, 1000, 90, 180), pen.line((3000, 200, 2000, 200)))),
+                  turn=turn, joint=joint)
+    p = _read(path)
+    assert _plan(p, turn) == [("door", 3050, 200, 3050, 1200)]
+    o, by = _floor(p).openings[0], change.get("by", 0)
+    a = math.radians(turn)
+    move = lambda q: (q[0] - by * math.sin(a), q[1] + by * math.cos(a))
+    op = {"op": "set_opening", "id": "e1", "kind": change.get("kind", "door"), "start": move(o.span.start), "end": move(o.span.end),
+          "target": {"kind": o.kind, "start": o.span.start, "end": o.span.end, "handles": [x.entity_handle for x in o.sources]}}
+    q = _read(path, [op | {k: v for k, v in change.items() if k == "height"}])
+    kind, lo, hi = want
+    assert _plan(q, turn) == [(kind, 3050, lo, 3050, hi)]
+    bars = [LineString([w.centreline.start, w.centreline.end]) for w in _floor(q).walls]
+    assert all(x.buffer(10).intersection(y).length < 50 for x, y in combinations(bars, 2))  # no wall lies on another
+    assert not _codes(q, "blocking")
+
+
+@pytest.mark.parametrize("turn", [0, 37, 90, 143, 180, 270])
+def test_a_panel_beside_a_gap_reads_the_same_however_the_plan_is_turned(tmp_path, turn):
+    p = _read(_house(tmp_path, lambda pen: pen.rect(2050, 210, 2850, 250), [GAP], turn))
+    assert _plan(p, turn) == _low("door", *GAP) and _codes(p, "warning")["opening_from_symbol"] == 1
+
+
+def test_many_panels_in_one_gap_are_read_in_time(tmp_path):
+    path = _house(tmp_path, lambda pen: [pen.rect(2050, 20 + k * 0.1, 2500 + k % 7 * 50, 50 + k * 0.1) for k in range(1000)], [GAP])
+    start = time.perf_counter()
+    assert _plan(_read(path)) == _low("door", *GAP)
+    assert time.perf_counter() - start < 15  # looking at every pair took 38 s
+
+
+@pytest.mark.parametrize("turn", [0, 37, 90, 180, 270])
+@pytest.mark.parametrize("x, y, across, up, flat", [
+    (200, 200, 1, 1, True), (5800, 200, -1, 1, True), (200, 4800, 1, -1, True), (5800, 4800, -1, -1, True),
+    (200, 200, 1, 1, False), (5800, 4800, -1, -1, False)])
+def test_a_door_in_the_corner_is_in_the_wall_its_leaf_stands_away_from(tmp_path, x, y, across, up, flat, turn):
+    start = {(1, 1): 0, (-1, 1): 90, (-1, -1): 180, (1, -1): 270}[across, up]
+    leaf = (x, y, x, y + 900 * up) if flat else (x, y, x + 900 * across, y)  # flat: it shuts along the wall below or above
+    p = _read(_house(tmp_path, lambda pen: (pen.arc(x, y, 900, start, start + 90), pen.line(leaf)), turn=turn))
+    (x0, x1), (y0, y1) = sorted((x, x + 900 * across)), sorted((y, y + 900 * up))
+    want = ("door", x0, y - 100 * up, x1, y - 100 * up) if flat else ("door", x - 100 * across, y0, x - 100 * across, y1)
+    assert _plan(p, turn) == [want] and not _codes(p, "warning")["opening_symbol_unplaced"]
+
+
+@turned
+def test_two_doors_that_run_into_each_other_make_one_and_the_other_is_named(tmp_path, turn):
+    p = _read(_house(tmp_path, _both(_swing(2000, 900), _swing(2400, 900)), turn=turn))
+    assert len(_plan(p, turn)) == 1 and _codes(p, "warning")["opening_symbol_unplaced"] == 1

@@ -41,8 +41,8 @@ def test_block_symbols_recognised_with_provenance_and_confidence(tmp_path):
     assert set(rec) == {"DOOR_900", "WIN_1200", "STAIR_RUN"}
     assert all("confidence" in i.message and i.sources for i in rec.values())
     kinds = sorted(o.kind for o in _floor(p).openings)
-    assert kinds == ["door", "window"]  # window from the block box, door from the gap its swing marks
-    assert _by(p, "opening_from_block") and _by(p, "unmarked_gap_bridged")
+    assert kinds == ["door", "window"]  # window from the block box, door from its swing in the gap
+    assert _by(p, "opening_from_block") and _by(p, "opening_from_symbol")
     assert len(_floor(p).stairs) == 1 and len(_by(p, "stair_direction_missing")) == 1  # outline made, direction not guessed
     assert not _by(p, "block_element_inferred")  # every placed block here has a name that agrees
 
