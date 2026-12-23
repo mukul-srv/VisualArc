@@ -279,4 +279,4 @@ def test_a_code_never_changes_the_password_of_a_verified_account(client, sent):
         db.commit()
     body = {"email": "done@verify.example", "password": "another-long-password", "code": _code(sent)}
     assert client.post(f"{A}/verify", json=body).status_code == 400
-    assert TestClient(app).post(f"{A}/login", json={**body, "password": PW}).status_code == 200
+    assert TestClient(app).post(f"{A}/login", json={"email": "done@verify.example", "password": PW}).status_code == 200
