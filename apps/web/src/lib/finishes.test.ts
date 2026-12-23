@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { buildFloorFinishes, defaultMaterials, floorFinish, paintRoof, paintStaged, ROOF_MATERIALS, STYLES, userChoseFloor } from "./finishes";
+import { buildFloorFinishes, COVERINGS, defaultMaterials, floorFinish, paintRoof, paintStaged, ROOF_MATERIALS, STYLES, tint, userChoseFloor } from "./finishes";
 import { LIBRARY } from "./material-library";
 
 const mesh = (type: string, id: string) => {
@@ -74,7 +74,7 @@ test("staged exterior walls get the warmer tint; the user's own material keeps i
 });
 
 test("every style colours every roof material; paintRoof sets, restores, and leaves other meshes alone", () => {
-  for (const s of Object.values(STYLES)) expect(Object.keys(s.roof).sort()).toEqual([...ROOF_MATERIALS].sort());
+  for (const s of Object.values(STYLES)) expect(["roof", "roof_ridge", ...Object.keys(s.roof)].sort()).toEqual([...ROOF_MATERIALS].sort()); // those two: COVERINGS
   const mk = (type: string, name: string) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ name, color: "#123456" }));
     m.userData = { type };
@@ -85,7 +85,7 @@ test("every style colours every roof material; paintRoof sets, restores, and lea
   g.add(surface, fascia, gutter, wall);
   paintRoof(g, "dark");
   const hex = (m: THREE.Mesh) => "#" + (m.material as THREE.MeshStandardMaterial).color.getHexString();
-  expect(hex(surface)).toBe(STYLES.dark.roof.roof);
+  expect(hex(surface)).toBe(COVERINGS.tile.colour.dark);
   expect(hex(fascia)).toBe(STYLES.dark.roof.roof_fascia);
   expect((gutter.material as THREE.MeshStandardMaterial).metalness).toBeGreaterThan(0);
   expect(hex(wall)).toBe("#123456");
@@ -94,19 +94,51 @@ test("every style colours every roof material; paintRoof sets, restores, and lea
   expect((gutter.material as THREE.MeshStandardMaterial).metalness).toBe(0);
 });
 
-test("paintRoof lays the style's roof finish (tile, sheet) on the surface only when textures are given, and removes it", () => {
+test("paintRoof lays the roof's own covering on it only when textures are given, and removes it", () => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ name: "roof" }));
-  m.userData = { type: "roof" };
+  m.userData = { type: "roof", covering: "slate" };
   const g = new THREE.Group();
   g.add(m);
   const ids: string[] = [];
   const tex = (d: { id: string }) => (ids.push(d.id), { map: new THREE.Texture() });
   paintRoof(g, "warm", tex);
+  m.userData.covering = "metal";
   paintRoof(g, "light", tex);
-  expect(ids).toEqual(["roof-tile", "metal"]);
+  m.userData.covering = undefined; // a model from before coverings were recorded
+  paintRoof(g, "warm", tex);
+  expect(ids).toEqual(["roof-slate", "roof-metal", "roof-tile"]);
   const mat = m.material as THREE.MeshStandardMaterial;
   expect(mat.map).not.toBeNull();
   expect(mat.metalness).toBeLessThan(0.5);
   paintRoof(g, null, tex);
   expect(mat.map).toBeNull();
+});
+
+test("every covering reaches its colour through its set's mean in every style, within what glTF can store", () => {
+  for (const { set, colour } of Object.values(COVERINGS)) {
+    const mean = LIBRARY.find((d) => d.id === set)?.mean;
+    expect(mean).toBeTruthy();
+    for (const c of Object.values(colour)) {
+      const [f, m, want] = [tint(c, mean), new THREE.Color(mean), new THREE.Color(c)];
+      for (const k of ["r", "g", "b"] as const) {
+        expect(f[k]).toBeLessThanOrEqual(1);
+        expect(f[k] * m[k]).toBeCloseTo(want[k], 1);
+      }
+    }
+  }
+});
+
+test("ridge caps follow the slope's covering, darker", () => {
+  const mk = (type: string, name: string, extra = {}) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ name }));
+    m.userData = { type, ...extra };
+    return m;
+  };
+  const g = new THREE.Group();
+  const [ridge, roof] = [mk("roof_part", "roof_ridge"), mk("roof", "roof", { covering: "metal" })];
+  g.add(ridge, roof);
+  paintRoof(g, "light");
+  const [a, b] = [ridge, roof].map((m) => (m.material as THREE.MeshStandardMaterial).color);
+  expect(a.g).toBeLessThan(b.g);
+  expect(a.g / b.g).toBeCloseTo(0.82, 2);
 });

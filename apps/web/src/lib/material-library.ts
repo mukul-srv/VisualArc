@@ -3,7 +3,7 @@ import index from "../../public/materials/index.json";
 
 // Material library (CC0 PBR sets in public/materials) and its per-element use. The project stores
 // "<floor id>/<element id>" -> library id (server validates the ids); no entry = the default flat colour.
-export type MaterialDef = { id: string; label: string; tile_m: number; suits: string[]; metalness?: number };
+export type MaterialDef = { id: string; label: string; tile_m: number; suits: string[]; metalness?: number; /** Mean colour of the set, for tinting it to a wanted colour. */ mean?: string };
 export type MaterialMap = Record<string, string>;
 export const LIBRARY: MaterialDef[] = index;
 

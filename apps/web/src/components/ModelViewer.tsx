@@ -532,8 +532,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         const fid = id ?? "unsaved"; // a standalone model has no floor id: it still shows the defaults, it cannot hold choices
         applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map, styleRef.current) : map, cache);
         paintStaged(r, fid, map, useDefaults ? styleRef.current : null);
-        paintRoof(r, useDefaults ? styleRef.current : null, cache.get);
-        paintFacade(r, useDefaults ? styleRef.current : null, cache.get);
+        // the roof and front are finished even when no room could be furnished
+        paintRoof(r, stagedLooks ? styleRef.current : null, cache.get);
+        paintFacade(r, stagedLooks ? styleRef.current : null, cache.get);
         setFacadeVisible(r, facadeRef.current);
         setCeilingVisible(r, ceilingShown); // a swapped ceiling material needs the depth offset again
         const fin = finishes.get(r);

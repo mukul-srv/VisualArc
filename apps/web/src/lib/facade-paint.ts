@@ -4,16 +4,16 @@
 // Bake: parts are closed solids and are baked like walls (not in bake.ts OPEN_TOP), so BAKE_VERSION stays.
 // Walking: the plinth is 25 mm proud, a step not a wall, so it is not an obstruction (walk.ts OBSTRUCTIONS).
 import * as THREE from "three";
-import { setLook, type StyleId } from "./finishes";
+import { paintCovering, setLook, type Covering, type StyleId } from "./finishes";
 
 const WHITE = new THREE.Color(1, 1, 1);
-export type FacadePart = "skin" | "plinth" | "sill" | "lintel" | "reveal" | "step" | "canopy" | "post";
+export type FacadePart = "skin" | "plinth" | "sill" | "lintel" | "reveal" | "step" | "canopy" | "post" | "sunshade" | "veranda_post";
 
 /** Render walls, stone base and dressings, painted canopy and posts, per style. */
 export const FACADE: Record<StyleId, Record<FacadePart, string>> = {
-  warm: { skin: "#e0cfb8", plinth: "#8f8578", sill: "#d6cdbd", lintel: "#d6cdbd", reveal: "#e0cfb8", step: "#b9b0a2", canopy: "#f4efe6", post: "#f4efe6" },
-  light: { skin: "#f1eee7", plinth: "#a39d92", sill: "#e2ded5", lintel: "#e2ded5", reveal: "#f1eee7", step: "#c8c3b9", canopy: "#ffffff", post: "#ffffff" },
-  dark: { skin: "#8d857b", plinth: "#4f4a44", sill: "#6c655d", lintel: "#6c655d", reveal: "#8d857b", step: "#5d5750", canopy: "#3b332d", post: "#3b332d" },
+  warm: { skin: "#e0cfb8", plinth: "#8f8578", sill: "#d6cdbd", lintel: "#d6cdbd", reveal: "#e0cfb8", step: "#b9b0a2", canopy: "#f4efe6", post: "#f4efe6", sunshade: "#e6dccb", veranda_post: "#efe8dc" },
+  light: { skin: "#f1eee7", plinth: "#a39d92", sill: "#e2ded5", lintel: "#e2ded5", reveal: "#f1eee7", step: "#c8c3b9", canopy: "#ffffff", post: "#ffffff", sunshade: "#ebe8e1", veranda_post: "#ffffff" },
+  dark: { skin: "#8d857b", plinth: "#4f4a44", sill: "#6c655d", lintel: "#6c655d", reveal: "#8d857b", step: "#5d5750", canopy: "#3b332d", post: "#3b332d", sunshade: "#5d5750", veranda_post: "#3b332d" },
 };
 
 /** Library set under a part's colour (render on the walls, stone on the base, concrete on the step) and how far the
@@ -27,6 +27,9 @@ export function paintFacade(root: THREE.Object3D, style: StyleId | null, tex?: P
     if (!m.isMesh || m.userData?.type !== "facade_part") return;
     const mat = m.material as THREE.MeshStandardMaterial;
     const engine = (mat.userData.engineColor ??= mat.color.getHex()) as number;
+    const engineMetal = (mat.userData.engineMetal ??= mat.metalness) as number;
+    mat.metalness = engineMetal;
+    if (style && m.userData.part === "veranda_roof") return paintCovering(mat, (m.userData.covering as Covering | null) ?? "membrane", style, tex);
     const colour = style ? FACADE[style][m.userData.part as FacadePart] : undefined;
     mat.color.set(colour ?? engine);
     const [set, lift] = (style && FACADE_FINISH[m.userData.part as FacadePart]) || [null, 0];
@@ -49,7 +52,7 @@ export function setFacadeVisible(root: THREE.Object3D, on: boolean): void {
   for (const m of facadeParts(root)) m.visible = on;
 }
 
-const STICKS_OUT = new Set(["sill", "lintel", "step", "canopy"]); // single bars; a plinth or skin ring has no one depth
+const STICKS_OUT = new Set(["sill", "lintel", "step", "canopy", "sunshade"]); // single bars; a plinth or skin ring has no one depth
 /** Height of a facade part and, for a bar-shaped one, how far it sticks out of its wall (metres, from the mesh):
  *  the short side of the smallest turned rectangle round its plan points, so slanted walls work too.
  *  shortcut: 0.1 degree steps (about 2 mm per metre of length), enough for a label in whole millimetres of a part. */

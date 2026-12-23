@@ -325,7 +325,8 @@ def unpair(pid: str, req: PairRef, user: CurrentUser):
 # (test_materials checks). Element ids that no longer exist are kept and simply never match.
 MATERIAL_IDS = frozenset({"brick", "concrete", "plaster", "paint", "wood-floor", "tile", "timber",
                           "roof-tile", "metal", "stone", "wood-floor-oak", "tile-white",
-                          "travertine", "marble", "carpet"})
+                          "travertine", "marble", "carpet", "roof-slate", "roof-shingle",
+                          "roof-metal", "roof-membrane", "roof-mosaic"})
 
 
 class MaterialsRequest(BaseModel):
