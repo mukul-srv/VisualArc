@@ -45,7 +45,8 @@ def test_a_passage_is_a_plain_hole_with_the_door_head_height(passage, tmp_path):
 
 
 def test_the_drawing_check_asks_no_symbol_of_a_passage(passage):
-    assert [x.code for x in passage.check.findings] == ["scale_not_proven"]  # the house has no dimension
+    # the hole is in an outer wall, so it is asked about as a way out; the house has no dimension
+    assert sorted(x.code for x in passage.check.findings) == ["gap_to_outside", "scale_not_proven"]
 
 
 def test_only_a_plain_hole_can_be_a_passage(tmp_path):
