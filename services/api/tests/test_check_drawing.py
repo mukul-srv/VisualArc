@@ -1157,3 +1157,25 @@ def test_the_steps_of_a_built_stair_are_no_arrows(read):
     p = read(doc)
     assert _floor(p).stairs
     assert "reader_note" not in _codes(p)
+
+
+def test_a_door_drawn_in_a_wall_the_user_added_is_not_excused(read):
+    ops = EditsRequest.model_validate({"edits": [
+        {"op": "add_wall", "id": "e1", "start": [6500, 200], "end": [6500, 4800], "thickness": 100}]}).edits
+    doc = _draw()
+    _pline(doc, _box(6450, 1000, 6550, 1900), "A-DOOR", close=True)
+    p = read(doc, edits=ops)
+    assert len(_floor(p).openings) == 3 and p.check.status == "checked"  # the reader builds it in that wall
+    shut = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.span.start[0] != 6500]})
+    assert _near(shut, "symbol_without_opening", 6500, 1450, 300)
+
+
+def test_a_removed_door_does_not_excuse_the_next_one(read):
+    doc = _draw()
+    ops = _ops(read(doc), "remove_opening")
+    _pline(doc, _box(4000, 3200, 4100, 4000), "A-DOOR", close=True)
+    p = read(doc, edits=ops)
+    assert [o.span.start[1] >= 3200 for o in _floor(p).openings if o.kind == "door"] == [True]  # the second is built
+    assert p.check.status == "checked"
+    p = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.kind != "door"]})
+    assert _near(p, "symbol_without_opening", 4050, 3600, 300)

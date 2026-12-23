@@ -1223,8 +1223,9 @@ class _Run:
             self.add("door_swing_missing", f"The drawing shows which way {len(unhung)} door{'s open' if len(unhung) > 1 else ' opens'}, "
                      "but the model does not.", unhung[0][0], [r for _, refs in unhung for r in refs])
         for j, s in enumerate(found):
+            # in a wall that the user drew, a drawn door is still a door: only what they took away is excused there
             if j not in taken and (self.left_behind(s.at) or not (
-                    any(self.users(w, sum(p) / 2) for w, p in s.places) if s.places else self.excuse(s.at))):
+                    any(self.gone.intersects(Point(self.walls[w].at(sum(p) / 2))) for w, p in s.places) if s.places else self.excuse(s.at))):
                 what = {"door": "a door", "window": "a window"}.get(s.kind or "", "a door or window")
                 self.add("symbol_without_opening", f"The drawing shows {what} here, but the model has none.", s.at, s.refs)
 
