@@ -6,7 +6,7 @@ import pytest
 from shapely.geometry import LineString, Polygon
 
 from api.engine.adapters.dxf.inspect import build_inventory
-from api.engine.adapters.dxf.reader import load_doc, read_dxf, resolve_scale
+from api.engine.adapters.dxf.reader import load_doc, read_dxf, read_scale, resolve_scale
 from api.engine.adapters.dxf.split import detect_floors
 from api.engine.check import check_glb
 from api.engine.exporters.glb import build_scene, export_glb
@@ -107,7 +107,8 @@ def test_block_content_follows_the_layer_rules(tmp_path, insert_state, inner, bu
     path = tmp_path / "b.dxf"
     d.saveas(path)
     doc = load_doc(path)
-    seen = [e for e in doc.modelspace() if e.dxf.handle == ins.dxf.handle]
+    # a plan block on a layer without a role is opened: its pieces are "INSERT handle/n"
+    seen = [e for e in doc.modelspace() if e.dxf.handle.split("/")[0] == ins.dxf.handle]
 
     def lines(e):
         return [e] if e.dxftype() == "LINE" else [x for v in e.virtual_entities() for x in lines(v)]
@@ -329,8 +330,8 @@ def test_exact_copies_count_once_and_are_recorded(tmp_path):
     assert [(w.centreline, w.thickness) for w in _walls(p)] == [(w.centreline, w.thickness) for w in _walls(clean)]
 
 
-def _plan_in_a_block(paper, inner="A-WALL", scale=1.0, nested=False):
-    """The room in a block whose INSERT is on layer 0, which says nothing about the content."""
+def _plan_in_a_block(paper, inner="A-WALL", scale=1.0, nested=False, layer="0"):
+    """The room in a block whose INSERT is on layer 0 (or `layer`), which says nothing about the content."""
     d = _new()
     plan = d.blocks.new("PLAN")
     for a, b in _faces():
@@ -338,7 +339,7 @@ def _plan_in_a_block(paper, inner="A-WALL", scale=1.0, nested=False):
     if nested:
         d.blocks.new("OUTER").add_blockref("PLAN", (0, 0))
     space = d.paperspace() if paper else d.modelspace()
-    space.add_blockref("OUTER" if nested else "PLAN", (0, 0))
+    space.add_blockref("OUTER" if nested else "PLAN", (0, 0), dxfattribs={"layer": layer})
     if scale != 1:
         _dims(space, scale)
     return d
@@ -413,3 +414,196 @@ def test_a_plan_block_inside_a_double_sheet_frame_is_opened(tmp_path):
     d.modelspace().add_blockref("PLAN", (0, 0))
     p, _ = _read(d, tmp_path)
     assert _issues(p, "block_exploded") and len(p.buildings[0].floors[0].rooms) >= 2
+
+
+STRAY, GARAGE = [((7000, 0), (7000, 3000))], _faces(x=7000, w=3000)
+
+
+@pytest.mark.parametrize("code", [4, 0])
+@pytest.mark.parametrize("beside", [STRAY, GARAGE])
+def test_a_plan_block_is_opened_whatever_is_drawn_outside_it(tmp_path, beside, code):
+    d = _plan_in_a_block(False)
+    d.header["$INSUNITS"] = code
+    for a, b in beside:
+        d.modelspace().add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    path = tmp_path / "d.dxf"
+    d.saveas(path)
+    p = read_dxf(path, building_type="residential", user_units=None if code else "mm")
+    assert _issues(p, "block_exploded") and len(_walls(p)) == (4 if beside is STRAY else 8)
+    assert len(p.buildings[0].floors[0].rooms) == (1 if beside is STRAY else 2)
+    if beside is STRAY:
+        assert p.check.status != "checked"  # the stray line is no wall
+
+
+def test_a_plan_block_on_no_wall_layer_is_opened_beside_a_stray_wall_line(tmp_path):
+    d = _plan_in_a_block(False, "0")
+    d.modelspace().add_line(*STRAY[0], dxfattribs={"layer": "A-WALL"})
+    p, _ = _read(d, tmp_path)
+    assert _issues(p, "block_exploded") and len(_walls(p)) == 4 and p.check.status != "checked"
+
+
+def test_furniture_beside_walls_in_single_lines_stays_a_block(tmp_path):
+    d = _new()
+    _boxes(d.modelspace(), [(0, 0, 12000, 9000)], "A-WALL")
+    _shelves(d.blocks.new("UNIT"))
+    d.modelspace().add_blockref("UNIT", (4200, 4000))
+    p, _ = _read(d, tmp_path)
+    assert not _issues(p, "block_exploded")
+
+
+def test_every_unit_of_a_repeated_plan_block_is_opened_and_a_drawn_copy_adds_nothing(tmp_path):
+    d = _plan_in_a_block(False)
+    d.modelspace().add_blockref("PLAN", (3800, 0))  # the units share a wall
+    _room(d.modelspace())  # and the first is also drawn
+    p, _ = _read(d, tmp_path)
+    assert len(p.buildings[0].floors[0].rooms) == 2 and len(_walls(p)) == 7
+
+
+def _pieces_of(kind):
+    """Lines on the wall layer in a block that is no plan."""
+    ring = [((0, 0), (1, 0)), ((1, 0), (1, 1)), ((1, 1), (0, 1)), ((0, 1), (0, 0))]
+
+    def box(x, y, w, h):
+        return [((x + a * w, y + b * h), (x + c * w, y + e * h)) for (a, b), (c, e) in ring]
+
+    return {"door": [((0, 0), (0, 200)), ((900, 0), (900, 200))],
+            "table": [*box(0, 0, 900, 1500), ((0, 700), (900, 700))],
+            "window": box(0, 0, 1200, 200),
+            "column": box(0, 0, 400, 400),
+            "bath": [*box(0, 0, 1700, 750), *box(60, 60, 1580, 630)],
+            "legend": [line for n in range(6) for line in box(0, n * 700, 2500, 200)],
+            "corner": [((0, 0), (3000, 0)), ((200, 200), (3000, 200)), ((0, 0), (0, 3000)), ((200, 200), (200, 3000))],
+            "key plan": [((a[0] / 10, a[1] / 10), (b[0] / 10, b[1] / 10)) for a, b in _faces(w=30000, h=30000)],
+            "title": [*box(0, 0, 9000, 1500), ((0, 700), (9000, 700))]}[kind]
+
+
+@pytest.mark.parametrize("kind", ["door", "table", "window", "column", "bath", "legend", "corner", "key plan", "title", "DETAIL 3"])
+def test_a_block_with_pieces_on_a_wall_layer_does_not_disturb_the_plan(tmp_path, kind):
+    d = _new()
+    _room(d.modelspace())
+    block = d.blocks.new(kind if kind == "DETAIL 3" else "THING")
+    for a, b in _faces() if kind == "DETAIL 3" else _pieces_of(kind):
+        block.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    d.modelspace().add_blockref(block.name, (6000, 1000))
+    p, _ = _read(d, tmp_path)
+    assert not _issues(p, "block_exploded")
+    _same_as_drawn(p, tmp_path)
+
+
+def test_a_symbol_beside_a_plan_block_stays_a_block(tmp_path):
+    d = _plan_in_a_block(False)
+    door = d.blocks.new("DOOR")
+    for a, b in _pieces_of("door"):
+        door.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    d.modelspace().add_blockref("DOOR", (1000, 0))
+    p, path = _read(d, tmp_path)
+    assert "DOOR" in {e.dxf.name for e in load_doc(path).modelspace() if e.dxftype() == "INSERT"}
+    assert "PLAN" in _issues(p, "block_exploded")[0].message
+
+
+@pytest.mark.parametrize("layer", ["XREF", "A-PLAN", "ref$0$A-WALL", "0"])
+@pytest.mark.parametrize("inner", ["A-WALL", "0", "ref$0$A-WALL"])
+def test_a_plan_block_on_a_layer_without_a_role_is_opened(tmp_path, layer, inner):
+    p, path = _read(_plan_in_a_block(False, inner, layer=layer), tmp_path)
+    assert f"on layer {layer} holds" in _issues(p, "block_exploded")[0].message
+    assert {e.dxf.layer for e in load_doc(path).modelspace()} == {layer if inner == "0" else inner}
+    _same_as_drawn(p, tmp_path)
+
+
+@pytest.mark.parametrize("layer", ["A-DOOR", "A-GLAZ", "A-FURN", "A-COLS", "A-ANNO-TTLB", "MUEBLES"])
+def test_a_block_on_a_layer_with_another_meaning_stays_a_block(tmp_path, layer):
+    p, path = _read(_plan_in_a_block(False, layer=layer), tmp_path)
+    assert [e.dxftype() for e in load_doc(path).modelspace()] == ["INSERT"] and not _walls(p)
+
+
+def test_a_plan_block_on_a_wall_layer_is_read_as_before(tmp_path):
+    p, path = _read(_plan_in_a_block(False, layer="A-WALL"), tmp_path)
+    assert [e.dxftype() for e in load_doc(path).modelspace()] == ["INSERT"]
+    assert "on a wall or floor layer" in _issues(p, "block_exploded")[0].message
+    _same_as_drawn(p, tmp_path)
+
+
+@pytest.mark.parametrize("piece", [False, True])
+@pytest.mark.parametrize("how", ["block", "drawn", "single lines"])
+def test_furniture_on_a_layer_of_its_own_stays_a_block(tmp_path, how, piece):
+    d = _new()
+    space = d.modelspace()
+    if how == "block":
+        space = d.blocks.new("PLAN")
+        d.modelspace().add_blockref("PLAN", (0, 0))
+    _boxes(space, HOUSE if how != "single lines" else [(0, 0, 9000, 6000)], "PLAN" if how == "drawn" else "0")
+    unit = d.blocks.new("UNIT")
+    _shelves(unit)
+    if piece:
+        unit.add_line((0, 0), (600, 0), dxfattribs={"layer": "A-WALL"})
+    d.modelspace().add_blockref("UNIT", (4200, 4000), dxfattribs={"layer": "KITCHEN"})
+    _, path = _read(d, tmp_path)
+    assert "UNIT" in {e.dxf.name for e in load_doc(path).modelspace() if e.dxftype() == "INSERT"}
+
+
+def _header_says(code, unit_mm=1.0, texts=(4000, 3000), of=None, block=False, dimlfac=None):
+    """HOUSE drawn in `unit_mm`, with a header `code`, a door and one dimension per text (None: the measured value)."""
+    d = _new()
+    d.header["$INSUNITS"] = code
+    space = d.modelspace()
+    if block:
+        space = d.blocks.new("PLAN")
+        d.modelspace().add_blockref("PLAN", (0, 0))
+    _boxes(space, [tuple(v / unit_mm for v in box) for box in HOUSE], "A-WALL")
+    for n, (text, length) in enumerate(zip(texts, of or (4000, 3000, 2000), strict=False)):
+        dim = d.modelspace().add_linear_dim(
+            base=(0, -(500 + 400 * n) / unit_mm), p1=(0, 0), p2=(length / unit_mm, 0), text="<>" if text is None else str(text),
+            override={"dimlfac": dimlfac} if dimlfac else None, dxfattribs={"layer": "DIM"})
+        dim.render()
+    return d
+
+
+@pytest.mark.parametrize("block", [False, True])
+@pytest.mark.parametrize("code, unit_mm", [(6, 1), (1, 1), (5, 1), (4, 1000), (1, 10), (4, 25.4)])
+def test_a_wrong_header_is_corrected_when_all_dimensions_and_the_walls_say_so(tmp_path, code, unit_mm, block):
+    p, path = _read(_header_says(code, unit_mm, block=block), tmp_path)
+    assert _issues(p, "units_corrected")[0].severity == "warning"
+    assert not _issues(p, "units_implausible") and not _issues(p, "floor_split_unconfirmed")
+    assert read_scale(load_doc(path))[0] == pytest.approx(unit_mm)  # the plan editor and the floor list agree
+    assert {w.thickness.source for w in _walls(p)} == {"inferred"}
+    right, _ = _read(_header_says({1: 4, 10: 5, 25.4: 1, 1000: 6}[unit_mm], unit_mm, block=block), tmp_path)
+    assert not _issues(right, "units_corrected")
+    assert _spots(p) == _spots(right) and len(_walls(p)) == 5
+
+
+def _spots(p):
+    return sorted(tuple(round(v) for v in (*w.centreline.start, *w.centreline.end, w.thickness.value)) for w in _walls(p))
+
+
+@pytest.mark.parametrize("code, texts", [
+    (6, (4000, 2500)),  # they disagree
+    (6, (4000, 3000, 2500)),  # one of three disagrees
+    (6, (4000,)),  # one alone
+    (6, (None, None)),  # measured by the CAD program: they repeat the drawing
+    (6, (5555, 4166)),  # they agree on no unit
+])
+def test_a_header_is_not_corrected_without_proof(tmp_path, code, texts):
+    p, _ = _read(_header_says(code, texts=texts), tmp_path)
+    assert not _issues(p, "units_corrected") and _issues(p, "units_implausible")
+
+
+@pytest.mark.parametrize("code, unit_mm, texts, dimlfac", [
+    (4, 1, (40000, 30000), None),  # ten times too large
+    (4, 1, (400, 300), None),  # typed in cm
+    (4, 1, ("4 m", "3 m"), 0.001),
+    (4, 1, (None, None), 0.1),
+    (4, 1, (101600, 76200), None),
+    (1, 25.4, (157, 118), None),  # typed in inches, without a unit
+    (6, 1000, (400, 300), None),
+])
+def test_a_right_header_is_never_changed_by_the_dimensions(tmp_path, code, unit_mm, texts, dimlfac):
+    p, path = _read(_header_says(code, unit_mm, texts, dimlfac=dimlfac), tmp_path)
+    assert not _issues(p, "units_corrected") and read_scale(load_doc(path))[0] == pytest.approx(unit_mm)
+    assert _spots(p) == _spots(_read(_header_says(4, texts=()), tmp_path)[0])
+
+
+@pytest.mark.parametrize("given", [{"user_units": "m"}, {"scale_ratio": 0.002}, {"user_units": "cm", "units_override": True}])
+def test_the_users_unit_or_scale_is_never_corrected(tmp_path, given):
+    _, path = _read(_header_says(6), tmp_path)
+    p = read_dxf(path, building_type="residential", **given)
+    assert not _issues(p, "units_corrected")

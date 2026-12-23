@@ -71,6 +71,7 @@ class ScaleThresholds:
     wall_thickness_max_share: float = 0.05  # of the drawing's longest side
     wall_line_min_share: float = 0.03  # a shorter line is lettering or a symbol, not a wall face
     min_dimensions: int = 3
+    min_unanimous_dimensions: int = 2  # enough to correct a header when every typed dimension agrees and the walls do too
     dim_agree_tol: float = 0.05
     dim_near_share: float = 0.15  # a dimension text is at most this share of the line's length away from it
     max_dim_texts: int = 500  # bounds the matching and pairing work
@@ -480,6 +481,9 @@ class Settings:
     # A block on layer 0 beside lines that already read as walls is the plan (those lines a sheet frame) only when its
     # extents cover this share of theirs; below it is furniture. PROVISIONAL.
     plan_block_min_share: float = 0.25
+    # A block with walls of its own on wall layers, along three sides of a space at least this wide, is part of the plan
+    # whatever is drawn outside it; narrower is a bath, a bed or a window. PROVISIONAL.
+    plan_block_min_side_mm: float = 2000.0
 
     # The plan overlay (source linework under the model) sends at most this many segments; a longer drawing is
     # cut, wall layers kept first, and the response says it was cut.

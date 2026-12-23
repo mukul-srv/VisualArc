@@ -7,7 +7,7 @@ import pytest
 
 from api.engine.adapters.dxf.reader import InputError, read_dxf
 from api.engine.geometry2d.walls import Segment, pair_walls
-from api.engine.settings import CHECK, DEFAULTS, Settings
+from api.engine.settings import CHECK, DEFAULTS, SCALE, Settings
 
 
 def dict_preset(wall, ceiling, door, window, sill, f2f, slab, roof, pitch, railing):
@@ -359,6 +359,7 @@ def test_defaults_match_document_08():
         "hidden_version_share": 0.3,
         "hidden_version_reach": 0.001,
         "plan_block_min_share": 0.25,
+        "plan_block_min_side_mm": 2000.0,
         "opening_marker_reach_mm": 300.0,
         "opening_marker_turn_deg": 5.0,
         "read_symbols": True,
@@ -391,6 +392,10 @@ def test_defaults_match_document_08():
 def test_invalid_opening_defaults_rejected(bad):
     with pytest.raises(ValueError):
         Settings(**bad)
+
+
+def test_scale_thresholds_for_a_wrong_header():
+    assert (SCALE.min_unanimous_dimensions, SCALE.min_dimensions) == (2, 3)
 
 
 def test_check_thresholds_for_quiet_layers():

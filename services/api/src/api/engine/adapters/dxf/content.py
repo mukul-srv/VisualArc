@@ -2,8 +2,8 @@
 document what the drawing hides and what it holds twice, so every reader (inventory, floor split, scale, walls,
 overlay) sees the same content. Everything taken out is recorded and reported by `content_issues`.
 A drawing that shows no walls is not refused while the file holds them: hidden wall layers are brought back, and with
-nothing in the modelspace the plan is taken from its paper layout. A plan that is one block on layer 0 is opened, in
-either space. All are reported.
+nothing in the modelspace the plan is taken from its paper layout. A plan that is one block on layer 0, or on a layer
+without a role, is opened, in either space. All are reported.
 
 Visibility: an entity marked invisible, or on a layer that is off or frozen, is not drawn. In a block a layer-0
 entity takes the layer of the INSERT. An INSERT on a frozen layer hides all its content; on a layer that is only
@@ -11,8 +11,11 @@ off it hides the content that is itself on an off layer (AutoCAD's rule; the ezd
 that it also draws the content of an INSERT on a frozen layer)."""
 
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import PureWindowsPath
 
 import shapely
@@ -24,9 +27,9 @@ from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue, SourceRef
 from api.engine.conventions import known_roles, layer_hint_role
 from api.engine.perceive.primitives import _flatten, edges
-from api.engine.perceive.scale import estimate_scale
+from api.engine.perceive.scale import _lines, estimate_scale
 from api.engine.perceive.walls import _states, find_walls
-from api.engine.settings import SCALE, Settings
+from api.engine.settings import CHECK, SCALE, Settings
 
 _LINEWORK = {"LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "ELLIPSE", "SPLINE", "INSERT", "MLINE"}
 # handle, owner, colour, true colour, colour name, line weight, transparency, line type scale: not type, geometry or layer
@@ -47,7 +50,7 @@ class SetAside:
     page: str | None = None  # the paper layout the plan was taken from
     sheet_size: bool = False  # its lines would fit on a sheet of paper: they are not at real size
     other_pages: list[str] = field(default_factory=list)  # paper layouts with lines that were not read
-    opened: dict[str, tuple[int, SourceRef]] = field(default_factory=dict)  # plan block on layer 0 -> its pieces, its INSERT
+    opened: dict[str, tuple[int, SourceRef]] = field(default_factory=dict)  # plan block on a layer without a role -> its pieces, its INSERT
 
 
 @dataclass
@@ -215,13 +218,17 @@ def _wall_pairs(segments: list) -> int:
     return max((c.count for c in estimate_scale(_squared(segments)).candidates if c.source == "wall"), default=0)
 
 
+def _header_mm(doc) -> float | None:
+    try:
+        return units.conversion_factor(doc.header.get("$INSUNITS", 0) or None, units.MM)
+    except (TypeError, ValueError):
+        return None
+
+
 def _shows_walls(doc, entities: list, settings: Settings, paired: bool = False) -> bool:
     """The automatic wall reading finds walls in these, in the header's units or (without any) in a common one.
     `paired`: walls with two faces only, not single lines that may be walls."""
-    try:
-        ks = [units.conversion_factor(doc.header.get("$INSUNITS", 0) or None, units.MM)]
-    except (TypeError, ValueError):
-        ks = UNIT_MM.values()
+    ks = [k] if (k := _header_mm(doc)) else UNIT_MM.values()
     found = (find_walls(entities, lambda p, k=k: (p[0] * k, p[1] * k), settings) for k in ks)
     return any(f.handles if paired else f.segments for f in found)
 
@@ -309,40 +316,106 @@ def _set_paper_units(doc, page: str, entities: list) -> bool:
 
 def _pieces(insert, flat: bool, settings: Settings) -> list:
     try:
-        return _flatten(insert, settings.max_block_depth if flat else 1)
+        pieces = _flatten(insert, settings.max_block_depth if flat else 1)
+        for v in pieces:
+            if v.dxf.layer == "0":  # CAD rule: it is drawn on the layer of the INSERT
+                v.dxf.layer = insert.dxf.layer
+        return pieces
     except (ValueError, TypeError, AttributeError, ZeroDivisionError, DXFError):  # the reader reports it
         return []
 
 
+def _walled_sides(segments: list, k: float, settings: Settings) -> tuple[int, float]:
+    """(how many of the four sides of what these lines cover have a wall of two faces along them, the short side in mm)."""
+    walls: dict[str, list] = {"h": [], "v": []}  # axis -> (first face, second face, from, to)
+    thin, thick = settings.wall_thickness_min_mm / k, settings.wall_thickness_max_mm / k
+    for axis, lines in _lines(_squared(segments)).items():
+        lines.sort()
+        for i, (c, lo, hi) in enumerate(lines):
+            for other, a, b in lines[i + 1:i + 1 + SCALE.max_scan]:
+                if other - c > thick:
+                    break
+                shared = min(hi, b) - max(lo, a)
+                if other - c >= thin and shared >= SCALE.wall_overlap_per_thickness * (other - c):
+                    walls[axis].append((c, other, max(lo, a), min(hi, b)))
+    if not (walls["h"] or walls["v"]):
+        return 0, 0.0
+    ends = {axis: [v for w in walls[axis] for v in w[:2]] + [v for w in walls[across] for v in w[2:]]
+            for axis, across in (("h", "v"), ("v", "h"))}
+    sides = sum(any(w[0] <= min(ends[axis]) + thick for w in walls[axis]) + any(w[1] >= max(ends[axis]) - thick for w in walls[axis])
+                for axis in walls)
+    return sides, min(max(v) - min(v) for v in ends.values()) * k
+
+
+def _wall_blocks(doc, settings: Settings):
+    """name -> does this block, or one inside it, hold lines on a wall layer? Told from its definition: a drawing may
+    show thousands of symbols."""
+    known: dict[str, bool] = {}
+
+    def holds(name: str) -> bool:
+        if (key := name.lower()) not in known:
+            known[key] = False
+            known[key] = any(holds(e.dxf.name) if e.dxftype() == "INSERT" else
+                             e.dxftype() in _LINEWORK and _is_wall(e.dxf.layer, settings) for e in doc.blocks.get(name) or ())
+        return known[key]
+
+    return holds
+
+
+def _says_nothing(layer: str, settings: Settings) -> bool:
+    """The layer of an INSERT does not tell what the block is: layer 0, or a name without a role. One the reader reads
+    as walls or floors (`_explode_plan_inserts`), openings, furniture or notes keeps its meaning; a name that only sounds
+    like walls ("ref$0$A-WALL" of a bound reference) is not read there, so its block is looked into here."""
+    name = strip_floor_prefix(layer, settings).upper()
+    return name == "0" or (
+        name not in known_roles(settings) and name not in settings.ignore_layers
+        and layer_hint_role(layer, settings) in (None, "wall") and not any(
+            fnmatchcase(name, p) for p in (*settings.non_floor_layer_patterns, *settings.auto_skip_layer_patterns)))
+
+
+def _other_view(name: str, settings: Settings) -> bool:
+    """The block's name says a detail, section, elevation or title block."""
+    return bool(set(re.split(r"[^A-Z0-9]+", name.upper())) & set(CHECK.view_words)) or any(
+        fnmatchcase(name.upper(), p) for p in settings.non_floor_layer_patterns)
+
+
 def _open_plan_blocks(doc, entities: list, aside: SetAside, settings: Settings) -> list:
-    """Layer 0 says nothing about an INSERT, so a whole plan may sit in one. Where no wall is drawn outside such blocks,
-    each one that shows walls (a wall layer, or more wall-like pairs of lines than the rest has) gives way to its
-    content, one level deep, so the doors in it stay blocks. Piece handles: "<insert>/<number>".
+    """Layer 0 says nothing about an INSERT, nor does a layer without a role, so a whole plan may sit in one. A block with walls of its own on wall layers
+    round a space of a room's size gives way to its content whatever is drawn outside it; a symbol with a piece on a wall
+    layer, a key plan or a detail does not. Where no wall layer is drawn outside, so does each block that shows walls
+    otherwise (a wall layer, or more wall-like pairs of lines than the rest has). One level deep at a time, so the doors
+    in it stay blocks. Piece handles: "<insert>/<number>".
     Furniture has such pairs too: beside lines that read as walls a block must be large for it to be the plan, those
     lines being a sheet frame. With no walls anywhere, the wall reading itself tells which block holds them."""
+    holds_walls, header = _wall_blocks(doc, settings), _header_mm(doc)
+    silent = lru_cache(maxsize=None)(lambda layer: _says_nothing(layer, settings))
+
+    def linework(e) -> list:
+        return [v for v in _pieces(e, True, settings) if v.dxftype() in _LINEWORK]
+
+    def on_walls(flat) -> list:
+        return _edges([v for v in flat if _is_wall(v.dxf.layer, settings)], settings)
+
     for _ in range(settings.max_block_depth):
-        blocks = [e for e in entities if e.dxftype() == "INSERT" and e.dxf.layer == "0" and e.mcount == 1]
-        plain = [e for e in entities if e not in blocks and e.dxftype() in _LINEWORK]
-        if not blocks or any(_is_wall(e.dxf.layer, settings) for e in plain):
-            break
-        rest, lines_max = _edges(plain, settings), settings.perception_max_segments
-        least = _wall_pairs(rest) if len(rest) <= lines_max else lines_max
-        walls_outside = bool(rest) and _shows_walls(doc, plain, settings, paired=True)
-        large = settings.plan_block_min_share * _extent(rest) if walls_outside else 0.0
-        opened: dict[int, list] = {}
-        for e in blocks:
-            flat = [v for v in _pieces(e, True, settings) if v.dxftype() in _LINEWORK]
-            lines = _edges(flat, settings)
-            if any(_is_wall(v.dxf.layer, settings) for v in flat) or (
-                    len(lines) <= lines_max and _wall_pairs(lines) > least and _extent(lines) >= large):
-                opened[id(e)] = _pieces(e, False, settings)
-        if not opened and not walls_outside:  # a stretched plan has several wall thicknesses, too few pairs of each
-            for e in blocks:
-                flat = [v for v in _pieces(e, True, settings) if v.dxftype() in _LINEWORK]
-                for n, v in enumerate(flat):  # the wall reading orders lines by handle
-                    v.dxf.handle = f"{e.dxf.handle}/{n}"
-                if _shows_walls(doc, flat, settings, paired=True):
-                    opened[id(e)] = _pieces(e, False, settings)
+        blocks = [e for e in entities if e.dxftype() == "INSERT" and e.mcount == 1 and silent(e.dxf.layer)]
+        inside = {id(e) for e in blocks}
+        plain = [e for e in entities if id(e) not in inside and e.dxftype() in _LINEWORK]
+        outside = any(_is_wall(e.dxf.layer, settings) for e in plain)
+        named = {id(e): on_walls(linework(e)) for e in blocks
+                 if (holds_walls(e.dxf.name) or _is_wall(e.dxf.layer, settings)) and not _other_view(e.dxf.name, settings)}
+
+        def rooms(k: float, named=named) -> set[int]:
+            sizes = {i: _walled_sides(lines, k, settings) for i, lines in named.items()}
+            return {i for i, (sides, short) in sizes.items() if sides >= 3 and short >= settings.plan_block_min_side_mm}
+
+        plans, drawn = rooms(header) if header else set(), on_walls(plain)
+        if not plans and not (header and _walled_sides(drawn, header, settings)[0]):  # no unit in the header, or a wrong one
+            large = settings.plan_block_min_share * _extent(drawn)
+            plans = next((p for mm in UNIT_MM.values() if (p := {i for i in rooms(mm) if _extent(named[i]) >= large})), set())
+        opened = {id(e): _pieces(e, False, settings) for e in blocks if id(e) in plans}
+        # wall-layer lines outside that make no wall (a stray one) are no plan either
+        if not outside or not plans and header and not _walled_sides(drawn, header, settings)[0]:
+            opened |= _unnamed_plans(doc, [e for e in blocks if id(e) not in plans], plain, drawn, bool(plans) or outside, settings)
         if not opened:
             break
         out = []
@@ -353,10 +426,43 @@ def _open_plan_blocks(doc, entities: list, aside: SetAside, settings: Settings) 
             for n, v in enumerate(opened[id(e)]):
                 v.dxf.handle = f"{e.dxf.handle}/{n}"
                 out.append(v)
-            count, ref = aside.opened.get(e.dxf.name, (0, SourceRef(layer="0", entity_handle=e.dxf.handle)))
+            count, ref = aside.opened.get(e.dxf.name, (0, SourceRef(layer=e.dxf.layer, entity_handle=e.dxf.handle)))
             aside.opened[e.dxf.name] = count + len(opened[id(e)]), ref
         entities = out
     return entities
+
+
+def _unnamed_plans(doc, blocks: list, plain: list, drawn: list, found: bool, settings: Settings) -> dict[int, list]:
+    """The blocks to open where no wall is drawn on a wall layer outside them, id -> pieces. `drawn`: the lines that are
+    on one. `found`: a piece on a wall layer opens a block only when it is a wall of two faces, as another block is the
+    plan or lines on a wall layer are drawn."""
+    rest, lines_max = _edges(plain, settings), settings.perception_max_segments
+    least = _wall_pairs(rest) if len(rest) <= lines_max else lines_max
+    walls_outside = bool(rest) and _shows_walls(doc, plain, settings, paired=True)
+    large = settings.plan_block_min_share * _extent(rest if walls_outside else drawn)
+    ks = [k] if (k := _header_mm(doc)) else list(UNIT_MM.values())
+    flats = {id(e): [v for v in _pieces(e, True, settings) if v.dxftype() in _LINEWORK] for e in blocks}
+    edged = {i: _edges(flat, settings) for i, flat in flats.items()}
+    size = {i: _extent(lines) for i, lines in edged.items()}
+    # a layer of its own may be the drafter's furniture: a block there is a plan only when it is large beside all the rest
+    largest = settings.plan_block_min_share * max([_extent(rest), *size.values()])
+    blocks = [e for e in blocks if e.dxf.layer == "0" or size[id(e)] >= largest]
+    opened: dict[int, list] = {}
+    for e in blocks:
+        lines, named = edged[id(e)], [v for v in flats[id(e)] if _is_wall(v.dxf.layer, settings)]
+        if found and named:
+            shows = size[id(e)] >= large and any(_walled_sides(_edges(named, settings), k, settings)[0] for k in ks)
+        else:
+            shows = not found and bool(named) or size[id(e)] >= large and len(lines) <= lines_max and _wall_pairs(lines) > least
+        if shows:
+            opened[id(e)] = _pieces(e, False, settings)
+    if not opened and not walls_outside:  # a stretched plan has several wall thicknesses, too few pairs of each
+        for e in blocks:
+            for n, v in enumerate(flats[id(e)]):  # the wall reading orders lines by handle
+                v.dxf.handle = f"{e.dxf.handle}/{n}"
+            if size[id(e)] >= large and _shows_walls(doc, flats[id(e)], settings, paired=True):
+                opened[id(e)] = _pieces(e, False, settings)
+    return opened
 
 
 def keep_drawn(doc, settings: Settings) -> None:
@@ -425,7 +531,7 @@ def content_issues(doc, settings: Settings) -> list[Issue]:
     for name, (count, ref) in aside.opened.items():
         out.append(Issue(
             code="block_exploded", severity="warning",
-            message=f"block {name} on layer 0 holds the plan, so it was read through its contents ({count} entities, "
+            message=f"block {name} on layer {ref.layer} holds the plan, so it was read through its contents ({count} entities, "
             f"first INSERT handle {ref.entity_handle}); each source is <insert handle>/<entity number>", sources=[ref]))
     if aside.hidden or aside.hidden_in_blocks:
         groups: dict[tuple[str, str], list[str]] = {}
