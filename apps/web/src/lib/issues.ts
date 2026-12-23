@@ -83,6 +83,7 @@ const CATALOG: Record<string, Entry> = {
   walls_above_ceiling: { title: "Walls taller than the ceiling", help: "The wall height is above the ceiling height, so walls would poke through the ceiling. Lower the wall height or raise the ceiling height." },
   column_height_missing: { title: "Column height missing", help: "Columns have no height because there is no ceiling height to take it from (for example no walls). Set the ceiling height in Parameters." },
   stair_rise_param_missing: { title: "Stair rise not set", help: "No stair rise setting was found. Choose a building type or set the stair rise in Parameters." },
+  plans_overlaid: { title: "Two plans on top of each other", help: "The drawing holds two plans in the same place, perhaps an old and a new version, and both were built. Hide or remove one of them in the CAD file and upload it again." },
   stair_too_many_risers: { title: "Too many stair steps", help: "The stair would need more steps than allowed, so no steps were built. Check the drawing units and the stair rise in Parameters." },
   ifc_no_storeys: { title: "IFC file has no storeys", help: "The IFC file contains no building storey, so there are no floors to read. Export it again with storeys." },
   ifc_units_missing: { title: "IFC file has no length unit", help: "The IFC file does not say which length unit it uses, and it is not guessed. Export it again with units." },

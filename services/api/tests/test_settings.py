@@ -360,6 +360,7 @@ def test_defaults_match_document_08():
         "hidden_version_reach": 0.001,
         "plan_block_min_share": 0.25,
         "plan_block_min_side_mm": 2000.0,
+        "plan_overlaid_share": 0.5,
         "opening_marker_reach_mm": 300.0,
         "opening_marker_turn_deg": 5.0,
         "read_symbols": True,

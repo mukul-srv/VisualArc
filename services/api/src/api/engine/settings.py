@@ -487,6 +487,8 @@ class Settings:
     # A block with walls of its own on wall layers, along three sides of a space at least this wide, is part of the plan
     # whatever is drawn outside it; narrower is a bath, a bed or a window. PROVISIONAL.
     plan_block_min_side_mm: float = 2000.0
+    # Two plans that share this much of the larger one lie on top of each other: versions, not parts. PROVISIONAL.
+    plan_overlaid_share: float = 0.5
 
     # The plan overlay (source linework under the model) sends at most this many segments; a longer drawing is
     # cut, wall layers kept first, and the response says it was cut.
