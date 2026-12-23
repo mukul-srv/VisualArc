@@ -55,7 +55,7 @@ def test_images_are_judged_by_content_and_capped(monkeypatch):
     photo.save(buf, "JPEG", exif=exif)
     _, w, h = underlays.normalize(buf.getvalue())
     assert (w, h) == (100, 200)
-    for bad, msg in ((_png(fmt="GIF"), "only PNG"), (b"MZ\x90\x00 not an image", "not a readable"), (b"", "not a readable")):
+    for bad, msg in ((_png(fmt="GIF"), "not a readable"), (b"MZ\x90\x00 not an image", "not a readable"), (b"", "not a readable")):
         with pytest.raises(ValueError, match=msg):
             underlays.normalize(bad)
     small = dataclasses.replace(DEFAULTS, underlay_max_pixels=1000, underlay_max_bytes=2000)
