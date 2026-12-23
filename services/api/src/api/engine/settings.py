@@ -566,6 +566,10 @@ class Settings:
     # Rooms outlined on a layer of their own split a space with no wall in it when each outline lies in the space, and
     # together they fill it, by at least this share: outlines are drawn a little off the wall faces. PROVISIONAL: round value.
     room_outline_share: float = 0.9
+    # Outlines may also be floor finishes or rugs. They are rooms where their layer traces this many other rooms (and half of
+    # all), or where one of these words starts a word of its name. PROVISIONAL: round values.
+    room_outline_rooms_min: int = 2
+    room_outline_words: tuple[str, ...] = ("AREA", "ROOM", "SPACE", "ZONE", "RAUM")
     # Set by the reader for auto-mapped layers: they carry no wall role, so a line repeated on two is one line.
     merge_across_layers: bool = False
     # Set by the reader: (line handle, outline id) of the lines that draw one wall footprint (`drawn_outlines`).

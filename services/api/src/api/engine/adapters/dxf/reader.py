@@ -1393,7 +1393,7 @@ def read_dxf(
             pts = [mm(p) for p in _wcs_xy(e)]
             if len(pts) > 3 and (shape := Polygon(pts)).is_valid:
                 by_layer.setdefault(e.dxf.layer, []).append(shape)
-    room_outlines = [v for v in by_layer.values() if len(v) > 1]
+    room_outlines = {k: v for k, v in by_layer.items() if len(v) > 1}
 
     def close_rooms(ps, juncs, segs, found=None):
         """(fills, virtual edges, their issues, the rooms with them, the rooms' issues): the gaps between wall ends closed,

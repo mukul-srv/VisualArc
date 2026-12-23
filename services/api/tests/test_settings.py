@@ -117,6 +117,8 @@ def test_defaults_match_document_08():
         "room_seed_area_m2": (2.0, 60.0),
         "room_corridor_ratio": 2.0,
         "room_outline_share": 0.9,
+        "room_outline_rooms_min": 2,
+        "room_outline_words": ("AREA", "ROOM", "SPACE", "ZONE", "RAUM"),
         "perception_max_segments": 20000,
         "perception_max_wall_lines": 2000,
         "auto_window_attempts": 6,
