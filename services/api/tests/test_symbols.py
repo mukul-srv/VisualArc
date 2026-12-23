@@ -190,6 +190,10 @@ NOTHING = {
     "dimension line": _dimension,
     "text on the wall": lambda pen: pen.text(2000, 20, "WALL 200"),
     "one line along the wall": lambda pen: pen.line((2000, 100, 3200, 100)),
+    "column in the wall": lambda pen: pen.rect(3000, 40, 3500, 160),
+    "text box in the wall": lambda pen: pen.rect(3000, 20, 4200, 180),
+    "dimension in the wall": lambda pen: pen.line((3000, 100, 4200, 100), (3000, 60, 3000, 140), (4200, 60, 4200, 140)),
+    "brickwork in the wall": lambda pen: pen.line((2000, 100, 4150, 100), *((x, 0, x, 200) for x in range(2000, 4151, 215))),
     "a wall's end with nothing beside it": _stub,
     "a wall's end with one edge drawn on": _beside_stub((3000, 200, 3000, 1200)),
 }
@@ -255,3 +259,17 @@ def test_two_symbols_that_overlap_by_a_drawing_slip_both_stay(tmp_path, slip, tu
 def test_a_house_turned_by_any_angle_is_built(tmp_path, draw, gaps, turn):
     p = _read(_house(tmp_path, draw, gaps, turn))
     assert len(_plan(p, turn)) == 1 and not _codes(p, "blocking")
+
+
+@turned
+def test_the_cavity_between_two_gaps_is_no_window(tmp_path, turn):
+    gaps = [(1500, 2500), (4000, 5000)]
+    cavity = lambda pen: pen.line(*((a, y, b, y) for a, b in ((200, 1500), (2500, 4000), (5000, 5800)) for y in (70, 130)),
+                                  *((x, 0, x, 200) for g in gaps for x in g))
+    assert [x[1:] for x in _plan(_read(_house(tmp_path, cavity, gaps, turn)), turn)] == [(a, 100, b, 100) for a, b in gaps]
+
+
+@turned
+def test_a_wall_centre_line_does_not_hide_the_window_on_it(tmp_path, turn):
+    draw = _both(_glazing(2000, 3200), lambda pen: pen.line((-300, 100, 6300, 100)))
+    assert _plan(_read(_house(tmp_path, draw, turn=turn)), turn) == _low("window", 2000, 3200)

@@ -5,8 +5,10 @@ through says where an opening is in it. Everything read here is `inferred`, and 
 A layer or block name is not needed; it only decides between a sliding door and a sliding window."""
 
 import math
+from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 
 import ezdxf
 from ezdxf.path import make_path
@@ -266,18 +268,38 @@ def _side(h: Host, a: Swing) -> bool:
 
 
 def _glass(h: Host, near, settings: Settings) -> list[tuple[float, float, tuple[SourceRef, ...]]]:
-    """Window symbols drawn in the wall itself: lines along it between its faces, closed at both ends by lines across it."""
+    """Window symbols drawn in the wall itself: lines along it between its faces, closed at both ends by lines that
+    cross it from face to face. A column, a text box or a dimension in the wall has no such ends."""
     slack = settings.role_face_tolerance_mm
-    lo_w, hi_w = settings.symbol_width_mm
-    across = [(p, q) for _, p, q in near if abs(p[0] - q[0]) <= slack and abs(p[1] - q[1]) > slack
-              and max(abs(p[1]), abs(q[1])) <= h.half + settings.opening_frame_width_mm]
-    out: list[tuple[float, float, tuple[SourceRef, ...]]] = []
-    for s, p, q in near:
-        if (not _parallel(p, q, slack) or not lo_w <= q[0] - p[0] <= hi_w or abs(p[1]) >= h.half - slack
-                or not all(any(abs(a[0] - e[0]) <= slack and min(a[1], b[1]) - slack <= e[1] <= max(a[1], b[1]) + slack
-                               for a, b in across) for e in (p, q))):
-            continue
-        out.append((p[0], q[0], (s.ref,)))
+    least, most = settings.symbol_width_mm
+    marks: list[tuple[float, list[tuple[float, float]]]] = []  # the lines across, by place along the wall
+    for at, a, b in sorted((p[0], *sorted((p[1], q[1]))) for _, p, q in near if abs(p[0] - q[0]) <= slack < abs(p[1] - q[1])
+                           and max(abs(p[1]), abs(q[1])) <= h.half + settings.opening_frame_width_mm):
+        if not marks or at - marks[-1][0] > slack:
+            marks.append((at, []))
+        marks[-1][1].append((a, b))
+    full = [at for at, spans in marks if _covers(spans, -h.half, h.half, slack)]
+    is_end = lambda at: any(abs(at - x) <= slack for x in full[bisect_left(full, at - slack):][:2])
+    panes = sorted((p[0], q[0], s.ref.entity_handle, s.ref) for s, p, q in near if _parallel(p, q, slack) and abs(p[1]) < h.half - slack)
+    while True:
+        runs: list[tuple[float, float, list]] = []  # panes that touch, parted where a line across ends them all
+        for x in panes:
+            if runs and x[0] <= runs[-1][1] + slack and not (x[0] >= runs[-1][1] - slack and is_end(runs[-1][1])):
+                runs[-1][2].append(x)
+                runs[-1] = (runs[-1][0], max(runs[-1][1], x[1]), runs[-1][2])
+            else:
+                runs.append((x[0], x[1], [x]))
+        # a line that runs on past the ends (the wall's centre line) is no glass, and must not hide the glass on it
+        past = {x for lo, hi, xs in runs for x in xs if (x[0] - lo <= slack and not is_end(lo)) or (hi - x[1] <= slack and not is_end(hi))}
+        if not past:
+            break
+        panes = [x for x in panes if x not in past]
+    out = []
+    for lo, hi, xs in runs:
+        ends = [lo, *(x for x in full if lo + slack < x < hi - slack), hi]
+        if (least <= hi - lo <= most and max(b - a for a, b in pairwise(ends)) >= least  # joints closer than that are brickwork
+                and not any(abs(lo - a) <= slack and abs(hi - b) <= slack for a, b in h.solid)):  # the cavity of a pier
+            out.append((lo, hi, tuple(x[3] for x in xs)))
     return out
 
 
