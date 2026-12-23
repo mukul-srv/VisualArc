@@ -222,3 +222,11 @@ def test_a_small_space_between_two_open_gaps_is_a_passage(ways, size, name):
     r = RoomPiece("r3", "Room 3", False, [(0, 0), (size, 0), (size, size), (0, size)], [], size * size, [])
     out = name_passages([r], [(kind, at, 0.0) for kind, at in ways], DEFAULTS)
     assert out == ({"Room 3": name} if name else {})
+
+
+def test_a_passage_takes_no_name_that_a_room_has():
+    def room(name, x, labelled=False):
+        return RoomPiece(name, name, labelled, [(x, 0), (x + 900, 0), (x + 900, 900), (x, 900)], [], 900 * 900, [])
+    ways = [("opening", (x + dx, 450), 0.0) for x in (0, 5000) for dx in (0, 900)]
+    out = name_passages([room("Passage", 9000, True), room("Room 1", 0), room("Room 2", 5000)], ways, DEFAULTS)
+    assert out == {"Room 1": "Passage 2", "Room 2": "Passage 3"}
