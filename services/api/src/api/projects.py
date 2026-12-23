@@ -25,6 +25,7 @@ from sqlalchemy import cast, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONPATH, distinct_on
 from sqlalchemy.orm import Session
 
+from api import notify
 from api.access import owned, project_role, via_link_only
 from api.auth import CurrentUser, current_user, mutation_rate_limit
 from api.bakes import delete_bakes
@@ -727,7 +728,9 @@ def post_comment(pid: str, req: CommentRequest, user: CurrentUser):
         db.add(c)
         db.flush()
         db.refresh(c)
-        return _comment(c, user.display_name, {f["id"]: f} if f else {})
+        out = _comment(c, user.display_name, {f["id"]: f} if f else {})
+    notify.commented(pid, user.id)
+    return out
 
 
 class ParametersRequest(ParamFields):

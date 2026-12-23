@@ -73,7 +73,7 @@ def _account_data(db, uid: str) -> dict:
         })
     return {
         "account": _fields(user, "id", "email", "display_name", "created_at", "email_verified_at",
-                           "consent_at", "consent_version"),
+                           "consent_at", "consent_version", "notify_email"),
         "sign_in_providers": [_fields(a, "provider", "provider_user_id")
                               for a in rows(OAuthAccountRow, OAuthAccountRow.user_id == uid)],
         "sessions": [_fields(s, "created_at", "expires_at") for s in rows(SessionRow, SessionRow.user_id == uid)],

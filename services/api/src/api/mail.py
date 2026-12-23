@@ -5,6 +5,7 @@ import logging
 import os
 import smtplib
 from email.message import EmailMessage
+from html import escape
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,24 @@ def send(to: str, subject: str, body: str, html: str | None = None) -> None:
 
 # Inline styles and tables only: mail clients ignore stylesheets. Colours and the serif wordmark
 # follow the app's graphite theme (apps/web/src/styles/tokens.css).
+def _page(title: str, inner: str) -> str:
+    """The branded page around a message; `inner` is HTML and must already be escaped."""
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark">
+<title>{title}</title></head>
+<body style="margin:0;padding:0;background:#17181A" bgcolor="#17181A">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#17181A" style="background:#17181A"><tr><td align="center" style="padding:40px 16px">
+<table role="presentation" width="480" cellpadding="0" cellspacing="0" style="max-width:480px;width:100%">
+<tr><td style="padding:0 0 22px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="padding-right:12px;vertical-align:middle"><img src="cid:mark" width="32" height="32" alt="" style="display:block;border:0"></td>
+<td style="vertical-align:middle"><img src="cid:wordmark" width="96" height="33" alt="Edifeye" style="display:block;border:0;color:#F1EFEA;font:300 24px Georgia,serif"></td>
+</tr></table></td></tr>
+<tr><td bgcolor="#1F2023" style="background:#1F2023;border:1px solid #2e3034;border-radius:16px;padding:36px 32px">
+{inner}</td></tr>
+<tr><td style="padding:20px 4px 0;font:400 12px/1.6 Arial,Helvetica,sans-serif;color:#6f6d69">Edifeye turns floor plans into walkable 3D homes.</td></tr>
+</table></td></tr></table></body></html>"""
+
+
 def code_email(code: str, minutes: int, purpose: str = "verify") -> tuple[str, str]:
     """(plain text, HTML) for a one-time code."""
     kind, eyebrow, action = {
@@ -60,23 +79,21 @@ def code_email(code: str, minutes: int, purpose: str = "verify") -> tuple[str, s
         f'<td style="width:6px"></td>'
         for d in code
     )
-    html = f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark">
-<title>Your Edifeye code</title></head>
-<body style="margin:0;padding:0;background:#17181A" bgcolor="#17181A">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#17181A" style="background:#17181A"><tr><td align="center" style="padding:40px 16px">
-<table role="presentation" width="480" cellpadding="0" cellspacing="0" style="max-width:480px;width:100%">
-<tr><td style="padding:0 0 22px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
-<td style="padding-right:12px;vertical-align:middle"><img src="cid:mark" width="32" height="32" alt="" style="display:block;border:0"></td>
-<td style="vertical-align:middle"><img src="cid:wordmark" width="96" height="33" alt="Edifeye" style="display:block;border:0;color:#F1EFEA;font:300 24px Georgia,serif"></td>
-</tr></table></td></tr>
-<tr><td bgcolor="#1F2023" style="background:#1F2023;border:1px solid #2e3034;border-radius:16px;padding:36px 32px">
-<p style="margin:0 0 6px;font:600 12px/1 Arial,Helvetica,sans-serif;letter-spacing:2px;text-transform:uppercase;color:#F0A285">{eyebrow}</p>
+    html = _page("Your Edifeye code", f"""<p style="margin:0 0 6px;font:600 12px/1 Arial,Helvetica,sans-serif;letter-spacing:2px;text-transform:uppercase;color:#F0A285">{eyebrow}</p>
 <h1 style="margin:0 0 14px;font:400 26px/1.25 Georgia,'Times New Roman',serif;color:#F1EFEA">Your code is ready</h1>
 <p style="margin:0 0 26px;font:400 15px/1.6 Arial,Helvetica,sans-serif;color:#bdbbb6">{action}</p>
 <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto 26px"><tr>{digits}</tr></table>
 <p style="margin:0;font:400 13px/1.6 Arial,Helvetica,sans-serif;color:#8f8d89">It expires in {minutes} minutes. If you did not ask for it, you can ignore this email; nothing happens until the code is used.</p>
-</td></tr>
-<tr><td style="padding:20px 4px 0;font:400 12px/1.6 Arial,Helvetica,sans-serif;color:#6f6d69">Edifeye turns floor plans into walkable 3D homes.</td></tr>
-</table></td></tr></table></body></html>"""
+""")
     return text, html
+
+
+def note_email(title: str, message: str, action: str, url: str, small: str) -> tuple[str, str]:
+    """(plain text, HTML) for a short message with one link."""
+    e = [escape(x) for x in (title, message, action, url, small)]
+    html = _page(e[0], f"""<h1 style="margin:0 0 14px;font:400 26px/1.25 Georgia,'Times New Roman',serif;color:#F1EFEA">{e[0]}</h1>
+<p style="margin:0 0 26px;font:400 15px/1.6 Arial,Helvetica,sans-serif;color:#bdbbb6">{e[1]}</p>
+<p style="margin:0 0 26px"><a href="{e[3]}" style="display:inline-block;padding:13px 24px;background:#F0A285;border-radius:10px;font:600 15px/1 Arial,Helvetica,sans-serif;color:#17181A;text-decoration:none">{e[2]}</a></p>
+<p style="margin:0;font:400 13px/1.6 Arial,Helvetica,sans-serif;color:#8f8d89">{e[4]}</p>
+""")
+    return f"{message}\n\n{action}: {url}\n\n{small}", html

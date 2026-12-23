@@ -47,7 +47,7 @@ COOKIE = "session"
 SESSION_DAYS = 30  # cookie lifetime; the server cuts a session idle for IDLE_DAYS
 IDLE_DAYS = 14
 MIN_PASSWORD = 10
-NOTICE_VERSION = "2026-12-18"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
+NOTICE_VERSION = "2026-12-23"  # privacy notice and terms; mirrors apps/web/src/lib/legal.ts
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")  # dot-free labels: no backtracking blow-up
 _hasher = PasswordHasher()
 # verified against when the email is unknown, so timing does not reveal whether it exists
@@ -287,6 +287,7 @@ class ProfileRequest(BaseModel):
     current_password: str | None = Field(None, max_length=1024)
     new_password: NewPassword = Field(None, min_length=MIN_PASSWORD, max_length=1024)
     code: str | None = Field(None, pattern=r"^\d{6}$")  # emailed code: re-auth for a first password
+    notify_email: bool = None  # optional emails, see api.notify
 
 
 class ReauthRequest(BaseModel):
@@ -314,6 +315,7 @@ def _user_out(u: UserRow) -> dict:
         "email": u.email,
         "display_name": u.display_name,
         "has_password": u.password_hash is not None,
+        "notify_email": u.notify_email,
         "consent_current": u.consent_version == NOTICE_VERSION,  # false: the web asks again (DPDP consent record)
     }
 
@@ -546,6 +548,8 @@ def update_profile(req: ProfileRequest, request: Request, user: CurrentUser):
             row.password_hash = _hasher.hash(req.new_password)
         if req.display_name is not None:
             row.display_name = req.display_name.strip()
+        if req.notify_email is not None:
+            row.notify_email = req.notify_email
         db.commit()
         return _user_out(row)
 
@@ -580,7 +584,7 @@ def configured_providers() -> dict[str, bool]:
     return {p: _creds(p) is not None for p in PROVIDERS}
 
 
-def _web_base() -> str:
+def web_base() -> str:
     return os.environ.get("WEB_BASE_URL", "http://localhost:3000").rstrip("/")
 
 
@@ -644,7 +648,7 @@ def providers():
 async def oauth_login(provider: str, request: Request, next: str | None = None):
     client = _client(provider)
     request.session["next"] = _safe_next(next)
-    redirect_uri = f"{_web_base()}/api/v1/auth/oauth/{provider}/callback"
+    redirect_uri = f"{web_base()}/api/v1/auth/oauth/{provider}/callback"
     return await client.authorize_redirect(request, redirect_uri)
 
 
