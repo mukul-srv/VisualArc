@@ -177,6 +177,8 @@ class CheckThresholds:
     )
     letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
     machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
+    # iWALL4=iWALL1, one name set to another: a rule of a parametric drawing, not a length. d1=1500 does state one.
+    constraint_pattern: str = r"^\s*[^\W\d]\w*\s*=\s*[^\W\d]\w*\s*$"
     service_words: tuple[str, ...] = ("EQUIPMENT", "MECHANICAL", "ELECTRICAL")  # harmless as a layer; alone in a label they name a room
     note_reach_mm: float = 1200.0  # a note such as SLIDING DOOR stands this close to what it names
     # Scale
@@ -192,6 +194,11 @@ class CheckThresholds:
     door_gap_mm: float = 1200.0  # a door gap this wide leaves such a space closed
     pair_joined_min_mm: float = 1000.0  # the same where the line starts at a wall that was built
     sill_mm: float = 300.0  # the sill or the opened sash of a window reaches this far from its wall
+    # Whole words of a layer that holds another view of the building; quiet only where it lies beside the plan
+    view_words: tuple[str, ...] = ("ELEV", "ELEVATION", "ELEVATIONS", "SECT", "SECTION", "SECTIONS", "DETL", "DETAIL", "DETAILS")
+    view_reach_mm: float = 3000.0  # the caption of such a view stands this near its lines
+    # Electrical, mechanical and plumbing sheets (US National CAD Standard: the first letter names the discipline)
+    service_layer_pattern: str = r"^[EMP]-"
     axis_linetypes: tuple[str, ...] = ("*CENTER*", "*DASHDOT*", "*DASH_DOT*", "*MITTE*", "*EIXO*")
     # Words of a layer or block name that say its lines are no part of the building: (what they are, how such a word starts,
     # whole words). Everything else that the model does not show is reported (`drawn_not_used`). A short word stands only as a
@@ -210,6 +217,10 @@ class CheckThresholds:
          ("AXIS", "AXES", "ACHSE", "ACHSEN", "EIXO", "EJE", "ОСИ", "GRID", "GRIDLINE", "NOTE", "TEXT", "TAG", "COTA", "SECTION",
           "BORDER", "SHEET", "LOGO", "NORTH", "SITE", "KERB", "CURB", "ROAD", "PLOT", "PROPERTY")),
     )
+    # Whole words of a label on a piece of furniture; as a layer name some mean something else (ARM: reinforcement)
+    furniture_words: tuple[str, ...] = (
+        "SHELF", "SHELVES", "BENCH", "BOOKCASE", "CABINET", "CUPBOARD", "MESA", "ESTANTE", "BIRÔ", "BANCADA", "ARM", "ARMÁRIO", "ARMARIO",
+        "TISCH", "SCHRANK", "REGAL")
     building_words: tuple[str, ...] = ("HOUSE", "BLOCK")  # whole words that outweigh a short harmless one: SITE-HOUSE, not TITLE-BLOCK
     # What looks like a building on a layer of notes or furniture
     column_mm: tuple[float, float] = (150.0, 800.0)  # sides of a closed solid that may be a column or a pier
@@ -246,7 +257,7 @@ class CheckThresholds:
         "elevation_defaulted", "ceiling_height_defaulted", "ceiling_above_walls", "walls_above_ceiling", "wall_height_defaulted",
         "wall_height_below_standard", "slab_thickness_defaulted", "opening_dimension_defaulted", "opening_detail_skipped",
         "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed",
-        "facade_entrance_inferred", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
+        "facade_entrance_inferred", "facade_entrance_no_room", "facade_canopy_skipped", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
         # what the check compares itself, on its own evidence
         "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred",
         "floor_boundary_not_inferred", "unpaired_segment", "noise_segments_skipped", "overlapping_wall_lines", "wall_gap_healed",
@@ -254,7 +265,7 @@ class CheckThresholds:
         "arc_tessellated", "arc_treated_straight", "arc_unpaired", "block_exploded", "block_element_inferred", "block_symbol_recognised",
         "opening_from_block", "opening_cut_into_wall", "unmarked_gap_bridged", "opening_symbol_ignored", "window_from_inner_lines",
         "door_swing_not_found", "room_name_defaulted", "room_names_from_text", "room_label_unplaced", "room_name_ambiguous",
-        "dimension_text_unreadable", "dimension_unit_interpreted",
+        "dimension_text_unreadable", "dimension_unit_interpreted", "units_corrected",
         # nothing of the plan is lost
         "duplicates_counted_once", "hidden_content_not_built", "cad_tags_ignored", "degenerate_segment",
         # the user's own choice

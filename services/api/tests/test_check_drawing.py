@@ -13,7 +13,7 @@ from shapely.geometry import Polygon, box
 from api.engine import check_drawing as cd
 from api.engine.adapters.dxf import reader
 from api.engine.adapters.dxf.split import FloorScope
-from api.engine.canonical.model import Column, Issue
+from api.engine.canonical.model import Column, Issue, SourceRef
 from api.engine.edits import EditsRequest
 from api.engine.geometry2d import union
 from api.engine.settings import CHECK
@@ -395,7 +395,8 @@ def test_walls_outside_the_chosen_floor_are_reported(read):
         "opening_exceeds_wall_height", "invalid_opening_marker", "wall_layers_hidden", "plan_only_in_paper_space", "units_conflict",
         "units_implausible", "invalid_floor_boundary", "hidden_walls_built", "plan_read_from_paper", "units_inferred",
         "floor_boundary_repaired", "layer_states_separated", "a_code_of_tomorrow")),
-    *((c, "checked") for c in ("cad_tags_ignored", "unmapped_layer", "roof_type_unknown", "units_user_provided")),
+    *((c, "checked") for c in ("cad_tags_ignored", "unmapped_layer", "roof_type_unknown", "units_user_provided",
+                                    "units_corrected", "facade_canopy_skipped", "facade_entrance_no_room")),
 ])
 def test_a_doubt_of_the_reader_keeps_the_model_from_checked(read, monkeypatch, code, status):
     real = cd.check_drawing
@@ -1343,3 +1344,239 @@ def test_a_closed_stretch_beside_a_corner_passage_is_still_reported(read):
     doc.modelspace().add_solid([(4000, T), (4100, T), (4000, 1100), (4100, 1100)], dxfattribs={"layer": "A-WALL"})
     p = read(doc)
     assert p.check.status == "to_check" and "closed_stretch_in_wall" in _codes(p)
+
+
+# ---- what the check settles itself, and beside each the model that is wrong at that spot -----------------------------------
+def _noted(monkeypatch, code, *lines):
+    """The reader gives one more note, about these objects of the drawing."""
+    real, refs = cd.check_drawing, [SourceRef(layer=e.dxf.layer, entity_handle=e.dxf.handle) for e in lines]
+    note = Issue(code=code, severity="warning", message="planted", sources=refs)
+    monkeypatch.setattr(reader, "check_drawing", lambda *a, issues, **k: real(*a, issues=[*issues, note], **k))
+
+
+def _messages(p):
+    return [f.message for f in p.check.findings]
+
+
+def _doubted(p, *lines):
+    """Whether a finding points at one of these objects."""
+    return bool({e.dxf.handle for e in lines} & {r.entity_handle for f in p.check.findings for r in f.sources})
+
+
+def _wrong(monkeypatch, alter):
+    """The model of the drawing, changed after it was read; the notes stay."""
+    real = reader.check_drawing
+    monkeypatch.setattr(reader, "check_drawing", lambda doc, floor, **k: real(doc, floor.model_copy(update=alter(floor)), **k))
+
+
+def _text(doc, text, at, layer="A-ANNO-TEXT"):
+    doc.modelspace().add_text(text, height=150, dxfattribs={"layer": layer}).set_placement(at)
+
+
+@pytest.mark.parametrize("alter", [_with(lambda o: {"kind": "window"}), _span(0, 400), _span(300, 300)])
+def test_a_note_on_a_door_read_from_its_symbol_is_settled_by_the_same_door(read, monkeypatch, alter):
+    doc = _draw()
+    marks = [e for e in doc.modelspace() if e.dxf.layer == "A-DOOR"]
+    _noted(monkeypatch, "opening_from_symbol", *marks)
+    assert read(doc).check.status == "checked"
+    _wrong(monkeypatch, alter)
+    assert _doubted(read(doc), *marks)
+
+
+def test_a_note_on_an_open_passage_is_settled_by_the_same_gap(read, monkeypatch):
+    doc = _draw(door_layer="A-AREA")
+    marks = [e for e in doc.modelspace() if e.dxf.layer == "A-WALL" and e.dxf.start.x == 4000]
+    _noted(monkeypatch, "opening_from_symbol", *marks)
+    passage = _with(lambda o: {"kind": "opening"})
+    _wrong(monkeypatch, passage)
+    assert not _doubted(read(doc), *marks)
+    _wrong(monkeypatch, _with(lambda o: {"span": o.span.model_copy(update={"end": (o.span.end[0], o.span.end[1] + 400)})}, "opening"))
+    assert _doubted(read(doc), *marks)
+
+
+def test_a_note_on_short_lines_is_settled_only_at_the_end_of_a_wall(read, monkeypatch):
+    doc = _draw()
+    jambs = [e for e in doc.modelspace().query("LINE") if e.dxf.layer == "A-WALL" and (e.dxf.end - e.dxf.start).magnitude < 150]
+    _noted(monkeypatch, "short_cross_pair_unexplained", *jambs)
+    assert len(jambs) == 2 and read(doc).check.status == "checked"
+    alone = [doc.modelspace().add_line((x, 2000), (x, 2100), dxfattribs={"layer": "A-WALL"}) for x in (5000, 5150)]
+    _noted(monkeypatch, "short_cross_pair_unexplained", *alone)
+    assert _doubted(read(doc), *alone)
+
+
+@pytest.mark.parametrize(("closed", "x1", "settled"), [(True, 5500, True), (False, 5500, False), (True, 6800, False)])
+def test_a_note_on_a_loose_wall_end_is_settled_where_it_is_drawn_closed(read, monkeypatch, closed, x1, settled):
+    doc = _with_partition("A-WALL", x1=x1)  # at 6800 the outer wall stands ahead, as far away as a door is wide
+    msp = doc.modelspace()
+    lines = [msp[-1], msp[-2]]
+    if closed:
+        msp.add_line((x1, 1000), (x1, 1100), dxfattribs={"layer": "A-WALL"})
+    _noted(monkeypatch, "room_outline_open", *lines)
+    assert _doubted(read(doc), *lines) is not settled
+
+
+def test_a_rule_between_two_names_is_no_stated_length(read):
+    doc = _draw()
+    _dimension(doc, (0, H + 900), (W, H + 900), f"iWALL{W * 3 // 4}=iWALL1")
+    assert read(doc).check.status == "checked"
+    _dimension(doc, (0, H + 1800), (W, H + 1800), "d1=9000")
+    assert "dimension_differs" in _codes(read(doc))
+
+
+@pytest.mark.parametrize("layer", ["A-ELEV", "A-SECT", "A-DETL"])
+def test_another_view_of_the_house_is_quiet_beside_the_plan_only(read, layer):
+    def draw(x):
+        doc = _draw()
+        for dx, dy, w in ((0, 0, 3000), (0, 100, 3000), (400, 300, 700), (400, 400, 700)):
+            doc.modelspace().add_line((x + dx, 1200 + dy), (x + dx + w, 1200 + dy), dxfattribs={"layer": layer})
+        _text(doc, "LAP SIDING", (x + 400, 1700))
+        return doc
+    assert read(draw(20000)).check.status == "checked"
+    assert _codes(read(draw(4400))) & {"drawn_not_used", "wall_like_lines_unread"}
+
+
+@pytest.mark.parametrize(("layer", "status"), [("E-TRAY", "checked"), ("TRAY", "to_check"), ("E-WALL", "to_check")])
+def test_lines_of_a_service_sheet_are_quiet_but_not_an_unknown_layer(read, layer, status):
+    doc = _draw()
+    for y in (1000, 1100):
+        _line(doc, (4700, y), (7000, y), layer)
+    assert read(doc).check.status == status
+    from_a_wall = _codes(read(_with_partition(layer, x1=7000)))  # there it may be a wall, whatever its layer says
+    assert "wall_like_lines_unread" in from_a_wall
+
+
+@pytest.mark.parametrize(("text", "layer", "found"), [
+    ("ATELIER", "A-ANNO-TEXT", True), ("MESA", "A-ANNO-TEXT", False), ("TRAY A", "E-TRAY", False), ("TRAY A", "A-ANNO-TEXT", True)])
+def test_only_a_text_that_can_name_a_room_is_a_second_room(read, text, layer, found):
+    doc = _draw()
+    _text(doc, text, (1500, 1200), layer)
+    assert ("rooms_joined" in _codes(read(doc))) is found
+
+
+# ---- symbols drawn another way ---------------------------------------------------------------------------------------------
+def _framed(doc, x=4050, y=2450, turn=90, leaf=840, frame=980, layer="Openings", name="DOOR"):
+    """A door block as CAD programs draw it: a frame in the middle of the wall, longer than the leaf, on a layer without a kind."""
+    if name not in doc.blocks:
+        b, (f, n), at = doc.blocks.new(name), (frame / 2, leaf / 2), {"layer": layer}
+        for v in (-40, -15, 15, 40):
+            b.add_line((-f, v), (f, v), dxfattribs=at)
+        for u in (-f, f):
+            b.add_line((u, -40), (u, 40), dxfattribs=at)
+        b.add_line((-n, 0), (-n, -leaf), dxfattribs=at)
+        b.add_arc((-n, 0), leaf, 270, 0, dxfattribs=at)
+    doc.modelspace().add_blockref(name, (x, y), dxfattribs={"layer": layer, "rotation": turn})
+    return doc
+
+
+def _axes(doc, layer="Lines"):
+    """Lines in the middle of the walls, from wall to wall through the doors and windows; the last one stops on its way."""
+    for a, b in (((100, 100), (4050, 100)), ((4050, 100), (W - 100, 100)), ((100, H - 100), (4050, H - 100)), ((100, 100), (100, H - 100)),
+                 ((W - 100, 100), (W - 100, H - 100)), ((4050, 100), (4050, H - 100)), ((4050, H - 100), (6500, H - 100))):
+        _line(doc, a, b, layer)
+    return doc
+
+
+def _faces_drawn_on(doc, y0=1960, y1=2940):
+    """The wall lines run on through the door, with a line across at both ends of its frame."""
+    for x in (4000, 4100):
+        _line(doc, (x, T), (x, H - T), "A-WALL")
+    for y in (y0, y1):
+        _line(doc, (4000, y), (4100, y), "A-WALL")
+    return doc
+
+
+def test_wall_axes_through_the_openings_are_no_glass(read):
+    doc = _axes(_draw())
+    assert read(doc).check.findings == []
+    assert "symbol_without_opening" in _codes(read(doc, alter=_unopened))
+    glass = _draw(door=None)  # on the same layer, and only as long as a window
+    for x in (4030, 4070):
+        _line(glass, (x, 2000), (x, 2900), "Lines")
+    assert "symbol_without_opening" in _codes(read(_axes(glass)))
+
+
+def test_lines_across_a_wall_at_the_frame_of_its_door_are_no_second_door(read):
+    marked = _draw(door=(2030, 2870))
+    doc = _framed(_faces_drawn_on(_draw(door=None)))
+    p = read(marked, drawn=doc)
+    assert not _codes(p) & {"closed_stretch_in_wall", "opening_size_differs", "symbol_without_opening"}, _messages(p)
+    assert "symbol_without_opening" in _codes(read(marked, drawn=doc, alter=_unopened))
+    bare = _faces_drawn_on(_draw(door=None))  # the same lines without a door in them
+    assert "closed_stretch_in_wall" in _codes(read(_draw(door=None), drawn=bare))
+    _faces_drawn_on(doc, 3400, 4300)  # and next to a door that is right
+    assert _near(read(marked, drawn=doc), "closed_stretch_in_wall", 4050, 3850)
+
+
+def test_a_corner_door_stands_in_the_wall_its_frame_is_drawn_in(read):
+    marked = _draw(door=(270, 1110))
+    doc = _framed(_faces_drawn_on(_draw(door=None), 200, 1180), y=690)
+    assert not _codes(read(marked, drawn=doc)) & {"symbol_without_opening", "opening_without_symbol", "opening_place_unsure"}
+    other = _framed(_draw(door=None), x=4690, y=100, turn=0)  # the frame in the outer wall
+    assert "symbol_without_opening" in _codes(read(marked, drawn=other))
+
+
+def test_two_window_blocks_side_by_side_are_two_windows(read):
+    def draw(*spans):
+        doc = _draw(window=None)
+        for n, (a, b) in enumerate(spans):
+            block = doc.blocks.new(f"W{n}")
+            for v in (70, 90, 110, 130):
+                block.add_line((a, v), (b, v), dxfattribs={"layer": "Openings"})
+            doc.modelspace().add_blockref(f"W{n}", (0, 0), dxfattribs={"layer": "Openings"})
+        return doc
+    one = _floor(read(_draw())).openings
+    window = next(o for o in one if o.kind == "window")
+    span = lambda a, b: window.model_copy(update={"id": f"w{a}", "span": window.span.model_copy(update={"start": (a, 100), "end": (b, 100)})})
+    model = lambda *spans: lambda f: {"openings": [*(o for o in f.openings if o.kind == "door"), *(span(*s) for s in spans)]}
+    doc = draw((1000, 2000), (2011, 3000))
+    found = {"symbol_without_opening", "opening_without_symbol", "opening_size_differs"}
+    assert not _codes(read(doc, alter=model((1000, 2000), (2011, 3000)))) & found
+    assert _codes(read(doc, alter=model((1000, 3000)))) & found
+    assert _codes(read(doc, alter=model((1000, 2000)))) & found
+    assert not _codes(read(draw((1000, 2000), (2000, 3000)), alter=model((1000, 3000)))) & found  # panels that touch are one
+
+
+def test_glass_from_side_to_side_is_a_window_where_doors_have_a_leaf(read):
+    def draw(*panes):
+        doc = _hung(_draw(window_layer="A-AREA", door_layer="A-AREA"), layer="Esquadria")
+        for y, a, b in panes:
+            _line(doc, (a, y), (b, y), "Esquadria")
+        return doc
+    glass, panels = [(y, 1000, 2500) for y in (60, 90, 110, 140)], [(80, 1000, 1800), (120, 1700, 2500)]
+    built = _draw()
+    assert not _near(read(built, drawn=draw(*glass)), "opening_type_differs", 1750, 100)
+    door = _with(lambda o: {"kind": "door"}, "window")
+    assert _near(read(built, drawn=draw(*glass), alter=door), "opening_type_differs", 1750, 100)
+    assert _near(read(built, drawn=draw(*panels)), "opening_type_differs", 1750, 100)  # sliding panels: door or window
+
+
+def test_a_sliding_door_drawn_open_is_at_the_gap_it_fills(read):
+    def draw(length):
+        doc = _draw(door_layer="A-AREA")
+        _pline(doc, _box(4115, 2900, 4145, 2900 + length), "Esquadria", close=True)
+        return doc
+    built, found = _draw(), {"symbol_without_opening", "opening_without_symbol", "drawn_not_used"}
+    assert not _codes(read(built, drawn=draw(900))) & found
+    assert "symbol_without_opening" in _codes(read(built, drawn=draw(900), alter=_unopened))
+    assert _codes(read(built, drawn=draw(1400))) & found  # a panel that does not fill the gap
+
+
+def test_a_leaf_in_a_frame_is_narrower_than_its_gap(read):
+    doc = _hung(_draw(door_layer="A-AREA"), leaf=790, y0=2060)
+    assert "opening_size_differs" not in _codes(read(_draw(), drawn=doc))
+    assert "opening_size_differs" in _codes(read(_draw(), drawn=doc, alter=_span(0, 60)))  # wider than the gap
+
+
+def test_the_face_of_the_next_wall_is_no_glass(read):
+    """A thin wall goes on where a thick one ends; its face lies in the line of the thick one's middle."""
+    thick = _wall(_floor(read(_draw())), (4100, 1050), (5500, 1050), 300, "thick")
+    thin = thick.model_copy(update={"id": "thin", "centreline": thick.centreline.model_copy(update={"start": (5500, 1100), "end": (W - T, 1100)}),
+                                    "thickness": thick.thickness.model_copy(update={"value": 100})})
+    doc = _draw()
+    for y, a, b in ((900, 4100, 5500), (1200, 4100, 5500), (1050, 5400, W - T), (1150, 5500, W - T)):
+        _line(doc, (a, y), (b, y), "A-WALL")
+    walls = lambda f: {"walls": [*f.walls, thick, thin]}
+    assert "symbol_without_opening" not in _codes(read(_draw(), drawn=doc, alter=walls))
+    _line(doc, (4400, 1050), (5300, 1050), "A-WALL")
+    _line(doc, (4400, 1100), (5300, 1100), "A-WALL")
+    assert _near(read(_draw(), drawn=doc, alter=walls), "symbol_without_opening", 4850, 1075)
