@@ -6,7 +6,7 @@ A layer or block name is not needed; it only decides between a sliding door and 
 
 import math
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import ezdxf
 from ezdxf.path import make_path
@@ -39,6 +39,7 @@ class Host:
     solid: list[tuple[float, float]] = field(default_factory=list)
     drawn: list[tuple[float, float, FoundOpening]] = field(default_factory=list)  # openings a drawn marker made: they stay
     bridged: list[tuple[float, float, FoundOpening | None]] = field(default_factory=list)  # gaps with no marker
+    cut: list[tuple[float, float]] = field(default_factory=list)  # what crossing walls or corners leave of a gap
     corners: list[tuple[float, float]] = field(default_factory=list)  # from an end of the wall to the wall that crosses it
     faces: list[float] = field(default_factory=list)  # where its drawn face lines end: past the wall at an outer corner
     pieces: list[tuple[float, float, "Host"]] = field(default_factory=list)  # each wall on the line, as it was read
@@ -60,6 +61,7 @@ class Found:
     hi: float
     refs: tuple[SourceRef, ...]
     why: str
+    run: tuple[float, float] | None = None  # how far the wall is run on for it, when that is more than the opening
 
 
 def collect(entities, mm, settings: Settings) -> tuple[list[Segment], list[Swing]]:
@@ -159,12 +161,25 @@ def hosts(walls: Sequence[PairedWall], openings: Sequence[FoundOpening], junctio
                 if (found := _beyond(h, sign, end, solids, tree, settings)) is None:
                     continue
                 a, b, met = found
-                if met in own[n] and min(abs(a - end), abs(b - end)) <= slack:
-                    if sign > 0:  # each gap once
+                if met in own[n]:
+                    if sign < 0:  # each gap once
+                        continue
+                    back = _beyond(h, -1, b, solids, tree, settings)
+                    top = back[1] if back else b
+                    if a - end <= slack and b - top <= slack and not _joined(h, a, b, solids, tree, own[n], slack):
                         h.bridged.append((a, b, None))
+                    elif top - a >= settings.symbol_width_mm[0]:
+                        h.cut.append((a, top))
                 elif not any(abs(a - x) + abs(b - y) <= slack for x, y in h.corners):
                     h.corners.append((a, b))
     return out
+
+
+def _joined(h: Host, lo: float, hi: float, solids: list[Polygon], tree: STRtree, own: range, slack: float) -> bool:
+    """Another wall lies against a side of the gap or reaches into it, so the gap is no plain break of one wall."""
+    lo, hi, v = lo + 2 * slack, hi - 2 * slack, h.half + slack / 2  # over the side, so that a wall against it is met
+    strip = Polygon([h.world(*p) for p in ((lo, -v), (hi, -v), (hi, v), (lo, v))])
+    return any(solids[i].intersection(strip).length > slack for i in tree.query(strip, predicate="intersects") if i not in own)
 
 
 def _beyond(h: Host, sign: int, end: float, solids: list[Polygon], tree: STRtree, settings: Settings
@@ -384,7 +399,7 @@ def _marker(h: Host, f: Found, how: str, settings: Settings) -> tuple[Marker, li
     ref = f.refs[0]
     return (Marker(f.kind, ref, (min(xs), min(ys), max(xs), max(ys)), inferred=True, quad=tuple(pts) if turned else None,
                    placed=how != "gap"),
-            [Segment(ref.entity_handle, ref.layer, *(h.world(s, v) for s in (lo, hi))) for v in (-h.half, h.half)]
+            [Segment(ref.entity_handle, ref.layer, *(h.world(s, v) for s in f.run or (lo, hi))) for v in (-h.half, h.half)]
             if how in ("corner", "facing") else [])
 
 
@@ -443,6 +458,14 @@ def _edges(h: Host, lo: float, hi: float, near, walls: set[str], settings: Setti
     return tuple(f[0][3] for f in runs) if whole else ()
 
 
+def _dashed(h: Host, lo: float, hi: float, near, settings: Settings) -> bool:
+    """Both faces are drawn on in dashes (`symbol_dashes`): a wall that is only above."""
+    slack, (least, share) = settings.role_face_tolerance_mm, settings.symbol_dashes
+    faces = [_merged([(p[0], q[0]) for _, p, q in near if _parallel(p, q, slack) and abs(p[1] - v) <= slack
+                      and lo - slack <= p[0] and q[0] <= hi + slack], slack) for v in (-h.half, h.half)]
+    return all(len(f) >= least and sum(b - a for a, b in f) <= (hi - lo) * share for f in faces)
+
+
 def _fills(a: float, b: float, lo: float, hi: float, settings: Settings) -> bool:
     reach = settings.symbol_reach_mm
     return a >= lo - reach and b <= hi + reach and b - a >= (hi - lo) * (1 - 2 * settings.block_rel_tolerance)
@@ -455,6 +478,8 @@ def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, spans, walls: set[str]
         if _fills(a, b, lo, hi, settings):
             return Found("door", lo, hi, tuple(x.ref for x in arcs), "swing arc")
     near = lines.near(h, lo - reach, hi + reach, reach)
+    if _dashed(h, lo, hi, near, settings) and (found := _passage(h, lo, hi, near, walls, settings)):
+        return found  # whatever line runs down its middle is the wall's axis, not glass
     if panels := _panels(h, lo, hi, near, settings):
         return Found("window" if _named_window(panels, settings) else "door", lo, hi, tuple(panels), "sliding panel")
     glass = _gap_glass(h, lo, hi, near, settings)
@@ -477,6 +502,16 @@ def _beside(h: Host, lines: _Lines, spans, settings: Settings) -> list[Found]:
             out += [Found("door", l, r, tuple(x.ref for x in arcs), "swing arc") for a, b, arcs in spans
                     if r - l >= settings.door_leaf_mm[0] and _fills(a, b, l, r, settings) and b - a >= r - l - reach]
     return out
+
+
+def _jambs(h: Host, lo: float, hi: float, lines: _Lines, walls: set[str], settings: Settings) -> tuple[float, float]:
+    """The free part of a gap: a wall line across the whole thickness near an end of it is where the opening starts."""
+    slack, most = settings.role_face_tolerance_mm, settings.wall_thickness_max_mm
+    at = [(p[0] + q[0]) / 2 for s, p, q in lines.near(h, lo, hi, 0.0) if s.handle in walls and abs(p[0] - q[0]) <= slack
+          and min(p[1], q[1]) <= slack - h.half and max(p[1], q[1]) >= h.half - slack]
+    a = max([lo, *(x for x in at if lo < x <= lo + most)])
+    b = min([hi, *(x for x in at if hi - most <= x < hi)])
+    return (a, b) if b - a >= settings.symbol_width_mm[0] else (lo, hi)
 
 
 def _inside(lo: float, hi: float, spans: Sequence[tuple[float, float]], slack: float) -> bool:
@@ -508,6 +543,10 @@ def read_symbols(
         for found in _beside(h, index, spans, settings):
             placed.append((h, found, "beside"))
             used |= {a for a in swings if a.ref in found.refs}
+        for lo, hi in h.cut:
+            if found := _in_gap(h, *_jambs(h, lo, hi, index, walls, settings), index, spans, walls, settings):
+                placed.append((h, replace(found, run=(lo, hi)), "corner"))
+                used |= {a for a in swings if a.ref in found.refs}
         for lo, hi in h.corners:
             if found := _in_corner(h, lo, hi, index, spans, walls, settings):
                 placed.append((h, found, "corner"))

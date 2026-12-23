@@ -363,6 +363,7 @@ def test_defaults_match_document_08():
         "symbol_arc_min_points": 6,
         "symbol_panel_mm": (10.0, 60.0),
         "symbol_slider_door_mm": 1700.0,
+        "symbol_dashes": (3, 0.8),
         "symbol_panel_share": (0.35, 1.1, 0.2, 0.75),
     }
     with pytest.raises(dataclasses.FrozenInstanceError):

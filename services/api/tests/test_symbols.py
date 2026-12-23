@@ -124,6 +124,10 @@ def _beside_stub(*spans):
     return _both(_stub, lambda pen: pen.line(*spans))
 
 
+def _dashes(lo, hi, dash=100, step=150):
+    return lambda pen: pen.line(*((x, y, x + dash, y) for y in (0, 200) for x in range(lo, hi, step)))
+
+
 def _on(layer, draw):
     """`draw` on another layer than the symbols."""
     def on(pen):
@@ -131,6 +135,11 @@ def _on(layer, draw):
         draw(pen)
         pen.layer = was
     return on
+
+
+def _wall_on_the_gap(pen):
+    """An inner wall that comes down against the right end of the gap."""
+    _on("A-WALL", lambda q: q.line((2800, 4800, 2800, 200), (2900, 4800, 2900, 200)))(pen)
 
 
 def _facing(overlap):
@@ -160,12 +169,18 @@ CASES = {
     "passage with its edges dashed": (
         [(2000, 3200)], lambda pen: pen.line(*((x, y, x + 100, y) for y in (0, 200) for x in range(2000, 3200, 150))),
         _low("door", 2000, 3200)),
+    "passage with its edges dashed and the wall's axis": (
+        [(2000, 3200)], _both(_dashes(2000, 3200), lambda pen: pen.line((2000, 100, 3200, 100))), _low("door", 2000, 3200)),
     "glass between the drawn edges of a window": (
         [(2000, 3200)], lambda pen: pen.line(*((2000, y, 3200, y) for y in (0, 100, 200))), _low("window", 2000, 3200)),
     "edges drawn on a window layer": (
         [(2000, 3200)], _on("WINDOW FRAME", lambda pen: pen.line((2000, 0, 3200, 0), (2000, 200, 3200, 200))),
         _low("window", 2000, 3200)),
     "garage door in a gap": ([(2000, 4500)], _swing(2000, 2500), _low("door", 2000, 4500)),
+    "swing in a gap with a wall against it": ([GAP], _both(_wall_on_the_gap, _swing(2000, 900)), _low("door", *GAP)),
+    "swing up to a wall line across the gap": (
+        [(2000, 3000)], _both(_wall_on_the_gap, _on("A-WALL", lambda pen: pen.line((2900, 0, 2900, 200))), _swing(2000, 900)),
+        _low("door", *GAP)),
     "swing between two walls that face each other": ([], _facing(100), [("door", 3050, 1300, 3050, 2200)]),
     "door between a wall's end and the wall across": (
         [], _both(_stub, lambda pen: (pen.arc(3000, 200, 1000, 90, 180), pen.line((3000, 200, 2000, 200)))),
@@ -237,6 +252,8 @@ def test_an_empty_gap_is_no_symbol(tmp_path, turn):
 
 ONLY_A_GAP = {
     "large swing narrower than the gap": ([(2000, 5000)], _swing(2000, 2500)),
+    "wall against the gap": ([GAP], _wall_on_the_gap),
+    "wall line across the middle of a gap": ([(2000, 4000)], _both(_wall_on_the_gap, _on("A-WALL", lambda pen: pen.line((3400, 0, 3400, 200))))),
 }
 
 
