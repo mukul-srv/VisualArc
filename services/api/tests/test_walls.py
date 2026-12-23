@@ -4,7 +4,7 @@ import pytest
 from shapely.geometry import Point, Polygon
 
 from api.engine.geometry2d.roofs import wall_outlines
-from api.engine.geometry2d.walls import Segment, find_junctions, pair_walls
+from api.engine.geometry2d.walls import Segment, find_junctions, level_lines, pair_walls
 from api.engine.settings import DEFAULTS
 
 
@@ -409,3 +409,20 @@ def test_a_thick_corner_of_a_closed_wall_outline_is_filled_but_not_the_void_in_i
     void = _ring_lines((400, 400), (600, 400), (600, 600), (400, 600))
     junctions, _ = find_junctions(segs(*outline, *void), walls)
     assert _filled(junctions, 900, 900) and not _filled(junctions, 500, 500)
+
+
+def test_lines_a_hair_off_their_axis_are_read_on_that_of_the_straight_line_they_go_on_from():
+    got = level_lines(segs(((0, 0), (0, 3000)), ((0, 3900), (0.4, 5000)), ((200, 0), (200.4, 5000)), ((0, 0), (900, 0))), DEFAULTS)
+    assert [(s.start, s.end) for s in got] == [
+        ((0, 0), (0, 3000)), ((0, 3900), (0, 5000)), ((200.2, 0), (200.2, 5000)), ((0, 0), (900, 0))]
+
+
+def test_a_wall_that_drifts_further_piece_by_piece_stays_as_drawn():
+    # moved one by one the pieces would come apart, and with one face moved the wall would be read wrong
+    drift = [((x + 0.9 * i, 2000 * i), (x + 0.9 * (i + 1), 2000 * (i + 1))) for x in (0, 200) for i in range(3)]
+    lines = segs(*drift, ((500, 0), (500.4, 5000)))
+    assert level_lines(lines, DEFAULTS) == lines
+    # but round-off is still taken away
+    lines = segs(((0, 0), (0.005, 3000)), ((3000, 0), (3000, 900)), ((500, 5000), (4000, 5000.9)), ((4000, 5000.9), (8000, 5001.8)), ((8000, 5001.8), (12000, 5002.7)))
+    got = level_lines(lines, DEFAULTS)
+    assert got[0].start[0] == got[0].end[0] and got[1:] == lines[1:]

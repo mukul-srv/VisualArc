@@ -115,6 +115,7 @@ from api.engine.geometry2d.walls import (
     drawn_outlines,
     find_junctions,
     heal_gaps,
+    level_lines,
     pair_walls,
     rotate,
 )
@@ -1428,6 +1429,7 @@ def read_dxf(
     issues += auto_read_issue(edits)
 
     def resolve(segs, mks):
+        segments = level_lines(segments, settings)
         segs, iss = cut_walls_at_markers(segs, [m for m in mks if m.quad is None], settings)
         segs, turned = cut_walls_at_turned_markers(segs, mks, settings)
         segs, healed = heal_gaps(segs, mks, settings)

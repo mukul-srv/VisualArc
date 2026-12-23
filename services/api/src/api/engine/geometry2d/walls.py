@@ -84,6 +84,39 @@ def rotate(p: Point2, angle: float) -> Point2:
     return (p[0] * c - p[1] * s, p[0] * s + p[1] * c)
 
 
+def level_lines(segments: list[Segment], settings: Settings) -> list[Segment]:
+    """Wall lines off their axis by no more than the drawing slack, read on it: a hair off, they would be a direction
+    apart from the walls in line with them. All the lines such ones run through go onto one coordinate: that of the
+    longest straight one, else the middle. Nothing moves by more than the slack, and when lines of one axis drift
+    further all of them stay (a wall with one face moved is read wrong), but for what is only round-off."""
+    tol, near = settings.tolerance_mm, math.radians(settings.diagonal_angle_tol_deg)
+    for i in (0, 1):  # the coordinate which should not change: x of an upright line, y of a level one
+        for slack in (settings.diagonal_tol_mm, settings.round_off_mm):
+            runs: list[list[tuple[float, float, Segment]]] = []
+            top = -math.inf
+            for lo, hi, s in sorted(((*sorted((s.start[i], s.end[i])), s) for s in segments), key=lambda r: r[:2]):
+                if hi - lo > max(tol, near * abs(s.start[1 - i] - s.end[1 - i])) or slack == settings.round_off_mm < hi - lo:
+                    continue
+                if lo > top + tol:
+                    runs.append([])
+                    top = hi
+                runs[-1].append((lo, hi, s))
+                top = max(top, hi)
+            to: dict[float, float] = {}
+            for run in runs:
+                if any(b - a > tol for a, b, _ in run):
+                    c = max(((math.dist(s.start, s.end), a) for a, b, s in run if b - a <= tol),
+                            default=(0, (run[0][0] + max(b for _, b, _ in run)) / 2))[1]
+                    to |= {p[i]: c for _, _, s in run for p in (s.start, s.end)}
+            if all(abs(a - b) <= slack for a, b in to.items()):
+                break
+        else:
+            continue
+        ends = [[(to.get(p[0], p[0]), p[1]) if i == 0 else (p[0], to.get(p[1], p[1])) for p in (s.start, s.end)] for s in segments]
+        segments = [s if (a, b) == (s.start, s.end) else replace(s, start=a, end=b) for s, (a, b) in zip(segments, ends, strict=True)]
+    return segments
+
+
 def skewed_groups(segments: list[Segment], settings: Settings) -> tuple[list[Segment], list[tuple[float, list[Segment]]]]:
     """Split off the wall lines that are neither horizontal nor vertical (within tolerance_mm) and group them
     by direction: [(angle in radians, [segments])]. Lines a few mm off their axis are a direction too: they keep

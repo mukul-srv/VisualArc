@@ -248,6 +248,7 @@ def test_defaults_match_document_08():
         "diagonal_walls": True,
         "diagonal_angle_tol_deg": 0.05,
         "diagonal_tol_mm": 1.0,
+        "round_off_mm": 0.01,
         "arc_chord_sagitta_mm": 5.0,
         "arc_max_chords": 128,
         "arc_max_radius_mm": 1e9,

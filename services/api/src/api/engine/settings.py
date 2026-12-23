@@ -622,6 +622,7 @@ class Settings:
     diagonal_walls: bool = True
     diagonal_angle_tol_deg: float = 0.05
     diagonal_tol_mm: float = 1.0
+    round_off_mm: float = 0.01  # a line this little off its axis is straight: the drawing program rounded its ends
 
     # Curved walls: a wall-layer ARC, CIRCLE or bulged LWPOLYLINE segment is cut into straight chords (each a
     # normal wall line, so every diagonal-wall rule applies). Chord count per arc = fewest chords whose sagitta
