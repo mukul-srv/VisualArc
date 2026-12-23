@@ -81,6 +81,17 @@ def test_drawn_posts_carry_it_and_are_cut_to_its_height(read):  # noqa: F811
         assert canopy_top(c, middle) - c.thickness.value <= x.height.value < canopy_top(c, middle)
 
 
+def test_a_beam_joins_the_drawn_posts(read):  # noqa: F811
+    doc = _square(_square(_veranda(pts=[(0, 0), (0, -1600), (5000, -1600), (5000, 0)]), 100, -1500), 4700, -1500)
+    f = _floor(read(doc))
+    assert f.balconies[0].canopy.posts == [] and len(f.columns) == 2
+    beam = build_facade(f, True).parts[f"{f.balconies[0].id}-posts"].mesh
+    feet = sorted((Polygon(x.polygon).bounds for x in f.columns), key=lambda q: q[0])
+    assert beam.is_watertight
+    assert beam.bounds[0][0] == pytest.approx(feet[0][2], abs=1) and beam.bounds[1][0] == pytest.approx(feet[1][0], abs=1)
+    assert beam.bounds[0][2] - f.finished_level_mm >= DEFAULTS.canopy_clear_mm - 1e-6
+
+
 def test_an_open_terrace_gets_no_roof(read):  # noqa: F811
     p = read(_veranda("OPEN TERRACE"))
     assert _floor(p).balconies[0].canopy is None

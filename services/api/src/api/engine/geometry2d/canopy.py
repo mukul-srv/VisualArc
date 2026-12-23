@@ -79,10 +79,13 @@ def _canopy(area: Polygon, body, roofs: list[tuple[object, float, float]], top: 
     under = [(_down(fall, p) - high, top - Point(p).distance(outline) * tan - s.canopy_gap_mm)
              for outline, eaves, tan in roofs for part in _parts(sheet.intersection(outline.buffer(eaves, join_style="mitre")))
              for p in part.exterior.coords]
-    for pitch in range(round(s.canopy_pitch_deg) if sloped else 0, -1, -1):
+    steepest = round(s.canopy_pitch_deg) if sloped else 0
+    # a slope that leaves room for a beam over the posts comes first, then any that leaves head room
+    for pitch, beam in [(d, s.canopy_beam_min_mm) for d in range(steepest, s.canopy_pitch_beam_deg - 1, -1)] \
+            + [(d, 0.0) for d in range(steepest, -1, -1)]:
         tan = math.tan(math.radians(pitch))
         at = min([top, *(z + d * tan for d, z in under)])
-        if at - thick - run * tan >= s.canopy_clear_mm:
+        if at - thick - run * tan >= s.canopy_clear_mm + beam:
             return Canopy(polygon=pts, top=Measured(value=round(at, 3), source="inferred"), fall_deg=fall,
                           thickness=Measured(value=thick, source="defaulted"), covering=covering if pitch else None,
                           pitch=Param(value=float(pitch), unit="deg", source="defaulted"))

@@ -968,6 +968,7 @@ class Settings:
     canopy_flashing_t_mm: float = 12.0
     canopy_beam_mm: float = 180.0  # between posts, under the sheet; shallower where the head room needs it
     canopy_beam_min_mm: float = 80.0  # a shallower one is left out
+    canopy_pitch_beam_deg: int = 5  # the slope is not lowered below this to fit a beam
     canopy_span_mm: float = 3500.0  # between posts, at most
     canopy_wall_mm: float = 500.0  # nearer than this the wall carries it
     # the cabin over the head of a stair to a flat roof

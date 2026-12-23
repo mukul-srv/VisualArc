@@ -271,6 +271,7 @@ def test_defaults_match_document_08():
         "canopy_flashing_t_mm": 12.0,
         "canopy_beam_mm": 180.0,
         "canopy_beam_min_mm": 80.0,
+        "canopy_pitch_beam_deg": 5,
         "canopy_span_mm": 3500.0,
         "canopy_wall_mm": 500.0,
         "facade_post_mm": 120.0,
