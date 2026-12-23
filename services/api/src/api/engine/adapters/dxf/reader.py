@@ -1387,6 +1387,14 @@ def read_dxf(
         segs, healed = heal_gaps(segs, mks, settings)
         return segs, resolve_openings(segs, mks, settings, tuple(arc_centres)), [*iss, *turned, *healed]
 
+    on_walls, by_layer = {s.layer for s in segments}, {}
+    for e in entities:  # rooms may be outlined on a layer of their own
+        if e.dxftype() == "LWPOLYLINE" and not {e.dxf.layer, e.dxf.layer.upper()} & {*on_walls, *settings.ignore_layers} and _is_closed(e, settings.tolerance_mm):
+            pts = [mm(p) for p in _wcs_xy(e)]
+            if len(pts) > 3 and (shape := Polygon(pts)).is_valid:
+                by_layer.setdefault(e.dxf.layer, []).append(shape)
+    room_outlines = [v for v in by_layer.values() if len(v) > 1]
+
     def close_rooms(ps, juncs, segs, found=None):
         """(fills, virtual edges, their issues, the rooms with them, the rooms' issues): the gaps between wall ends closed,
         but for those that cut a corridor. With `found` (the rooms the drawn walls close) none of those is changed; no
@@ -1398,7 +1406,7 @@ def read_dxf(
             if found is not None and not 0 < len(fills_) + len(virt_) < last:
                 return fills_, virt_, iss_, [], []
             last = len(fills_) + len(virt_)
-            closed_, notes_ = find_rooms(ps, [*juncs, *fills_, *virt_], labels, settings, traced_, steps_)
+            closed_, notes_ = find_rooms(ps, [*juncs, *fills_, *virt_], labels, settings, traced_, steps_, room_outlines)
             wrong = [c for c in corridor_edges(closed_, virt_, drawn, settings) if c not in avoid]
             wrong += wrongly_closed(found, closed_, settings) if found else []
             if not wrong:
@@ -1434,7 +1442,7 @@ def read_dxf(
         # between them, once the rooms are closed
         gaps, ps, juncs = [], read_once.walls, read_once.junctions
         if ps and (inferred_walls or settings.close_rooms_when_none):
-            was = None if inferred_walls else find_rooms(ps, juncs, labels, settings)[0]
+            was = None if inferred_walls else find_rooms(ps, juncs, labels, settings, outlines=room_outlines)[0]
             _, edges_, _, closed_, _ = close_rooms(ps, juncs, segments, was)
             if was is None or len(closed_) > len(was):
                 gaps = open_passages(edges_, closed_, ps, lines, settings)
@@ -1749,7 +1757,7 @@ def read_dxf(
     outline = [*pieces, *virtual]
     steps = [(s.start, s.end) for s in segments if s.step]
     traced_lines = [(s.start, s.end) for s in segments] if inferred_walls else ()
-    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines, steps) if paired else ([], [])
+    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines, steps, room_outlines) if paired else ([], [])
     if paired and not inferred_walls and settings.close_rooms_when_none:
         # drawn walls that leave rooms open: as for traced walls, join the open ends that nearly meet and close
         # the room outline over doorways (inferred, reported); kept only when it makes more rooms and leaves the others

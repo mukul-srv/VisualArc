@@ -9,7 +9,7 @@ from api.engine.perceive.complete import complete, open_passages
 from api.engine.settings import DEFAULTS
 
 
-def _plan(tmp_path, *boxes, glazing=()):
+def _plan(tmp_path, *boxes, glazing=(), outlines=()):
     doc = ezdxf.new("R2018")
     doc.header["$INSUNITS"] = 4
     msp = doc.modelspace()
@@ -17,6 +17,8 @@ def _plan(tmp_path, *boxes, glazing=()):
         msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "WALLS"})
     for a, b in glazing:
         msp.add_line(a, b, dxfattribs={"layer": "GLASS"})
+    for x0, y0, x1, y1 in outlines:
+        msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "AREAS"})
     doc.saveas(tmp_path / "p.dxf")
     p = read_dxf(tmp_path / "p.dxf", 3000, ceiling_height=3000)
     assert not [i for i in p.issues if i.severity == "blocking"]
@@ -161,3 +163,17 @@ def test_an_open_edge_with_two_lines_or_one_room_at_it_is_no_passage(tmp_path):
     assert not open_passages([edge], [over, under], [wall], lines, DEFAULTS)  # a wall or glass, not an empty gap
     assert not open_passages([edge], [over], [wall], [], DEFAULTS)
     assert not _plan(tmp_path, *SHELL, (300, 2000, 8000, 2100), (1100, 300, 1200, 1200)).openings  # a shower
+
+
+def test_an_open_space_is_split_where_the_drawing_outlines_its_rooms(tmp_path):
+    nook = (5000, 300, 5100, 1000)  # beside a nib wall that the outlines stop short of
+    left, right = (320, 320, 5000, 5680), (5000, 1000, 7680, 5680)
+    rooms = _plan(tmp_path, *SHELL, nook, outlines=[left, right]).rooms
+    assert sorted(r.area.value for r in rooms) == [2700 * 5400 - 100 * 700, 4700 * 5400]  # to the wall faces, nothing lost
+    pocket = [(6500, 2800, 7700, 2900), (6500, 2900, 6600, 3100)]  # the edge runs through it: its inside opens upwards
+    rooms = _plan(tmp_path, *SHELL, *pocket, outlines=[(300, 300, 7700, 3000), (300, 3000, 7700, 5700)]).rooms
+    assert sorted(r.area.value for r in rooms) == [7400 * 2700 - 1200 * 100 - 100 * 100 - 1100 * 100, 7400 * 2700 - 100 * 100 + 1100 * 100]
+    for outlines in ([left],  # one room outlined
+                     [left, (4000, 320, 7680, 5680)],  # they overlap
+                     [(320, 320, 3000, 3000), (3000, 320, 6000, 3000)]):  # tables or rugs: most of the space is not outlined
+        assert len(_plan(tmp_path, *SHELL, nook, outlines=outlines).rooms) == 1
