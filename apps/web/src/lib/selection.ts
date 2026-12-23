@@ -39,13 +39,14 @@ export type ElementData = {
   elevation?: Measured; // ceiling: floor elevation + ceiling height
   boundary_id?: string | null; // slab: the floor boundary it sits under
   floor_offset_mm?: number; // wall: its base to the finished floor (the slab thickness); openings count from there
-  shape?: "rect" | "circle"; // column
+  shape?: "rect" | "polygon" | "circle"; // column
   centre?: Pt;
   radius?: Measured | null;
   railing_height?: Measured | null; // balcony
   railing_thickness?: Measured | null;
   balcony_id?: string; // balcony_railing
   direction?: string | null; // stair, ramp: towards the top
+  turn?: number; // stair, ramp: degrees the flight (and its direction) stands turned in the plan
   kind?: "flat" | "gable" | "hip" | "shed" | "terrace"; // roof: what was built
   requested?: "flat" | "gable" | "hip" | "shed" | "terrace"; // roof: what the parameters asked for
   outline_source?: "roof_layer" | "walls";
@@ -179,6 +180,9 @@ const ENTRANCE_WHY = "The entrance is the exterior ground-floor door on the long
 const FACADE_WHY: Record<string, string> = { step: ENTRANCE_WHY, canopy: ENTRANCE_WHY, post: ENTRANCE_WHY };
 
 /** `size` (metres, measured from the part's mesh by the viewer): height, and how far it sticks out of the wall. */
+const heading = (ud: ElementUserData) =>
+  ud.direction ? ud.direction + (ud.turn ? `, turned ${ud.turn.toFixed(1)}°` : "") : "not set (no usable arrow line)";
+
 export function describeElement(ud: ElementData, size?: { height: number; projection?: number }, floorName?: string): Panel {
   const where: Row[] = ud.floor_id ? [{ label: "Floor", value: ud.floor_id }] : [];
   if (ud.type === "column") {
@@ -187,7 +191,7 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
       id: ud.id,
       rows: [
         ...where,
-        { label: "Shape", value: ud.shape === "circle" ? "circle" : "rectangle" },
+        { label: "Shape", value: ud.shape === "rect" ? "rectangle" : (ud.shape ?? "rectangle") },
         ...(ud.shape === "circle" ? [measured("Radius", ud.radius)] : []),
         measured("Height (ceiling-height parameter)", ud.height),
       ],
@@ -238,7 +242,7 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
       id: ud.id,
       rows: [
         ...where,
-        { label: "Direction (towards the top)", value: ud.direction ?? "not set (no usable arrow line)" },
+        { label: "Direction (towards the top)", value: heading(ud) },
         measured("Total rise (ceiling + slab, to the next floor)", ud.total_rise),
         measured("Target riser height (parameter)", ud.rise_param),
         measured("Target tread depth (parameter)", ud.run_param),
@@ -256,7 +260,7 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
       id: ud.id,
       rows: [
         ...where,
-        { label: "Direction (towards the top)", value: ud.direction ?? "not set (no usable arrow line)" },
+        { label: "Direction (towards the top)", value: heading(ud) },
         measured("Rise (ceiling + slab, to the next floor)", ud.rise),
         measured("Slab thickness", ud.thickness),
         { label: "Slope", value: ud.slope == null ? "not built (see issues)" : `${(ud.slope * 100).toFixed(1)} % (1:${(1 / ud.slope).toFixed(1)})` },

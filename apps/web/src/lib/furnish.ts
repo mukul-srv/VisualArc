@@ -350,7 +350,7 @@ function centre(ctx: Ctx, kind: Kind, size?: [number, number, number], grow = 10
   return putBest(ctx, kind, cands.filter((b) => fits(ctx, b, kind, h, grow)), grow, size);
 }
 
-/** Footprints nothing may overlap. All are convex (the engine's rectangles), which `overlap` needs. */
+/** Footprints nothing may overlap. `overlap` is exact for convex ones; an L-shaped column can only keep out more than itself. */
 export function keepOuts(floor: FloorIn): Pt[][] {
   const columns = (floor.columns ?? []).flatMap((c) => {
     if (c.polygon) return [c.polygon];

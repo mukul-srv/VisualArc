@@ -230,6 +230,8 @@ test("describeElement shows a stair's steps, a flight without steps, and a ramp'
   expect(stair.rows.find((r) => r.label === "Risers")?.value).toBe("20 (19 treads)");
   expect(stair.rows.find((r) => r.label === "Riser height")).toMatchObject({ value: "160 mm", provenance: "inferred" });
   expect(stair.rows.find((r) => r.label.startsWith("Target riser"))).toMatchObject({ provenance: "user_provided" });
+  const turned = describeElement({ id: "stair-003", type: "stair", direction: "-y", turn: 30, sources: [] });
+  expect(turned.rows.find((r) => r.label.startsWith("Direction"))?.value).toBe("-y, turned 30.0°");
   const bare = describeElement({ id: "stair-002", type: "stair", direction: null, sources: [{ layer: "A-FLOR-STRS", entity_handle: "1" }] });
   expect(bare.rows.find((r) => r.label === "Steps")?.value).toContain("not built");
   expect(bare.rows.find((r) => r.label.startsWith("Direction"))?.value).toContain("not set");

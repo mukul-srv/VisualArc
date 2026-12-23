@@ -60,9 +60,10 @@ export function blockedStairAt(b: Building, floorId: string, x: number, z: numbe
   const blocked = blockedStairs(b);
   for (const s of b.floors[i]?.stairs ?? []) {
     if (!blocked.has(`${floorId}/${s.id}`)) continue;
-    const xs = s.polygon.map((p) => p[0] / 1000);
-    const zs = s.polygon.map((p) => -p[1] / 1000);
-    if (x >= Math.min(...xs) - margin && x <= Math.max(...xs) + margin && z >= Math.min(...zs) - margin && z <= Math.max(...zs) + margin)
+    const ends = s.polygon.map((p, i) => [p, s.polygon[(i + 1) % s.polygon.length]]);
+    const ccw = Math.sign(ends.reduce((sum, [a, b]) => sum + a[0] * b[1] - b[0] * a[1], 0));
+    // a rectangle at any angle: no further than the margin outside each of its sides
+    if (ends.every(([a, b]) => ccw * ((b[0] - a[0]) * (-z * 1000 - a[1]) - (b[1] - a[1]) * (x * 1000 - a[0])) >= -margin * 1000 * Math.hypot(b[0] - a[0], b[1] - a[1])))
       return { stair: s.id, floor: b.floors[i].name, above: b.floors[i + 1].name };
   }
   return null;

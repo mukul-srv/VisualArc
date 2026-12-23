@@ -53,6 +53,15 @@ test("unpaired stairs under a floor are blocked, with a hint; top-floor stairs a
   expect(blockedStairAt(b, "f0", 20, 20)).toBeNull();
 });
 
+test("a turned stair blocks its own footprint, not the box around it", () => {
+  const lost = b.floors[0].stairs.find((s) => s.id === "lost")!;
+  const diamond = { ...lost, polygon: [[8000, 0], [10000, 2000], [8000, 4000], [6000, 2000]] };
+  const t = { ...b, floors: [{ ...b.floors[0], stairs: [diamond] }, ...b.floors.slice(1)] } as Building;
+  expect(blockedStairAt(t, "f0", 8, -2)?.stair).toBe("lost");
+  expect(blockedStairAt(t, "f0", 9.2, -3.2)?.stair).toBe("lost"); // just outside a side: within the margin
+  expect(blockedStairAt(t, "f0", 9.8, -3.8)).toBeNull(); // a corner of the box, off the flight
+});
+
 test("the walker's floor follows their height, including the exploded lift", () => {
   expect(floorAtHeight(b, view(), 0.2)).toBe("f0");
   expect(floorAtHeight(b, view(), 3.3)).toBe("f1"); // top of the flight
