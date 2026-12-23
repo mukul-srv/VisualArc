@@ -14,6 +14,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { facadeSize, hasFacade, paintFacade, setFacadeVisible } from "@/lib/facade-paint";
 import { buildFloorFinishes, defaultMaterials, paintRoof, paintStaged, STYLES, userChoseFloor, type StyleId } from "@/lib/finishes";
+import { dressDoors, setDoorLook } from "../lib/door-decor";
 import { buildRoofDecor, type Level } from "../lib/roof-decor";
 import { buildTrim } from "@/lib/trim";
 import { buildCeiling, ceilingY } from "@/lib/ceiling";
@@ -540,6 +541,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         // the roof and front are finished even when no room could be furnished
         paintRoof(r, stagedLooks ? styleRef.current : null, cache.get);
         paintFacade(r, stagedLooks ? styleRef.current : null, cache.get);
+        setDoorLook(r, stagedLooks);
         setFacadeVisible(r, facadeRef.current);
         setCeilingVisible(r, ceilingShown); // a swapped ceiling material needs the depth offset again
         const fin = finishes.get(r);
@@ -1243,6 +1245,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               const stairs = below ? [...(fl.stairs ?? []), ...arriving(low.stairs ?? [], below.offset, here.offset)] : fl.stairs;
               floorData.set(l.id, { ...fl, stairs });
               planned.set(l.id, fl.rooms);
+              dressDoors(root, fl);
               const y0 = tops.get(l.id) ?? 0;
               let drawn: string | null = null; // the choices this floor was last built with
               let round = 0;
