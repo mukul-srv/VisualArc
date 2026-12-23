@@ -7,6 +7,7 @@ from dataclasses import replace
 import ezdxf
 import pytest
 from ezdxf.math import Matrix44
+from shapely import GEOSException
 from shapely.geometry import Polygon, box
 
 from api.engine import check_drawing as cd
@@ -1271,3 +1272,14 @@ def test_two_axes_are_no_wall_unless_as_near_as_its_faces(read, apart, status):
     for x in (6000, 6000 + apart):
         _line(doc, (x, 200), (x, 4800), "0", linetype="CENTER")
     assert read(doc).check.status == status
+
+
+def test_a_union_that_rounding_defeats_is_made_on_a_fine_grid(monkeypatch):
+    exact = cd.union_all
+
+    def fails(shapes, grid_size=None):
+        if grid_size is None:
+            raise GEOSException("TopologyException: side location conflict")
+        return exact(shapes, grid_size=grid_size)
+    monkeypatch.setattr(cd, "union_all", fails)
+    assert cd.unary_union(Polygon([(x, 0), (x + 2, 0), (x + 2, 2), (x, 2)]) for x in (0, 1)).area == pytest.approx(6)
