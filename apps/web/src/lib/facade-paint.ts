@@ -6,13 +6,13 @@
 import * as THREE from "three";
 import { paintCovering, setLook, worn, type Covering, type StyleId } from "./finishes";
 
-export type FacadePart = "skin" | "plinth" | "sill" | "lintel" | "reveal" | "step" | "canopy" | "post" | "sunshade" | "veranda_post";
+export type FacadePart = "skin" | "plinth" | "sill" | "lintel" | "reveal" | "step" | "canopy" | "post" | "sunshade" | "veranda_post" | "veranda_flashing";
 
 /** Render walls, stone base and dressings, painted canopy and posts, per style. */
 export const FACADE: Record<StyleId, Record<FacadePart, string>> = {
-  warm: { skin: "#e0cfb8", plinth: "#8f8578", sill: "#d6cdbd", lintel: "#d6cdbd", reveal: "#e0cfb8", step: "#b9b0a2", canopy: "#f4efe6", post: "#f4efe6", sunshade: "#e6dccb", veranda_post: "#efe8dc" },
-  light: { skin: "#f1eee7", plinth: "#a39d92", sill: "#e2ded5", lintel: "#e2ded5", reveal: "#f1eee7", step: "#c8c3b9", canopy: "#ffffff", post: "#ffffff", sunshade: "#ebe8e1", veranda_post: "#ffffff" },
-  dark: { skin: "#8d857b", plinth: "#4f4a44", sill: "#6c655d", lintel: "#6c655d", reveal: "#8d857b", step: "#5d5750", canopy: "#3b332d", post: "#3b332d", sunshade: "#5d5750", veranda_post: "#3b332d" },
+  warm: { skin: "#e0cfb8", plinth: "#8f8578", sill: "#d6cdbd", lintel: "#d6cdbd", reveal: "#e0cfb8", step: "#b9b0a2", canopy: "#f4efe6", post: "#f4efe6", sunshade: "#e6dccb", veranda_post: "#efe8dc", veranda_flashing: "#8b8378" },
+  light: { skin: "#f1eee7", plinth: "#a39d92", sill: "#e2ded5", lintel: "#e2ded5", reveal: "#f1eee7", step: "#c8c3b9", canopy: "#ffffff", post: "#ffffff", sunshade: "#ebe8e1", veranda_post: "#ffffff", veranda_flashing: "#9ba1a6" },
+  dark: { skin: "#8d857b", plinth: "#4f4a44", sill: "#6c655d", lintel: "#6c655d", reveal: "#8d857b", step: "#5d5750", canopy: "#3b332d", post: "#3b332d", sunshade: "#5d5750", veranda_post: "#3b332d", veranda_flashing: "#3a3c40" },
 };
 
 /** Library set under a part's colour: render on the walls, concrete on the base and the step. */

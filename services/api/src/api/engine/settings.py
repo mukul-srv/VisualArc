@@ -355,10 +355,12 @@ class Settings:
     roof_ridge_cap_w_mm: float = 250.0
     roof_ridge_cap_h_mm: float = 45.0  # how far a ridge or hip tile stands above the roof face
     roof_ridge_cap_edge_mm: float = 18.0  # and at its two edges
+    roof_ridge_strip_mm: float = 20.0  # the same for shingle, slate and metal: a folded strip; half of it at the edges
     roof_gutter: bool = True  # channel along the horizontal eaves
     roof_gutter_w_mm: float = 120.0
     roof_gutter_h_mm: float = 100.0
     roof_gutter_wall_mm: float = 10.0
+    roof_gutter_facets: int = 8  # across its half-round
     roof_gutter_drop_mm: float = 15.0  # its rim below the top of the roof edge
     roof_parapet_mm: float = 600.0  # flat roof: parapet top (coping included) above the slab top; 0 = none
     roof_parapet_thickness_mm: float = 150.0
@@ -883,6 +885,7 @@ class Settings:
         ("facade_sunshade", ("#d9d4ca", 0.8)),
         ("facade_veranda_roof", ("#d9d4ca", 0.8)),
         ("facade_veranda_post", ("#d9d4ca", 0.8)),
+        ("facade_veranda_flashing", ("#4d5560", 0.5)),
         ("facade_post", ("#d9d4ca", 0.8)),
         ("opening_frame", ("#5b4636", 0.7)),
         ("opening_leaf", ("#a9824f", 0.7)),
@@ -961,6 +964,8 @@ class Settings:
     canopy_clear_mm: float = 2050.0  # head room under its lowest edge
     canopy_cantilever_mm: float = 1200.0  # one this shallow needs no posts
     canopy_post_mm: float = 150.0
+    canopy_flashing_mm: float = 100.0  # metal strip up the wall over its high edge
+    canopy_flashing_t_mm: float = 12.0
     canopy_beam_mm: float = 180.0  # between posts, under the sheet; shallower where the head room needs it
     canopy_beam_min_mm: float = 80.0  # a shallower one is left out
     canopy_span_mm: float = 3500.0  # between posts, at most

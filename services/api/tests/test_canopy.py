@@ -50,6 +50,19 @@ def test_beams_join_the_posts_above_head_height(read):  # noqa: F811
     assert beams[:, 2].min() - f.finished_level_mm >= DEFAULTS.canopy_clear_mm - 1e-6
 
 
+def test_a_flashing_closes_the_joint_with_a_wall_that_goes_on_above(read):  # noqa: F811
+    f = _floor(read(_veranda(), params={"house_style": "indian"}))
+    (b,) = f.balconies
+    low = b.model_copy(update={"canopy": b.canopy.model_copy(update={"top": b.canopy.top.model_copy(update={"value": b.canopy.top.value - 200})})})
+    strip = build_facade(f.model_copy(update={"balconies": [low]}), True).parts[f"{b.id}-flashing"].mesh
+    lo, hi = strip.bounds
+    assert strip.is_watertight and [lo[0], hi[0]] == pytest.approx([0, Polygon(low.canopy.polygon).bounds[2]], abs=2)  # from the corner of the house to the end of the canopy
+    assert hi[2] == pytest.approx(f.finished_level_mm + low.canopy.top.value + DEFAULTS.canopy_flashing_mm)
+    kerala = _floor(read(_veranda(), params={"house_style": "kerala"}))
+    high = build_facade(kerala, True).parts.get(f"{b.id}-flashing")
+    assert high is None or high.mesh.bounds[1][2] < kerala.roofs[0].base_elevation.value  # never through the eaves
+
+
 def test_it_stays_under_the_eaves(read):  # noqa: F811
     f = _floor(read(_veranda(), params={"house_style": "kerala"}))
     (b,), (r,) = f.balconies, f.roofs

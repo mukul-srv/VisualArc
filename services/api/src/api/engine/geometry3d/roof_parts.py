@@ -154,11 +154,13 @@ def _prism(poly: Polygon, bottom, top) -> trimesh.Trimesh:
     return m
 
 
-def _caps(faces: list[np.ndarray], arcs: list, s: Settings, notes: list) -> trimesh.Trimesh | None:
+def _caps(faces: list[np.ndarray], arcs: list, covering: str | None, s: Settings, notes: list) -> trimesh.Trimesh | None:
     """Ridge and hip tiles: on each roof face, one band along the face's convex arcs, lying on the face.
     A band is cut by its own face, so two bands meet in a clean mitre along the arc they share, end flush
     with the roof edge and never enter a valley."""
     h, low, half, per_face = s.roof_ridge_cap_h_mm, s.roof_ridge_cap_edge_mm, s.roof_ridge_cap_w_mm / 2, {}
+    if covering in ("shingle", "slate", "metal"):  # a folded strip or sheet, not a round tile
+        h, low = s.roof_ridge_strip_mm, s.roof_ridge_strip_mm / 2
     for p, q, ia, ib in arcs:
         fa, fb = faces[ia], faces[ib]
         if math.dist(p[:2], q[:2]) < s.tolerance_mm or not _is_ridge(fa, fb) or _dihedral_deg(fa, fb) < s.roof_cap_min_dihedral_deg:
@@ -179,8 +181,44 @@ def _caps(faces: list[np.ndarray], arcs: list, s: Settings, notes: list) -> trim
     return trimesh.util.concatenate(solids) if solids else None
 
 
+def _sweep(chain: LineString, section: np.ndarray) -> trimesh.Trimesh | None:
+    """A CCW cross-section of (distance to the right of the line, z) carried along the line with mitred corners;
+    None where an edge is too short for the mitres at its ends."""
+    ring, pts = chain.is_ring, np.array(chain.coords)[:, :2]
+    if ring:
+        pts = pts[:-1]
+    n, k = len(pts), len(section)
+    step = np.roll(pts, -1, axis=0) - pts
+    step = (step if ring else step[:-1]) / np.linalg.norm(step if ring else step[:-1], axis=1)[:, None]
+    right = np.column_stack([step[:, 1], -step[:, 0]])
+    before, after = (np.roll(right, 1, axis=0), right) if ring else (np.vstack([right[:1], right]), np.vstack([right, right[-1:]]))
+    turn = 1 + (before * after).sum(axis=1)
+    if turn.min() < 0.2:  # a needle corner
+        return None
+    at = pts[:, None] + ((before + after) / turn[:, None])[:, None] * section[None, :, :1]
+    runs = (np.roll(at, -1, axis=0) - at)[: len(step)]
+    if (np.einsum("ijk,ik->ij", runs, step) < 1.0).any():
+        return None
+    v = np.concatenate([at, np.broadcast_to(section[None, :, 1:], (n, k, 1))], axis=2).reshape(-1, 3)
+    faces = []
+    for i in range(len(step)):
+        a, b = i * k, (i + 1) % n * k
+        for j in range(k):
+            m = (j + 1) % k
+            faces += [(a + j, b + m, b + j), (a + j, a + m, b + m)]
+    if not ring:
+        ends = _triangulate([tuple(q) for q in section])
+        last = (n - 1) * k
+        faces += [t for a, b, c in ends for t in ((a, c, b), (last + a, last + b, last + c))]
+    mesh = trimesh.Trimesh(v, faces, process=False)
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
 def _gutter(free: list, s: Settings) -> trimesh.Trimesh | None:
-    """An open channel along the horizontal eaves, mitred at the corners, just below the roof edge."""
+    """An open half-round channel along the horizontal eaves, mitred at the corners, just below the roof edge; square
+    round an outline whose edges are too short for that."""
     w, t, h = s.roof_gutter_w_mm, s.roof_gutter_wall_mm, s.roof_gutter_h_mm
     mitre = {"join_style": "mitre", "mitre_limit": s.roof_mitre_limit}
     eaves: dict[float, list] = {}
@@ -191,11 +229,16 @@ def _gutter(free: list, s: Settings) -> trimesh.Trimesh | None:
     for z, lines in eaves.items():
         merged = linemerge(lines) if len(lines) > 1 else lines[0]
         for chain in getattr(merged, "geoms", [merged]):
+            top, arc = z - s.roof_gutter_drop_mm, np.linspace(math.pi, 0, s.roof_gutter_facets + 1)
+            bowl = lambda d, a: np.column_stack([w / 2 + (w / 2 - d) * np.cos(a), top - (h - d) * np.sin(a)])  # noqa: B023
+            if (channel := _sweep(chain, np.vstack([bowl(0, arc), bowl(t, arc[::-1])]))) is not None:
+                solids.append(channel)
+                continue
             if chain.is_ring:
                 strip = Polygon(chain).buffer(w, **mitre).difference(Polygon(chain))
             else:
                 strip = chain.buffer(-w, cap_style="flat", single_sided=True, **mitre)
-            rim, top = strip.difference(strip.buffer(-t, **mitre)), z - s.roof_gutter_drop_mm
+            rim = strip.difference(strip.buffer(-t, **mitre))
             for g, z0, z1 in ((strip, top - h, top - h + t), (rim, top - h + t, top)):
                 solids += [_prism(p, lambda x, y, z0=z0: z0, lambda x, y, z1=z1: z1) for p in _polys(g)]
     return trimesh.util.concatenate(solids) if solids else None
@@ -453,7 +496,7 @@ def _build(r: Roof, s: Settings, notes: list) -> dict[str, trimesh.Trimesh]:
                                     "parapet_height": Measured(value=s.roof_parapet_mm, source="defaulted")})
         return _flat(flat, z0, s, notes)
     parts, free = _sheet(faces, et)
-    if (ridge := _caps(faces, arcs, s, notes)) is not None:
+    if (ridge := _caps(faces, arcs, r.covering, s, notes)) is not None:
         parts["ridge"] = ridge
     if walls:
         parts["gable_wall"] = trimesh.util.concatenate(walls)

@@ -12,6 +12,7 @@ Parts (id -> `FacadePart`):
   recess made by setting the frame back, see `Facade.insets`): exterior openings only.
 - `<window id>-sunshade`: shade over exterior windows (`Floor.sunshade`), one for windows that touch; named after the first
 - `<balcony id>-canopy`, `-posts`: the light roof over a covered veranda (`Balcony.canopy`) and its assumed posts
+- `<balcony id>-flashing`: the metal strip up the wall over the canopy's high edge, where there is wall for it
 - `<door id>-step`, `-canopy`, `-post`: at the main entrance (the exterior ground-floor door on the longest
   exterior face, ties broken by lowest y, then x), only where nothing else stands in the way.
 What is skipped or chosen by rule goes to `Facade.issues`; nothing is dropped silently.
@@ -308,6 +309,7 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
     for b in floor.balconies:
         if b.canopy:
             _veranda(out, b, finished, s)
+            _flashing(out, floor, b, footprint, finished, s)
 
     if floor.sunshade:
         _sunshades(out, floor, ext, footprint, finished, s)
@@ -376,6 +378,28 @@ def _veranda(out: Facade, b: Balcony, finished: float, s: Settings) -> None:
             posts.append(beam)
     if posts:
         out.parts[f"{b.id}-posts"] = FacadePart("veranda_post", b.id, trimesh.util.concatenate(posts))
+
+
+def _flashing(out: Facade, floor: Floor, b: Balcony, footprint, finished: float, s: Settings) -> None:
+    """The metal strip up the wall along the canopy's high edge, where there is wall left under the eaves for it."""
+    c, k = b.canopy, s.facade_skin_mm
+    ring = list(Polygon(c.polygon).exterior.coords)
+    high = max(canopy_top(c, p) for p in ring)
+    edges = [LineString(e) for e in pairwise(ring) if min(canopy_top(c, p) for p in e) > high - s.facade_edge_tol_mm]
+    on_wall = [g for e in edges for g in _lines(e.intersection(footprint.buffer(s.facade_edge_tol_mm)))]
+    strips = []
+    for g in on_wall:
+        left = [g.buffer(d, cap_style="flat").intersection(Polygon(c.polygon)) for d in (k, k + s.canopy_flashing_t_mm)]
+        above = min((r.base_elevation.value - finished - s.canopy_flashing_t_mm for r in floor.roofs
+                     if r.kind not in FLAT_ROOFS and r.base_elevation and Polygon(r.polygon).distance(g) < k + s.canopy_flashing_t_mm),
+                    default=math.inf)
+        tall = min(s.canopy_flashing_mm, above - high)
+        for p in _polys(left[1].difference(left[0])) if tall >= s.canopy_flashing_mm / 3 else []:
+            m = trimesh.creation.extrude_polygon(p, 1.0)
+            m.vertices[:, 2] = [finished + (high + tall if z > 0.5 else canopy_top(c, (x, y))) for x, y, z in m.vertices]
+            strips.append(m)
+    if strips:
+        out.parts[f"{b.id}-flashing"] = FacadePart("veranda_flashing", b.id, trimesh.util.concatenate(strips))
 
 
 def _sunshades(out: Facade, floor: Floor, ext, footprint, finished: float, s: Settings) -> None:

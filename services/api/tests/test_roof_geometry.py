@@ -212,6 +212,22 @@ def test_gutter_is_optional_and_follows_the_horizontal_eaves():
     assert hip.is_watertight and hip.volume < 0.35 * 120 * 100 * Polygon(eave_ring(L, 500.0)).length  # a channel, not a box
 
 
+def test_a_gutter_round_short_edges_is_square_and_closed():
+    notched = [(0, 0), (4000, 0), (4000, 60), (4060, 60), (4060, 0), (7000, 0), (7000, 4000), (0, 4000)]
+    from api.engine.geometry3d.roof_parts import _gutter
+
+    ring = [np.array([*p, 0.0]) for p in notched]
+    g = _gutter(list(zip(ring, ring[1:] + ring[:1], strict=True)), DEFAULTS)
+    assert g.is_watertight and g.volume > 0
+
+
+def test_a_strip_covers_the_ridge_of_a_shingle_roof():
+    r, _ = _roof(RECT, "gable")
+    high = {c: build_roof_parts(r.model_copy(update={"covering": c}))["ridge"].bounds[1][2] for c in ("tile", "shingle", "slate", "metal")}
+    assert high["tile"] - high["shingle"] == pytest.approx(DEFAULTS.roof_ridge_cap_h_mm - DEFAULTS.roof_ridge_strip_mm)
+    assert high["shingle"] == high["slate"] == high["metal"]
+
+
 def test_overhangs_and_thickness_come_from_settings():
     s = replace(DEFAULTS, roof_overhang_mm=450.0, roof_verge_mm=250.0, roof_edge_mm=100.0)
     r, _ = _roof(RECT, "gable", settings=s)

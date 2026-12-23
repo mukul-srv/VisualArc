@@ -162,7 +162,7 @@ export function describeRoom(r: RoomData, floorId?: string): Panel {
   };
 }
 
-const FACADE_LABEL: Record<string, string> = { skin: "Wall finish", plinth: "Plinth", sill: "Window sill", lintel: "Lintel", reveal: "Window reveal", step: "Door step", canopy: "Entrance canopy", post: "Canopy post", veranda_roof: "Veranda roof", veranda_post: "Veranda post", sunshade: "Window shade" };
+const FACADE_LABEL: Record<string, string> = { skin: "Wall finish", plinth: "Plinth", sill: "Window sill", lintel: "Lintel", reveal: "Window reveal", step: "Door step", canopy: "Entrance canopy", post: "Canopy post", veranda_roof: "Veranda roof", veranda_post: "Veranda post", veranda_flashing: "Roof flashing", sunshade: "Window shade" };
 const ROOF_PART_LABEL: Record<string, string> = { cabin: "Roof stair room", cabin_roof: "Stair room roof", cabin_door: "Roof door" };
 
 /** "wall-003" -> "Wall 3": the host's name in plain words; an opening is a Door or Window when its part says which. */
