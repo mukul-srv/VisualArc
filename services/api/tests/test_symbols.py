@@ -241,3 +241,17 @@ def test_an_edit_leaves_the_openings_read_from_symbols_as_they_were(tmp_path, na
     target = {"kind": o.kind, "start": o.span.start, "end": o.span.end, "handles": [x.entity_handle for x in o.sources]}
     gone = _read(path, [{"op": "remove_opening", "id": "e1", "target": target}])
     assert _plan(gone, turn) == want and len(_floor(gone).walls) == len(_floor(p).walls)
+
+
+@turned
+@pytest.mark.parametrize("slip", [0.001, 0.5, 1.0])
+def test_two_symbols_that_overlap_by_a_drawing_slip_both_stay(tmp_path, slip, turn):
+    p = _read(_house(tmp_path, _both(_swing(2000, 900), _glazing(2900 - slip, 4000)), turn=turn))
+    assert _plan(p, turn) == _low("door", *GAP) + _low("window", 2900, 4000)
+
+
+@pytest.mark.parametrize("turn", [*range(8, 360, 45), 49, 63, 139, 147])
+@pytest.mark.parametrize("draw, gaps", [(_swing(200, 900), ()), (lambda pen: None, [GAP])], ids=["corner door", "gap"])
+def test_a_house_turned_by_any_angle_is_built(tmp_path, draw, gaps, turn):
+    p = _read(_house(tmp_path, draw, gaps, turn))
+    assert len(_plan(p, turn)) == 1 and not _codes(p, "blocking")

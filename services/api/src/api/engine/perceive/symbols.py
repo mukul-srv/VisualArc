@@ -6,7 +6,7 @@ A layer or block name is not needed; it only decides between a sliding door and 
 
 import math
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import ezdxf
 from ezdxf.path import make_path
@@ -493,6 +493,9 @@ def read_symbols(
         rival = next((g for k, g, _ in kept if (k is h and min(f.hi, g.hi) - max(f.lo, g.lo) > slack)
                    or (how != "gap" and math.dist(at, k.world((g.lo + g.hi) / 2, 0)) <= (g.hi - g.lo) / 4)), None)
         if rival is None:
+            for a, b in [(g.lo, g.hi) for k, g, _ in kept if k is h] + (h.drawn if how != "gap" else []):
+                # within the drawing slip of the one before it: it starts where that one ends
+                f = replace(f, lo=max(f.lo, b)) if a < f.lo else replace(f, hi=min(f.hi, a))
             kept.append((h, f, how))
         elif rival.kind != f.kind:
             unlike.append(f.refs[0])
