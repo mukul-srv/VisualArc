@@ -67,10 +67,11 @@ def _house(tmp_path, draw, gaps=(), turn=0, odd=False, block=False):
     for how in (walls.todo + pen.todo)[::-1] * 2 if odd else walls.todo + ([] if block else pen.todo):
         how(msp, at, turn)
     if block:
-        b = doc.blocks.new("thing")
+        name = block if isinstance(block, str) else "thing"
+        b = doc.blocks.new(name)
         for how in pen.todo:
             how(b, lambda x, y: (x, y), 0)
-        msp.add_blockref("thing", (0, 0), dxfattribs={"layer": "X-1", "rotation": turn})
+        msp.add_blockref(name, (0, 0), dxfattribs={"layer": "X-1", "rotation": turn})
     path = tmp_path / "house.dxf"
     doc.saveas(path)
     return path
@@ -273,3 +274,74 @@ def test_the_cavity_between_two_gaps_is_no_window(tmp_path, turn):
 def test_a_wall_centre_line_does_not_hide_the_window_on_it(tmp_path, turn):
     draw = _both(_glazing(2000, 3200), lambda pen: pen.line((-300, 100, 6300, 100)))
     assert _plan(_read(_house(tmp_path, draw, turn=turn)), turn) == _low("window", 2000, 3200)
+
+
+def _on(layer, draw):
+    def on(pen):
+        old, pen.layer = pen.layer, layer
+        draw(pen)
+        pen.layer = old
+    return on
+
+
+WIDE = (2000, 3200)
+CASEMENT = _both(_glazing(*WIDE), _swing(2000, 600, y=130), _swing(3200, 600, -1, y=130))
+
+
+@turned
+@pytest.mark.parametrize("draw", [
+    _both(_glazing(*WIDE), lambda pen: pen.rect(2050, 210, 3150, 250)),
+    _both(_glazing(*WIDE), lambda pen: pen.rect(2000, -50, 3200, 0)),
+    lambda pen: (pen.rect(2000, 80, 2600, 120), pen.rect(2600, 80, 3200, 120)),
+    _sashes(*WIDE),
+], ids=["radiator", "sill", "two casements", "sliding window"])
+def test_glass_in_a_gap_is_a_window_whatever_lies_beside_it(tmp_path, draw, turn):
+    assert _plan(_read(_house(tmp_path, draw, [WIDE], turn)), turn) == _low("window", *WIDE)
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[WIDE], []], ids=["gap", "through"])
+@pytest.mark.parametrize("layer, block", [("A-GLAZ", False), ("X-1", "WINDOW1200")], ids=["layer", "block"])
+def test_a_window_with_its_sashes_drawn_open_is_a_window(tmp_path, layer, block, gaps, turn):
+    p = _read(_house(tmp_path, _on(layer, CASEMENT), gaps, turn, block=block))
+    assert _plan(p, turn) == _low("window", *WIDE) and not _codes(p)["opening_symbol_unplaced"]
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[WIDE], []], ids=["gap", "through"])
+def test_glass_and_swings_with_no_name_are_marked(tmp_path, gaps, turn):
+    p = _read(_house(tmp_path, CASEMENT, gaps, turn))
+    assert _plan(p, turn) == _low("door", *WIDE) and _codes(p, "warning")["opening_symbol_unplaced"] == 1
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[GAP], []], ids=["gap", "through"])
+def test_a_door_beside_its_glazed_sidelight_stays_a_door(tmp_path, gaps, turn):
+    p = _read(_house(tmp_path, _both(_swing(2000, 900), _on("A-GLAZ", _glazing(2900, 3600))), gaps, turn))
+    assert _plan(p, turn) == _low("door", *GAP) + _low("window", 2900, 3600)
+
+
+@turned
+def test_one_swing_shuts_one_gap(tmp_path, turn):
+    # the leaf stands open along the bottom wall, over the window beside the door
+    door = lambda pen: (pen.arc(3100, 200, 1000, 0, 90), pen.line((3100, 200, 4100, 200)))
+    p = _read(_house(tmp_path, _both(_stub, door, _glazing(3200, 4100)), [(3200, 4100)], turn))
+    assert _plan(p, turn) == [("door", 3050, 200, 3050, 1200), *_low("window", 3200, 4100)]
+
+
+@turned
+def test_an_arc_with_no_leaf_does_not_make_a_window_a_door(tmp_path, turn):
+    p = _read(_house(tmp_path, _both(_glazing(*GAP), lambda pen: pen.arc(2000, 200, 900, 0, 90)), [GAP], turn))
+    assert _plan(p, turn) == _low("window", *GAP)
+
+
+@turned
+def test_two_doors_in_one_block_are_both_read(tmp_path, turn):
+    p = _read(_house(tmp_path, _both(_swing(1500, 900), _swing(4000, 900)), turn=turn, block=True))
+    assert _plan(p, turn) == _low("door", 1500, 2400) + _low("door", 4000, 4900)
+
+
+@turned
+@pytest.mark.parametrize("gaps", [[GAP], []], ids=["gap", "through"])
+def test_a_door_with_no_glass_on_a_window_layer_stays_a_door(tmp_path, gaps, turn):
+    assert _plan(_read(_house(tmp_path, _on("A-GLAZ", _swing(2000, 900)), gaps, turn)), turn) == _low("door", *GAP)
