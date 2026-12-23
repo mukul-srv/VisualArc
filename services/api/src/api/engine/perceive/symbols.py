@@ -8,11 +8,11 @@ import math
 from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import pairwise
+from itertools import islice, pairwise
 
 import ezdxf
 from ezdxf.path import make_path
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.strtree import STRtree
 
 from api.engine.canonical.model import Issue, Point2, SourceRef
@@ -75,13 +75,15 @@ class Found:
     run: tuple[float, float] | None = None  # how far the wall is run on for it, when that is more than the opening
 
 
-def collect(entities, mm, settings: Settings) -> tuple[list[Segment], list[Swing]]:
+def collect(entities, mm, settings: Settings) -> tuple[list[Segment], list[Swing], dict[str, str]]:
     """Every straight line and every door-swing-like arc drawn, block contents included. The pieces of a block carry
-    its INSERT's handle."""
-    lines, swings = [], []
+    its INSERT's handle; the last value says which of those handles are of a block named as a door or a window."""
+    lines, swings, names = [], [], {}
     for e in entities:
         if e.dxf.layer.upper() in settings.ignore_layers:
             continue
+        if e.dxftype() == "INSERT" and (kind := _named("", e.dxf.name, settings)):
+            names[e.dxf.handle] = kind
         try:
             for v in _flatten(e, settings.max_block_depth) if e.dxftype() == "INSERT" else (e,):
                 layer = e.dxf.layer if v.dxf.layer == "0" else v.dxf.layer
@@ -97,7 +99,51 @@ def collect(entities, mm, settings: Settings) -> tuple[list[Segment], list[Swing
         index, slack = _Lines(lines), settings.block_rel_tolerance / 2
         swings = [a for a in swings if a.leaf is None
                   or [math.dist(q, a.leaf) <= 2 * slack * a.radius for q in index.spokes(a, slack * a.radius)] == [True]]
-    return lines, sorted(set(swings), key=lambda a: (a.centre, a.ends, a.ref.entity_handle))
+    return lines, sorted(set(swings), key=lambda a: (a.centre, a.ends, a.ref.entity_handle)), names
+
+
+def door_pieces(markers: Sequence[Marker], swings: Sequence[Swing], settings: Settings) -> list[Marker]:
+    """The drawn outlines that are the leaf of a door swing or the posts of its frame, not openings: a leaf is as long as
+    the arc and starts at its hinge; the posts are two alike, one behind the hinge, the other where the leaf shuts or
+    behind the hinge of the leaf it meets."""
+    slack, reach, (_, thick) = settings.role_face_tolerance_mm, settings.symbol_reach_mm, settings.symbol_panel_mm
+    small = []
+    for m in markers:
+        pts = m.quad or [(m.rect[i], m.rect[j]) for i, j in ((0, 1), (2, 1), (2, 3), (0, 3))]
+        if min(math.dist(*pts[:2]), math.dist(*pts[1:3])) <= thick + slack:
+            small.append((m, pts))
+    if not small or not swings:
+        return []
+    tree = STRtree([box(*m.rect) for m, _ in small])
+    shuts = [(a, e) for a in swings for e in a.ends]
+    meets = STRtree([Point(e) for _, e in shuts])
+    out: set[int] = set()
+    for a, e in shuts:
+        r = a.reach(e)
+        h = Host(a.centre, ((e[0] - a.centre[0]) / r, (e[1] - a.centre[1]) / r), 0.0)
+
+        def at(s: float, h=h) -> dict[int, tuple[float, ...]]:  # the outlines over this place, square to the wall
+            got = {}
+            for i in tree.query(Point(h.world(s, 0)).buffer(reach)):
+                q = [h.local(p) for p in small[i][1]]
+                (s0, s1), (v0, v1) = ((min(x), max(x)) for x in zip(*q, strict=True))
+                if s0 - slack <= s <= s1 + slack and v0 - reach <= 0 <= v1 + reach and all(
+                        min(abs(p[0] - s0), abs(p[0] - s1)) <= slack for p in q):
+                    got[int(i)] = s0, s1, v0, v1
+            return got
+
+        first = at(0.0)
+        out |= {i for i, (s0, s1, v0, v1) in first.items() if s1 - s0 > thick + slack >= v1 - v0
+                and abs(s1 - s0 - r) <= settings.block_rel_tolerance * r}
+        posts = {i: x for i, x in first.items() if x[1] - x[0] <= thick + slack and x[1] <= slack and x[3] - x[2] <= settings.wall_thickness_max_mm + reach}
+        if not posts:
+            continue
+        ends = [r] + [s for k in meets.query(Point(e).buffer(settings.block_rel_tolerance * r)) for s, v in [h.local(shuts[k][0].centre)]
+                      if s > r and abs(v) <= slack]
+        for j, y in (x for s in ends for x in at(s).items()):
+            out |= {k for i, x in posts.items() if y[0] >= settings.door_leaf_mm[0]
+                    and max(abs(x[1] - x[0] - y[1] + y[0]), abs(x[2] - y[2]), abs(x[3] - y[3])) <= slack for k in (i, j)}
+    return [small[i][0] for i in sorted(out)]
 
 
 def _named(layer: str, block: str, settings: Settings) -> str | None:
@@ -129,7 +175,7 @@ def _swings(v, ref: SourceRef, mm, settings: Settings) -> list[Swing]:
     slack = settings.block_rel_tolerance
     lo, hi = settings.symbol_second_leaf_mm, settings.symbol_width_mm[1]  # over `door_leaf_mm`: a garage door, see `read_symbols`
     turn = sum(_turn(centre, p, q) for p, q in pairwise(pts))
-    if not lo <= r <= hi or any(abs(math.dist(p, centre) - r) > slack / 2 * r for p in pts) or not settings.symbol_arc_min_deg <= turn <= settings.symbol_wide_swing_deg:
+    if not lo <= round(r, 3) <= hi or any(abs(math.dist(p, centre) - r) > slack / 2 * r for p in pts) or not settings.symbol_arc_min_deg <= turn <= settings.symbol_wide_swing_deg:
         return []
     if turn <= settings.block_swing_span_deg[1]:
         return [Swing(ref, centre, tuple(sorted((pts[0], pts[-1]))), r)]
@@ -504,9 +550,11 @@ def _outlined(h: Host, lo: float, hi: float, index: _Lines, settings: Settings) 
                for r in _rects(h, index.near(h, lo - slack, hi + slack, slack), slack))
 
 
-def _with_frame(h: Host, lo: float, hi: float, index: _Lines, settings: Settings) -> tuple[float, float]:
+def _with_frame(h: Host, lo: float, hi: float, index: _Lines, settings: Settings, room: Sequence[tuple[float, float]] | None = None
+                ) -> tuple[float, float]:
     """The opening with the door's frame: two thin rectangles, alike, one at each end of the leaf. They run from face to
-    face, as a jamb line does: a thinner frame does not show where the wall ends, and the leaf's own width stays."""
+    face, as a jamb line does: a thinner frame does not show where the wall ends, and the leaf's own width stays. `room`: where
+    it may lie, else in solid wall."""
     slack, (thin, thick) = settings.role_face_tolerance_mm, settings.symbol_panel_mm
     near = index.near(h, lo - thick, hi + thick, settings.symbol_reach_mm)
     posts = [r for r in _rects(h, near, slack) if thin <= r[1] - r[0] <= thick + slack
@@ -514,16 +562,17 @@ def _with_frame(h: Host, lo: float, hi: float, index: _Lines, settings: Settings
     ends = [(a[0], b[1]) for a in posts if a[0] - slack <= lo <= a[1] + slack for b in posts if b[0] - slack <= hi <= b[1] + slack
             and max(abs(a[1] - a[0] - b[1] + b[0]), abs(a[2] - b[2]), abs(a[3] - b[3])) <= slack]
     a, b = max(ends, key=lambda e: (e[1] - e[0], e), default=(lo, hi))
-    return (a, b) if _inside(a, b, h.solid, slack) else (lo, hi)
+    return (a, b) if _inside(a, b, h.solid if room is None else room, slack) else (lo, hi)
 
 
 def _leaf_fits(h: Host, a: Swing, lo: float, hi: float, index: _Lines, settings: Settings, outlined: bool = False) -> bool:
     """The arc has one leaf and it stands open; a leaf drawn closed must lie on the wall's own face, or it is an open
     leaf resting against another wall. `outlined`: a line on the face is a side of the opening's own outline, no leaf."""
     leaves = [h.local(q) for q in index.spokes(a, settings.block_rel_tolerance / 2 * a.radius)]
-    if len(leaves) > 1:  # a line in the wall itself is the threshold, not a second leaf
-        slack = settings.role_face_tolerance_mm
-        leaves = [q for q in leaves if abs(q[1]) >= h.half + (slack if outlined else -slack)]
+    if len(leaves) > 1:  # a line in the wall itself is the threshold, one across it the jamb: no second leaf
+        slack, across = settings.role_face_tolerance_mm, -h.local(a.centre)[1]
+        leaves = [q for q in leaves if abs(q[1]) >= h.half + (slack if outlined else -slack)
+                  and not (abs(across) > h.half - slack and abs(q[1] - math.copysign(h.half, across)) <= slack)]
     if len(leaves) != 1:
         return False
     return not _lies_along(h, a, leaves[0], lo, hi, settings) or abs(h.local(a.centre)[1]) <= h.half + settings.role_face_tolerance_mm
@@ -569,6 +618,10 @@ def _named_window(refs: Sequence[SourceRef], settings: Settings) -> bool:
     return any(r.layer.upper() in settings.window_layers or layer_hint_role(r.layer, settings) == "window" for r in refs)
 
 
+def _named_door(refs: Sequence[SourceRef], settings: Settings) -> bool:
+    return any(r.layer.upper() in settings.door_layers or layer_hint_role(r.layer, settings) == "door" for r in refs)
+
+
 def _slider(h: Host, lo: float, hi: float, near, settings: Settings) -> list[SourceRef]:
     """Two sashes side by side at different depths: neither depth has a line where the other sash is."""
     slack, least = settings.role_face_tolerance_mm, settings.symbol_panel_share[2]
@@ -586,11 +639,111 @@ def _slider(h: Host, lo: float, hi: float, near, settings: Settings) -> list[Sou
                  and alone(a, b) and alone(b, a)), [])
 
 
+def _sashes(h: Host, near, settings: Settings) -> list[tuple[float, float, tuple[SourceRef, ...]]]:
+    """Sliders with no jambs drawn: two thin closed rectangles inside the wall, alike, side by side at different depths."""
+    slack, (thin, thick) = settings.role_face_tolerance_mm, settings.symbol_panel_mm
+    panels = sorted({r for r in _rects(h, near, slack) if thin <= r[3] - r[2] <= thick and r[1] - r[0] > thick
+                     and max(-r[2], r[3]) <= h.half + slack})
+    # the second mate already rules a panel out
+    mates = {a: list(islice((b for b in panels if min(a[1], b[1]) - max(a[0], b[0]) >= -slack and b != a), 2)) for a in panels}
+    refs = {(round(p[0]), round(p[1])): s.ref for s, p, _ in near}
+    return [(a[0], b[1], tuple(refs[round(x[0]), round(x[2])] for x in (a, b))) for a, on in mates.items() for b in on
+            if on == [b] and mates[b] == [a] and a[0] < b[0] and min(a[3], b[3]) - max(a[2], b[2]) <= slack
+            and abs(a[1] - a[0] - b[1] + b[0]) <= settings.block_rel_tolerance * (b[1] - b[0])
+            and a[1] - b[0] <= settings.symbol_panel_share[2] * (b[1] - a[0])
+            and settings.symbol_width_mm[0] <= b[1] - a[0] <= settings.symbol_width_mm[1]]
+
+
+def _shutters(h: Host, near, settings: Settings) -> list[tuple[float, float, tuple[SourceRef, ...]]]:
+    """One wide leaf in the wall, as a garage door is drawn: two lines as far apart as a panel is thick, with the same
+    ends, too wide for a window with no frame, and no other line in the wall there."""
+    slack, (thin, thick) = settings.role_face_tolerance_mm, settings.symbol_panel_mm
+    inner = [(p, q, s.ref) for s, p, q in near if min(max(abs(p[1]), abs(q[1])), h.half) < h.half - slack or p[1] * q[1] < 0]
+    rows = sorted((x for x in inner if _parallel(*x[:2], slack) and settings.symbol_slider_door_mm <= x[1][0] - x[0][0] <= settings.symbol_width_mm[1]),
+                  key=lambda x: (x[0], x[1]))
+    out = []
+    for i, (p, q, ref) in enumerate(rows):
+        for p2, q2, ref2 in rows[i + 1:]:
+            if p2[0] > p[0] + slack:
+                break
+            if abs(q2[0] - q[0]) <= slack and thin <= abs(p2[1] - p[1]) <= thick and all(
+                    (a, b) in ((p, q), (p2, q2)) or b[0] <= p[0] + slack or a[0] >= q[0] - slack for a, b, _ in inner):
+                out.append((p[0], q[0], (ref, ref2)))
+    return out
+
+
+def _outlines(h: Host, near, names: dict[str, str], settings: Settings) -> list[Found]:
+    """Closed outlines from face to face on a wall that runs through, on a layer or in a block that says what they are."""
+    slack, (least, most) = settings.role_face_tolerance_mm, settings.symbol_width_mm
+    named: dict[str, list] = {}
+    for x in near:
+        ref = (x[0].ref,)
+        if kind := names.get(x[0].handle) or ("window" if _named_window(ref, settings) else "door" if _named_door(ref, settings) else None):
+            named.setdefault(kind, []).append(x)
+    out = []
+    for kind, own in sorted(named.items()):
+        refs = {(round(p[0]), round(p[1])): s.ref for s, p, _ in own}
+        out += [Found(kind, r[0], r[1], (refs[round(r[0]), round(r[2])],), "outline on a layer or in a block with a name")
+                for r in sorted(set(_rects(h, own, slack)))
+                if max(abs(r[2] + h.half), abs(r[3] - h.half)) <= slack and least <= r[1] - r[0] <= most]
+    return out
+
+
+def _bays(h: Host, near, settings: Settings) -> list[tuple[float, float, tuple[SourceRef, ...]]]:
+    """Windows that stand out from the wall: an outline on a window layer that leaves one face of the wall and comes back
+    to it."""
+    slack, reach = settings.role_face_tolerance_mm, settings.symbol_reach_mm
+    feet: dict[tuple[str, bool], list[tuple[float, SourceRef]]] = {}
+    for s, a, b in near:
+        for p, q in ((a, b), (b, a)):
+            if h.half - slack <= abs(p[1]) <= h.half + reach / 2 and abs(q[1]) > h.half + reach and p[1] * q[1] > 0 and _named_window([s.ref], settings):
+                feet.setdefault((s.handle, p[1] > 0), []).append((p[0], s.ref))
+    least, most = settings.symbol_width_mm
+    return [(x[0][0], x[-1][0], (x[0][1],)) for x in map(sorted, feet.values()) if len(x) == 2 and least <= x[-1][0] - x[0][0] <= most]
+
+
+def _parts(h: Host, lo: float, hi: float, spans, panes, lines: _Lines, walls: set[str], settings: Settings) -> list[tuple[float, float]]:
+    """The parts of a gap that more than one symbol shares: each door by its leaves and frame, each window by the lines
+    that close it, and what they leave free if there is a symbol in it. None if one symbol has the gap to itself, or if
+    together they leave much of it empty."""
+    slack, reach, least, thick = settings.role_face_tolerance_mm, settings.symbol_reach_mm, settings.symbol_width_mm[0], settings.symbol_panel_mm[1]
+    clash = lambda a, b, on: any(min(b, y) - max(a, x) > slack for x, y, *_ in on)
+    glass = [(max(a, lo), min(b, hi), refs) for a, b, refs in panes if lo - slack <= a and b <= hi + slack]
+    doors: list[tuple[float, float]] = []
+    for a, b, arcs in sorted(spans, key=lambda x: (-len(x[2]), x[0] - x[1], x[0])):
+        if (a < lo - reach or b > hi + reach or any(min(b, y) - max(a, x) > slack and _of_window(arcs, refs, settings) for x, y, refs in glass)
+                or not all(_leaf_fits(h, x, a, b, lines, settings) for x in arcs)):
+            continue
+        a, b = _with_frame(h, a, b, lines, settings, [(lo, hi)])
+        for x, y in doors:  # two frames may share a post
+            a, b = (y, b) if x < a < y <= a + thick else (a, x) if a < x < b <= x + thick else (a, b)
+        if not clash(a, b, doors):
+            doors.append((max(a, lo), min(b, hi)))
+    glass = [x[:2] for x in glass if not clash(*x[:2], doors)]
+    if not doors and len(glass) < 2:
+        return []
+    edges_ = [lo, hi, *(v for x in glass for v in x)]
+    snap = lambda v: next((e for e in edges_ if abs(e - v) <= thick), v)  # a leaf is a little narrower than its opening
+    out = sorted([*((snap(a), snap(b)) for a, b in doors), *glass])
+    for a, b in list(pairwise([lo, *(v for x in out for v in x), hi]))[::2]:
+        if b - a >= least and (got := _in_gap(h, a, b, lines, (), [], walls, settings)) and got.kind != "opening":
+            out.append((a, b))
+    return sorted(out) if len(out) > 1 and _fills(0.0, sum(b - a for a, b in out), 0.0, hi - lo, settings) else []
+
+
 def _in_corner(h: Host, lo: float, hi: float, lines: _Lines, arcs: tuple[Swing, ...], walls: set[str], settings: Settings) -> Found | None:
     """As `_in_gap`, asking more: the space beside a wall's end is a room far more often than an opening."""
+    slack, reach = settings.role_face_tolerance_mm, settings.symbol_reach_mm
+    near = lines.near(h, lo - slack, hi + slack, slack)
+    fills = lambda on: next((x for x in on if abs(x[0] - lo) <= reach / 2 and abs(x[1] - hi) <= reach / 2), None)
+    closed = fills(_glass(h, near, settings))
     if arcs:
+        if closed and _of_window(arcs, closed[2], settings):
+            return Found("window", lo, hi, closed[2], "lines from jamb to jamb", arcs)
         return Found("door", lo, hi, tuple(x.ref for x in arcs), "swing arc", arcs)
-    near = lines.near(h, lo, hi, settings.role_face_tolerance_mm)
+    leaves = fills(_sashes(h, near, settings)) or next((x for x in _shutters(h, near, settings) if fills([x]) and _named_door(x[2], settings)), None)
+    if closed or leaves or fills(_bays(h, lines.near(h, lo - slack, hi + slack, reach), settings)):  # a symbol that ends at both jambs
+        return _in_gap(h, lo, hi, lines, (), [], walls, settings)
     if not _edges(h, lo, hi, near, set(), settings):
         return None
     if glass := _gap_glass(h, lo, hi, near, settings):
@@ -599,9 +752,13 @@ def _in_corner(h: Host, lo: float, hi: float, lines: _Lines, arcs: tuple[Swing, 
 
 
 def _framed(h: Host, lo: float, hi: float, near, walls: set[str], settings: Settings) -> Found | None:
-    """The wall's two edges drawn on by lines of a window layer: the outline of a window, not an open passage."""
+    """The wall's two edges drawn on by lines of a window layer: the outline of a window, not an open passage. On a door
+    layer only a closed outline is a door."""
     refs = _edges(h, lo, hi, near, walls, settings)
-    return Found("window", lo, hi, refs, "outline on a window layer") if refs and _named_window(refs, settings) else None
+    if refs and _named_window(refs, settings):
+        return Found("window", lo, hi, refs, "outline on a window layer")
+    own = next((f for f in _outlines(h, near, {}, settings) if f.kind == "door" and abs(f.lo - lo) + abs(f.hi - hi) <= settings.symbol_reach_mm), None)
+    return Found("door", lo, hi, own.refs, "outline on a door layer") if own else None
 
 
 def _passage(h: Host, lo: float, hi: float, near, walls: set[str], settings: Settings) -> Found | None:
@@ -646,6 +803,9 @@ def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, arcs: tuple[Swing, ...
     glass = _gap_glass(h, lo, hi, near, settings)
     if arcs:
         refs = tuple(x.ref for x in arcs)
+        if not glass and all(x.role == "window" for x in arcs):  # in a thin wall the glass is drawn on its faces
+            edges = _edges(h, lo, hi, near, walls, settings)
+            glass = edges if _named_window(edges, settings) else glass  # else the edge of the floor
         if _of_window(arcs, glass, settings) or (glass and all(x.role is None for x in arcs)
                                                  and not all(_leaf_fits(h, x, lo, hi, lines, settings) for x in arcs)):
             return Found("window", lo, hi, (*glass, *refs), "lines from jamb to jamb", arcs)
@@ -663,11 +823,16 @@ def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, arcs: tuple[Swing, ...
             not glass or width >= settings.symbol_slider_door_mm):  # open in the middle, or too wide for a sliding window
         return Found("door", lo, hi, tuple(sashes), "sliding sashes")
     if glass:
+        # with no name two such lines are as often a wide window
+        if _named_door(glass, settings) and any(abs(a - lo) <= reach / 2 and abs(b - hi) <= reach / 2 for a, b, _ in _shutters(h, near, settings)):
+            return Found("door", lo, hi, tuple(glass), "one leaf from jamb to jamb")
         return Found("window", lo, hi, tuple(glass), "lines from jamb to jamb")
     if leaf := _leaf(h, lo, hi, near, settings):
         return Found("door", lo, hi, tuple(ref for ref, *_ in leaf), "door leaf")
     if arcs := next((x for a, b, x in far if abs(a - lo) <= reach and abs(b - hi) <= reach), None):
         return Found("door", lo, hi, tuple(x.ref for x in arcs), "swing arc", arcs)
+    if bay := next((x for x in _bays(h, near, settings) if abs(x[0] - lo) <= reach and abs(x[1] - hi) <= reach), None):
+        return Found("window", lo, hi, bay[2], "outline that stands out from the wall")
     return _framed(h, lo, hi, near, walls, settings) or _passage(h, lo, hi, near, walls, settings)
 
 
@@ -705,7 +870,7 @@ def _shared_out(every: Sequence[Host], gaps, spans, gates, index: _Lines, walls:
             l, r = _jambs(h, lo, hi, index, walls, settings) if how == "cut" else (lo, hi)
             on = [x for x in spans[n] if _fills(*x[:2], l, r, settings)
                   and (how != "beside" or x[1] - x[0] >= r - l - reach)
-                  and (how != "corner" or all(_leaf_fits(h, a, *x[:2], index, settings) for a in x[2]))]
+                  and (how != "corner" or all(_leaf_fits(h, a, *x[:2], index, settings, _outlined(h, lo, hi, index, settings)) for a in x[2]))]
             on += [x for x in gates[n] if how == "gap" and max(abs(x[0] - l), abs(x[1] - r)) <= reach]
             fits += [(_shuts_elsewhere(h, arcs, a, b, index, settings), round(abs(a - l) + abs(b - r), 3), n, lo, hi, how, arcs)
                      for a, b, arcs in on]
@@ -719,10 +884,10 @@ def _shared_out(every: Sequence[Host], gaps, spans, gates, index: _Lines, walls:
 
 
 def read_symbols(
-    read: Resolution, lines: Sequence[Segment], swings: Sequence[Swing], settings: Settings,
+    read: Resolution, lines: Sequence[Segment], swings: Sequence[Swing], settings: Settings, names: dict[str, str] | None = None,
 ) -> tuple[list[tuple[Marker, list[Segment]]], list[Issue]]:
     """(an inferred marker for each symbol, with the wall lines it needs added; what was read from what)."""
-    index, slack = _Lines(lines), settings.role_face_tolerance_mm
+    index, slack, names = _Lines(lines), settings.role_face_tolerance_mm, names or {}
     every = hosts(read.walls, read.openings, read.junctions, settings)
     placed: list[tuple[Host, Found, str]] = []  # (host, symbol, where: a key of _WHERE)
     ways: dict[Swing, list[tuple[tuple[float, bool], int, Found]]] = {}  # a swing on walls that run through: every wall it could be on
@@ -733,8 +898,11 @@ def read_symbols(
     swings = [a for a in swings if a.radius <= settings.door_leaf_mm[1]]
     spans = [_paired(_swing_spans(h, swings, settings), h, settings) for h in every]
     gates = [[(*sorted((s, e)), (a,)) for a, s, e in _swing_spans(h, large, settings)] if h.bridged else [] for h in every]
-    panes = [_glass(h, index.near(h, h.solid[0][0], h.solid[-1][1], 0.0), settings) for h in every]
-    gaps = [_gaps(h, index, walls, settings) for h in every]
+    about = [index.near(h, h.solid[0][0] - slack, h.solid[-1][1] + slack, slack) for h in every]
+    panes = [_glass(h, near, settings) for h, near in zip(every, about, strict=True)]
+    gaps = [[part for how, lo, hi in _gaps(h, index, walls, settings) for part in
+             (how in ("gap", "beside") and [("part", *x) for x in _parts(h, lo, hi, spans[n], panes[n], index, walls, settings)] or [(how, lo, hi)])]
+            for n, h in enumerate(every)]
     shut = _shared_out(every, gaps, spans, gates, index, walls, settings)
     taken = {a for arcs in shut.values() for a in arcs}
     for n, h in enumerate(every):
@@ -749,8 +917,10 @@ def read_symbols(
                 run = lo, hi
                 found = _in_gap(h, *_jambs(h, lo, hi, index, walls, settings), index, arcs, [], walls, settings)
             else:
-                found = _in_gap(h, lo, hi, index, arcs, far, walls, settings)
+                found = _in_gap(h, lo, hi, index, arcs, far if how == "gap" else [], walls, settings)
             if found:
+                if not found.arcs:  # the name of its block says more than its lines do
+                    found = replace(found, kind=names.get(found.refs[0].entity_handle, found.kind))
                 placed.append((h, replace(found, run=run), "corner" if how == "cut" else how))
                 used |= {*found.arcs}
         for lo, hi, arcs in spans[n]:
@@ -772,6 +942,9 @@ def read_symbols(
             off = max(abs(h.local(a.centre)[1]) for a in arcs) - h.half
             found = Found("door", *_with_frame(h, lo, hi, index, settings), tuple(x.ref for x in arcs), "swing arc", arcs)
             along = _shuts_elsewhere(h, arcs, lo, hi, index, settings)  # in a corner the door is in the other wall
+            if all(a.role == "window" for a in arcs) and any(f.kind == "window" and abs(f.lo - lo) + abs(f.hi - hi) <= settings.symbol_reach_mm
+                                                             for f in _outlines(h, about[n], {}, settings)):
+                found = replace(found, kind="window")  # in a thin wall the glass is drawn on its faces
             for a in arcs:
                 ways.setdefault(a, []).append(((round(max(off, 0.0), 3) - len(arcs) * 1e6, along), n, found))
     unsure = []
@@ -798,6 +971,18 @@ def read_symbols(
                 placed.append((h, Found("door", *_with_frame(h, lo, hi, index, settings), tuple(sashes), "sliding sashes"), "wall"))
             else:
                 placed.append((h, Found("window", lo, hi, refs, "lines between the wall faces"), "wall"))
+        free = lambda a, b, n=n, h=h: _inside(a, b, h.solid, slack) and not any(min(b, y) - max(a, x) > slack for x, y, _ in panes[n])
+        is_door = lambda refs: names.get(refs[0].entity_handle) == "door" or _named_door(refs, settings)
+        for lo, hi, refs in _sashes(h, about[n], settings):
+            if free(lo, hi):
+                wide = hi - lo >= settings.symbol_slider_door_mm or is_door(refs)
+                placed.append((h, Found("door" if wide and not _named_window(refs, settings) else "window", lo, hi, refs, "sliding sashes"), "wall"))
+        # with no name such lines are as often the cavity of the wall
+        placed += [(h, Found("door", lo, hi, refs, "one leaf in the wall"), "wall") for lo, hi, refs in _shutters(h, about[n], settings)
+                   if free(lo, hi) and is_door(refs)]
+        placed += [(h, f, "wall") for f in _outlines(h, about[n], names, settings) if free(f.lo, f.hi)]
+        placed += [(h, Found("window", lo, hi, refs, "outline that stands out from the wall"), "wall")
+                   for lo, hi, refs in _bays(h, index.near(h, h.solid[0][0], h.solid[-1][1], settings.symbol_reach_mm), settings) if free(lo, hi)]
     kept: list[tuple[Host, Found, str]] = []
     unlike: list[SourceRef] = []
     alike: list[SourceRef] = []
@@ -806,7 +991,7 @@ def read_symbols(
         on, rival = next(((k, g) for k, g, _ in kept if (k is h and min(f.hi, g.hi) - max(f.lo, g.lo) > slack)
                    or (how != "gap" and math.dist(at, k.world((g.lo + g.hi) / 2, 0)) <= (g.hi - g.lo) / 4)), (h, None))
         if rival is None:
-            for a, b in [(g.lo, g.hi) for k, g, _ in kept if k is h] + ([x[:2] for x in h.drawn] if how not in ("gap", "beside") else []):
+            for a, b in [(g.lo, g.hi) for k, g, _ in kept if k is h] + ([x[:2] for x in h.drawn] if how not in ("gap", "beside", "part") else []):
                 # within the drawing slip of the one before it: it starts where that one ends
                 f = replace(f, lo=max(f.lo, b)) if a < f.lo else replace(f, hi=min(f.hi, a))
             kept.append((h, f, how))
@@ -819,7 +1004,7 @@ def read_symbols(
                                                       index, settings)
 
 
-_WHERE = {"gap": "in a wall gap", "beside": "in what a marker leaves free of its wall gap", "corner": "between the end of a wall and the wall across it, up to which it was run on",
+_WHERE = {"gap": "in a wall gap", "part": "in a wall gap that it shares with another", "beside": "in what a marker leaves free of its wall gap", "corner": "between the end of a wall and the wall across it, up to which it was run on",
           "facing": "between two walls that face each other over one wall's thickness; the wall between them was added",
           "wall": "on a wall that runs through"}
 

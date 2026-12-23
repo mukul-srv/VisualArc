@@ -137,7 +137,7 @@ from api.engine.perceive.reading import (
     guess_units,
     read_drawing,
 )
-from api.engine.perceive.symbols import Hung, collect, hang, read_symbols
+from api.engine.perceive.symbols import Hung, collect, door_pieces, hang, read_symbols
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
 
@@ -1459,14 +1459,16 @@ def read_dxf(
             avoid += wrong
 
     added: set[str] = set()  # the handles behind wall lines that were added for a symbol, not drawn
-    lines, arcs_drawn = collect(entities, mm, settings)
+    lines, arcs_drawn, block_names = collect(entities, mm, settings)
     if settings.read_symbols:  # read once without them: the walls and gaps the symbols are put on
         lost_symbols: list[SourceRef] = []
         with_swing = {a.ref.entity_handle for a in arcs_drawn
                       if settings.door_leaf_mm[0] <= a.radius <= settings.door_leaf_mm[1]}
+        pieces = {id(m) for m in door_pieces(markers, arcs_drawn, settings)}
+        markers = [m for m in markers if id(m) not in pieces]
         firm = [m for m in markers if m.ref.entity_handle not in with_swing]
         _, first, _ = resolve(segments, firm)
-        found, symbol_issues = read_symbols(first, lines, arcs_drawn, settings)
+        found, symbol_issues = read_symbols(first, lines, arcs_drawn, settings, block_names)
         drawn_markers, drawn_segments = markers, segments
         while True:  # a symbol that makes no opening must leave the walls and the other markers as they were
             read = {m.ref.entity_handle for m, _ in found}

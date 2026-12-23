@@ -66,6 +66,10 @@ class Marker:
             return across_h + across_v
         return across_h if axis == "h" else across_v
 
+    def only_posts(self, length: float, settings: Settings) -> bool:
+        """Drawn as narrow as a frame's two posts: no opening. One the user set that narrow is what they asked for."""
+        return length <= 2 * settings.opening_frame_width_mm and self.ref.format != "edit"
+
 
 def marker_rect(pts: list[Point2], tol: float) -> Rect | None:
     """Exactly 4 distinct vertices, edges alternately horizontal/vertical, else None."""
@@ -433,7 +437,7 @@ def cut_walls_at_markers(
         x0, y0, x1, y1 = m.rect
         hits = []
         for axis, (c0, c1), (lo, hi) in (("h", (y0, y1), (x0, x1)), ("v", (x0, x1), (y0, y1))):
-            if not thk_min - tol <= c1 - c0 <= thk_max + tol:
+            if not thk_min - tol <= c1 - c0 <= thk_max + tol or m.only_posts(hi - lo, settings):
                 continue
             faces = [
                 [
@@ -959,6 +963,8 @@ def cut_walls_at_turned_markers(
             pts = [local(p) for p in q]
             lo, hi = min(p[0] for p in pts), max(p[0] for p in pts)
             faces = (min(p[1] for p in pts), max(p[1] for p in pts))
+            if m.only_posts(hi - lo, settings):
+                continue
             hits = []
             for v in faces:
                 found = []
