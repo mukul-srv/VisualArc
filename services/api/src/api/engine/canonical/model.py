@@ -41,7 +41,7 @@ from api.engine.settings import DEFAULTS
 # editor) and SourceRef.format gains "edit" (entity_handle = the edit op's id). Older files read unchanged.
 # 0.11.0: IFC import. SourceRef.format gains "ifc" (layer = the IFC class, entity_handle = the GlobalId). Older files read unchanged.
 # 0.12.0: Issue.suggestions (concrete, never auto-applied fixes: units, layer role, gap close, confirm an inferred element). Older files read unchanged.
-# 0.13.0: diagonal walls. An Opening span may run along a diagonal host (it starts at the lower y); everything else is
+# 0.13.0: diagonal walls. An Opening span may run along a diagonal host (it runs the way the host does); everything else is
 # unchanged (a Wall centreline was always any line). Older files read unchanged.
 # 0.14.0: roofs. Roof.kind/requested gain "shed"; a pitched roof records its verge overhang, sheet thickness,
 # ridge direction (any angle) or shed rise direction, and a flat roof its parapet height. `overhang` is the eave
@@ -419,8 +419,6 @@ class Opening(_Model):
                 raise ValueError(f"{self.id}: span must start at the lower coordinate")
         elif length <= DEFAULTS.tolerance_mm:
             raise ValueError(f"{self.id}: span must be non-degenerate")
-        elif self.span.end[1] < self.span.start[1]:  # diagonal host: runs towards +y like its wall (0..180 deg)
-            raise ValueError(f"{self.id}: a diagonal span must start at the lower y")
         if abs(self.width.value - length) > DEFAULTS.tolerance_mm:
             raise ValueError(
                 f"{self.id}: width {self.width.value} != span length {length}"
@@ -481,12 +479,12 @@ class Floor(_Model):
             if w is None:
                 raise ValueError(f"{o.id}: wall {o.wall_id!r} is not on {self.id}")
             c, axis = w.centreline, _axis(o.span)
-            if axis is None:  # diagonal host: the span lies on the centreline, between its ends
+            if _axis(c) is None:  # diagonal host: the span runs the way its wall does, on the centreline, between its ends
                 length = math.dist(c.start, c.end)
                 dx, dy = (c.end[0] - c.start[0]) / length, (c.end[1] - c.start[1]) / length
                 rel = [(p[0] - c.start[0], p[1] - c.start[1]) for p in (o.span.start, o.span.end)]
                 along = [r[0] * dx + r[1] * dy for r in rel]
-                if any(abs(-r[0] * dy + r[1] * dx) > 1e-4 for r in rel) or along[0] < -1e-4 or along[1] > length + 1e-4:
+                if any(abs(-r[0] * dy + r[1] * dx) > 1e-4 for r in rel) or along[0] < -1e-4 or along[1] > length + 1e-4 or along[1] <= along[0]:
                     raise ValueError(f"{o.id}: span is not within {w.id}'s centreline")
                 span_run = (along[0], along[1])
             else:
