@@ -1263,3 +1263,11 @@ def test_one_line_along_the_middle_of_a_wall_is_reported(read, layer):
     assert check(-1000, 9000).status == "checked"  # an axis runs on
     assert check(200, 7800, linetype="CENTER").status == "checked"
     assert check(200, 7800, on="A-AREA").status == "checked"  # areas are measured to the middle of the walls
+
+
+@pytest.mark.parametrize(("apart", "status"), [(100, "to_check"), (200, "to_check"), (400, "checked")])
+def test_two_axes_are_no_wall_unless_as_near_as_its_faces(read, apart, status):
+    doc = _draw()
+    for x in (6000, 6000 + apart):
+        _line(doc, (x, 200), (x, 4800), "0", linetype="CENTER")
+    assert read(doc).check.status == status

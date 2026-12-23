@@ -1850,7 +1850,8 @@ class _Run:
         for i, s in enumerate(segs):
             if i % self.c.tick_every == 0:
                 self.tick()
-            pairs = [(v, p) for v, p in beside(i, hi) if lo <= abs(v) <= hi]
+            most = min(hi, self.widest() + self.c.face_tol_mm) if s.axis else hi  # further apart, they are two axes
+            pairs = [(v, p) for v, p in beside(i, hi) if lo <= abs(v) <= most]
             if pairs:
                 n = self.s.block_min_treads
                 offsets = sorted([v for v, _ in beside(i, n * max(abs(v) for v, _ in pairs))] + [0.0])
