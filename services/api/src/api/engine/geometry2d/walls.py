@@ -141,6 +141,8 @@ def skewed_groups(segments: list[Segment], settings: Settings) -> tuple[list[Seg
         else:
             groups.append([s])
     near = math.radians(settings.diagonal_angle_tol_deg)
+    # false positive: the rule is about Python < 3.7
+    # nosemgrep: python.lang.compatibility.python37.python37-compatibility-math1
     alone = [g[0] for g in groups if len(g) == 1 and abs(math.remainder(theta(g[0]), math.pi / 2)) <= near]
     ortho += alone
     groups = [g for g in groups if g[0] not in alone]

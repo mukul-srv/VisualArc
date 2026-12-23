@@ -35,7 +35,7 @@ const WALL_MM = { min: EDIT.minWallMm, max: 600 }; // max mirrors the server's t
 export function bandOf(segments: Segment[]): { start: Pt; end: Pt; thickness: number } | null {
   const lines = segments.map((s): [Pt, Pt] => [[s.p[0], s.p[1]], [s.p[2], s.p[3]]]).filter(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]) > EDIT.tolMm);
   if (lines.length < 2) return null;
-  const [a, b] = lines.reduce((x, y) => (Math.hypot(y[1][0] - y[0][0], y[1][1] - y[0][1]) > Math.hypot(x[1][0] - x[0][0], x[1][1] - x[0][1]) ? y : x));
+  const [a, b] = lines.reduce((x, y) => (Math.hypot(y[1][0] - y[0][0], y[1][1] - y[0][1]) > Math.hypot(x[1][0] - x[0][0], x[1][1] - x[0][1]) ? y : x), lines[0]);
   const f = frameOf(a, b);
   const vs = lines.flat().map((p) => toV(f, p));
   const [lo, hi] = [Math.min(...vs), Math.max(...vs)];

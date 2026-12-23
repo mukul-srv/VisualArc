@@ -115,7 +115,7 @@ def bounding_marker(pts: list[Point2], settings: Settings) -> tuple[Rect, tuple[
         x0, y0, x1, y1 = box_ = _bbox([rotate(p, -angle) for p in pts]) if angle else _bbox(pts)
         if min(x1 - x0, y1 - y0) <= settings.diagonal_tol_mm:
             return None
-        key = (round((x1 - x0) * (y1 - y0)), angle != 0.0, -length)
+        key = (round((x1 - x0) * (y1 - y0)), bool(angle), -length)
         if best is None or key < best[0]:
             best = key, angle, box_
     if best is None:

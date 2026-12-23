@@ -20,6 +20,8 @@ async function stubFindings(page: Page, pid: string) {
   // The first read of a drawing starts a parser, one per user: reads beside it on a slow machine are refused as busy.
   const [floor] = (await (await page.request.get(`/api/v1/projects/${pid}`)).json()).floors as { id: string }[];
   await expect.poll(async () => (await page.request.get(`/api/v1/projects/${pid}/floors/${floor.id}/plan`)).status(), SLOW).toBe(200);
+  // false positive: the paths are written in this file
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   const api = (path: string) => new RegExp(`/api/v1(/jobs)?/projects${path}(\\?.*)?$`);
 
   await page.route(api(`/${pid}/floors/[^/]+/plan`), async (route) => {

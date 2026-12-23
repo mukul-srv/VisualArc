@@ -356,8 +356,8 @@ def _wall_blocks(doc, settings: Settings):
 
     def holds(name: str) -> bool:
         if (key := name.lower()) not in known:
-            known[key] = False
-            known[key] = any(holds(e.dxf.name) if e.dxftype() == "INSERT" else
+            known[key] = False  # until told: a block that holds itself ends here
+            known[key] = any(holds(e.dxf.name) if e.dxftype() == "INSERT" else  # NOSONAR: set twice on purpose, see above
                              e.dxftype() in _LINEWORK and _is_wall(e.dxf.layer, settings) for e in doc.blocks.get(name) or ())
         return known[key]
 
