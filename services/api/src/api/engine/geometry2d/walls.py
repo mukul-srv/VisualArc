@@ -144,7 +144,15 @@ def skewed_groups(segments: list[Segment], settings: Settings) -> tuple[list[Seg
     alone = [g[0] for g in groups if len(g) == 1 and abs(math.remainder(theta(g[0]), math.pi / 2)) <= near]
     ortho += alone
     groups = [g for g in groups if g[0] not in alone]
-    return ortho, [(theta(max(g, key=lambda s: math.dist(s.start, s.end))), g) for g in groups]
+    out = []
+    while groups:  # a long line that runs off its group's direction by more than the drawing slack is one of its own
+        g = groups.pop(0)
+        angle = theta(max(g, key=lambda s: math.dist(s.start, s.end)))
+        off = [s for s in g if math.dist(s.start, s.end) * abs(math.sin(theta(s) - angle)) > settings.diagonal_tol_mm]
+        out.append((angle, [s for s in g if s not in off]))
+        if off:
+            groups.insert(0, off)
+    return ortho, out
 
 
 def wall_order(start: Point2, end: Point2) -> tuple[float, float, float, float]:
@@ -277,6 +285,15 @@ def drawn_outlines(segments: list[Segment], settings: Settings = DEFAULTS) -> fr
             if ring.intersection(other).area > tol and abs(joint.minimum_rotated_rectangle.area - joint.area) <= tol * joint.length and max(
                     abs(_outline_width(g) - _outline_width(joint)) for g in (ring, other)) <= tol:
                 first[max(root(i), root(j))] = min(root(i), root(j))
+    for i, (_, ring) in enumerate(found):
+        # a closet drawn as an outline inside the outline of the walls round it is a hole in them, and shares their faces
+        inner = [j for j in (int(j) for j in tree.query(ring, predicate="contains_properly")) if root(j) != root(i)]
+        left = ring.difference(unary_union([found[j][1] for j in inner])) if inner else ring
+        width = 2 * left.area / left.length
+        for j in inner if width >= settings.wall_thickness_min_mm - tol else ():
+            # narrower, it may be the core drawn inside one thick wall
+            if _outline_width(found[j][1]) + 2 * width > settings.wall_thickness_max_mm + tol:
+                first[max(root(i), root(j))] = min(root(i), root(j))
     names: dict[int, str] = {}
     for i, (handles, _) in enumerate(found):
         names[root(i)] = min([*handles, *([names[root(i)]] if root(i) in names else [])])
@@ -318,15 +335,6 @@ def _merge_overlaps(axial: list[_Axial], tol: float, across_layers: bool = False
             i < len(by_line)
             and by_line[i].axis == first.axis
             and layer(by_line[i]) == layer(first)
-    for i, (_, ring) in enumerate(found):
-        # a closet drawn as an outline inside the outline of the walls round it is a hole in them, and shares their faces
-        inner = [j for j in (int(j) for j in tree.query(ring, predicate="contains_properly")) if root(j) != root(i)]
-        left = ring.difference(unary_union([found[j][1] for j in inner])) if inner else ring
-        width = 2 * left.area / left.length
-        for j in inner if width >= settings.wall_thickness_min_mm - tol else ():
-            # narrower, it may be the core drawn inside one thick wall
-            if _outline_width(found[j][1]) + 2 * width > settings.wall_thickness_max_mm + tol:
-                first[max(root(i), root(j))] = min(root(i), root(j))
             and abs(by_line[i].c - first.c) <= tol
             and by_line[i].lo < hi - tol
         ):

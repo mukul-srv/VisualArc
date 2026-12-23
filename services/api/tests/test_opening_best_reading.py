@@ -154,6 +154,14 @@ def test_jambs_of_a_marked_gap_are_no_wall_on_a_turned_house_either(tmp_path, tu
     assert {o.width.source for o in _floor(p).openings} == {"source_extracted"}
 
 
+@pytest.mark.parametrize("turn", [0, 30])
+def test_a_line_drawn_between_the_jambs_of_a_gap_leaves_the_opening(tmp_path, turn):
+    drawn = {**CASES["gap_closed_by_jamb_pair"][0], "markers": [("A-GLAZ", (2000, 0, 2500, 200))]}
+    drawn["extra"] = [*drawn["extra"], (2100, 100, 2400, 100)]
+    p = _read(_house(tmp_path, name="jambs", turn=turn, **drawn))
+    assert len(_floor(p).walls) == 4 and sorted(o.kind for o in _floor(p).openings) == ["door", "window", "window"]
+
+
 def test_walls_of_two_thicknesses_beside_a_gap(tmp_path):
     # right of the gap the wall is 150 mm; the marker is drawn 150 mm deep, so that piece carries the door
     step = [(200, 200, 2000, 200), (2900, 150, 5800, 150), (5800, 150, 5800, 200)]

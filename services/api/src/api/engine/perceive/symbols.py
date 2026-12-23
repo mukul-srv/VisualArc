@@ -282,6 +282,7 @@ def _beyond(h: Host, sign: int, end: float, solids: list[Polygon], tree: STRtree
     """The free space from an end of a wall to the next wall that takes up its whole thickness, and which that is."""
     slack, (least, most) = settings.role_face_tolerance_mm, settings.symbol_width_mm
     v = h.half - slack
+    whole = 2 * v * (1 - settings.block_rel_tolerance)  # a wall that leans slides off the end of the one it faces
     far = end + sign * (most + settings.wall_thickness_max_mm)
     strip = Polygon([h.world(end, -v), h.world(far, -v), h.world(far, v), h.world(end, v)])
     met = []
@@ -290,13 +291,13 @@ def _beyond(h: Host, sign: int, end: float, solids: list[Polygon], tree: STRtree
         if part.area > slack:
             pts = [h.local(p) for p in part.convex_hull.exterior.coords]
             out = [sign * (p[0] - end) for p in pts]
-            met.append((min(out), max(out), max(p[1] for p in pts) - min(p[1] for p in pts) >= 2 * v - slack, int(i)))
+            met.append((min(out), max(out), max(p[1] for p in pts) - min(p[1] for p in pts) >= whole, int(i)))
     at = max(d for x in (*h.faces, end) if (d := sign * (x - end)) <= settings.wall_thickness_max_mm)
-    for a, b, whole, i in sorted(met):
+    for a, b, covers, i in sorted(met):
         if a > at + slack:
-            if not whole and any(w and a <= c <= a + settings.heal_gap_max_mm for c, _, w, _ in met):
+            if not covers and any(w and a <= c <= a + settings.heal_gap_max_mm for c, _, w, _ in met):
                 continue  # it runs into the end of the next wall, off by a drawing slip
-            return (*sorted((end + sign * at, end + sign * a)), i) if whole and least <= a - at <= most else None
+            return (*sorted((end + sign * at, end + sign * a)), i) if covers and least <= a - at <= most else None
         at = max(at, b)
     return None
 
@@ -881,6 +882,14 @@ def _shared_out(every: Sequence[Host], gaps, spans, gates, index: _Lines, walls:
             out[n, how, lo, hi] = arcs
             busy |= own
     return out
+
+
+def swings_left(swings: Sequence[Swing], read: Resolution, settings: Settings) -> list[Swing]:
+    """The door swings that close over none of these openings."""
+    half = {w.id: w.thickness / 2 for w in read.walls}
+    places = [LineString(o.span).buffer(half[o.wall_id] + settings.symbol_reach_mm) for o in read.openings]
+    return [a for a in swings if settings.door_leaf_mm[0] <= a.radius <= settings.door_leaf_mm[1]
+            and not any(g.intersects(Point(a.centre)) and any(g.intersects(Point(e)) for e in a.ends) for g in places)]
 
 
 def read_symbols(

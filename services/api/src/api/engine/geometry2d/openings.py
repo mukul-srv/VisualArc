@@ -305,7 +305,7 @@ def _facing_jambs(segments: list[Segment], axis: str, settings: Settings, tol: f
     between them: the sides of an opening, never the faces of a wall. A wall's two face lines end together there, on
     one side of the space one of them is at least as long as they are apart, and `free(space)` says no other line touches the space."""
     thk_max, widest = settings.wall_thickness_max_mm, settings.bridged_opening_width_mm[1]
-    axial = [(i, a) for i, s in enumerate(segments) if (a := _axial(s, tol))]
+    axial = [(i, a) for i, s in enumerate(segments) if (a := _axial(s, tol)) and a.hi - a.lo > tol]
     sides = sorted(((a.c, i) for i, a in axial if a.axis != axis and a.hi - a.lo <= thk_max + tol))
     at = [c for c, _ in sides]
     ends: tuple[list, list] = ([], [])  # (where, face, face, longer than thick, the lines closing it): of a wall before a gap, after one
@@ -400,7 +400,7 @@ class Resolution:
     segments: list[Segment]  # the wall segments that went into pairing
     issues: list[Issue]
     unmarked: list = field(default_factory=list)  # gaps with no marker at all and nothing across them
-    closures: list = field(default_factory=list)  # marker edges that close wall-line loops (for junctions)
+    closures: list = field(default_factory=list)  # marker edges and line ends that close wall-line loops (for junctions)
     junction_issues: list = field(default_factory=list)  # kept apart so lanes can be re-joined
     fills: list = field(default_factory=list)  # the face lines of gap space beside its openings that was taken as wall
 
@@ -1002,15 +1002,18 @@ def resolve_openings(
     markers: list[Marker],
     settings: Settings = DEFAULTS,
     door_hints: tuple[Point2, ...] = (),
+    ends: Sequence[Segment] = (),
 ) -> Resolution:
     """Openings and merged host walls. Orthogonal wall lines and axis-aligned markers are resolved as one lane
     (`_lane`); each direction group of diagonal wall lines is resolved in its own lane, turned so its lines are
     horizontal, with the turned markers (`Marker.quad`) that fit it, and the results are turned back. Junction
-    fills are then found once over all lanes, so a diagonal wall meeting an orthogonal one is joined."""
+    fills are then found once over all lanes, so a diagonal wall meeting an orthogonal one is joined. `ends`: wall
+    lines that are no faces, but close the outline of a wall end."""
     ortho, groups = skewed_groups(segments, settings)
     if groups and (found := _turned_jambs(segments, groups, settings)):
         sides = {id(s) for own, *_ in found for s in own}
-        res = resolve_openings([s for s in segments if id(s) not in sides], markers, settings, door_hints)
+        res = resolve_openings([s for s in segments if id(s) not in sides], markers, settings, door_hints,
+                               [*ends, *(s for own, *_ in found for s in own)])
         res.issues += [Issue(
             code="gap_closed_by_jamb_pair", severity="warning",
             message=f"jamb lines {', '.join(s.handle for s in own)} close the {width:g} mm gap between two walls on one line; "
@@ -1065,10 +1068,10 @@ def resolve_openings(
         elif not assign(way[0]):
             stray.append(m)
     res = _lane(ortho, plain, settings, door_hints, across=across(0.0))
-    if not groups and not turned:
+    if not groups and not turned and not ends:
         res.issues += res.junction_issues
         return res
-    walls, openings, segs, closures = list(res.walls), list(res.openings), list(res.segments), list(res.closures)
+    walls, openings, segs, closures = list(res.walls), list(res.openings), list(res.segments), [*res.closures, *ends]
     issues, unmarked, fills = list(res.issues), list(res.unmarked), list(res.fills)
     spots: list[tuple[Polygon, bool]] = []  # (the space of an opening or a gap in a turned wall, a drawn marker names it)
 
@@ -1092,21 +1095,26 @@ def resolve_openings(
                              tuple(drawn(x) for x in w.sources), w.cavity) for w in lres.walls]
         for o in lres.openings:
             world = lm.get(id(o.marker)) or _world_marker(o.marker, angle)
-            ends = tuple(rotate(p, angle) for p in ((o.lo, o.c), (o.hi, o.c)))
-            openings.append(replace(o, marker=world, jambs=tuple(drawn(j) for j in o.jambs), ends=ends))
+            # a marker turned a hair off its wall reaches past the wall's ends by less than the drawing slack
+            xs = next((sorted((w.start[0], w.end[0])) for w in lres.walls if w.id == o.wall_id), (o.lo, o.hi))
+            lo, hi = (max(o.lo, xs[0]) if xs[0] - o.lo <= local.tolerance_mm else o.lo,
+                      min(o.hi, xs[1]) if o.hi - xs[1] <= local.tolerance_mm else o.hi)
+            span = tuple(rotate(p, angle) for p in ((lo, o.c), (hi, o.c)))
+            openings.append(replace(o, lo=lo, hi=hi, marker=world, jambs=tuple(drawn(j) for j in o.jambs), ends=span))
             if not o.in_wall:
-                closures += _across_edges(world, ends)
-                spots.append((_strip(*ends, next(w.thickness for w in walls if w.id == o.wall_id)), not o.marker.inferred))
+                closures += _across_edges(world, span)
+                spots.append((_strip(*span, next(w.thickness for w in walls if w.id == o.wall_id)), not o.marker.inferred))
         spots += [(Polygon([rotate(p, angle) for p in g.region.exterior.coords]), False) for g in lres.unmarked]
         segs += [drawn(x) for x in lres.segments]
+        closures += [orig[id(x)] for x in lres.closures if id(x) in orig]
         fills += [back(x, angle) for x in lres.fills]
         issues += lres.issues + lres.junction_issues  # the turned wall pairs' own junction checks included
         unmarked += lres.unmarked
     if outline := _turned_plugs(walls[len(res.walls):], spots, settings):
         # the jambs of a turned gap run in another direction, so they paired in another lane: read again without them
         jambs = [(s.start, s.end) for w, _ in outline for s in w.sources[:2]]
-        again = resolve_openings([s for s in segments if not any(_on(s, j, local.tolerance_mm) for j in jambs)],
-                                 markers, settings, door_hints)
+        sides = [s for s in segments if any(_on(s, j, local.tolerance_mm) for j in jambs)]
+        again = resolve_openings([s for s in segments if s not in sides], markers, settings, door_hints, [*ends, *sides])
         again.issues += [Issue(
             code="gap_closed_by_jamb_pair", severity="warning",
             message=f"jamb lines {w.sources[0].handle} and {w.sources[1].handle} close the {w.thickness:g} mm gap between "
@@ -1412,6 +1420,7 @@ def _resolve(
             lo, hi = _sides(m.rect, ax)[:2]
             found.append(FoundOpening(m.kind, host.id, ax, c, lo, hi, max(lo - wlo, 0.0), m, (), in_wall=True))
 
+    closures += [segments[i] for i in sorted(st.dropped)]  # no faces, but they close the outline of a stub too short to be a wall
     junctions, junction_issues = find_junctions(pair_in + closures, out_walls, settings)
     jpolys = [Polygon(j.polygon) for j in junctions]
 

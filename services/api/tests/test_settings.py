@@ -369,7 +369,7 @@ def test_defaults_match_document_08():
         "door_leaf_mm": (350.0, 1450.0),
         "symbol_second_leaf_mm": 250.0,
         "symbol_wide_swing_deg": 185.0,
-        "symbol_oval_ratio": 0.5,
+        "symbol_oval_ratio": 0.5, "symbol_fill_ratio": 0.8,
         "symbol_reach_mm": 100.0,
         "symbol_width_mm": (400.0, 6000.0),
         "symbol_arc_min_deg": 20.0,

@@ -670,6 +670,7 @@ class Settings:
     symbol_second_leaf_mm: float = 250.0
     symbol_wide_swing_deg: float = 185.0  # a leaf that opens past a quarter turn, at most folded back onto the wall
     symbol_oval_ratio: float = 0.5  # a door block scaled unequally: its short way over its long way is at least this
+    symbol_fill_ratio: float = 0.8  # of the two together: a door symbol and an unmarked gap that share this much are one opening
     symbol_reach_mm: float = 100.0
     symbol_width_mm: tuple[float, float] = (400.0, 6000.0)
     symbol_arc_min_deg: float = 20.0
