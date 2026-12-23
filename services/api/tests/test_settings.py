@@ -353,6 +353,7 @@ def test_defaults_match_document_08():
         "floor_repair_rel_tol": 0.01,
         "hidden_version_share": 0.3,
         "hidden_version_reach": 0.001,
+        "plan_block_min_share": 0.25,
         "opening_marker_reach_mm": 300.0,
         "opening_marker_turn_deg": 5.0,
         "read_symbols": True,

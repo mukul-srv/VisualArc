@@ -6,6 +6,7 @@ With no double-line wall at all, the largest group of meeting lines is the build
 Limits are shared with the picture path (`raster_single_*`, `raster_hatch_lines`)."""
 
 from shapely.geometry import LineString, Point
+from shapely.strtree import STRtree
 
 from api.engine.geometry2d.walls import PairedWall, Segment
 from api.engine.settings import Settings
@@ -20,9 +21,13 @@ def _once(lines: list, tol: float) -> tuple[list, dict[int, list[Segment]]]:
     """(the lines that lie on no longer one, the segments each of them covers by position): a wall drawn twice, or
     piece by piece under one long line, is one wall, and copies are no hatch."""
     kept, covers = [], {}
-    for i in sorted(range(len(lines)), key=lambda i: -lines[i][2].length):
-        s, ax, _ = lines[i]
-        on = next((j for j in kept if lines[j][1] == ax
+    tree = STRtree([ln for _, _, ln in lines])
+    order = sorted(range(len(lines)), key=lambda i: -lines[i][2].length)
+    rank = {i: n for n, i in enumerate(order)}
+    for i in order:
+        s, ax, ln = lines[i]
+        near = sorted((int(j) for j in tree.query(ln, predicate="dwithin", distance=tol)), key=rank.__getitem__)
+        on = next((j for j in near if j in covers and lines[j][1] == ax
                    and all(lines[j][2].distance(Point(p)) <= tol for p in (s.start, s.end))), None)
         if on is None:
             kept.append(i)

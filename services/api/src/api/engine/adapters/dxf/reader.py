@@ -369,9 +369,13 @@ def _check_finite(doc) -> None:
 SUBCLASS = "100"  # DXF group code of a subclass marker
 
 
+# the groups of AcDbPolyline: count, flags, widths, elevation, thickness, vertices and extrusion
+_POLYLINE_CODES = {"90", "70", "43", "38", "39", "10", "20", "40", "41", "42", "91", "210", "220", "230"}
+
+
 def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
-    """Some writers leave the subclass markers (group 100) out of LWPOLYLINE. Put them back (AcDbEntity before the
-    layer, AcDbPolyline before the vertex count) so ezdxf can read it. Returns the new bytes and the entities fixed."""
+    """Some writers leave the subclass markers (group 100) out of LWPOLYLINE, or only the second one. Put them back,
+    each before the groups that belong to it, so ezdxf can read it. Returns the new bytes and the entities fixed."""
     lines = raw.decode("latin-1").split("\n")  # latin-1 round-trips every byte; ezdxf decodes the real text later
     pairs = [(lines[i], lines[i + 1]) for i in range(0, len(lines) - 1, 2)]
     out, fixed, i = [], 0, 0
@@ -386,20 +390,14 @@ def _add_polyline_subclasses(raw: bytes) -> tuple[bytes, int]:
         body = pairs[i:j]
         if not any(c.strip() == SUBCLASS and v.strip() == "AcDbPolyline" for c, v in body):
             fixed += 1
-            need_entity = not any(c.strip() == SUBCLASS for c, _ in body)
-            fresh, seen = [], set()
-            for c, v in body:
-                code = c.strip()
-                if code in ("8", "90") and code not in seen:
-                    seen.add(code)
-                    if code == "8" and need_entity:
-                        fresh.append((SUBCLASS, "AcDbEntity"))
-                    if code == "90":
-                        fresh.append((SUBCLASS, "AcDbPolyline"))
-                fresh.append((c, v))
+            plain = [(c, v) for c, v in body[1:] if c.strip() != SUBCLASS and len(c.strip()) < 4]
+            xdata = [(c, v) for c, v in body[1:] if len(c.strip()) >= 4]  # group 1000 and up closes an entity
+            shape = [(c, v) for c, v in plain if c.strip() in _POLYLINE_CODES]
             # with no $ACADVER, or an old one, ezdxf reads the layer and the closed flag from before the first marker
-            head = [(c, v) for c, v in body[1:] if c.strip() not in ("10", "20", "40", "41", "42", SUBCLASS)]
-            body = [body[0], *(head if need_entity else []), *fresh[1:]]
+            head = [(c, v) for c, v in plain if c.strip() not in ("10", "20", "40", "41", "42")]
+            body = [body[0], *head, (SUBCLASS, "AcDbEntity"), *(p for p in plain if p not in shape),
+                    (SUBCLASS, "AcDbPolyline"), ("90", str(sum(c.strip() == "10" for c, _ in shape))),
+                    *(p for p in shape if p[0].strip() != "90"), *xdata]
         out += body
         i = j
     text = [x for pair in out for x in pair]

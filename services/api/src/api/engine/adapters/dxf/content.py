@@ -12,7 +12,7 @@ that it also draws the content of an INSERT on a frozen layer)."""
 
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PureWindowsPath
 
 import shapely
@@ -180,17 +180,50 @@ def _edges(entities, settings: Settings) -> list:
     return [s for e in entities if (got := edges(e, lambda p: (p[0], p[1]), settings)) for s in got[0]]
 
 
+def _box(segments: list) -> tuple[float, float, float, float]:
+    xs, ys = zip(*(p for s in segments for p in (s.start, s.end)))
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _extent(segments: list) -> float:
+    x0, y0, x1, y1 = _box(segments) if segments else (0.0, 0.0, 0.0, 0.0)
+    return (x1 - x0) * (y1 - y0)
+
+
+def _squared(segments: list) -> list:
+    """The lines turned so that the direction most of their length runs in lies on the axes, clean of float noise: a
+    block shown at an angle holds the same walls."""
+    if not segments:
+        return []
+    by_turn: dict[int, list] = defaultdict(list)  # whole degrees, a quarter turn counts as none
+    for s in segments:
+        turn = math.degrees(math.atan2(s.end[1] - s.start[1], s.end[0] - s.start[0])) % 90
+        by_turn[round(turn) % 90].append((math.dist(s.start, s.end), turn))
+    turn = max(max(by_turn.values(), key=lambda v: sum(d for d, _ in v)))[1]
+    turn = math.radians(turn if min(turn, 90 - turn) > 1e-6 else 0.0)
+    x0, y0, x1, y1 = _box(segments)
+    cos, sin, step = math.cos(turn), math.sin(turn), max(x1 - x0, y1 - y0) * 1e-9 or 1.0
+
+    def at(p):
+        x, y = p[0] - x0, p[1] - y0
+        return round((x * cos + y * sin) / step) * step, round((y * cos - x * sin) / step) * step
+
+    return [replace(s, start=at(s.start), end=at(s.end)) for s in segments]
+
+
 def _wall_pairs(segments: list) -> int:
-    return max((c.count for c in estimate_scale(segments).candidates if c.source == "wall"), default=0)
+    return max((c.count for c in estimate_scale(_squared(segments)).candidates if c.source == "wall"), default=0)
 
 
-def _shows_walls(doc, entities: list, settings: Settings) -> bool:
-    """The automatic wall reading finds walls in these, in the header's units or (without any) in a common one."""
+def _shows_walls(doc, entities: list, settings: Settings, paired: bool = False) -> bool:
+    """The automatic wall reading finds walls in these, in the header's units or (without any) in a common one.
+    `paired`: walls with two faces only, not single lines that may be walls."""
     try:
         ks = [units.conversion_factor(doc.header.get("$INSUNITS", 0) or None, units.MM)]
     except (TypeError, ValueError):
         ks = UNIT_MM.values()
-    return any(find_walls(entities, lambda p, k=k: (p[0] * k, p[1] * k), settings).segments for k in ks)
+    found = (find_walls(entities, lambda p, k=k: (p[0] * k, p[1] * k), settings) for k in ks)
+    return any(f.handles if paired else f.segments for f in found)
 
 
 def _hidden_plan(doc, look: _Look, layers: dict[str, str], settings: Settings) -> tuple[set[str], set[str]] | None:
@@ -281,10 +314,12 @@ def _pieces(insert, flat: bool, settings: Settings) -> list:
         return []
 
 
-def _open_plan_blocks(entities: list, aside: SetAside, settings: Settings) -> list:
+def _open_plan_blocks(doc, entities: list, aside: SetAside, settings: Settings) -> list:
     """Layer 0 says nothing about an INSERT, so a whole plan may sit in one. Where no wall is drawn outside such blocks,
     each one that shows walls (a wall layer, or more wall-like pairs of lines than the rest has) gives way to its
-    content, one level deep, so the doors in it stay blocks. Piece handles: "<insert>/<number>"."""
+    content, one level deep, so the doors in it stay blocks. Piece handles: "<insert>/<number>".
+    Furniture has such pairs too: beside lines that read as walls a block must be large for it to be the plan, those
+    lines being a sheet frame. With no walls anywhere, the wall reading itself tells which block holds them."""
     for _ in range(settings.max_block_depth):
         blocks = [e for e in entities if e.dxftype() == "INSERT" and e.dxf.layer == "0" and e.mcount == 1]
         plain = [e for e in entities if e not in blocks and e.dxftype() in _LINEWORK]
@@ -292,12 +327,22 @@ def _open_plan_blocks(entities: list, aside: SetAside, settings: Settings) -> li
             break
         rest, lines_max = _edges(plain, settings), settings.perception_max_segments
         least = _wall_pairs(rest) if len(rest) <= lines_max else lines_max
+        walls_outside = bool(rest) and _shows_walls(doc, plain, settings, paired=True)
+        large = settings.plan_block_min_share * _extent(rest) if walls_outside else 0.0
         opened: dict[int, list] = {}
         for e in blocks:
             flat = [v for v in _pieces(e, True, settings) if v.dxftype() in _LINEWORK]
             lines = _edges(flat, settings)
-            if any(_is_wall(v.dxf.layer, settings) for v in flat) or len(lines) <= lines_max and _wall_pairs(lines) > least:
+            if any(_is_wall(v.dxf.layer, settings) for v in flat) or (
+                    len(lines) <= lines_max and _wall_pairs(lines) > least and _extent(lines) >= large):
                 opened[id(e)] = _pieces(e, False, settings)
+        if not opened and not walls_outside:  # a stretched plan has several wall thicknesses, too few pairs of each
+            for e in blocks:
+                flat = [v for v in _pieces(e, True, settings) if v.dxftype() in _LINEWORK]
+                for n, v in enumerate(flat):  # the wall reading orders lines by handle
+                    v.dxf.handle = f"{e.dxf.handle}/{n}"
+                if _shows_walls(doc, flat, settings, paired=True):
+                    opened[id(e)] = _pieces(e, False, settings)
         if not opened:
             break
         out = []
@@ -347,7 +392,7 @@ def keep_drawn(doc, settings: Settings) -> None:
         (doc.blocks.get(name) if name in doc.blocks else doc.blocks.new(name)).entity_space.entities[:] = content
     for e, name in look.renamed:
         e.dxf.name = name
-    msp.entity_space.entities[:] = _open_plan_blocks(look.kept, look.aside, settings)
+    msp.entity_space.entities[:] = _open_plan_blocks(doc, look.kept, look.aside, settings)
 
 
 def _refs(entities, settings: Settings) -> list[SourceRef]:

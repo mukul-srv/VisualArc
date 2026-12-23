@@ -374,3 +374,42 @@ def test_a_block_on_layer_0_that_is_not_the_plan_stays_a_block(tmp_path, walls_b
     p, path = _read(d, tmp_path)
     assert not _issues(p, "block_exploded") and len(_walls(p)) == (4 if walls_beside_it else 0)
     assert "INSERT" in {e.dxftype() for e in load_doc(path).modelspace()}
+
+
+def _boxes(space, boxes, layer="0"):
+    for x0, y0, x1, y1 in boxes:
+        space.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": layer})
+
+
+HOUSE = [(0, 0, 8000, 300), (0, 5700, 8000, 6000), (0, 300, 300, 5700), (7700, 300, 8000, 5700), (4000, 300, 4100, 5700)]
+
+
+@pytest.mark.parametrize("how", [{"rotation": 90}, {"rotation": 180}, {"rotation": 37}, {"xscale": 2}, {"xscale": -1}])
+def test_a_plan_block_turned_or_stretched_is_opened_as_the_straight_one(tmp_path, how):
+    d = _new()
+    _boxes(d.blocks.new("PLAN"), HOUSE)
+    d.modelspace().add_blockref("PLAN", (500, 700), dxfattribs=how)
+    p, _ = _read(d, tmp_path)
+    assert _issues(p, "block_exploded") and len(_walls(p)) == 5 and len(p.buildings[0].floors[0].rooms) == 2
+
+
+def _shelves(block):  # six open shelves: more pairs of lines than the house round them
+    _boxes(block, [b for n in range(6) for b in ((n * 600, 0, n * 600 + 100, 600), (n * 600 + 100, 0, n * 600 + 600, 100))])
+
+
+def test_a_furniture_block_beside_a_drawn_plan_stays_a_block(tmp_path):
+    d = _new()
+    _boxes(d.modelspace(), HOUSE, "PLAN")
+    _shelves(d.blocks.new("UNIT"))
+    d.modelspace().add_blockref("UNIT", (4200, 4000))
+    p, _ = _read(d, tmp_path)
+    assert not _issues(p, "block_exploded") and len(_walls(p)) == 5 and len(p.buildings[0].floors[0].rooms) == 2
+
+
+def test_a_plan_block_inside_a_double_sheet_frame_is_opened(tmp_path):
+    d = _new()
+    _boxes(d.modelspace(), [(-2000, -2000, 11000, 8000), (-1900, -1900, 10900, 7900)], "FRAME")
+    _boxes(d.blocks.new("PLAN"), [*HOUSE[:4], (4000, 300, 4300, 5700)])
+    d.modelspace().add_blockref("PLAN", (0, 0))
+    p, _ = _read(d, tmp_path)
+    assert _issues(p, "block_exploded") and len(p.buildings[0].floors[0].rooms) >= 2

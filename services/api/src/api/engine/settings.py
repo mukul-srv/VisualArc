@@ -431,6 +431,9 @@ class Settings:
     # other's, within this share of its size. PROVISIONAL.
     hidden_version_share: float = 0.3
     hidden_version_reach: float = 0.001
+    # A block on layer 0 beside lines that already read as walls is the plan (those lines a sheet frame) only when its
+    # extents cover this share of theirs; below it is furniture. PROVISIONAL.
+    plan_block_min_share: float = 0.25
 
     # The plan overlay (source linework under the model) sends at most this many segments; a longer drawing is
     # cut, wall layers kept first, and the response says it was cut.

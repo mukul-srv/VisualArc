@@ -52,6 +52,33 @@ def test_wall_ends_that_make_no_closet_close_nothing(tmp_path):
     assert len(_closet(tmp_path, (300, 4900, 1200, 5000)).rooms) == 1  # 1.8 m apart: wider than a doorway
 
 
+def test_a_passage_between_two_walls_is_no_closet(tmp_path):
+    for boxes in ([(300, 2000, 4000, 2100), (300, 3200, 4000, 3300)],  # a dead-end corridor, open to the living room
+                  [(1500, 2000, 6000, 2100), (1500, 3200, 6000, 3300)],  # open at both ends
+                  [(3000, 2000, 4000, 2100), (3000, 3000, 4000, 3100)]):  # two free-standing walls
+        (room,) = _plan(tmp_path, *SHELL, *boxes).rooms
+        assert room.area.value > 30e6
+    # narrower than the 1700 by 2100 room behind it: an undrawn doorway, whatever the size of the room
+    rooms = _plan(tmp_path, *SHELL, (300, 2400, 2100, 2500), (2000, 300, 2100, 1500)).rooms
+    assert min(round(r.area.value / 1e6, 2) for r in rooms) == 3.57
+
+
+def test_lines_on_the_wall_faces_close_a_wide_gap_only_as_an_opening():
+    rail = [((0, 0), (1000, 0)), ((0, 200), (1000, 200)), ((4000, 0), (5000, 0)), ((4000, 200), (5000, 200))]
+    walls, _ = pair_walls([Segment(f"H{n}", "WALLS", a, b) for n, (a, b) in enumerate(rail)])
+    faces = [((1000, 0), (4000, 0)), ((1000, 200), (4000, 200))]
+    ends = [((1000, 0), (1000, 200)), ((4000, 0), (4000, 200))]
+
+    def closed(layer, lines, caps="WALLS"):
+        drawn = [Segment(f"D{n}", layer if n < 2 else caps, a, b) for n, (a, b) in enumerate([*lines, *ends])]
+        return bool(complete(walls, [], DEFAULTS, drawn)[1])
+
+    assert not closed("SLAB", faces)  # the edge of a slab or a beam; the walls' own ends are no window
+    assert closed("SLAB", faces, "SLAB")  # a drawn box from jamb to jamb
+    assert closed("A-GLAZ", faces) and closed("MY DOORS", faces)
+    assert closed("SLAB", [((1000, 70), (4000, 70)), ((1000, 130), (4000, 130))])  # glass lies inside the wall
+
+
 def test_glazing_drawn_from_a_corner_to_a_wall_end_closes_a_wide_gap(tmp_path):
     boxes = [*SHELL[:3], (7700, 3000, 8000, 5700)]  # 2.7 m of the right wall is glass
     panes = [((x, 300), (x, 3000)) for x in (7800, 7850, 7900)]

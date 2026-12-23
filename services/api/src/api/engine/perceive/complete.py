@@ -7,10 +7,12 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 
 from shapely import STRtree
-from shapely.geometry import Polygon, box
+from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
+from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue
+from api.engine.conventions import known_roles, layer_hint_role
 from api.engine.geometry2d.openings import Marker
 from api.engine.geometry2d.rooms import free_ends
 from api.engine.geometry2d.walls import (
@@ -190,9 +192,29 @@ def _strip(i: int, a: float, b: float, c: float, t: float) -> Polygon:
     return box(a, c - h, b, c + h) if i == 0 else box(c - h, a, c + h, b)
 
 
+def _opening_layer(layer: str, settings: Settings) -> bool:
+    role = known_roles(settings).get(strip_floor_prefix(layer, settings).upper()) or layer_hint_role(layer, settings)
+    return role in ("door", "window", "door or window")
+
+
+def _capped(lines: Sequence[Segment], i: int, c: float, t: float, lo: float, hi: float, layer: str,
+            settings: Settings) -> bool:
+    """A line of this layer crosses the wall strip at both jambs."""
+    slack = settings.role_face_tolerance_mm
+
+    def across(at: float) -> bool:
+        return any(s.layer == layer and abs(s.start[i] - at) <= slack and abs(s.end[i] - at) <= slack
+                   and abs(abs(s.start[1 - i] - s.end[1 - i]) - t) <= 2 * slack
+                   and abs((s.start[1 - i] + s.end[1 - i]) / 2 - c) <= slack for s in lines)
+
+    return across(lo) and across(hi)
+
+
 def _spanned(lines: Sequence[Segment], i: int, c: float, t: float, a: float, b: float, settings: Settings) -> bool:
     """Lines inside the wall strip run from one jamb of the gap a..b to the other: drawn glazing (window frames, a
-    sliding door). They must stop at the jambs (a grid line running through is none) and be on two faces or more."""
+    sliding door). They must stop at the jambs (a grid line running through is none) and be on two faces or more.
+    Two lines that only carry on the wall faces may be the edge of a slab or a beam: they are glazing on a door or
+    window layer, or closed by a line across the wall at both jambs."""
     lo, hi = sorted((a, b))
     slack = settings.role_face_tolerance_mm
     found = []
@@ -200,11 +222,15 @@ def _spanned(lines: Sequence[Segment], i: int, c: float, t: float, a: float, b: 
         (p, q), across = sorted((s.start[i], s.end[i])), (s.start[1 - i], s.end[1 - i])
         if (all(abs(v - c) <= t / 2 + slack for v in across) and lo - t <= p < q <= hi + t
                 and q > lo and p < hi):
-            found.append((p, q, round(across[0])))
+            found.append((p, q, round(across[0]), s.layer))
     if len({f[2] for f in found}) < 2:
         return False
+    within = {f[2] for f in found if abs(f[2] - c) < t / 2 - slack - 0.5}  # 0.5: `across` is rounded
+    if len(within) < 2 and not any(_opening_layer(f[3], settings) or _capped(lines, i, c, t, lo, hi, f[3], settings)
+                                   for f in found):
+        return False
     reach = lo
-    for p, q, _ in sorted(found):
+    for p, q, *_ in sorted(found):
         if p > reach + settings.heal_gap_max_mm:
             break
         reach = max(reach, q)
@@ -214,7 +240,7 @@ def _spanned(lines: Sequence[Segment], i: int, c: float, t: float, a: float, b: 
 def _closet_fronts(free: list[tuple[PairedWall, tuple[float, float]]], shapes: list[Polygon], settings: Settings,
                    ) -> list[tuple[Polygon, PairedWall]]:
     """The openings beside a wall end that another wall, or a corner, ends level with (the front of a closet), at
-    most a doorway apart and with a space behind: (the strip that closes it, the wall)."""
+    most a doorway apart and with a closed space behind (`closed_behind`): (the strip that closes it, the wall)."""
     least, most = settings.bridged_opening_width_mm[0], settings.complete_virtual_max_mm
     slack, tree, found = settings.role_face_tolerance_mm, STRtree(shapes), []
 
@@ -222,6 +248,24 @@ def _closet_fronts(free: list[tuple[PairedWall, tuple[float, float]]], shapes: l
         (a, b), (c0, c1) = sorted((a, b)), sorted((c0, c1))
         area = box(a, c0, b, c1) if i == 0 else box(c0, a, c1, b)
         return area, unary_union([shapes[k].intersection(area) for k in tree.query(area)])
+
+    grown = unary_union(shapes).buffer(settings.complete_snap_mm / 2, join_style="mitre")  # joins ends that almost meet
+
+    def closed_behind(i: int, back: float, out: int, a: float, b: float, strip: Polygon) -> bool:
+        """The space behind the gap a..b is closed once the gap is. As wide as the gap, it must also be too small for
+        a room: else it is a corridor. A doorway is narrower than what is behind it."""
+        reach, mid = settings.complete_snap_mm / 2, (a + b) / 2
+        inside = box(*grown.bounds).difference(unary_union([grown, strip.buffer(reach, join_style="mitre")]))
+        at = back - out * (reach + least / 2) / 2  # clear of the grown strip, within the clear depth
+        probe = Point((at, mid) if i == 0 else (mid, at))
+        pocket = next((g for g in getattr(inside, "geoms", [inside]) if g.distance(probe) <= slack), None)
+        if pocket is None or pocket.touches(box(*grown.bounds).exterior):
+            return False
+        side = 1 if b > a else -1
+        cheeks = [solid(i, back - out * slack, back - out * least, f, f + s * settings.wall_thickness_min_mm / 2)
+                  for f, s in ((a, -side), (b, side))]
+        return (any(built.area < whole.area * 0.99 for whole, built in cheeks)
+                or pocket.buffer(reach, join_style="mitre").area < settings.room_seed_area_m2[0] * 1e6)
 
     for w, p in free:
         if w.start[0] != w.end[0] and w.start[1] != w.end[1]:
@@ -242,6 +286,7 @@ def _closet_fronts(free: list[tuple[PairedWall, tuple[float, float]]], shapes: l
             _, behind = solid(i, end, end - out * (depth + least), face + side * slack, near - side * slack)
             strip, _ = solid(i, end, end - out * depth, face, near)
             if (built.area >= block.area * 0.99 and past.area <= slack * depth and behind.area <= slack * depth
+                    and closed_behind(i, end - out * depth, out, face, near, strip)
                     and not any(strip.intersection(s).area > slack * depth for s, _ in found)):
                 found.append((strip, w))
     return found

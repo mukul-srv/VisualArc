@@ -152,7 +152,8 @@ def find_rooms(
         for ring in poly.interiors:
             hole = Polygon(ring).buffer(eps, join_style="mitre") if eps else Polygon(ring)
             islands = [q for q in polys if q is not poly and hole.contains(q)]
-            region = hole.difference(unary_union(islands)) if islands else hole
+            # a hollow one (a shaft) counts whole: the space in it is a region of its own
+            region = hole.difference(unary_union([Polygon(q.exterior) for q in islands])) if islands else hole
             if isinstance(region, Polygon) and region.area <= tol:
                 continue  # numerical sliver
             if not isinstance(region, Polygon):
