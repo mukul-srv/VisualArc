@@ -6,6 +6,8 @@ import ezdxf
 import pytest
 
 from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.geometry2d.rooms import RoomPiece, name_passages
+from api.engine.settings import DEFAULTS
 
 INPUT = Path(__file__).resolve().parents[3] / "fixtures" / "input"
 OUTER = [(0, 0), (4400, 0), (4400, 3400), (0, 3400)]  # 200 mm walls: clear room 4000 x 3000
@@ -207,3 +209,16 @@ def test_a_tiny_closed_space_is_a_void_unless_it_is_named(tmp_path):
     assert [r.name for r in p.buildings[0].floors[0].rooms] == ["Kitchen"] and "room_region_unusable" in _codes(p)
     p = _box(tmp_path, [("TEXT", "Kitchen", (2000, 2000)), ("TEXT", "Shaft", (290, 340))], extra=shaft, height=10)
     assert {r.name for r in p.buildings[0].floors[0].rooms} == {"Kitchen", "Shaft"}
+
+
+@pytest.mark.parametrize(("ways", "size", "name"), [
+    ([("opening", (0, 500)), ("opening", (1000, 500))], 1000, "Passage"),
+    ([("opening", (0, 500)), ("door", (1000, 500))], 1000, None),  # a door: a small room
+    ([("opening", (0, 500)), ("opening", (500, 1000))], 1000, None),  # a corner, not a way through
+    ([("opening", (0, 500))], 1000, None),
+    ([("opening", (0, 1000)), ("opening", (2000, 1000))], 2000, None),  # as large as a room
+])
+def test_a_small_space_between_two_open_gaps_is_a_passage(ways, size, name):
+    r = RoomPiece("r3", "Room 3", False, [(0, 0), (size, 0), (size, size), (0, size)], [], size * size, [])
+    out = name_passages([r], [(kind, at, 0.0) for kind, at in ways], DEFAULTS)
+    assert out == ({"Room 3": name} if name else {})
