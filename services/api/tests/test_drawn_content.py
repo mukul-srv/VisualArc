@@ -107,7 +107,8 @@ def test_block_content_follows_the_layer_rules(tmp_path, insert_state, inner, bu
     path = tmp_path / "b.dxf"
     d.saveas(path)
     doc = load_doc(path)
-    seen = [e for e in doc.modelspace() if e.dxf.handle == ins.dxf.handle]
+    # a plan block on a layer without a role is opened: its pieces are "INSERT handle/n"
+    seen = [e for e in doc.modelspace() if e.dxf.handle.split("/")[0] == ins.dxf.handle]
 
     def lines(e):
         return [e] if e.dxftype() == "LINE" else [x for v in e.virtual_entities() for x in lines(v)]
@@ -329,8 +330,8 @@ def test_exact_copies_count_once_and_are_recorded(tmp_path):
     assert [(w.centreline, w.thickness) for w in _walls(p)] == [(w.centreline, w.thickness) for w in _walls(clean)]
 
 
-def _plan_in_a_block(paper, inner="A-WALL", scale=1.0, nested=False):
-    """The room in a block whose INSERT is on layer 0, which says nothing about the content."""
+def _plan_in_a_block(paper, inner="A-WALL", scale=1.0, nested=False, layer="0"):
+    """The room in a block whose INSERT is on layer 0 (or `layer`), which says nothing about the content."""
     d = _new()
     plan = d.blocks.new("PLAN")
     for a, b in _faces():
@@ -338,7 +339,7 @@ def _plan_in_a_block(paper, inner="A-WALL", scale=1.0, nested=False):
     if nested:
         d.blocks.new("OUTER").add_blockref("PLAN", (0, 0))
     space = d.paperspace() if paper else d.modelspace()
-    space.add_blockref("OUTER" if nested else "PLAN", (0, 0))
+    space.add_blockref("OUTER" if nested else "PLAN", (0, 0), dxfattribs={"layer": layer})
     if scale != 1:
         _dims(space, scale)
     return d
@@ -498,3 +499,43 @@ def test_a_symbol_beside_a_plan_block_stays_a_block(tmp_path):
     p, path = _read(d, tmp_path)
     assert "DOOR" in {e.dxf.name for e in load_doc(path).modelspace() if e.dxftype() == "INSERT"}
     assert "PLAN" in _issues(p, "block_exploded")[0].message
+
+
+@pytest.mark.parametrize("layer", ["XREF", "A-PLAN", "ref$0$A-WALL", "0"])
+@pytest.mark.parametrize("inner", ["A-WALL", "0", "ref$0$A-WALL"])
+def test_a_plan_block_on_a_layer_without_a_role_is_opened(tmp_path, layer, inner):
+    p, path = _read(_plan_in_a_block(False, inner, layer=layer), tmp_path)
+    assert f"on layer {layer} holds" in _issues(p, "block_exploded")[0].message
+    assert {e.dxf.layer for e in load_doc(path).modelspace()} == {layer if inner == "0" else inner}
+    _same_as_drawn(p, tmp_path)
+
+
+@pytest.mark.parametrize("layer", ["A-DOOR", "A-GLAZ", "A-FURN", "A-COLS", "A-ANNO-TTLB", "MUEBLES"])
+def test_a_block_on_a_layer_with_another_meaning_stays_a_block(tmp_path, layer):
+    p, path = _read(_plan_in_a_block(False, layer=layer), tmp_path)
+    assert [e.dxftype() for e in load_doc(path).modelspace()] == ["INSERT"] and not _walls(p)
+
+
+def test_a_plan_block_on_a_wall_layer_is_read_as_before(tmp_path):
+    p, path = _read(_plan_in_a_block(False, layer="A-WALL"), tmp_path)
+    assert [e.dxftype() for e in load_doc(path).modelspace()] == ["INSERT"]
+    assert "on a wall or floor layer" in _issues(p, "block_exploded")[0].message
+    _same_as_drawn(p, tmp_path)
+
+
+@pytest.mark.parametrize("piece", [False, True])
+@pytest.mark.parametrize("how", ["block", "drawn", "single lines"])
+def test_furniture_on_a_layer_of_its_own_stays_a_block(tmp_path, how, piece):
+    d = _new()
+    space = d.modelspace()
+    if how == "block":
+        space = d.blocks.new("PLAN")
+        d.modelspace().add_blockref("PLAN", (0, 0))
+    _boxes(space, HOUSE if how != "single lines" else [(0, 0, 9000, 6000)], "PLAN" if how == "drawn" else "0")
+    unit = d.blocks.new("UNIT")
+    _shelves(unit)
+    if piece:
+        unit.add_line((0, 0), (600, 0), dxfattribs={"layer": "A-WALL"})
+    d.modelspace().add_blockref("UNIT", (4200, 4000), dxfattribs={"layer": "KITCHEN"})
+    _, path = _read(d, tmp_path)
+    assert "UNIT" in {e.dxf.name for e in load_doc(path).modelspace() if e.dxftype() == "INSERT"}
