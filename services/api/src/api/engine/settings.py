@@ -351,8 +351,10 @@ class Settings:
     roof_verge_mm: float = 300.0  # verge: the sloped edge over a gable end
     roof_edge_mm: float = 150.0  # pitched roof sheet thickness = fascia height (100-150 typical)
     roof_gable_wall_mm: float = 200.0  # thickness of the wall that rises to a gable or shed high side
+    roof_step_mm: float = 250.0  # a step in the walls up to this (a change of wall thickness) does not break the eave line
     roof_ridge_cap_w_mm: float = 250.0
     roof_ridge_cap_h_mm: float = 45.0  # how far a ridge or hip tile stands above the roof face
+    roof_ridge_cap_edge_mm: float = 18.0  # and at its two edges
     roof_gutter: bool = True  # channel along the horizontal eaves
     roof_gutter_w_mm: float = 120.0
     roof_gutter_h_mm: float = 100.0
@@ -360,6 +362,7 @@ class Settings:
     roof_gutter_drop_mm: float = 15.0  # its rim below the top of the roof edge
     roof_parapet_mm: float = 600.0  # flat roof: parapet top (coping included) above the slab top; 0 = none
     roof_parapet_thickness_mm: float = 150.0
+    roof_band_mm: float = 40.0  # flat roof: the slab edge stands this far out of the wall face, as a drip course
     roof_coping_mm: float = 75.0  # precast or stone
     roof_coping_overhang_mm: float = 50.0
     # Gable only on an outline that fills its minimum rotated rectangle this much and whose long
@@ -958,6 +961,8 @@ class Settings:
     canopy_clear_mm: float = 2050.0  # head room under its lowest edge
     canopy_cantilever_mm: float = 1200.0  # one this shallow needs no posts
     canopy_post_mm: float = 150.0
+    canopy_beam_mm: float = 180.0  # between posts, under the sheet; shallower where the head room needs it
+    canopy_beam_min_mm: float = 80.0  # a shallower one is left out
     canopy_span_mm: float = 3500.0  # between posts, at most
     canopy_wall_mm: float = 500.0  # nearer than this the wall carries it
     # the cabin over the head of a stair to a flat roof

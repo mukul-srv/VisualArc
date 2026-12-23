@@ -15,7 +15,13 @@ from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.canonical.model import Measured, Param, Roof
 from api.engine.exporters.ifc import build_ifc
 from api.engine.geometry2d import roofs as roofs_mod
-from api.engine.geometry2d.roofs import Outline, eave_ring, plan_roofs, wall_outlines
+from api.engine.geometry2d.roofs import (
+    Outline,
+    eave_ring,
+    plan_roofs,
+    straight_eaves,
+    wall_outlines,
+)
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
 from api.engine.geometry3d.roof_parts import _is_ridge, build_roof_parts
 from api.engine.settings import DEFAULTS
@@ -97,7 +103,9 @@ def test_ridge_caps_sit_on_the_roof_and_do_not_sink_into_it():
     parts = build_roof_parts(r)
     cap, surf = parts["ridge"], parts["surface"]
     heights = {round(z - z_at(surf, x, y, up=True), 3) for x, y, z in cap.vertices}
-    assert heights == {0.0, DEFAULTS.roof_ridge_cap_h_mm}  # every corner lies on a roof face or one cap height above it
+    # every corner lies on a roof face or above it: one cap height at the ridge, thinner toward the cap's edge
+    low, high = DEFAULTS.roof_ridge_cap_edge_mm, DEFAULTS.roof_ridge_cap_h_mm
+    assert heights >= {0.0, low, high} and all(h == 0.0 or low <= h <= high for h in heights)
     assert Polygon(eave_ring(L, r.overhang.value)).buffer(1e-3).covers(MultiPoint(cap.vertices[:, :2]))  # ends at the eave
     for x, y, z in {tuple(np.round(v, 6)) for v in cap.vertices}:
         assert z >= z_at(surf, x, y, up=True) - 1e-6
@@ -184,8 +192,9 @@ def test_flat_roof_has_a_parapet_and_coping_from_settings():
     t, k = DEFAULTS.roof_parapet_thickness_mm, DEFAULTS.facade_skin_mm
     out, slab, inner = (7000 + 2 * k) * (4000 + 2 * k), 7000 * 4000, (7000 - 2 * t) * (4000 - 2 * t)
     assert parts["surface"].volume == pytest.approx(slab * r.thickness.value)
-    # its finish also runs down over the slab's edge, flush with the wall below
-    assert parts["parapet"].volume == pytest.approx((out - inner) * (DEFAULTS.roof_parapet_mm - DEFAULTS.roof_coping_mm) + (out - slab) * r.thickness.value)
+    # the edge of the slab stands out as a band below it
+    band = (7000 + 2 * (k + DEFAULTS.roof_band_mm)) * (4000 + 2 * (k + DEFAULTS.roof_band_mm))
+    assert parts["parapet"].volume == pytest.approx((out - inner) * (DEFAULTS.roof_parapet_mm - DEFAULTS.roof_coping_mm) + (band - slab) * r.thickness.value)
     custom = replace(DEFAULTS, roof_coping_mm=60.0, roof_coping_overhang_mm=50.0)
     assert build_roof_parts(r, custom)["coping"].bounds[:, 2].tolist()[1] - build_roof_parts(r, custom)["coping"].bounds[:, 2].tolist()[0] == 60.0
     flat = r.model_copy(update={"parapet_height": Measured(value=0.0, source="defaulted")})
@@ -419,3 +428,26 @@ def test_wall_pieces_abutting_to_float_noise_give_one_roof_outline_and_coplanar_
     assert len(wall_outlines(pieces)) == 1
     face = np.array([(0, 0, 0), (1000, 0, 0), (1000, 1000, 500), (0, 1000, 500)], dtype=float)
     assert not _is_ridge(face, face + [0, 0, 1e-10])
+
+
+def test_a_change_of_wall_thickness_does_not_break_the_eaves():
+    tol = DEFAULTS.tolerance_mm
+    notched = [(0, 0), (9000, 0), (9000, 365), (8880, 365), (8880, 6000), (0, 6000)]  # a thicker corner pier
+    assert Polygon(straight_eaves(notched, 250, tol)).equals(Polygon([(0, 0), (8880, 0), (8880, 6000), (0, 6000)]))
+    thin = [(0, 0), (9000, 0), (9000, 6000), (8600, 6000), (8600, 5900), (0, 5900)]
+    assert len(straight_eaves(thin, 250, tol)) == 4
+    wings = [(0, 0), (9000, 0), (9000, 6000), (5000, 6000), (5000, 4000), (0, 4000)]
+    assert Polygon(straight_eaves(wings, 250, tol)).equals(Polygon(wings))  # a real wing stays
+    skewed = [(0, 0), (9000, 0), (9000, 6000), (4000, 6200), (0, 6000)]
+    assert Polygon(straight_eaves(skewed, 250, tol)).equals(Polygon(skewed))
+
+
+def test_a_flat_roof_shows_the_edge_of_its_slab():
+    r, _ = _roof(RECT, "flat", None)
+    parts = build_roof_parts(r)
+    parapet = parts["parapet"]
+    assert parapet.is_watertight
+    out = parapet.vertices[:, 0].max() - 7000
+    assert out == pytest.approx(DEFAULTS.facade_skin_mm + DEFAULTS.roof_band_mm)
+    proud = parapet.vertices[parapet.vertices[:, 0] > 7000 + DEFAULTS.facade_skin_mm + 1]
+    assert proud[:, 2].max() <= BASE + 200 + 1e-6  # only the slab, never the parapet

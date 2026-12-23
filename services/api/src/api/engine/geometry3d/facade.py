@@ -30,7 +30,7 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from api.engine.canonical.model import Balcony, Floor, Issue, Opening, _axis
+from api.engine.canonical.model import FLAT_ROOFS, Balcony, Floor, Issue, Opening, _axis
 from api.engine.geometry2d.canopy import canopy_top
 from api.engine.settings import DEFAULTS, Settings
 
@@ -276,6 +276,8 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
             out.parts[f"{o.id}-step"] = FacadePart("step", o.id, step)
             canopy_z = zt + s.facade_lintel_height_mm + s.facade_canopy_gap_mm
             depth = s.facade_canopy_depth_mm
+            head = _under_eaves(floor, f.rect(ca, cb, k, k + depth), s) - s.canopy_gap_mm - s.facade_canopy_thickness_mm
+            canopy_z = min(canopy_z, max(head, zt + s.facade_lintel_height_mm))
             slab = f.box(ca, cb, canopy_z, canopy_z + s.facade_canopy_thickness_mm, k, k + depth)
             area = f.rect(ca, cb, k, k + depth)
             if ca < 0 or cb > f.length or not fits(area):
@@ -284,6 +286,8 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
                 why = "an upper floor reaches over the entrance"
             elif canopy_z + s.facade_canopy_thickness_mm > f.top:
                 why = "below the wall top there is no height"
+            elif canopy_z > head:
+                why = "the eaves come too low over the door"
             elif clash := _clash(out.parts, slab, o.id, tol):
                 why = f"it would meet {clash}; no room"
             else:
@@ -303,7 +307,7 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
 
     for b in floor.balconies:
         if b.canopy:
-            _veranda(out, b, finished)
+            _veranda(out, b, finished, s)
 
     if floor.sunshade:
         _sunshades(out, floor, ext, footprint, finished, s)
@@ -337,7 +341,18 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
     return out
 
 
-def _veranda(out: Facade, b: Balcony, finished: float) -> None:
+def _under_eaves(floor: Floor, area: Polygon, s: Settings) -> float:
+    """The lowest underside of a sloped roof's eaves over `area`; no limit where none hangs over it."""
+    low = math.inf
+    for r in floor.roofs:
+        if r.kind not in FLAT_ROOFS and r.base_elevation and r.pitch:
+            out = r.overhang.value if r.overhang else 0.0
+            if Polygon(r.polygon).buffer(out, join_style="mitre").intersects(area):
+                low = min(low, r.base_elevation.value - out * math.tan(math.radians(r.pitch.value)))
+    return low
+
+
+def _veranda(out: Facade, b: Balcony, finished: float, s: Settings) -> None:
     c, t = b.canopy, b.canopy.thickness.value
     sheet = trimesh.creation.extrude_polygon(Polygon(c.polygon), t)
     sheet.vertices[:, 2] += [finished - t + canopy_top(c, (x, y)) for x, y in sheet.vertices[:, :2]]  # sheared: still closed
@@ -346,6 +361,19 @@ def _veranda(out: Facade, b: Balcony, finished: float) -> None:
     for p in c.posts:
         posts.append(trimesh.creation.extrude_polygon(Polygon(p), max(canopy_top(c, q) for q in p) - t))
         posts[-1].apply_translation((0, 0, finished))
+    under = lambda q: canopy_top(c, q) - t
+    deep = min(s.canopy_beam_mm, min((under(q) for q in c.polygon), default=0.0) - s.canopy_clear_mm)
+    shapes = [Polygon(p) for p in c.posts]
+    for i, p in enumerate(shapes if deep >= s.canopy_beam_min_mm else []):  # a beam from each post to the next in its row
+        for q in shapes[i + 1 :]:
+            run = p.union(q).convex_hull
+            if run.area > 1.05 * math.sqrt(p.area) * (p.distance(q) + 2 * math.sqrt(p.area)):
+                continue  # not in one row
+            if any(o is not p and o is not q and o.intersects(run) for o in shapes):
+                continue
+            beam = trimesh.creation.extrude_polygon(run.difference(p.union(q)), deep)
+            beam.vertices[:, 2] += [finished + under(v) - deep for v in beam.vertices[:, :2]]
+            posts.append(beam)
     if posts:
         out.parts[f"{b.id}-posts"] = FacadePart("veranda_post", b.id, trimesh.util.concatenate(posts))
 

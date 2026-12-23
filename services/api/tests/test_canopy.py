@@ -40,6 +40,16 @@ def test_every_house_style_gets_a_closed_roof_with_head_room(read, style):  # no
     check_glb(p, export_glb(build_scene(p)))
 
 
+def test_beams_join_the_posts_above_head_height(read):  # noqa: F811
+    f = _floor(read(_veranda(), params={"house_style": "indian"}))
+    (b,) = f.balconies
+    whole = build_facade(f, True).parts[f"{b.id}-posts"].mesh
+    bare = build_facade(f, True, DEFAULTS.__class__(canopy_beam_min_mm=1e6)).parts[f"{b.id}-posts"].mesh
+    assert whole.volume > bare.volume * 1.2 and whole.bounds[1][2] == pytest.approx(bare.bounds[1][2], abs=1)
+    beams = whole.vertices[len(bare.vertices):]
+    assert beams[:, 2].min() - f.finished_level_mm >= DEFAULTS.canopy_clear_mm - 1e-6
+
+
 def test_it_stays_under_the_eaves(read):  # noqa: F811
     f = _floor(read(_veranda(), params={"house_style": "kerala"}))
     (b,), (r,) = f.balconies, f.roofs

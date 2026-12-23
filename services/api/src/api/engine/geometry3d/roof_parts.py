@@ -18,7 +18,7 @@ from functools import lru_cache
 
 import numpy as np
 import trimesh
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import linemerge, unary_union
 from shapely.validation import make_valid
@@ -158,7 +158,7 @@ def _caps(faces: list[np.ndarray], arcs: list, s: Settings, notes: list) -> trim
     """Ridge and hip tiles: on each roof face, one band along the face's convex arcs, lying on the face.
     A band is cut by its own face, so two bands meet in a clean mitre along the arc they share, end flush
     with the roof edge and never enter a valley."""
-    h, half, per_face = s.roof_ridge_cap_h_mm, s.roof_ridge_cap_w_mm / 2, {}
+    h, low, half, per_face = s.roof_ridge_cap_h_mm, s.roof_ridge_cap_edge_mm, s.roof_ridge_cap_w_mm / 2, {}
     for p, q, ia, ib in arcs:
         fa, fb = faces[ia], faces[ib]
         if math.dist(p[:2], q[:2]) < s.tolerance_mm or not _is_ridge(fa, fb) or _dihedral_deg(fa, fb) < s.roof_cap_min_dihedral_deg:
@@ -172,7 +172,7 @@ def _caps(faces: list[np.ndarray], arcs: list, s: Settings, notes: list) -> trim
         z = _plane_z(faces[i])
         for piece in _polys(band.intersection(Polygon(faces[i][:, :2]))):
             covered += piece.area
-            solids.append(_prism(piece, z, lambda x, y, z=z: z(x, y) + h))
+            solids.append(_prism(piece, z, lambda x, y, z=z, c=chain: z(x, y) + h - (h - low) * min(c.distance(Point(x, y)) / half, 1)))
     if covered > s.roof_cap_max_share * sum(Polygon(f[:, :2]).area for f in faces):  # the cap is too big for this roof
         notes.append(("roof_ridge_cap_omitted", "every ridge and hip is too short or narrow for the cap; the caps were left out"))
         return None
@@ -230,6 +230,7 @@ def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Tri
     pt, co, ch = s.roof_parapet_thickness_mm, s.roof_coping_overhang_mm, min(s.roof_coping_mm, ph)
     mitre = {"join_style": "mitre", "mitre_limit": s.roof_mitre_limit}
     solids: dict[str, list] = {"surface": [], "parapet": [], "coping": []}
+    band = s.roof_band_mm if r.kind == "flat" else 0.0  # the slab edge shows as a drip course under the parapet
     opening = Polygon(r.deck_opening) if r.deck_opening else Polygon()  # a terrace's stairwell
     gap = Polygon(r.gap) if r.gap else Polygon()  # a terrace's doorway
     if r.cabin:  # its walls replace the parapet and coping where it stands on the roof edge
@@ -240,7 +241,8 @@ def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Tri
         face = poly.buffer(s.facade_skin_mm, **mitre)  # flush with the finish of the wall below
         ring = face.difference(poly.buffer(-pt, **mitre)).difference(gap)
         cope = poly.buffer(co, **mitre).difference(poly.buffer(-(pt + co), **mitre)).difference(gap)
-        collar = face.difference(poly)  # hides the edge of the slab: one unbroken face from wall to coping
+        # hides the edge of the slab
+        collar = (poly.buffer(s.facade_skin_mm + band, **mitre).difference(gap) if band else face).difference(poly)
         for name, g, z, h in (("surface", poly.difference(opening), z0, thick), ("parapet", collar, z0, thick),
                               ("parapet", ring, top, ph - ch), ("coping", cope, top + ph - ch, ch)):
             if name != "surface" and ph <= 0:
