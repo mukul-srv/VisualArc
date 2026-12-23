@@ -82,6 +82,7 @@ from api.engine.edits import (
     user_swing,
 )
 from api.engine.geometry2d.balconies import find_balconies
+from api.engine.geometry2d.canopy import plan_canopies
 from api.engine.geometry2d.floor import closed_outer_perimeter, usable_ring
 from api.engine.geometry2d.openings import (
     Marker,
@@ -97,6 +98,7 @@ from api.engine.geometry2d.openings import (
     resolve_openings,
     swing_issues,
 )
+from api.engine.geometry2d.outdoor import DrawnLayer, find_outdoor
 from api.engine.geometry2d.role import resolve_roles
 from api.engine.geometry2d.roof_style import house_style_of, open_to_sky
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
@@ -105,6 +107,8 @@ from api.engine.geometry2d.rooms import (
     corridor_edges,
     find_rooms,
     name_passages,
+    names_opening,
+    unplaced,
     wrongly_closed,
 )
 from api.engine.geometry2d.singles import single_line_walls
@@ -287,6 +291,21 @@ def _recognise(doc, e, k: float, cache: dict, settings: Settings):
         cache[key] = None if block is None else classify_block(
             list(block), e.dxf.name, k * sx, settings, k * sy)
     return cache[key]
+
+
+def _by_layer(entities, mm, settings: Settings) -> dict[str, DrawnLayer]:
+    """The straight lines and closed outlines of each layer, for the outdoor areas."""
+    out: dict[str, DrawnLayer] = {}
+    for e in entities:
+        for s in _drawn_lines([e], mm, settings):
+            out.setdefault(s.layer, DrawnLayer([], [], [])).lines.append((s.start, s.end))
+            out[s.layer].refs.append(_ref(e))
+        if e.dxftype() == "LWPOLYLINE" and e.dxf.layer.upper() not in settings.ignore_layers and _is_closed(e, settings.tolerance_mm):
+            pts = [mm(p) for p in _wcs_xy(e)]
+            pts = pts[:-1] if len(pts) > 3 and pts[0] == pts[-1] else pts
+            if len(pts) > 2 and Polygon(pts).is_valid:
+                out.setdefault(e.dxf.layer, DrawnLayer([], [], [])).outlines.append((_ref(e), pts))
+    return out
 
 
 def _drawn_lines(entities, mm, settings: Settings) -> list[Segment]:
@@ -2247,6 +2266,30 @@ def read_dxf(
                     value=settings.railing_thickness_mm, source="defaulted"),
                 railings=p.railings if railing_h is not None else [],
                 sources=[p.ref]))
+    outdoor, posts = find_outdoor(
+        labels, _by_layer(entities, mm, settings),
+        [*(w.rect() for w in paired), *(Polygon(x.polygon) for x in [*pieces, *found])],
+        [Polygon(b.polygon) for b in balconies]
+        + [Polygon(c.polygon) if c.polygon else Point(c.centre).buffer(c.radius.value) for c in columns],
+        settings) if paired else ([], [])
+    for n, (ref, pts) in enumerate(posts, len(columns) + 1):
+        columns.append(Column(id=f"col-{n:03d}", shape="polygon", polygon=pts, height=ceil_h, sources=[ref]))
+    if outdoor:
+        slab_b = given.get("slab_thickness", preset.slab_thickness if preset else None)
+        for p in outdoor:
+            balconies.append(Balcony(
+                id=f"balcony-{len(balconies) + 1:03d}", name=p.name, covered=p.covered, polygon=p.polygon,
+                thickness=None if slab_b is None else Measured(value=slab_b, source="user_provided" if "slab_thickness" in given else "defaulted"),
+                sources=[p.label, *p.refs]))
+        # their names, and what else is written on them, have a place now
+        areas = [Polygon(p.polygon) for p in [*found, *outdoor]]
+        lost = [x for x in labels if not x.inferred and not names_opening(x) and not any(a.covers(Point(q)) for a in areas for q in (x.mid or x.point, x.point))]
+        issues = [i for i in issues if i.code != "room_label_unplaced"] + ([unplaced(lost, settings)] if lost else [])
+        issues.append(Issue(
+            code="outdoor_area_inferred", severity="warning",
+            message="outdoor area(s) built from their name and the lines round them: " + ", ".join(p.name for p in outdoor)
+            + "; no railing is drawn, so none is built",
+            sources=[p.label for p in outdoor]))
     floor_polys = [Polygon(b.polygon) for b in boundaries]
     hard_solids = ([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
                    + [Polygon(b.polygon) for b in balconies] + [Polygon(r.polygon) for r in ramps]
@@ -2305,6 +2348,10 @@ def read_dxf(
             if rf.kind == "flat":
                 roofs[i], cabin_issues = plan_cabin(rf, stairs, elevation.value + floor_t, settings)
                 issues += cabin_issues
+    balconies, columns, canopy_issues = plan_canopies(
+        balconies, columns, roofs, [*(w.rect() for w in paired), *(Polygon(x.polygon) for x in [*pieces, *boundaries])],
+        ceil_h and ceil_h.value, req_t in ("gable", "hip", "shed"), style.covering, settings)
+    issues += canopy_issues
     if style_from and style.sunshade_mm and paired and not any(i.code == "roof_style_assumed" for i in issues):
         issues.append(Issue(
             code="house_style_assumed", severity="warning", sources=style_refs,

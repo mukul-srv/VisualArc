@@ -141,7 +141,7 @@ def build_scene(project: Project) -> trimesh.Scene:
             for pid, fp in facade.parts.items():
                 place(fp.mesh, f"facade_{fp.part}", {
                     "floor_id": floor.id, "id": pid, "type": "facade_part", "part": fp.part,
-                    "host_id": fp.host, "source": "inferred"}, pid)
+                    "host_id": fp.host, "source": "inferred", **fp.extra}, pid)
             for pid, (part, o, mesh) in build_opening_parts(floor, facade.insets).items():
                 # `opening` (the whole record, swing and detail included) is what the inspector shows
                 place(mesh, f"opening_{part}", {

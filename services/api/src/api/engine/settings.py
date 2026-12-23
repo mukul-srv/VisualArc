@@ -292,10 +292,10 @@ class CheckThresholds:
         "elevation_defaulted", "ceiling_height_defaulted", "ceiling_above_walls", "walls_above_ceiling", "wall_height_defaulted",
         "wall_height_below_standard", "slab_thickness_defaulted", "opening_dimension_defaulted", "opening_detail_skipped",
         "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed", "house_style_assumed",
-        "roof_cabin_assumed", "roof_cabin_skipped", "roof_courtyard_flat", "roof_courtyard_skipped", "facade_sunshade_skipped",
+        "roof_cabin_assumed", "roof_cabin_skipped", "roof_courtyard_flat", "roof_courtyard_skipped", "facade_sunshade_skipped", "canopy_assumed", "canopy_skipped",
         "facade_entrance_inferred", "facade_entrance_no_room", "facade_canopy_skipped", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
         # what the check compares itself, on its own evidence
-        "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred",
+        "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred", "outdoor_area_inferred",
         "floor_boundary_not_inferred", "unpaired_segment", "noise_segments_skipped", "overlapping_wall_lines", "wall_gap_healed",
         "wall_end_caps_consumed", "wall_fragments_merged", "corner_square_inferred", "single_line_walls_used", "polyline_width_ignored",
         "arc_tessellated", "arc_treated_straight", "arc_unpaired", "block_exploded", "block_element_inferred", "block_symbol_recognised",
@@ -878,6 +878,8 @@ class Settings:
         ("facade_step", ("#b9b3a8", 0.9)),
         ("facade_canopy", ("#d9d4ca", 0.8)),
         ("facade_sunshade", ("#d9d4ca", 0.8)),
+        ("facade_veranda_roof", ("#d9d4ca", 0.8)),
+        ("facade_veranda_post", ("#d9d4ca", 0.8)),
         ("facade_post", ("#d9d4ca", 0.8)),
         ("opening_frame", ("#5b4636", 0.7)),
         ("opening_leaf", ("#a9824f", 0.7)),
@@ -925,6 +927,39 @@ class Settings:
     )
     # rooms with one of these labels have no roof: it is open over them, and so is the ceiling
     open_to_sky_words: tuple[str, ...] = ("OPEN TO SKY", "OPEN TO SKY AREA", "OTS", "COURTYARD", "COURT YARD", "NADUMUTTAM", "INNENHOF", "LICHTHOF")
+    # an area outside the walls that the drawing names and outlines (geometry2d/outdoor.py)
+    outdoor_words: tuple[str, ...] = (
+        "VERANDA", "VERANDAH", "TERRACE", "PATIO", "DECK", "PORCH", "SIT OUT", "SITOUT", "SIT-OUT", "BALCONY", "PERGOLA", "PERGOLATED", "LANAI", "PORTICO",
+        "CAR PORCH", "CARPORT", "POOMUKHAM", "LOGGIA", "TERRASSE", "BALKON", "VARANDA", "TERRAZA", "BALCÓN", "TERRAÇO",
+        "ВЕРАНДА", "ТЕРРАСА", "ТЕРАСА", "БАЛКОН", "КРЫЛЬЦО", "TERAS",
+    )
+    outdoor_work_words: tuple[str, ...] = ("LAUNDRY", "UTILITY", "WASH", "WASH AREA", "DRY BALCONY", "LAVANDERIA", "LAVANDERÍA")  # may be in the open too
+    outdoor_covered_words: tuple[str, ...] = (
+        "COVERED", "ROOFED", "VERANDA", "VERANDAH", "PORCH", "CAR PORCH", "CARPORT", "PORTICO", "LANAI", "POOMUKHAM", "LOGGIA",
+        "SIT OUT", "SITOUT", "SIT-OUT", "VARANDA", "ВЕРАНДА", "ÜBERDACHT", "ÜBERDACHTE", "CUBIERTA",
+    )
+    outdoor_label_chars: int = 40
+    outdoor_line_gap_mm: float = 150.0  # an outline may stop this far from the wall
+    outdoor_reach_mm: float = 12_000.0  # how far from the building its label can be
+    outdoor_board_mm: float = 800.0  # equal lines this close, side by side, are boards or tiles
+    outdoor_boards_min: int = 6
+    outdoor_max_lines: int = 600  # a layer with more lines near the label is a pattern, not an outline
+    outdoor_min_mm2: float = 1.5e6
+    outdoor_max_mm2: float = 1.5e8
+    outdoor_min_width_mm: float = 800.0
+    outdoor_post_min_mm: float = 70.0
+    outdoor_post_max_mm: float = 450.0
+    # the light roof over a covered one (geometry2d/canopy.py): assumed, typical trade values
+    canopy_pitch_deg: float = 12.0  # at most; less where the eaves or the head room need it
+    canopy_sheet_mm: float = 90.0  # a sloped one, with its rafters
+    canopy_slab_mm: float = 120.0  # a flat one
+    canopy_eave_mm: float = 150.0
+    canopy_gap_mm: float = 20.0  # under the eaves of the building
+    canopy_clear_mm: float = 2050.0  # head room under its lowest edge
+    canopy_cantilever_mm: float = 1200.0  # one this shallow needs no posts
+    canopy_post_mm: float = 150.0
+    canopy_span_mm: float = 3500.0  # between posts, at most
+    canopy_wall_mm: float = 500.0  # nearer than this the wall carries it
     # the cabin over the head of a stair to a flat roof
     cabin_wall_mm: float = 150.0
     cabin_height_mm: float = 2300.0  # clear, above the deck

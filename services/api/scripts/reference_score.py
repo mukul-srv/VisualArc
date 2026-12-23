@@ -48,6 +48,7 @@ def score(answer: dict, path: Path) -> dict:
                 openings.append((o.kind, (x0 + x1) / 2 + ox, (y0 + y1) / 2 + oy, o.width.value))
             rooms += [Polygon([(x + ox, y + oy) for x, y in r.polygon], [[(x + ox, y + oy) for x, y in h] for h in r.holes])
                       for r in f.rooms]
+            rooms += [Polygon([(x + ox, y + oy) for x, y in b.polygon]) for b in f.balconies if b.name]  # named outdoor areas
     items = [i for f in answer["floors"] for i in f["items"]]
     at = {i["id"] + f"@{n}": (i, i["centre"][0] * k, i["centre"][1] * k) for n, i in enumerate(items)}
     wanted = {n: v for n, v in at.items() if v[0]["type"] != "room"}

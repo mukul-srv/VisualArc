@@ -68,7 +68,9 @@ from api.engine.settings import DEFAULTS
 # 0.23.0: house styles. Roof gains `covering` (what it is covered with, from the house style), `holes` (open to the sky)
 # and `cabin` (the room over a stair that comes up through a flat roof); a flat roof can have `access` and
 # `deck_opening` too. Floor gains `sunshade`. Absent = none. Older files read unchanged.
-SCHEMA_VERSION = "0.23.0"
+# 0.24.0: named outdoor areas. Balcony gains `name` (its label in the drawing) and `covered` (the label says it has a
+# roof) and `canopy` (the light roof over it). Absent = no name, not known to be covered, no roof. Older files read unchanged.
+SCHEMA_VERSION = "0.24.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -241,12 +243,28 @@ class Column(_Model):
         return self
 
 
+class Canopy(_Model):
+    """Light roof over a covered veranda or terrace: a sheet over `polygon` that falls at `pitch` towards `fall_deg` (plan
+    direction, degrees from +x). `top` is its highest point above the finished floor. Assumed: no plan draws it."""
+
+    polygon: list[Point2]
+    top: Measured
+    thickness: Measured
+    pitch: Param
+    fall_deg: float
+    covering: Literal["tile", "shingle", "metal", "slate", "membrane", "mosaic"] | None = None  # None: a plain slab
+    posts: list[list[Point2]] = []  # assumed ones; where the drawing has posts, those are columns
+
+
 class Balcony(_Model):
     """Balcony or terrace: a slab outside the walls with a railing on its free edges.
     The drawing does not say which of the two it is, so no distinction is made."""
 
     id: str
     type: Literal["balcony"] = "balcony"
+    name: str | None = None  # a veranda, terrace or porch that the drawing names
+    covered: bool = False  # its name says that it has a roof
+    canopy: Canopy | None = None
     polygon: list[Point2]
     thickness: Measured | None = None  # slab thickness; None = drawn as a flat surface
     railing_height: Measured | None = None  # None: no railing built (value missing)

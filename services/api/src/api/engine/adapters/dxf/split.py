@@ -195,19 +195,14 @@ def detect_floors(doc, k: float, settings: Settings = DEFAULTS) -> Split:
             key = f"cluster-{len(members) + 1}"
             members[key] = es
             boxes[key] = _union([anchors[i][1] for i in g])
-        half = settings.floor_gap_mm / 2  # candidates are > gap apart, so these never overlap
+        # the nearest floor: a deck or pergola beside the walls has its edge further out than half the gap
+        reach = settings.floor_gap_mm
         for e in others:
             b = _box(e, k)
             cx, cy = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) if b else (None, None)
-            home = next(
-                (
-                    key
-                    for key, (x0, y0, x1, y1) in boxes.items()
-                    if b and x0 - half <= cx <= x1 + half and y0 - half <= cy <= y1 + half
-                ),
-                None,
-            )
-            if home:
+            away = {key: max(x0 - cx, cx - x1, y0 - cy, cy - y1, 0.0) for key, (x0, y0, x1, y1) in boxes.items()} if b else {}
+            home = min(away, key=away.get, default=None)
+            if home and away[home] <= reach:
                 members[home].append(e)
             else:
                 left[("outside every floor candidate", e.dxf.layer)].append(e)

@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.23.0",
+  "schema_version": "0.24.0",
   "id": "fixture_columns",
   "units": "mm",
   "source_file": "fixture_columns.dxf",
@@ -508,6 +508,8 @@
             {
               "id": "balcony-001",
               "type": "balcony",
+              "name": null,
+              "covered": false,
               "polygon": [
                 [
                   1000.0,

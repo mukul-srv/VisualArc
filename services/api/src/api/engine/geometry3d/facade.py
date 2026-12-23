@@ -11,6 +11,7 @@ Parts (id -> `FacadePart`):
   (and the step). `<opening id>-sill` (windows), `-lintel` (windows and doors), `-reveal` (linings of the
   recess made by setting the frame back, see `Facade.insets`): exterior openings only.
 - `<window id>-sunshade`: shade over exterior windows (`Floor.sunshade`), one for windows that touch; named after the first
+- `<balcony id>-canopy`, `-posts`: the light roof over a covered veranda (`Balcony.canopy`) and its assumed posts
 - `<door id>-step`, `-canopy`, `-post`: at the main entrance (the exterior ground-floor door on the longest
   exterior face, ties broken by lowest y, then x), only where nothing else stands in the way.
 What is skipped or chosen by rule goes to `Facade.issues`; nothing is dropped silently.
@@ -29,7 +30,8 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from api.engine.canonical.model import Floor, Issue, Opening, _axis
+from api.engine.canonical.model import Balcony, Floor, Issue, Opening, _axis
+from api.engine.geometry2d.canopy import canopy_top
 from api.engine.settings import DEFAULTS, Settings
 
 
@@ -299,6 +301,10 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
                 code="facade_entrance_inferred", severity="warning",
                 message=f"Main entrance chosen by rule: {o.id} on the longest exterior face (not drawn)"))
 
+    for b in floor.balconies:
+        if b.canopy:
+            _veranda(out, b, finished)
+
     if floor.sunshade:
         _sunshades(out, floor, ext, footprint, finished, s)
 
@@ -329,6 +335,19 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
     out.parts = dict(sorted(out.parts.items()))
     out.issues.sort(key=lambda i: (i.code, i.message))
     return out
+
+
+def _veranda(out: Facade, b: Balcony, finished: float) -> None:
+    c, t = b.canopy, b.canopy.thickness.value
+    sheet = trimesh.creation.extrude_polygon(Polygon(c.polygon), t)
+    sheet.vertices[:, 2] += [finished - t + canopy_top(c, (x, y)) for x, y in sheet.vertices[:, :2]]  # sheared: still closed
+    out.parts[f"{b.id}-canopy"] = FacadePart("veranda_roof", b.id, sheet, {"covering": c.covering})
+    posts = []
+    for p in c.posts:
+        posts.append(trimesh.creation.extrude_polygon(Polygon(p), max(canopy_top(c, q) for q in p) - t))
+        posts[-1].apply_translation((0, 0, finished))
+    if posts:
+        out.parts[f"{b.id}-posts"] = FacadePart("veranda_post", b.id, trimesh.util.concatenate(posts))
 
 
 def _sunshades(out: Facade, floor: Floor, ext, footprint, finished: float, s: Settings) -> None:
