@@ -177,3 +177,8 @@ def test_an_open_space_is_split_where_the_drawing_outlines_its_rooms(tmp_path):
                      [left, (4000, 320, 7680, 5680)],  # they overlap
                      [(320, 320, 3000, 3000), (3000, 320, 6000, 3000)]):  # tables or rugs: most of the space is not outlined
         assert len(_plan(tmp_path, *SHELL, nook, outlines=outlines).rooms) == 1
+
+
+def test_room_outlines_that_do_not_touch_split_nothing(tmp_path):
+    outlines = [(320, 320, 3900, 5680), (4100, 320, 7680, 5680)]
+    assert len(_plan(tmp_path, *SHELL, outlines=outlines).rooms) == 1

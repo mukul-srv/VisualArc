@@ -150,7 +150,7 @@ def _split_by_outlines(region: Polygon, layers: Sequence[Sequence[Polygon]], set
         cuts = []
         for a, b in combinations(own, 2):
             edge = a.exterior.intersection(b.buffer(slack))
-            shared = [g for g in getattr(edge, "geoms", [edge]) if g.geom_type == "LineString"]
+            shared = [g for g in getattr(edge, "geoms", [edge]) if g.geom_type == "LineString" and not g.is_empty]
             merged = linemerge(shared) if shared else LineString()
             for line in getattr(merged, "geoms", [merged]):
                 if line.length <= settings.wall_thickness_max_mm:
