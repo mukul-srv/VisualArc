@@ -95,6 +95,7 @@ class _Seg:
 class _Swing:
     centre: Pt
     ends: tuple[Pt, Pt]
+    mid: Pt  # half way its turn: on the side the door opens to, also when the leaf turns back to the wall
     radius: float
     kind: str | None  # what its layer or block says
     ref: SourceRef
@@ -154,9 +155,11 @@ class _Symbol:
     at: Pt
     refs: tuple[SourceRef, ...]
     swing: bool = False
-    # per place: its hinge along the wall (nan for a double door), the side it opens to
+    # per place: its hinge along the wall (of a double door the wider leaf's, nan if they are alike), the side it opens to
     leaves: tuple[tuple[float, float], ...] = ()
     unsure: bool = False  # in a corner, and nothing says in which of the two walls
+    pair: bool = False  # two leaves
+    panel: bool = False  # one thin panel on a layer that says nothing, as wide as a garage door
 
 
 def check_drawing(
@@ -591,13 +594,14 @@ class _Run:
         turn = (e.dxf.end_angle - e.dxf.start_angle if true else math.degrees(e.dxf.end_param - e.dxf.start_param)) % 360
         centre = self.mm(e.ocs().to_wcs(e.dxf.center) if true else e.dxf.center)
         ends = self.mm(e.start_point), self.mm(e.end_point)
+        mid = self.mm(next(iter(e.vertices([e.dxf.start_angle + turn / 2 if true else e.dxf.start_param + math.radians(turn / 2)]))))
         r = math.dist(centre, ends[0])
         (lo, hi), (small, large) = self.s.block_swing_span_deg, self.c.swing_radius_mm
         usual = circular and lo <= turn <= hi and small <= r <= large
         (lo, hi), (small, large) = self.c.loose_swing_span_deg, self.c.loose_swing_radius_mm
         kind = self.role(layer) or d.group_kind.get(group)
         if usual or lo <= turn <= hi and small <= r <= large and kind != "wall":
-            d.swings.append(_Swing(centre, ends, r, kind if kind != "wall" else None, ref, group, not usual))
+            d.swings.append(_Swing(centre, ends, mid, r, kind if kind != "wall" else None, ref, group, not usual))
         self.path(d, e, layer, ref, group, to=d.arcs if usual else None)
 
     def dimension(self, d: _Drawing, e, ref) -> None:
@@ -1095,8 +1099,10 @@ class _Run:
     def swing_symbols(self) -> list[_Symbol]:
         out, used = [], set()
         reads = []
+        self.turned_leaves: set[int] = set()  # the lines of leaves that stand open past a right angle or short of it
         self.d.swings = [s for s in self.d.swings if not s.loose or self.has_leaf(s)]
         for s in self.d.swings:
+            self.tick()
             places = []
             for end in s.ends:
                 if hits := self.on_walls(s.centre, end, self.c.swing_reach_ratio * self.t):
@@ -1107,28 +1113,32 @@ class _Run:
             if len(framed := [p for p in places if self.own_frame(s, self.walls[p[2]], p[3])]) == 1:
                 places = framed
             if len(places) == 2:  # in a corner: the leaf is drawn open, so the door is in the other wall
-                shut = [p for p in places if not any(self.role(g.layer) != "wall" and LineString([g.a, g.b]).distance(Point(p[4])) <= self.c.symbol_gap_mm
-                                                     for g in self.leaf_lines(s))]
+                leaf = [LineString([g.a, g.b]) for g in self.leaf_lines(s) if self.role(g.layer) != "wall"]
+                shut = [p for p in places if not any(g.distance(Point(p[4])) <= self.c.symbol_gap_mm for g in leaf)]
                 if len(shut) != 1:  # or its mark fills one of the two walls
                     shut = [p for p in places if self.marked(self.walls[p[2]], p[3])]
                 places = shut if len(shut) == 1 else [p for p in places if p[0] == min(q[0] for q in places)]
             reads.append([p[2:] for p in sorted(places, key=lambda p: p[:3])])
         for i, s in enumerate(self.d.swings):
+            self.tick()
             if i in used:
                 continue
             for j in range(i + 1, len(self.d.swings)):  # two leaves that meet are one door
                 other = self.d.swings[j]
-                pair = next(((p, q) for p in reads[i] for q in reads[j] if p[0] == q[0]
+                pair = j not in used and next(((p, q) for p in reads[i] for q in reads[j] if p[0] == q[0]
                              and math.dist(p[2], q[2]) <= self.c.leaf_meet_ratio * min(s.radius, other.radius)
                              and math.dist(s.centre, other.centre) > max(s.radius, other.radius)), None)
-                if j not in used and pair:
+                if pair:
                     used |= {i, j}
                     p, q = pair
                     span = (min(p[1][0], q[1][0]), max(p[1][1], q[1][1]))
                     w = self.walls[p[0]]
-                    sides = [w.to(next(e for e in x.ends if e != y[2]))[1] - w.to(x.centre)[1] for x, y in ((s, p), (other, q))]
-                    out.append(_Symbol("door", ((p[0], span),), w.at(sum(span) / 2), (s.ref, other.ref), True,
-                                       ((math.nan, sides[0]),) if sides[0] * sides[1] > 0 else ()))
+                    sides = [w.to(x.mid)[1] - w.to(x.centre)[1] for x in (s, other)]
+                    wide = max((s, other), key=lambda x: x.radius)
+                    uneven = abs(s.radius - other.radius) > self.c.opening_tol_mm  # else the model may name either end
+                    self.turned_leaves |= {id(g) for x, y in ((s, p), (other, q)) if x.loose for g in self.leaf(x, y[2])}
+                    out.append(_Symbol("window" if s.kind == other.kind == "window" and self.pane(p[0], span) else "door", ((p[0], span),), w.at(sum(span) / 2), (s.ref, other.ref), True,
+                                       ((w.to(wide.centre)[0] if uneven else math.nan, sides[0]),) if sides[0] * sides[1] > 0 else (), pair=True))
                     break
             if i in used:
                 continue
@@ -1136,9 +1146,10 @@ class _Run:
             if reads[i]:
                 leaves = []
                 for n, _, end in reads[i]:
-                    free = next(e for e in s.ends if e != end)
-                    leaves.append((self.walls[n].to(s.centre)[0], self.walls[n].to(free)[1] - self.walls[n].to(s.centre)[1]))
-                out.append(_Symbol("door", tuple((p[0], p[1]) for p in reads[i]),
+                    leaves.append((self.walls[n].to(s.centre)[0], self.walls[n].to(s.mid)[1] - self.walls[n].to(s.centre)[1]))
+                    if s.loose:
+                        self.turned_leaves |= {id(g) for g in self.leaf(s, end)}
+                out.append(_Symbol("window" if s.kind == "window" and self.pane(*reads[i][0][:2]) else "door", tuple((p[0], p[1]) for p in reads[i]),
                                    self.walls[reads[i][0][0]].at(sum(reads[i][0][1]) / 2), (s.ref,), True, tuple(leaves), len(leaves) > 1))
             elif s.loose and any(math.dist(s.centre, self.walls[n].at(sum(p) / 2)) <= s.radius for n, p, _ in self.openings):
                 continue  # it belongs to this door, which its other lines place
@@ -1146,14 +1157,27 @@ class _Run:
                 out.append(_Symbol("door", (), s.centre, (s.ref,), True))
         return out
 
+    def pane(self, i: int, p: Span) -> bool:
+        """Whether glass of a window is drawn from side to side: a swing without it may be a door on the layer of the windows."""
+        w = self.walls[i]
+        for n in self.all_tree.query(LineString([w.at(p[0]), w.at(p[1])]), predicate="dwithin", distance=w.t / 2 + self.tol):
+            s = self.d.segs[int(n)]
+            (a, va), (b, vb) = w.to(s.a), w.to(s.b)
+            if ("window" in (self.role(s.layer), self.d.group_kind.get(s.group)) and abs(va - vb) <= self.tol
+                    and _overlap((min(a, b), max(a, b)), p) >= self.c.single_line_ratio * (p[1] - p[0])):
+                return True
+        return False
+
     def has_leaf(self, s: _Swing) -> bool:
         """Whether an unusual arc starts at a wall and a leaf that is no wall line runs from its centre to its other end."""
-        gap, reach = self.c.symbol_gap_mm, self.c.swing_reach_ratio * self.t + self.tol
-        if not len(self.wall_tree.query(Point(s.centre), predicate="dwithin", distance=reach)):
-            return False
-        return any(self.role(g.layer) != "wall" and any(
-            math.dist(p, s.centre) <= gap and math.dist(q, e) <= gap for p, q in ((g.a, g.b), (g.b, g.a)) for e in s.ends)
-            for g in self.leaf_lines(s))
+        reach = self.c.swing_reach_ratio * self.t + self.tol
+        return bool(len(self.wall_tree.query(Point(s.centre), predicate="dwithin", distance=reach)) and self.leaf(s))
+
+    def leaf(self, s: _Swing, shut: Pt | None = None) -> list[_Seg]:
+        """The lines from the centre of an arc to an end of it, but not to the end `shut` where the door closes."""
+        gap = self.c.symbol_gap_mm
+        return [g for g in self.leaf_lines(s) if self.role(g.layer) != "wall" and any(
+            math.dist(p, s.centre) <= gap and math.dist(q, e) <= gap for p, q in ((g.a, g.b), (g.b, g.a)) for e in s.ends if e != shut)]
 
     def own_frame(self, s: _Swing, w: _Wall, span: Span) -> bool:
         """Whether the block of a door draws a frame in this wall: lines in it that run past both ends of the leaf."""
@@ -1173,9 +1197,9 @@ class _Run:
         return any(self.role(self.d.segs[int(n)].layer) in ("door", "either") for n in near)
 
     def leaf_lines(self, s: _Swing) -> list[_Seg]:
-        near = self.all_tree.query(Point(s.centre), predicate="dwithin", distance=self.c.symbol_gap_mm)
-        return [g for g in (self.d.segs[int(n)] for n in sorted(near))
-                if any(LineString([g.a, g.b]).distance(Point(e)) <= self.c.symbol_gap_mm for e in s.ends)]
+        self.tick()
+        points, near = self.all_tree.query([Point(p) for p in (s.centre, *s.ends)], predicate="dwithin", distance=self.c.symbol_gap_mm)
+        return [self.d.segs[n] for n in np.intersect1d(near[points == 0], near[points > 0]).tolist()]
 
     def line_symbols(self, swings: Sequence[_Symbol]) -> list[_Symbol]:
         """Doors and windows drawn with lines: anything on their layers or in their blocks, and lines inside a wall."""
@@ -1188,6 +1212,8 @@ class _Run:
         by_kind: dict[str, list[_Seg]] = {}
         inner: list[_Seg] = []
         for s in self.d.segs:
+            if id(s) in self.turned_leaves:
+                continue  # it may lie along the wall beside its door, and is no opening there
             role = self.role(s.layer)
             kind = role if role in ("door", "window", "either") else self.d.group_kind.get(s.group)
             if kind in ("door", "window", "either"):
@@ -1252,8 +1278,11 @@ class _Run:
                     if not (p[0] < -half and p[1] > n + half or any(v == w and p[0] < a and b < p[1] for v, (a, b), _ in self.openings)):
                         self.left += [s for *_, s in mine]  # an axis runs on into the corners or through the openings; glass does not
                     continue
-                out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2),
-                                   tuple(dict.fromkeys(r for _, r, *_ in mine))))
+                across = [self.walls[w].to(q)[1] for *_, s in mine for q in (s.a, s.b)]
+                out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2), tuple(dict.fromkeys(r for _, r, *_ in mine)),
+                                   panel=p[1] - p[0] >= self.c.garage_min_mm and self.tol < max(across) - min(across) <= self.c.leaf_max_mm))
+        out = [replace(s, places=((w, q),), at=self.walls[w].at(sum(q) / 2)) if q != p else s
+               for s in out for w, p in s.places for q in self.parts(w, p)] + [s for s in out if not s.places]
         for s in self.d.segs:  # the middle line of a whole wall, on a layer for something else; an axis runs on
             if s.length < self.c.opening_min_mm or s.axis or s.fill or s.closed or self.overhead(s.layer) or self.kind(s) in ("", "own"):
                 continue
@@ -1264,6 +1293,31 @@ class _Run:
                         and not any(v == w and _overlap(p, span) > 0 for v, span, _ in self.openings)):
                     self.left.append(s)
         return out
+
+    def parts(self, i: int, p: Span) -> list[Span]:
+        """The windows or doors in one stretch of wall. Two that touch each have an end of their own, a line from face to face;
+        of two ends in one place the file may keep one line, and then their glass ends there too. A bar has glass on both sides."""
+        w, across, along = self.walls[i], [], []
+        for n in self.all_tree.query(LineString([w.at(p[0]), w.at(p[1])]).buffer(w.t / 2, cap_style="flat"), predicate="intersects"):
+            s = self.d.segs[int(n)]
+            if self.role(s.layer) == "wall" or self.harmless(s):
+                continue
+            (a, va), (b, vb) = w.to(s.a), w.to(s.b)
+            if abs(a - b) <= self.tol and max(abs(min(va, vb) + w.t / 2), abs(max(va, vb) - w.t / 2)) <= self.tol:
+                across.append(((a + b) / 2, s.ref))
+            elif abs(va - vb) <= self.tol and max(abs(va), abs(vb)) < w.t / 2 - self.tol:
+                along.append((min(a, b), max(a, b), s.ref))
+        cuts = [p[0]]
+        for a, b in _merge(((a, a) for a, _ in across), self.tol):
+            x = (a + b) / 2
+            if x - cuts[-1] < self.c.opening_min_mm or p[1] - x < self.c.opening_min_mm:
+                continue
+            before = {r for _, hi, r in along if abs(hi - x) <= self.tol}
+            after = {r for lo, _, r in along if abs(lo - x) <= self.tol}
+            if len({r for y, r in across if a <= y <= b}) > 1 or before and after and not before & after and not any(
+                    lo < x - self.tol and x + self.tol < hi for lo, hi, _ in along):
+                cuts.append(x)
+        return list(zip(cuts, [*cuts[1:], p[1]], strict=True))
 
     def wall_face(self, s: _Seg) -> bool:
         """Whether a line of a wall layer is the face of a wall in the model, and only looks like glass in the end of the next one."""
@@ -1331,7 +1385,8 @@ class _Run:
             return []
         gap, total, refs = Polygon([w.at(lo, -half), w.at(hi, -half), w.at(hi, half), w.at(lo, half)]), 0.0, []
         for s in [self.d.segs[int(n)] for n in self.all_tree.query(gap, predicate="intersects")] + self.d.arcs:
-            if self.kind(s) not in ("finish", "note", "own") and (n := gap.intersection(LineString([s.a, s.b])).length):
+            solid = self.role(s.layer) == "wall" and not s.axis and not s.fill  # whatever else the name of its layer says
+            if (solid or self.kind(s) not in ("finish", "note", "own")) and (n := gap.intersection(LineString([s.a, s.b])).length):
                 total += n
                 refs.append(s.ref)
         return refs if total > self.c.bare_mm else []
@@ -1401,6 +1456,9 @@ class _Run:
                 known = s.kind in ("door", "window")
                 self.add("opening_type_differs", f"The drawing shows a {s.kind} here, the model has {_a(o.kind)}." if known else
                          f"The drawing does not say whether this is a door or a window; the model has {_a(o.kind)}.", at, s.refs)
+            elif s.panel and "kind" not in by:
+                self.add("opening_type_differs", f"Only a thin panel of {p[1] - p[0]:.0f} mm is drawn here. It may be a garage door, the "
+                         f"model has {_a(o.kind)}.", at, s.refs)
             loose = max(self.c.opening_tol_mm, self.c.opening_tol_ratio * width) if s.swing else max(self.tol, self.c.symbol_gap_mm)
             # a frame on one side only moves the middle by half of what it takes from the width
             shift, wide = (loose / 2, loose) if s.swing else (loose, 2 * loose)
@@ -1414,7 +1472,7 @@ class _Run:
             if o.kind == "door" and s.leaves and not by & {"kind", "swing"}:
                 hinge, side = s.leaves[s.places.index((w, p))]
                 if o.swing is None:
-                    if not math.isnan(hinge):
+                    if not s.pair:
                         unhung.append((at, s.refs))
                 elif not self.hung_as(o, w, span, hinge, side):
                     self.add("door_swing_differs", "This door opens another way in the drawing than in the model.", at, s.refs)
@@ -1609,6 +1667,31 @@ class _Run:
                 self.add("rooms_joined", f"\"{r.name}\" runs through a wall of the model. It may be two rooms.", at,
                          [x for w in across for x in w.refs])
 
+        self.outlined(rooms)
+
+    def outlined(self, rooms) -> None:
+        """Outlines of one layer that lie side by side and together fill one room of the model: they may be rooms of their own."""
+        share, layers = self.s.room_outline_share, {}
+        for run in _grouped([s for s in self.d.segs if s.closed and not s.filled], lambda s: s.closed).values():
+            s = run[0]
+            if self.role(s.layer) or self.harmless(s) and not any(w.startswith(self.s.room_outline_words) for w in _words(s.layer)):
+                continue
+            if len(run) > 2 and (p := Polygon([g.a for g in run])).is_valid and p.area >= self.s.room_seed_area_m2[0] * 1e6:
+                layers.setdefault(s.layer, []).append((p, s.ref))
+        for r, p in rooms:
+            for shapes in layers.values():
+                self.tick()
+                own = [(o, ref) for o, ref in shapes if o.intersection(p).area >= share * o.area]
+                whole = unary_union([o for o, _ in own])
+                if (len(own) < 2 or whole.area < share * sum(o.area for o, _ in own) or whole.intersection(p).area < share * p.area
+                        or any(o.intersection(p).area >= share * p.area for o, _ in own)):
+                    continue
+                at = own[0][0].representative_point().coords[0]
+                if not self.excuse(at):
+                    self.add("rooms_joined", f"The drawing outlines {len(own)} spaces inside \"{r.name}\", but no wall parts them. They may be "
+                             "rooms of their own.", at, [ref for _, ref in own])
+                break
+
     def far(self, pts: list[Pt]) -> bool:
         return max(math.dist(p, q) for p in pts for q in pts) > self.c.group_mm
 
@@ -1722,9 +1805,12 @@ class _Run:
         for unit in (1.0, 10.0, 1000.0):
             f = median(value * unit / (length * self.k) for length, value, *_ in plain)
             doors = [s[1] - s[0] for _, s, _ in self.openings]
+            leaves = [s[1] - s[0] for _, s, o in self.openings if o.kind == "door"]
             lo, hi = self.s.wall_thickness_min_mm, self.s.wall_thickness_max_mm
             if lo <= self.t * f <= hi and self.c.building_mm[0] <= size * f <= self.c.building_mm[1] and (
-                    not doors or self.c.opening_mm[0] <= median(doors) * f <= self.c.opening_mm[1]):
+                    not doors or self.c.opening_mm[0] <= median(doors) * f <= self.c.opening_mm[1]) and (
+                    # feet taken for metres and inches for centimetres agree with their own numbers, but not with a door
+                    not leaves or self.c.door_mm[0] <= median(leaves) * f <= self.c.door_mm[1]):
                 fits.append(unit)
         return fits[0] if len(fits) == 1 else None
 
@@ -1794,8 +1880,9 @@ class _Run:
         out, ink = {r for r in self.slid if r.entity_handle in self.matched}, _grouped((*self.d.segs, *self.d.arcs), lambda s: s.ref)
         for s in self.d.swings:
             if s.ref.entity_handle in self.matched:
-                out |= {s.ref} | {g.ref for g in self.leaf_lines(s) if self.role(g.layer) in ("door", "either")
-                        and _short(MultiPoint([q for x in ink[g.ref] for q in (x.a, x.b)])) <= self.c.leaf_max_mm}
+                own = [*(g for g in self.leaf_lines(s) if self.role(g.layer) in ("door", "either")), *(self.leaf(s) if s.loose else ())]
+                out |= {s.ref} | {g.ref for g in own
+                        if _short(MultiPoint([q for x in ink[g.ref] for q in (x.a, x.b)])) <= self.c.leaf_max_mm}
         return out
 
     def opening_zone(self, w: _Wall, span: Span, kind: str) -> Polygon:
@@ -1914,6 +2001,17 @@ class _Run:
                     out[k] = p
         return out
 
+    def thick(self, lines, by: float):
+        """Lines with a width. Each on its own first: one buffer around thousands of crossing lines takes minutes, and no clock stops it."""
+        lines = list(getattr(lines, "geoms", lines))
+        tree, met = STRtree(lines), 0
+        for n in range(0, len(lines), self.c.tick_every):
+            self.tick()
+            met += tree.query(lines[n:n + self.c.tick_every], predicate="crosses").shape[1] / 2
+            if met > self.c.crossings_max:
+                raise _OutOfTime
+        return unary_union([g.buffer(by, quad_segs=4) for g in lines])
+
     def closed_shapes(self, segs: Sequence[_Seg], free: Sequence[_Seg]) -> list[Polygon]:
         """The rectangles and circles that lines close, alone or with a wall: closed lines as drawn, and what `free` cuts off."""
         def large(p: Polygon) -> bool:
@@ -1924,12 +2022,17 @@ class _Run:
         out = [Polygon([s.a for s in g]) for g in whole.values() if len(g) > 2]
         out = [p for p in out if p.is_valid and p.area and large(p) and p.difference(self.built).area >= p.area / 2]
         thin = self.c.outline_tol_mm
-        lines = _thick(MultiLineString([(s.a, s.b) for s in free]), thin)
-        holes = [p for g in _polygons(unary_union([lines, self.built])) for r in g.interiors for p in _polygons(Polygon(r).buffer(thin, join_style="mitre"))]
-        # the rest are rooms of the model
-        ink, tree = lines.buffer(thin), STRtree(out)
-        out += [p for p in holes if large(p) and p.exterior.intersection(ink).length >= self.c.drawn_share * p.length and not any(
-            p.symmetric_difference(q).area <= (1 - self.c.solid_fill) * p.area for q in tree.geometries[tree.query(p)])]
+        ink = [LineString([s.a, s.b]) for s in free]
+        lines, near = self.thick(ink, thin), STRtree(ink)
+        holes, tree = [r for g in _polygons(unary_union([lines, self.built])) for r in g.interiors], STRtree(out)
+        for n, r in enumerate(holes):  # the rest are rooms of the model
+            if n % self.c.tick_every == 0:
+                self.tick()
+            for p in _polygons(Polygon(r).buffer(thin, join_style="mitre")):
+                if (large(p) and p.exterior.intersection(self.thick(near.geometries[near.query(p, predicate="dwithin", distance=2 * thin)], 2 * thin)
+                                                         ).length >= self.c.drawn_share * p.length
+                        and not any(p.symmetric_difference(q).area <= (1 - self.c.solid_fill) * p.area for q in tree.geometries[tree.query(p)])):
+                    out.append(p)
         return out
 
     def full(self, p: Polygon) -> bool:
@@ -1963,11 +2066,11 @@ class _Run:
         """Spaces as large as a room that lines close beside the plan, some of them open for a door."""
         half, out = self.c.door_gap_mm / 2, []
         # a shape that hangs on a line all around the plan is a cell of the title table, or a part of the plot
-        sheet = [g for g in _polygons(_thick(ink, self.c.outline_tol_mm)) if any(Polygon(r).contains(plan) for r in g.interiors)]
-        drawn, inner = _thick(ink, self.c.symbol_gap_mm), plan.buffer(-self.t)
+        sheet = [g for g in _polygons(self.thick(ink, self.c.outline_tol_mm)) if any(Polygon(r).contains(plan) for r in g.interiors)]
+        drawn, inner = self.thick(ink, self.c.symbol_gap_mm), plan.buffer(-self.t)
         for grow in (self.c.outline_tol_mm, half):
             self.tick()
-            solid = unary_union([_thick(ink, grow), self.built] if grow < half else [_thick(ink, grow)])
+            solid = unary_union([self.thick(ink, grow), self.built] if grow < half else [self.thick(ink, grow)])
             for p in (p for g in _polygons(solid) for r in g.interiors
                       if Polygon(r).area >= (self.c.annex_mm - 2 * grow) ** 2 / 2 for p in _polygons(Polygon(r).buffer(grow, join_style="mitre"))):
                 if (not p.intersects(inner) and p.distance(plan) <= self.c.annex_reach_mm
@@ -1980,7 +2083,7 @@ class _Run:
 
     def rings(self, ink, plan) -> list[Polygon]:
         """The two faces of a wall all around the plan, nearer than the frame of a sheet."""
-        around = [Polygon(r) for g in _polygons(_thick(ink, self.c.outline_tol_mm)) for r in g.interiors]
+        around = [Polygon(r) for g in _polygons(self.thick(ink, self.c.outline_tol_mm)) for r in g.interiors]
         around = sorted((p for p in around if p.contains(plan) and p.exterior.distance(plan) < self.c.lone_space_mm), key=lambda p: p.area)
         return [q for a, b in pairwise(around) for p in (a, b) for q in _polygons(p.buffer(self.c.outline_tol_mm, join_style="mitre"))
                 if self.s.wall_thickness_min_mm <= a.exterior.distance(b.exterior) <= self.widest()]
@@ -2138,11 +2241,6 @@ class _Run:
 
 def _words(name: str) -> list[str]:
     return re.findall(r"[^\W\d_]+", name)
-
-
-def _thick(lines, by: float):
-    """Lines with a width. Each on its own first: one buffer around thousands of crossing lines takes minutes."""
-    return unary_union([g.buffer(by, quad_segs=4) for g in getattr(lines, "geoms", [lines])])
 
 
 def _sides(p: Polygon) -> list[float]:

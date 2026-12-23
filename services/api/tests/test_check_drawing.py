@@ -2,6 +2,7 @@
 by reading a changed drawing and comparing that model with the unchanged one."""
 
 import math
+import time
 from dataclasses import replace
 
 import ezdxf
@@ -499,6 +500,36 @@ def test_a_door_that_opens_another_way_is_found(read, alter, code):
     assert (door.swing.hinge, door.swing.opens_toward) == ("start", "+x")
     assert p.check.findings == [] and p.check.status == "checked"
     assert _near(read(doc, alter=alter), code, 4050, 2450)
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize("layer", ["A-DOOR", "0"])
+@pytest.mark.parametrize("turn", [120, 180])
+def test_a_door_that_stands_open_past_a_right_angle_is_read(read, turn, layer, mirrored):
+    doc = _hung(_draw(), turn=turn, layer=layer)
+    doc.modelspace().delete_entity(doc.modelspace().query("LWPOLYLINE[layer=='A-DOOR']").first)  # only its arc and leaf
+    if mirrored:
+        for e in doc.modelspace().query("LINE LWPOLYLINE ARC TEXT"):
+            e.transform(Matrix44.scale(-1, 1, 1))
+    p = read(doc)
+    door = next(o for o in _floor(p).openings if o.kind == "door")
+    assert door.swing and p.check.findings == [] and p.check.status == "checked"
+    way = "-x" if door.swing.opens_toward == "+x" else "+x"
+    assert "door_swing_differs" in _codes(read(doc, alter=_swing(opens_toward=way)))
+    assert "door_swing_differs" in _codes(read(doc, alter=_swing(hinge="end" if door.swing.hinge == "start" else "start")))
+
+
+@pytest.mark.parametrize("wide, checks", [(900, True), (600, False)])
+def test_the_hinge_of_a_double_door_is_at_its_wider_leaf(read, wide, checks):
+    doc = _hung(_draw(door=(2000, 3200)), leaf=wide)
+    less, at = 1200 - wide, {"layer": "A-DOOR"}
+    doc.modelspace().add_line((4100, 3200), (4100 + less, 3200), dxfattribs=at)
+    doc.modelspace().add_arc((4100, 3200), less, 270, 0, dxfattribs=at)
+    p = read(doc)
+    door = next(o for o in _floor(p).openings if o.kind == "door")
+    assert door.swing.hinge == "start" and p.check.findings == [] and p.check.status == "checked"
+    assert ("door_swing_differs" in _codes(read(doc, alter=_swing(hinge="end")))) == checks  # equal leaves: either end is right
+    assert read(doc, alter=_with(lambda o: {"swing": None})).check.findings == []
 
 
 @pytest.mark.parametrize("arc", [
@@ -1580,3 +1611,171 @@ def test_the_face_of_the_next_wall_is_no_glass(read):
     _line(doc, (4400, 1050), (5300, 1050), "A-WALL")
     _line(doc, (4400, 1100), (5300, 1100), "A-WALL")
     assert _near(read(_draw(), drawn=doc, alter=walls), "symbol_without_opening", 4850, 1075)
+
+
+# ---- openings that the drawing shows as another thing, and beside each its right twin ----------------------------------------
+@pytest.mark.parametrize("span", [(1000, 1600), (1000, 1900), (1000, 3400)])
+@pytest.mark.parametrize("layer", ["A-WALL", "FLOOR FINISH"])
+def test_a_passage_invented_in_a_solid_wall_is_found(read, monkeypatch, span, layer):
+    solid = _draw(door=None)
+    for e in solid.modelspace().query('LINE[layer=="A-WALL"]'):
+        e.dxf.layer = layer
+    real = cd.check_drawing
+    monkeypatch.setattr(cd, "check_drawing", lambda *a, wall_layers, **k: real(*a, wall_layers={layer}, **k))
+    p = read(_open_gap(span), drawn=solid)
+    assert p.check.status == "to_check" and _near(p, "drawn_in_passage", 4050, sum(span) / 2, 500)
+
+
+def _windows(*spans, layer="A-GLAZ", mullions=(), once=False):
+    """The drawing with these windows in one gap of the south wall: two lines of glass and a line across at each end."""
+    doc = _draw(window=(spans[0][0], spans[-1][1]), window_layer="A-AREA")
+    for a, b in spans:
+        for y in (50, 150):
+            _line(doc, (a, y), (b, y), layer)
+        for x in (b,) if once and a != spans[0][0] else (a, b):
+            _line(doc, (x, 0), (x, T), layer)
+    for x in mullions:
+        _line(doc, (x, 0), (x, T), layer)
+    return doc
+
+
+def _as_windows(*spans):
+    def alter(f):
+        w = next(o for o in f.openings if o.kind != "door")
+        return {"openings": [*(o for o in f.openings if o.kind == "door"), *(w.model_copy(update={
+            "id": f"w{a}", "kind": "window", "width": w.width.model_copy(update={"value": float(b - a)}),
+            "span": w.span.model_copy(update={"start": (a, T / 2), "end": (b, T / 2)})}) for a, b in spans)]}
+    return alter
+
+
+FAULTY = {"symbol_without_opening", "opening_without_symbol", "opening_size_differs", "opening_type_differs"}
+
+
+@pytest.mark.parametrize("once", [False, True], ids=["two ends", "one line left of two"])
+@pytest.mark.parametrize("layer", ["A-GLAZ", "0"])
+def test_two_windows_in_one_gap_are_not_one(read, layer, once):
+    two = (1000, 2200), (2200, 3400)
+    built = _draw(window=(1000, 3400))
+    assert _codes(read(built, drawn=_windows(*two, layer=layer, once=once), alter=_as_windows((1000, 3400)))) & FAULTY
+    assert not _codes(read(built, drawn=_windows(*two, layer=layer, once=once), alter=_as_windows(*two))) & FAULTY
+    one = _windows((1000, 3300), layer=layer, mullions=(2150,))  # one line is a bar of one window, not the ends of two
+    assert not _codes(read(built, drawn=one, alter=_as_windows((1000, 3300)))) & FAULTY
+
+
+def test_two_doors_in_one_gap_are_not_one(read):
+    def draw():
+        doc = _draw(door=(2000, 3800), door_layer="A-AREA")
+        return _hung(_hung(doc, layer="0"), layer="0", y0=2900)
+    built = _draw(door=(2000, 3800))
+    assert _codes(read(built, drawn=draw())) & FAULTY
+
+
+@pytest.mark.parametrize("glass", [True, False])
+@pytest.mark.parametrize("leaves", [1, 2])
+def test_a_window_that_swings_is_no_door(read, leaves, glass):
+    doc = _draw(door=(2000, 3200), door_layer="A-AREA")
+    if glass:
+        _line(doc, (4050, 2000), (4050, 3200), "A-GLAZ")
+    msp, r = doc.modelspace(), 1200 / leaves
+    msp.add_arc((4100, 2000), r, 0, 90, dxfattribs={"layer": "A-GLAZ"})
+    _line(doc, (4100, 2000), (4100 + r, 2000), "A-GLAZ")
+    if leaves == 2:
+        msp.add_arc((4100, 3200), r, 270, 360, dxfattribs={"layer": "A-GLAZ"})
+        _line(doc, (4100, 3200), (4100 + r, 3200), "A-GLAZ")
+    wrong = read(_draw(door=(2000, 3200)), drawn=doc)
+    assert _near(wrong, "opening_type_differs", 4050, 2600) is glass  # without it, a door on the layer of the windows
+    if not glass:
+        return
+    right = read(_draw(door=(2000, 3200)), drawn=doc, alter=_with(lambda o: {"kind": "window", "swing": None}))
+    assert not _codes(right) & FAULTY
+
+
+@pytest.mark.parametrize(("width", "layer", "apart", "found"), [
+    (2500, "0", 50, True), (2500, "A-GLAZ", 50, False), (1500, "0", 50, False), (2500, "0", 100, False)])
+def test_a_wide_thin_panel_on_a_layer_without_a_name_may_be_a_garage_door(read, width, layer, apart, found):
+    doc = _draw(window=(1000, 1000 + width), window_layer="A-AREA")
+    for y in (100 - apart / 2, 100 + apart / 2):
+        _line(doc, (1000, y), (1000 + width, y), layer)
+    p = read(_draw(window=(1000, 1000 + width)), drawn=doc)
+    assert _near(p, "opening_type_differs", 1000 + width / 2, 100) is found
+
+
+@pytest.mark.parametrize(("layer", "parts", "found"), [
+    ("ROOMS", ((220, 4000), (4000, 7780)), True),
+    ("A-AREA", ((220, 3950), (4050, 7780)), True),  # each a little off the wall that is not there
+    ("A-AREA", ((220, 7780),), False),
+    ("A-AREA", ((220, 4000), (4000, 6000)), False),  # they do not fill the room
+    ("CARPET", ((220, 4000), (4000, 7780)), False),
+    ("A-CLNG", ((220, 4000), (4000, 7780)), False),
+])
+def test_two_outlined_rooms_without_a_wall_between_them_are_doubted(read, layer, parts, found):
+    doc = _draw(inner=False, door=None, labels=("LIVING", ""))
+    for a, b in parts:
+        _pline(doc, _box(a, 220, b, 4780), layer, close=True)
+    p = read(doc)
+    assert len(_floor(p).rooms) == 1
+    assert ("rooms_joined" in _codes(p)) is found and (p.check.status == "to_check") is found
+
+
+def _in_unit(insunits, k, dims=(), stair=False, **change):
+    """The drawing in a unit of 1 / k mm under a header that names `insunits`, with these numbers as its dimensions."""
+    doc = _draw(k=k, dims=False, **change)
+    doc.header["$INSUNITS"] = insunits
+    if stair:
+        for i in range(10):
+            _line(doc, (500 * k, (500 + 275 * i) * k), (1500 * k, (500 + 275 * i) * k), "STAIRS")
+        for x in (500, 1500):
+            _line(doc, (x * k, 500 * k), (x * k, 2975 * k), "STAIRS")
+    for (a, b, angle), text in zip((((0, H), (W, H), 0), ((W, 0), (W, H), 90)), dims):
+        a, b = [(x * k, y * k) for x, y in (a, b)]
+        doc.modelspace().add_linear_dim(base=(b[0] + 800 * k, b[1] + 800 * k), p1=a, p2=b, angle=angle, text=text,
+                                        dxfattribs={"layer": "A-ANNO-DIMS"}).render()
+    return doc
+
+
+@pytest.mark.parametrize(("dims", "codes"), [
+    (("8", "5"), set()),
+    ((), {"scale_not_proven"}),
+    (("12", "7.5"), {"dimension_differs", "scale_not_proven"}),
+])
+def test_a_corrected_unit_is_doubted_unless_the_dimensions_agree(read, dims, codes):
+    p = read(_in_unit(4, 1 / 1000, dims, stair=True))  # metres under a header that says millimetres
+    assert "units_corrected" in {i.code for i in p.issues}
+    assert _codes(p) - {"drawn_not_used"} == codes  # the treads that gave the unit are no stair of the model
+
+
+@pytest.mark.parametrize(("insunits", "k", "dims", "door", "right"), [
+    (6, 0.6 / 304.8, ("15.75", "9.84"), (2000, 3500), False),  # feet read as metres: a door of 0.9 m becomes 3 m
+    (5, 1.5 / 25.4, ("472.4", "295.3"), (2000, 2600), False),  # inches read as centimetres: it becomes 0.35 m
+    (6, 1 / 1000, ("8", "5"), (2000, 2900), True),
+    (5, 1 / 10, ("800", "500"), (2000, 2900), True),
+])
+def test_numbers_that_repeat_a_wrong_unit_do_not_prove_it(read, insunits, k, dims, door, right):
+    p = read(_in_unit(insunits, k, dims, door=door))
+    assert ("scale_not_proven" in _codes(p)) is not right and (p.check.status == "checked") is right
+
+
+def _half_turns(doc):
+    for i in range(400):
+        doc.modelspace().add_arc((2000 + i / 50, T), 900, 0, 180, dxfattribs={"layer": "A-DOOR"})
+        _line(doc, (2000, T), (1100, T + i / 50), "A-DOOR")
+
+
+def _tangle(doc):
+    for i in range(600):
+        _line(doc, (i * 13 % 7000 + 300, 300), (i * 29 % 7000 + 300, 4700), "FURNITURE")
+
+
+@pytest.mark.parametrize("draw", [_half_turns, _tangle])
+def test_a_crowded_spot_does_not_break_the_time_budget(read, monkeypatch, draw):
+    doc, spent, real = _draw(), [], cd.check_drawing
+
+    def timed(*a, **k):
+        start = time.perf_counter()
+        out = real(*a, **k, limits=replace(CHECK, max_seconds=1.0))
+        spent.append(time.perf_counter() - start)
+        return out
+    draw(doc)
+    monkeypatch.setattr(reader, "check_drawing", timed)
+    assert read(doc).check.status != "checked"
+    assert max(spent) < 5  # one step that nothing can stop may still run on for a moment

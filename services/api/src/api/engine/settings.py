@@ -129,6 +129,7 @@ class CheckThresholds:
     outline_tol_mm: float = 1.0  # jogs of the built outline up to this are rounding
     smooth_turn_deg: float = 30.0  # pieces of a line that turn less than this go on as one curve
     tick_every: int = 200  # items between two looks at the clock
+    crossings_max: int = 20_000  # lines of one layer that cross more often take too long to join, and nothing can stop that
     bare_mm: float = 40.0  # a shorter stretch of face without a line is a pen gap
     treads_min: int = 4  # this many equal lines at the steps of a stair (Settings.tread_spacing_mm) are treads, not walls
     stub_mm: float = 60.0  # wall lines shorter than this in all, outside every wall, are an overshoot
@@ -137,7 +138,9 @@ class CheckThresholds:
     # Doors and windows
     symbol_gap_mm: float = 25.0  # lines of one symbol are this close; also the play of a drawn rectangle in its gap
     opening_min_mm: float = 300.0  # a narrower line in a wall is no door or window
+    garage_min_mm: float = 2400.0  # one thin panel as wide as this, on a layer that says nothing, may be a garage door
     opening_mm: tuple[float, float] = (400.0, 4000.0)  # a possible median width of the doors and windows of a plan
+    door_mm: tuple[float, float] = (500.0, 2000.0)  # and of its doors alone
     swing_radius_mm: tuple[float, float] = (400.0, 2000.0)  # one door leaf
     # An arc of another turn or size is a door only with its leaf drawn: a line from its centre to its open end.
     loose_swing_span_deg: tuple[float, float] = (20.0, 200.0)
