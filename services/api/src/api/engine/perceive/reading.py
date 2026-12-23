@@ -2,7 +2,8 @@
 mapped plan has an implausible size. Order: the sheet (frame, furniture, plans), text (OCR only for traced strokes),
 the scale. Any other drawing, and one with no scale cue at all, gives an empty `Reading`: the reader behaves exactly
 as before. A plan taken from a paper layout needs proof of its scale, else it is asked. A user's scale always wins.
-`guess_units` works out the unit of a drawing whose header gives none, or a wrong one."""
+`guess_units` works out the unit of a drawing whose header gives none, or a wrong one: a wrong one is corrected before
+the size and the floor split are judged."""
 
 import difflib
 import math
@@ -141,9 +142,9 @@ def _lines_of(e, settings: Settings, opened: bool) -> list[tuple[str, list]]:
     return out
 
 
-def _dimension_entities(entities, unit_mm: float) -> list[Cue]:
+def _dimension_entities(entities, unit_mm: float, unanimous: bool = False) -> list[Cue]:
     """The scale the DIMENSIONs state: typed text against the length between their points (a measured value only
-    repeats the drawing's own numbers)."""
+    repeats the drawing's own numbers). `unanimous`: every one must agree, and then fewer are enough."""
     ratios = []
     for e in entities:
         try:
@@ -157,7 +158,8 @@ def _dimension_entities(entities, unit_mm: float) -> list[Cue]:
         if drawn:
             ratios.append(stated / (drawn * unit_mm))
     run = _largest_run(ratios, SCALE.dim_agree_tol)
-    if len(run) < SCALE.min_dimensions or len(run) * 2 <= len(ratios):
+    least = max(SCALE.min_unanimous_dimensions, len(ratios)) if unanimous else max(SCALE.min_dimensions, len(ratios) // 2 + 1)
+    if len(run) < least:
         return []
     return [Cue(median(run), "dimensions", run[0], run[-1], len(run), f"{len(run)} dimensions agree")]
 
@@ -172,6 +174,12 @@ class UnitGuess:
     proven: bool = False  # by the dimension texts: used without asking
     why: str = ""
     walls: bool = False  # the drawing has pairs of lines that look like walls
+    against: str | None = None  # the one unit all the typed dimensions and every other cue allow: may correct a header...
+    thickness: Cue | None = None  # ...whose own unit gives walls of an impossible thickness
+
+    def corrects(self, k: float) -> bool:
+        """A typed text or a dimension factor may be wrong in a right drawing, so the walls must rule out `k` too."""
+        return bool(self.against and self.thickness and UNIT_MM[self.against] != k and not _allows(self.thickness, k))
 
 
 def guess_units(doc) -> UnitGuess:
@@ -200,7 +208,8 @@ def guess_units(doc) -> UnitGuess:
         cues += _dimension_entities(entities, 1.0)
         span = _span(named or segments)
         fits = [n for n, mm in UNIT_MM.items() if lo <= span * mm <= hi and all(_allows(c, mm) for c in cues)]
-        walls = any(c.source == "wall" for c in cues)
+        thickness = next((c for c in cues if c.source == "wall"), None)
+        walls = thickness is not None
         if cues and len(fits) == 1:
             stated = [c for c in cues if c.source == "dimensions"]
             # texts equal to the drawn numbers only say that both use the same unit: something else must confirm it
@@ -208,6 +217,11 @@ def guess_units(doc) -> UnitGuess:
             guess = UnitGuess(fits[0], proven, ", ".join(dict.fromkeys(c.detail for c in cues)), walls)
         else:
             guess = UnitGuess(walls=walls)
+        if typed := _dimension_entities(entities, 1.0, unanimous=True):
+            fits = [n for n in fits if _allows(typed[0], UNIT_MM[n])]
+            if len(fits) == 1:
+                why = ", ".join(dict.fromkeys(c.detail for c in [*typed, *cues]))
+                guess = replace(guess, why=guess.why or why, against=fits[0], thickness=thickness)
     doc.unit_guess = guess
     return guess
 
@@ -248,8 +262,9 @@ def _sheet_plans(entities, segments, sheet, settings: Settings) -> tuple[tuple[S
 
 
 def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = None,
-                 units_from_user: bool = False) -> Reading:
-    """`k` = mm per drawing unit under the header's (or the user's) units."""
+                 units_from_user: bool = False, units_given: bool = False) -> Reading:
+    """`k` = mm per drawing unit under the header's (or the user's) units. `units_given`: the user named the units, even
+    if they are the header's."""
     mine = Reading() if user_ratio is None else Reading(
         factor=user_ratio, source="user_provided",
         issues=(_warn("scale_user_provided", f"read at your scale 1:{user_ratio:g}; every length depends on it"),))
@@ -277,6 +292,13 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
     lo, hi = settings.plausible_footprint_mm
     odd = bool(span) and (not lo <= span <= hi if mapped else
                           settings.auto_walls and not conventional and (span <= SCALE.paper_max_mm or span > hi))
+    told = guess_units(doc) if user_ratio is None and not (paper or units_from_user or units_given) else UnitGuess()
+    fixed = Reading(UNIT_MM[told.against] / k, "inferred", told.against, issues=(_warn(
+        "units_corrected", f"in its stated units the walls have an impossible thickness, and the typed dimensions agree "
+        f"on {told.against}, so it was read in {told.against} (inferred from {told.why}). Change the scale if a known "
+        "length is different"),)) if told.corrects(k) else None
+    if fixed and not odd:
+        return fixed
     if not (odd or paper):
         return mine
     if len(read) > settings.perception_max_segments:
@@ -304,6 +326,9 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
     if user_ratio is not None:
         factor, source = user_ratio, "user_provided"
         issues += mine.issues
+    elif fixed:
+        factor, source, units = fixed.factor, fixed.source, fixed.units
+        issues += fixed.issues
     elif result.applied and result.units and not units_from_user:
         factor, source, units = result.ratio, "inferred", result.units
         issues.append(_warn("units_corrected", f"the drawing makes no sense in its stated units, so it was read in "

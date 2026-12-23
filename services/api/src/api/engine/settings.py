@@ -71,6 +71,7 @@ class ScaleThresholds:
     wall_thickness_max_share: float = 0.05  # of the drawing's longest side
     wall_line_min_share: float = 0.03  # a shorter line is lettering or a symbol, not a wall face
     min_dimensions: int = 3
+    min_unanimous_dimensions: int = 2  # enough to correct a header when every typed dimension agrees and the walls do too
     dim_agree_tol: float = 0.05
     dim_near_share: float = 0.15  # a dimension text is at most this share of the line's length away from it
     max_dim_texts: int = 500  # bounds the matching and pairing work

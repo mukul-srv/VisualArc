@@ -628,7 +628,7 @@ def read_scale(doc, settings: Settings = DEFAULTS, user_units: str | None = None
         return None, Reading()
     if scale_from_user and scale_ratio is None:  # a PDF converted at the user's scale
         return k, Reading()
-    reading = read_drawing(doc, k, settings, scale_ratio, from_user)
+    reading = read_drawing(doc, k, settings, scale_ratio, from_user, bool(user_units))
     return k * reading.factor, reading
 
 
@@ -926,7 +926,7 @@ def read_dxf(
     # A converted PDF already has the user's scale.
     reading = Reading()
     if not blank and (scale_ratio is not None or not scale_from_user):
-        reading = read_drawing(doc, k, settings, scale_ratio, from_user)
+        reading = read_drawing(doc, k, settings, scale_ratio, from_user, bool(user_units))
         k *= reading.factor
         if told and reading.source is None:
             reading = replace(reading, source="inferred", units=told.unit)

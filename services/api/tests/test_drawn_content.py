@@ -6,7 +6,7 @@ import pytest
 from shapely.geometry import LineString, Polygon
 
 from api.engine.adapters.dxf.inspect import build_inventory
-from api.engine.adapters.dxf.reader import load_doc, read_dxf, resolve_scale
+from api.engine.adapters.dxf.reader import load_doc, read_dxf, read_scale, resolve_scale
 from api.engine.adapters.dxf.split import detect_floors
 from api.engine.check import check_glb
 from api.engine.exporters.glb import build_scene, export_glb
@@ -539,3 +539,71 @@ def test_furniture_on_a_layer_of_its_own_stays_a_block(tmp_path, how, piece):
     d.modelspace().add_blockref("UNIT", (4200, 4000), dxfattribs={"layer": "KITCHEN"})
     _, path = _read(d, tmp_path)
     assert "UNIT" in {e.dxf.name for e in load_doc(path).modelspace() if e.dxftype() == "INSERT"}
+
+
+def _header_says(code, unit_mm=1.0, texts=(4000, 3000), of=None, block=False, dimlfac=None):
+    """HOUSE drawn in `unit_mm`, with a header `code`, a door and one dimension per text (None: the measured value)."""
+    d = _new()
+    d.header["$INSUNITS"] = code
+    space = d.modelspace()
+    if block:
+        space = d.blocks.new("PLAN")
+        d.modelspace().add_blockref("PLAN", (0, 0))
+    _boxes(space, [tuple(v / unit_mm for v in box) for box in HOUSE], "A-WALL")
+    for n, (text, length) in enumerate(zip(texts, of or (4000, 3000, 2000), strict=False)):
+        dim = d.modelspace().add_linear_dim(
+            base=(0, -(500 + 400 * n) / unit_mm), p1=(0, 0), p2=(length / unit_mm, 0), text="<>" if text is None else str(text),
+            override={"dimlfac": dimlfac} if dimlfac else None, dxfattribs={"layer": "DIM"})
+        dim.render()
+    return d
+
+
+@pytest.mark.parametrize("block", [False, True])
+@pytest.mark.parametrize("code, unit_mm", [(6, 1), (1, 1), (5, 1), (4, 1000), (1, 10), (4, 25.4)])
+def test_a_wrong_header_is_corrected_when_all_dimensions_and_the_walls_say_so(tmp_path, code, unit_mm, block):
+    p, path = _read(_header_says(code, unit_mm, block=block), tmp_path)
+    assert _issues(p, "units_corrected")[0].severity == "warning"
+    assert not _issues(p, "units_implausible") and not _issues(p, "floor_split_unconfirmed")
+    assert read_scale(load_doc(path))[0] == pytest.approx(unit_mm)  # the plan editor and the floor list agree
+    assert {w.thickness.source for w in _walls(p)} == {"inferred"}
+    right, _ = _read(_header_says({1: 4, 10: 5, 25.4: 1, 1000: 6}[unit_mm], unit_mm, block=block), tmp_path)
+    assert not _issues(right, "units_corrected")
+    assert _spots(p) == _spots(right) and len(_walls(p)) == 5
+
+
+def _spots(p):
+    return sorted(tuple(round(v) for v in (*w.centreline.start, *w.centreline.end, w.thickness.value)) for w in _walls(p))
+
+
+@pytest.mark.parametrize("code, texts", [
+    (6, (4000, 2500)),  # they disagree
+    (6, (4000, 3000, 2500)),  # one of three disagrees
+    (6, (4000,)),  # one alone
+    (6, (None, None)),  # measured by the CAD program: they repeat the drawing
+    (6, (5555, 4166)),  # they agree on no unit
+])
+def test_a_header_is_not_corrected_without_proof(tmp_path, code, texts):
+    p, _ = _read(_header_says(code, texts=texts), tmp_path)
+    assert not _issues(p, "units_corrected") and _issues(p, "units_implausible")
+
+
+@pytest.mark.parametrize("code, unit_mm, texts, dimlfac", [
+    (4, 1, (40000, 30000), None),  # ten times too large
+    (4, 1, (400, 300), None),  # typed in cm
+    (4, 1, ("4 m", "3 m"), 0.001),
+    (4, 1, (None, None), 0.1),
+    (4, 1, (101600, 76200), None),
+    (1, 25.4, (157, 118), None),  # typed in inches, without a unit
+    (6, 1000, (400, 300), None),
+])
+def test_a_right_header_is_never_changed_by_the_dimensions(tmp_path, code, unit_mm, texts, dimlfac):
+    p, path = _read(_header_says(code, unit_mm, texts, dimlfac=dimlfac), tmp_path)
+    assert not _issues(p, "units_corrected") and read_scale(load_doc(path))[0] == pytest.approx(unit_mm)
+    assert _spots(p) == _spots(_read(_header_says(4, texts=()), tmp_path)[0])
+
+
+@pytest.mark.parametrize("given", [{"user_units": "m"}, {"scale_ratio": 0.002}, {"user_units": "cm", "units_override": True}])
+def test_the_users_unit_or_scale_is_never_corrected(tmp_path, given):
+    _, path = _read(_header_says(6), tmp_path)
+    p = read_dxf(path, building_type="residential", **given)
+    assert not _issues(p, "units_corrected")
