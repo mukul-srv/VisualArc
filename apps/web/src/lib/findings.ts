@@ -55,14 +55,15 @@ export function bandOf(segments: Segment[]): { start: Pt; end: Pt; thickness: nu
 /** Lower coordinate first, as the server writes a span; the tolerance keeps float noise from turning it round. */
 const ordered = (a: Pt, b: Pt): [Pt, Pt] => ((Math.abs(a[1] - b[1]) > 1e-6 ? a[1] < b[1] : a[0] <= b[0]) ? [a, b] : [b, a]);
 
+const KINDS: [Kind, string][] = [["door", "Door"], ["window", "Window"], ["opening", "Opening"]];
+
 /** The answers that fit a finding, besides ignoring it. Only what the drawing or the model gives exactly: no guessed sizes. */
 export function answersFor(f: Finding, m: EditModel, segments: Segment[], ops: { id: string }[]): Answer[] {
   const id = nextId(ops);
   const hit = f.position && hitTest(m, f.position, EDIT.tolMm);
   const o = hit?.kind === "opening" ? m.openings.find((x) => x.id === hit.id) : undefined;
   if (o) {
-    const other: Kind = o.kind === "door" ? "window" : "door";
-    return [{ label: "Wall", ops: [removeOpeningOp(id, o)] }, { label: other === "door" ? "Door" : "Window", ops: [setOpeningOp(id, o, { kind: other })] }];
+    return [{ label: "Wall", ops: [removeOpeningOp(id, o)] }, ...KINDS.filter(([k]) => k !== o.kind).map(([kind, label]) => ({ label, ops: [setOpeningOp(id, o, { kind })] }))];
   }
   const band = bandOf(segments.filter((s) => s.handle && f.handles.includes(s.handle)));
   if (!band) return [];
@@ -76,7 +77,7 @@ export function answersFor(f: Finding, m: EditModel, segments: Segment[], ops: {
     const taken = m.openings.some((x) => x.wall_id === w.id && Math.min(toS(g, x.start), toS(g, x.end)) < s1 - EDIT.tolMm && Math.max(toS(g, x.start), toS(g, x.end)) > s0 + EDIT.tolMm);
     if (taken) return [];
     const [start, end] = ordered(atF(g, s0), atF(g, s1));
-    return (["door", "window"] as const).map((kind) => ({ label: kind === "door" ? "Door" : "Window", ops: [{ op: "add_opening" as const, id, wall: wallRef(w), kind, start, end }] }));
+    return KINDS.map(([kind, label]) => ({ label, ops: [{ op: "add_opening" as const, id, wall: wallRef(w), kind, start, end }] }));
   }
   const [start, end] = axisOf(band.start, band.end) ? ordered(band.start, band.end) : [band.start, band.end];
   const wall = addWallOp(id, start, end, band.thickness);
