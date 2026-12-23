@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { expectNoA11yViolations } from "./a11y";
-import { createProject, e2eEmail, generateFixture, menuItem } from "./helpers";
+import { createProject, e2eEmail, generateFixture, menuItem, modelTab } from "./helpers";
 
 // Known axe finding on the untouched dashboard and project pages: <details> summaries are under 24px (WCAG 2.5.8 target-size).
 const KNOWN_SUMMARY_SIZE = ["target-size"];
@@ -188,7 +188,7 @@ test("explorer: tree keys, unsaved models and tab arrows", async ({ page }) => {
   await expect(tree.getByRole("treeitem", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("ArrowRight");
   await expect(tree.getByRole("treeitem", { name: "Projects" })).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("tab", { name: `Model ${gid.slice(0, 8)}` }).focus();
+  await modelTab(page, gid).focus();
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: /^Welcome/ })).toHaveAttribute("aria-selected", "true");
 });

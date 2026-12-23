@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { generateFixture } from "./helpers";
+import { generateFixture, modelTab } from "./helpers";
 
 const uid = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const EXPECT = { timeout: 30_000 };
@@ -27,7 +27,7 @@ test("first save: one project, project tab active, model tab gone, Explorer and 
   await expect(page).toHaveURL(/\/projects\/[^/]+$/, EXPECT);
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible(EXPECT);
   await expect(tabs.getByRole("tab", { name, selected: true })).toBeVisible(EXPECT); // the project tab, titled and active
-  await expect(tabs.getByRole("tab", { name: `Model ${gid.slice(0, 8)}` })).toHaveCount(0); // replaced by the project tab
+  await expect(modelTab(page, gid)).toHaveCount(0); // replaced by the project tab
   await expect(tree.getByRole("treeitem", { name })).toBeVisible(EXPECT); // no reload
   expect(await countNamed(page, name)).toBe(1);
 
@@ -135,7 +135,8 @@ test("shortcuts work with focus in the 3D canvas", async ({ page }) => {
 
 test("keyboard: Esc closes a More menu back to its button; upload leaves focus on the model tab", async ({ page }) => {
   const gid = await generateFixture(page);
-  await expect(page.getByRole("tab", { name: `Model ${gid.slice(0, 8)}`, selected: true })).toBeFocused();
+  await expect(modelTab(page, gid)).toBeFocused();
+  await expect(modelTab(page, gid)).toHaveAttribute("aria-selected", "true");
   await page.goto("/app");
   const item = unsavedItem(page, gid);
   const more = item.getByText("More", { exact: true });
@@ -167,7 +168,7 @@ test("viewer: Save as project opens a dialog in place; Enter saves and the open 
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/projects\/[^/]+\/model$/, EXPECT);
   await expect(tabs.getByRole("tab", { name, selected: true })).toBeVisible(EXPECT); // same tab, now named
-  await expect(tabs.getByRole("tab", { name: `Model ${gid.slice(0, 8)}` })).toHaveCount(0);
+  await expect(modelTab(page, gid)).toHaveCount(0);
   await expect(page.getByRole("tree", { name: "Projects and models" }).getByRole("treeitem", { name })).toBeVisible(EXPECT);
   expect(await countNamed(page, name)).toBe(1);
 });
