@@ -7,10 +7,12 @@ from itertools import pairwise
 
 import pytest
 
+from api.engine.geometry2d.rooms import find_rooms
 from api.engine.geometry2d.walls import (
     Segment,
     _loose_boxes,
     drawn_outlines,
+    find_junctions,
     pair_walls,
 )
 from api.engine.settings import DEFAULTS
@@ -96,3 +98,53 @@ def test_a_wall_redrawn_a_hair_off_is_searched_once():
     assert len(_loose_boxes(lines, DEFAULTS)) == 1
     found = drawn_outlines(lines)
     assert len(found) == 20 and len({o for _, o in found}) == 1  # each copy belongs to the one outline
+
+
+def _turned(segments, degrees):
+    a = math.radians(degrees)
+    turn = lambda p: (p[0] * math.cos(a) - p[1] * math.sin(a), p[0] * math.sin(a) + p[1] * math.cos(a))
+    return [replace(s, start=turn(s.start), end=turn(s.end)) for s in segments]
+
+
+def _read(segments):
+    return pair_walls(segments, replace(DEFAULTS, drawn_outlines=drawn_outlines(segments)))
+
+
+# a building outline and the inner face of each room; "B" is a closet 500 deep
+CLOSET = [*_box("A", 0, 0, 5000, 6000), *_box("B", 300, 2700, 4700, 3200), *_box("C", 300, 300, 4700, 2500),
+          *_box("D", 300, 3400, 4700, 5700)]
+
+
+@pytest.mark.parametrize("degrees", [0, 37, 90])
+def test_a_closet_drawn_by_its_inner_faces_is_a_space_not_a_wall(degrees):
+    segments = _turned(CLOSET, degrees)
+    walls, issues = _read(segments)
+    assert {round(w.thickness, 3) for w in walls} == {200, 300}  # none 500 thick
+    assert sum(round(math.dist(w.start, w.end)) for w in walls if round(w.thickness) == 200) == 2 * 4400
+    assert [len(i.sources) for i in issues if i.code == "outline_read_as_void"] == [1]
+    assert len(_read([*segments, *(replace(s, handle=f"{s.handle}2") for s in segments)])[0]) == len(walls)
+
+
+def test_a_shaft_keeps_its_walls_and_the_room_round_it():
+    segments = [*_box("A", 0, 0, 8000, 6000), *_box("B", 300, 300, 7700, 5700),
+                *_box("C", 3000, 3000, 3800, 3800), *_box("D", 3150, 3150, 3650, 3650)]
+    walls, _ = _read(segments)
+    assert sorted(round(w.thickness) for w in walls) == [150] * 4 + [300] * 4
+    rooms, _ = find_rooms(walls, find_junctions(segments, walls)[0], [], DEFAULTS)
+    assert sorted(round(r.area / 1e6, 2) for r in rooms) == [0.25, 39.32]
+
+
+def test_a_wall_between_walls_is_no_void():
+    # it touches the walls at its ends; the parallel walls are a wall's thickness away on both sides
+    walls, issues = _read([*_box("A", 0, 0, 200, 2000), *_box("B", 4000, 0, 4200, 2000), *_box("C", 200, 0, 4000, 200),
+                           *_box("D", 200, 700, 4000, 900), *_box("E", 200, 1400, 4000, 1600)])
+    assert len(walls) == 5 and not [i for i in issues if i.code == "outline_read_as_void"]
+
+
+def test_an_outline_flat_against_a_wall_is_reported():
+    wall = _box("A", 0, 0, 300, 6000)
+    for beside, said in ((_box("B", 300, 1000, 900, 3000), ["B"]), (_box("B", 300, 1000, 3000, 1200), []),
+                         (_box("B", 400, 1000, 1000, 3000), [])):  # a cupboard; a wall that meets it; one apart
+        walls, issues = _read([*wall, *beside])
+        assert len(walls) == 2
+        assert [s.entity_handle for i in issues if i.code == "outline_beside_wall" for s in i.sources] == said
