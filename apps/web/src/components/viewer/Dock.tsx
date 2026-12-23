@@ -7,7 +7,7 @@ import { HELP } from "../../lib/help";
 import { QUALITY, QUALITY_IDS, type QualityId } from "../../lib/quality";
 import Icon from "../Icon";
 import type { IconName } from "../Sprite";
-import { Pop, useCompact } from "./Pop";
+import { Pop } from "./Pop";
 
 type Props = {
   walking: boolean;
@@ -101,7 +101,6 @@ const Row = ({ label, tip, children }: { label: string; tip?: string; children: 
  *  the model appears. On a phone it is Walk, View, Scene and "More" (Furnish and Tools). Labels never change; the pressed
  *  state is aria-pressed. While walking the dock shrinks to Exit walk with View and Tools. */
 export function Dock(p: Props) {
-  const compact = useCompact();
   const furnish = !!p.staged || !!p.furnishAs;
   const dock = useRef<HTMLDivElement>(null);
   useDockClearance(dock);
@@ -110,7 +109,7 @@ export function Dock(p: Props) {
     <>
       {p.roofPresent && <Item label="Roof" tip={HELP.roof} pressed={p.roofOn} onClick={p.onRoof} />}
       {p.ceilingPresent && <Item label="Ceiling" tip={HELP.ceiling} pressed={p.ceilingOn} disabled={!p.walking} onClick={p.onCeiling} />}
-      {p.onCut && <Item label="Cutaway" tip={HELP.cutaway} pressed={p.cutOn} disabled={p.walking} onClick={p.onCut} />}
+      {p.onCut && !p.roofPresent && <Item label="Cutaway" tip={HELP.cutaway} pressed={p.cutOn} disabled={p.walking} onClick={p.onCut} />}
       <Item label="Top-down" tip={HELP.topdown} pressed={p.top} disabled={p.walking} onClick={p.onTop} />
       {p.floorsUi}
     </>
@@ -206,19 +205,15 @@ export function Dock(p: Props) {
             <span>Walk</span>
           </button>
         )}
-        {menu("View", "eye", viewBody)}
-        {compact ? (
-          <>
-            {!p.walking && menu("Scene", "sun", sceneBody)}
-            {menu("More", "more", more)}
-          </>
-        ) : (
-          <>
-            {furnish && !p.walking && menu("Furnish", "sofa", furnishBody)}
-            {!p.walking && menu("Scene", "sun", sceneBody)}
-            {menu("Tools", "tools", toolsBody)}
-          </>
+        {p.roofPresent && p.onCut && !p.walking && ( // the house opens with its roof on: one tap looks in
+          <button type="button" data-dock data-variant="ghost" aria-pressed={p.cutOn} title={HELP.inside} onClick={p.onCut}>
+            <Icon name="roof" />
+            <span>Inside</span>
+          </button>
         )}
+        {menu("View", "eye", viewBody)}
+        {!p.walking && menu("Scene", "sun", sceneBody)}
+        {menu("More", "more", more)}
       </div>
     </div>
   );

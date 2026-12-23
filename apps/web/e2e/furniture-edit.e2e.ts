@@ -10,12 +10,12 @@ test("furniture: edit a piece, reload, the edit survives and an earlier bake is 
   await expect(viewerReady(page)).toBeVisible({ timeout: 90_000 });
 
   // the fixture's rooms are unnamed, so the user says what each is
-  const furnish = await openDock(page, "Furnish");
+  const furnish = await openDock(page, "More");
   await furnish.getByText(/^Furnish as/).click({ timeout: 60_000 });
   await furnish.getByLabel("Furnish Room 1 as").selectOption({ index: 1 });
   await furnish.getByLabel("Furnish Room 2 as").selectOption({ index: 2 });
   await expect(furnish.getByRole("button", { name: "Furniture", exact: true })).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
-  await page.getByRole("toolbar", { name: "Viewer tools" }).getByRole("button", { name: "Furnish", exact: true }).click();
+  await page.getByRole("toolbar", { name: "Viewer tools" }).getByRole("button", { name: "More", exact: true }).click();
   const view = await openDock(page, "View");
   await view.getByRole("button", { name: "Top-down" }).click();
   await page.getByRole("toolbar", { name: "Viewer tools" }).getByRole("button", { name: "View", exact: true }).click();

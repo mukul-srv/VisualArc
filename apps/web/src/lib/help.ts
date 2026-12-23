@@ -18,6 +18,7 @@ export const HELP = {
   roof: "Show or hide the roof to see inside.",
   ceiling: "Show or hide the ceilings while walking. The view from above never draws them.",
   facade: "Show or hide the plinth, wall finish, sills, lintels, window reveals, window shades, door step and canopies. Rule-built, not drawn; the walls stay as they are.",
+  inside: "Open the house up: the roof comes off and the walls are cut at door height, so the rooms read from above. A view only: the model and its measurements are unchanged.",
   cutaway: "Cut the walls at door height (and hide the roof) so the rooms read from above. A view only: the model and its measurements are unchanged. Walking shows full height.",
   furniture: "Staged furniture, trim and default finishes, set by rule from the room names or the types chosen under Furnish as. Not in your drawing; your own material choices win.",
   style: "Colour scheme of the staged finishes. For this visit only; your own material choices stay as they are.",

@@ -10,17 +10,17 @@ test("Style: another palette repaints the staged rooms", async ({ page }) => {
   await openProject3d(page, `qa-style-${Date.now()}`, "fixture_openings.dxf");
   await furnish(page);
   await topDown(page);
-  const panel = await openDock(page, "Furnish");
+  const panel = await openDock(page, "More");
   const style = panel.getByLabel("Style");
   const first = await style.inputValue();
   const others = await style.locator("option").evaluateAll((o) => o.map((x) => (x as HTMLOptionElement).value));
   expect(others.length).toBeGreaterThan(1);
-  await closeDock(page, "Furnish");
+  await closeDock(page, "More");
   const before = await settled(page);
   const next = others.find((v) => v !== first)!;
-  await (await openDock(page, "Furnish")).getByLabel("Style").selectOption(next);
+  await (await openDock(page, "More")).getByLabel("Style").selectOption(next);
   await expect(panel.getByLabel("Style")).toHaveValue(next);
-  await closeDock(page, "Furnish");
+  await closeDock(page, "More");
   await differsFrom(page, before);
 });
 

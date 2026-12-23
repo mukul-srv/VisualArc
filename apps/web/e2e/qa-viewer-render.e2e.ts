@@ -9,7 +9,7 @@ test.use({ launchOptions: { args: ["--js-flags=--expose-gc"] } });
 test("render: a path-traced still finishes and downloads as a PNG", async ({ page }) => {
   test.setTimeout(420_000);
   await openProject3d(page, `qa-render-${Date.now()}`);
-  await (await openDock(page, "Tools")).getByRole("button", { name: "Render / screenshot…" }).click();
+  await (await openDock(page, "More")).getByRole("button", { name: "Render / screenshot…" }).click();
   const dialog = page.getByRole("dialog", { name: "Render" });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Target samples").fill("1"); // the lowest the dialog allows

@@ -74,12 +74,12 @@ test("editing exit: fix a wall and a door, rearrange the furniture, reload, sour
   await page.goto(`/app/projects/${pid}`);
   await page.getByRole("button", { name: "View in 3D" }).click();
   await expect(viewerReady(page)).toBeVisible({ timeout: 90_000 });
-  const furnish = await openDock(page, "Furnish");
+  const furnish = await openDock(page, "More");
   await furnish.getByText(/^Furnish as/).click(SLOW);
   await furnish.getByLabel("Furnish Room 1 as").selectOption({ index: 1 });
   await furnish.getByLabel("Furnish Room 2 as").selectOption({ index: 2 });
   await expect(furnish.getByRole("button", { name: "Furniture", exact: true })).toHaveAttribute("aria-pressed", "true", SLOW);
-  await toggleDock(page, "Furnish");
+  await toggleDock(page, "More");
   await topDown(page);
 
   const ops = async () => Object.values<{ op: string }[]>((await manifest()).furniture ?? {}).flat();

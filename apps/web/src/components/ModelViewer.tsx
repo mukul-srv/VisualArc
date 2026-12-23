@@ -533,7 +533,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       // staged finishes (walls plaster, room floors by name) only where the user chose nothing; never saved
       const stagedLooks = stagedShown && QUALITY[lightState.current.quality].textures; // Accuracy shows nothing staged
       staging.forEach((g) => (g.visible = stagedLooks));
-      const useDefaults = stagedLooks && staging.size > 0;
+      const useDefaults = stagedLooks; // the building is finished even when no room could be furnished
       roots.forEach((r, id) => {
         const fid = id ?? "unsaved"; // a standalone model has no floor id: it still shows the defaults, it cannot hold choices
         applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map, styleRef.current) : map, cache);
@@ -1307,26 +1307,20 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                 };
                 if (kept) {
                   // same rooms: the finishes and trim stand
-                } else if (f.count) {
+                } else {
+                  dressers.set(root, dress);
+                  untrimmed = dress();
+                }
+                if (!kept && f.count) {
                   group = f.group;
                   group.userData.floorId = l.id;
                   root.add(group);
                   staging.add(group);
-                  dressers.set(root, dress);
-                  untrimmed = dress();
-                  if (!cutting.auto) {
-                    cutting.auto = true; // once per model: staged rooms read from above, so cut by default; a later Off sticks
+                  if (!cutting.auto && ![...roots.values()].some(hasRoof)) {
+                    cutting.auto = true; // once per model: staged rooms without a roof read from above, so cut by default; a later Off sticks
                     cutting.user = true;
                     setCutOn(true);
                   }
-                } else {
-                  untrimmed = 0;
-                  [finishes, trims, ceilings, roofDecor].forEach((m) => {
-                    const old = m.get(root);
-                    if (old) disposeFurniture(old);
-                    m.delete(root);
-                  });
-                  dressers.delete(root);
                 }
                 const empty = [...f.skipped.map((x) => ({ room: x.room, name: x.name, type: null, fitted: false })), ...f.chosen];
                 counts.set(l.id, { pieces: f.count, skipped: f.skipped.length, limited: f.limited, untrimmed, dropped: f.dropped.length, empty: empty.sort((x, y) => x.room.localeCompare(y.room)) });
