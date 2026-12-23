@@ -110,6 +110,7 @@ class _Text:
     at: Pt  # its insertion point
     ref: SourceRef
     mid: Pt  # the middle of the text as written
+    tag: bool = False  # a value filled in on a door or window symbol: ROOM = Kitchen says where it belongs, and names no room here
 
 
 @dataclass
@@ -512,7 +513,8 @@ class _Run:
             raw = e.plain_text() if kind != "ATTRIB" else e.dxf.text
             text = " ".join(raw.split())
             if text and not re.match(self.c.machine_tag_pattern, text):
-                d.texts.append(self.text(e, text, raw, ref))
+                on = {self.role(layer), d.group_kind.get(group)}
+                d.texts.append(replace(self.text(e, text, raw, ref), tag=kind == "ATTRIB" and bool(on & {"door", "window", "either"})))
         elif kind == "DIMENSION":
             self.dimension(d, e, ref)
         elif kind in ("ARC", "ELLIPSE"):
@@ -1271,6 +1273,7 @@ class _Run:
             elif not self.harmless(s):
                 inner.append(s)
         out = []
+        placed: dict[tuple[str, int], list[tuple[Span, tuple[SourceRef, ...]]]] = {}
         loose: list[tuple[str, list[_Seg]]] = []
         swing_points = [Point(p) for s in self.d.swings for p in (s.centre, *s.ends)]
         swing_tree = STRtree(swing_points) if swing_points else None
@@ -1293,9 +1296,14 @@ class _Run:
                     out += [_Symbol(kind, ((w, q),), self.walls[w].at(sum(q) / 2), refs) for w, p in found if w in known
                             for q in _minus(p, known[w]) if q[1] - q[0] >= self.c.opening_min_mm]
                     continue
-                out += [_Symbol(kind, ((w, p),), self.walls[w].at(sum(p) / 2), refs) for w, p in found]
+                for w, p in found:
+                    placed.setdefault((kind, w), []).append((p, refs))
                 if not found and not all(self.fitted.covers(shapes[i]) for i in group):  # else the leaf, the sash or the sill of that opening
                     loose.append((kind, part))
+        for (kind, w), parts in placed.items():  # two in one stretch of a wall are the panels of one: a sliding door, a sash window
+            for p in _merge((p for p, _ in parts), -self.tol):
+                out.append(_Symbol(kind, ((w, p),), self.walls[w].at(sum(p) / 2), tuple(dict.fromkeys(
+                    r for q, refs in parts if _overlap(p, q) > 0 for r in refs))))
         slid, loose = self.slid_leaves(loose)
         self.slid = {r for s in slid for r in s.refs}
         out = slid + out
@@ -1649,7 +1657,7 @@ class _Run:
     def rooms(self) -> None:
         renamed = [Point(e.point) for e in self.edits.values() if e.op == "rename_room"]
         rooms = [(r, Polygon(r.polygon, r.holes)) for r in self.floor.rooms]
-        labels = [(t, w) for t in self.d.texts if len(t.text) <= self.c.label_max_chars and (w := self.words(t.text))]
+        labels = [(t, w) for t in self.d.texts if not t.tag and len(t.text) <= self.c.label_max_chars and (w := self.words(t.text))]
         outside = [Polygon(b.polygon) for b in self.floor.balconies]
         inside: dict[int, list[tuple[_Text, set[str]]]] = {}
         for t, w in labels:
@@ -1661,7 +1669,7 @@ class _Run:
                          t.at, [t.ref])
         # what the reader took for a name and could not place, or found next to another name
         asked = {r.entity_handle for i in self.issues if i.code in ("room_label_unplaced", "room_name_ambiguous") for r in i.sources}
-        strange = [t for t in self.d.texts if t.ref.entity_handle in asked and not self.words(t.text) and self.named_so(t) and not self.other_note(t)]
+        strange = [t for t in self.d.texts if not t.tag and t.ref.entity_handle in asked and not self.words(t.text) and self.named_so(t) and not self.other_note(t)]
         lost = [t for t in strange if not any(p.covers(Point(q)) for p in [*(p for _, p in rooms), *outside] for q in (t.mid, t.at))
                 and not self.excuse(t.at)]
         if lost:
