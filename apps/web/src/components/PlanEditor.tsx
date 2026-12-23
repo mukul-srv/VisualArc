@@ -267,8 +267,9 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       ctx.beginPath();
       path([o.start, o.end], false);
       ctx.stroke();
-      const sym = o.kind === "door" ? doorSymbol(o) : null; // leaf and arc from the swing, the same one the 3D door opens by
-      if (sym) {
+      for (const second of [false, true]) {
+        const sym = o.kind === "door" ? doorSymbol(o, second) : null; // leaf and arc from the swing, the same one the 3D door opens by
+        if (!sym) continue;
         ctx.lineWidth = 1;
         ctx.beginPath();
         path([sym.hinge, sym.open], false);

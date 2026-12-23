@@ -245,3 +245,13 @@ test("the door symbol hangs at the hinge and opens to its side", () => {
   expect(e.open[0]).toBeCloseTo(900); expect(e.open[1]).toBeCloseTo(-900); // hinge at the end, leaf toward -y
   expect(doorSymbol({ start: [0, 0], end: [900, 0], swing: null })).toBeNull();
 });
+
+test("a double door keeps its second leaf when flipped, and its symbol hangs at the other end", () => {
+  const o = { start: [0, 0] as [number, number], end: [1000, 0] as [number, number], swing: swingOf([0, 0], [1000, 0], { hinge: "start", opens_toward: "+y", second_leaf: 0.3 }) };
+  expect(o.swing).toEqual({ hinge: "start", side: "left", second_leaf: 0.3 });
+  expect(flippedSwing(o.swing!, "hinge")).toEqual({ hinge: "end", side: "left", second_leaf: 0.3 });
+  const [a, b] = [doorSymbol(o)!, doorSymbol(o, true)!];
+  expect([a.hinge, a.closed[0], a.open[1]]).toEqual([[0, 0], expect.closeTo(700), expect.closeTo(700)]);
+  expect([b.hinge, b.closed[0], b.open[1]]).toEqual([[1000, 0], expect.closeTo(700), expect.closeTo(300)]);
+  expect(doorSymbol({ ...o, swing: { hinge: "start", side: "left" } }, true)).toBeNull();
+});

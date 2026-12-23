@@ -78,24 +78,24 @@ from api.engine.edits import (
     edit_ref,
     modified_thickness,
     opening_dimensions,
+    swing_on,
     user_swing,
 )
 from api.engine.geometry2d.balconies import find_balconies
 from api.engine.geometry2d.floor import closed_outer_perimeter, usable_ring
 from api.engine.geometry2d.openings import (
     Marker,
-    SwingArc,
     _bbox,
     as_built,
     bounding_marker,
     build_openings,
     cut_walls_at_markers,
     cut_walls_at_turned_markers,
-    door_swings,
     marker_quad,
     marker_rect,
     on_marker_boundary,
     resolve_openings,
+    swing_issues,
 )
 from api.engine.geometry2d.role import resolve_roles
 from api.engine.geometry2d.roof_style import flat_roof_label
@@ -137,7 +137,7 @@ from api.engine.perceive.reading import (
     guess_units,
     read_drawing,
 )
-from api.engine.perceive.symbols import collect, read_symbols
+from api.engine.perceive.symbols import Hung, collect, hang, read_symbols
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
 
@@ -1459,9 +1459,9 @@ def read_dxf(
             avoid += wrong
 
     added: set[str] = set()  # the handles behind wall lines that were added for a symbol, not drawn
+    lines, arcs_drawn = collect(entities, mm, settings)
     if settings.read_symbols:  # read once without them: the walls and gaps the symbols are put on
         lost_symbols: list[SourceRef] = []
-        lines, arcs_drawn = collect(entities, mm, settings)
         with_swing = {a.ref.entity_handle for a in arcs_drawn
                       if settings.door_leaf_mm[0] <= a.radius <= settings.door_leaf_mm[1]}
         firm = [m for m in markers if m.ref.entity_handle not in with_swing]
@@ -1552,11 +1552,21 @@ def read_dxf(
         return got if any(f.walls for b in got.buildings for f in b.floors) and any(
             i.code == "layers_auto_mapped" for i in got.issues) else None
 
+    def hung(r):
+        """(opening, how it hangs) for each opening of a reading; None for one that is no door."""
+        half = {w.id: w.thickness / 2 for w in r.walls}
+        doors = [o for o in r.openings if o.kind == "door"]
+        ways = hang([(*o.span, half[o.wall_id]) for o in doors], lines, arcs_drawn, {s.handle for s in segments} - added, settings)
+        way = {id(o): w for o, w in zip(doors, ways, strict=True)}
+        return [(o, way.get(id(o))) for o in r.openings]
+
+    hung0 = []
     if edits:
         segs0, res0, _ = resolve(copy.deepcopy(segments), copy.deepcopy(markers))
         keep_singles = fallback_gain(res0, segs0)[1] is not None
         if not res0.walls and not keep_singles and (other := from_any_layer()):
             return other
+        hung0 = hung(res0)
         # an edit acts on the opening the user saw
         spots = [tuple((a + b) / 2 for a, b in zip(e.target.start, e.target.end, strict=True))
                  for e in edits if e.op in ("set_opening", "remove_opening")]
@@ -1601,7 +1611,9 @@ def read_dxf(
         fills, virtual, completion_issues, _, _ = close_rooms(paired, pieces, segments)
         pieces = [*pieces, *fills]
         issues += completion_issues
-    for e in swings:
+    hung_now = hung(res)
+    used = {w.ref.entity_handle for _, w in hung_now if isinstance(w, Hung)}
+    for e in (e for e in swings if e.dxf.handle not in used):
         centre = mm(e.ocs().to_wcs(e.dxf.center))
         if not on_marker_boundary(centre, [*markers, *(o.marker for o in res.openings if o.marker.inferred or o.marker.placed)], settings.tolerance_mm):
             issues.append(
@@ -1732,27 +1744,31 @@ def read_dxf(
     if scaled:
         openings = [o.model_copy(update={"width": Measured(value=o.width.value, source="inferred")})
                     if o.width.source == "source_extracted" else o for o in openings]
-    arcs = []
-    for e in swings:  # extrusion-aware: the arc's midpoint and centre in world coordinates
-        t = e.construction_tool()
-        span = (t.end_angle - t.start_angle) % 360 or 360
-        a = math.radians(t.start_angle + span / 2)
-        mid = e.ocs().to_wcs((e.dxf.center.x + e.dxf.radius * math.cos(a),
-                              e.dxf.center.y + e.dxf.radius * math.sin(a), e.dxf.center.z))
-        arcs.append(SwingArc(mm(e.ocs().to_wcs(e.dxf.center)), mm(mid), _ref(e)))
-    swing_of, swing_issues = door_swings(res.openings, arcs, settings)
-    issues += swing_issues
-    openings = [
-        o.model_copy(update={"swing": swing_of[o.sources[0].entity_handle]})
-        if o.sources[0].entity_handle in swing_of else o
-        for o in openings
-    ]
-    set_swing = {}
+    # a door the user moved or resized without a word on its swing keeps the one it had: read from the drawing, or set
+    set_swing, kept = {}, {}
     for e in (e for e in edits if e.op in ("add_opening", "set_opening") and e.kind == "door"):
-        # a later move or resize that says nothing about the swing keeps the one set on the edit it targets
         earlier = e if e.swing or e.op == "add_opening" else set_swing.get(e.target.handles[0])
         if earlier and earlier.swing:
             set_swing[e.id] = earlier
+        elif e.op == "set_opening":
+            mid = [(a + b) / 2 for a, b in zip(e.target.start, e.target.end, strict=True)]
+            kept[e.id] = next((kept[h] for h in e.target.handles if h in kept), None) or min(
+                (x for x in hung0 if x[0].marker.ref.entity_handle in e.target.handles),
+                key=lambda x: math.dist(mid, [(a + b) / 2 for a, b in zip(*x[0].span, strict=True)]), default=None)
+    before, after = ([o.marker.ref.entity_handle for o, _ in x] for x in (hung0, hung_now))
+    kept |= {o.marker.ref.entity_handle: (o, w) for o, w in hung0  # moved with its wall
+             if before.count(o.marker.ref.entity_handle) == after.count(o.marker.ref.entity_handle) == 1}
+    swing_of, unhung, unsure = {}, [], []
+    for o, way in hung_now:
+        handle, run = o.marker.ref.entity_handle, o.span
+        if (was := kept.get(handle)) and isinstance(was[1], Hung):
+            way, run = was[1], was[0].span
+        if isinstance(way, Hung):
+            swing_of[o.span] = swing_on(o.span, run, way.hinge, way.side, way.second, "source_extracted", way.ref, settings)
+        elif o.kind == "door" and handle not in set_swing:
+            (unsure if way else unhung).append(o.marker.ref)
+    issues += swing_issues(unhung, unsure, settings)
+    openings = [o.model_copy(update={"swing": swing_of.get((tuple(o.span.start), tuple(o.span.end)))}) for o in openings]
     openings = [  # a swing the user set stands over the one read from the arc
         o.model_copy(update={"swing": user_swing(set_swing[o.sources[0].entity_handle], (o.span.start, o.span.end), settings)})
         if o.sources[0].entity_handle in set_swing else o

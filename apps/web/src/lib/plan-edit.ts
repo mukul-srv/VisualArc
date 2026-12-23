@@ -22,7 +22,7 @@ export const EDIT = {
 export type Kind = "door" | "window" | "opening"; // opening: an open passage, a hole from the floor up with no leaf or glass
 export type WallRef = { start: Pt; end: Pt; thickness: number; handles: string[] };
 export type OpeningRef = { kind: Kind; start: Pt; end: Pt; handles: string[] };
-export type OpSwing = { hinge: "start" | "end"; side: "left" | "right" }; // hinge/side against the op's own start -> end, y up
+export type OpSwing = { hinge: "start" | "end"; side: "left" | "right"; second_leaf?: number }; // hinge/side against the op's own start -> end, y up; second_leaf: a double door's other leaf, its share of the width
 type Dims = { height?: number; sill_height?: number; swing?: OpSwing }; // swing: doors only; omitted = keep the read one
 export type EditOp =
   | { op: "set_wall"; id: string; target: WallRef; start: Pt; end: Pt; thickness: number }
@@ -47,24 +47,27 @@ const unit = (a: Pt, b: Pt): Pt => {
 };
 const TOWARD: Record<string, Pt> = { "+x": [1, 0], "-x": [-1, 0], "+y": [0, 1], "-y": [0, -1] };
 /** A read swing as hinge and side against the span's start -> end (y up); null when it is unknown or unreadable. */
-export function swingOf(start: Pt, end: Pt, s?: { hinge: "start" | "end"; opens_toward?: string | null; side?: "left" | "right" | null } | null): OpSwing | null {
+export function swingOf(start: Pt, end: Pt, s?: { hinge: "start" | "end"; opens_toward?: string | null; side?: "left" | "right" | null; second_leaf?: number | null } | null): OpSwing | null {
   if (!s) return null;
-  if (s.side) return { hinge: s.hinge, side: s.side };
+  const two = s.second_leaf ? { second_leaf: s.second_leaf } : {};
+  if (s.side) return { hinge: s.hinge, side: s.side, ...two };
   const t = s.opens_toward && Object.hasOwn(TOWARD, s.opens_toward) ? TOWARD[s.opens_toward] : null;
   const d = unit(start, end);
-  return t ? { hinge: s.hinge, side: d[0] * t[1] - d[1] * t[0] > 0 ? "left" : "right" } : null;
+  return t ? { hinge: s.hinge, side: d[0] * t[1] - d[1] * t[0] > 0 ? "left" : "right", ...two } : null;
 }
 /** The same door with its hinge on the other jamb (still opening to the same side of the wall) or opening to the other side. */
 export const flippedSwing = (s: OpSwing, which: "hinge" | "side"): OpSwing =>
   which === "hinge" ? { ...s, hinge: s.hinge === "start" ? "end" : "start" } : { ...s, side: s.side === "left" ? "right" : "left" };
 
-/** A door's plan symbol: the hinge, the closed leaf's free end, the open leaf's free end and the arc between (plan mm). */
-export function doorSymbol(o: Pick<EditOpening, "start" | "end" | "swing">, steps = 12): { hinge: Pt; closed: Pt; open: Pt; arc: Pt[] } | null {
-  if (!o.swing) return null;
-  const len = lengthOf(o.start, o.end);
+/** A door's plan symbol: the hinge, the closed leaf's free end, the open leaf's free end and the arc between (plan mm).
+ *  `second`: of a double door's second leaf, null when there is none. */
+export function doorSymbol(o: Pick<EditOpening, "start" | "end" | "swing">, second = false, steps = 12): { hinge: Pt; closed: Pt; open: Pt; arc: Pt[] } | null {
+  const share = o.swing?.second_leaf ?? 0;
+  if (!o.swing || (second && !share)) return null;
+  const len = lengthOf(o.start, o.end) * (second ? share : 1 - share);
   if (!len) return null;
   const d = unit(o.start, o.end);
-  const atStart = o.swing.hinge === "start";
+  const atStart = (o.swing.hinge === "start") !== second;
   const hinge = atStart ? o.start : o.end;
   const u: Pt = atStart ? d : [-d[0], -d[1]]; // hinge -> free end
   const n: Pt = o.swing.side === "left" ? [-d[1], d[0]] : [d[1], -d[0]]; // the side it opens to

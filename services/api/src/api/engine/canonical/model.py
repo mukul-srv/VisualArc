@@ -63,7 +63,9 @@ from api.engine.settings import DEFAULTS
 # 0.21.0: turned flights and other column outlines. Stair and Ramp gain `turn` (degrees): `direction` is then read in the
 # flight's own frame, which stands turned by that much in the plan. Column.shape gains "polygon" (a closed outline that
 # is no rectangle). Older files read unchanged.
-SCHEMA_VERSION = "0.21.0"
+# 0.22.0: double doors. Swing gains `second_leaf`: the share of the width taken by a second leaf hung at the other end
+# (`hinge` is then the wider leaf's). Absent = one leaf. Older files read unchanged.
+SCHEMA_VERSION = "0.22.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -354,13 +356,14 @@ class Ceiling(_Model):
 # shortcut: model invariants use DEFAULTS.tolerance_mm, not a caller's Settings;
 # pass it via validation context if tolerance ever becomes per-run.
 class Swing(_Model):
-    """Door swing read from the arc symbol on the door layer; the leaf is modelled closed."""
+    """Door swing read from the drawn arc or open leaf; the leaf is modelled closed."""
 
-    hinge: Literal["start", "end"]  # the span end the arc is centred on (start = lower coordinate)
+    hinge: Literal["start", "end"]  # the span end the (wider) leaf hangs at (start = lower coordinate)
     opens_toward: Literal["+x", "-x", "+y", "-y"] | None = None  # plan direction the leaf swings to (axis hosts)
     side: Literal["left", "right"] | None = None  # diagonal hosts: left/right of the span start -> end, y up
+    second_leaf: float | None = Field(default=None, gt=0, le=0.5)  # double door: the other leaf's share of the width
     provenance: Literal["source_extracted", "user_provided"] = "source_extracted"
-    source: SourceRef  # the arc, or the edit that set it
+    source: SourceRef  # the arc or leaf, or the edit that set it
 
     @model_validator(mode="after")
     def _one_side(self) -> "Swing":

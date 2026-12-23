@@ -28,7 +28,6 @@ from api.engine.canonical.model import (
     OpeningDetail,
     Point2,
     SourceRef,
-    Swing,
 )
 from api.engine.geom import axis_of
 from api.engine.geometry2d.walls import (
@@ -383,6 +382,10 @@ class FoundOpening:
     jambs: tuple[Segment, ...]
     ends: tuple[Point2, Point2] | None = None  # diagonal host: the span's ends in the plan (axis/c/lo/hi are local)
     in_wall: bool = False  # set into a wall whose lines run through: there is no gap in the wall lines to close
+
+    @property
+    def span(self) -> tuple[Point2, Point2]:
+        return self.ends or (((self.lo, self.c), (self.hi, self.c)) if self.axis == "h" else ((self.c, self.lo), (self.c, self.hi)))
 
 
 @dataclass
@@ -1496,12 +1499,7 @@ def build_openings(
                         sources=[o.marker.ref] + [j.ref for j in o.jambs],
                     )
                 )
-            ends = o.ends or (
-                ((o.lo, o.c), (o.hi, o.c))
-                if o.axis == "h"
-                else ((o.c, o.lo), (o.c, o.hi))
-            )
-            openings.append((o, ends, h, h_src, sill, sill_src))
+            openings.append((o, o.span, h, h_src, sill, sill_src))
     openings.sort(key=lambda t: (t[1][0][1], t[1][0][0]))
     details = [_detail(o, h, sill, s) for o, _, h, _, sill, _ in openings]
     bare = [t[0] for t, d in zip(openings, details, strict=True) if d is None and t[0].kind != "opening"]
@@ -1556,71 +1554,21 @@ def _detail(o: FoundOpening, height: float, sill: float, s: Settings) -> Opening
     )
 
 
-@dataclass(frozen=True)
-class SwingArc:
-    centre: Point2
-    mid: Point2  # a point on the arc halfway along its sweep
-    ref: SourceRef
-
-
-def door_swings(
-    found: list[FoundOpening], arcs: list[SwingArc], settings: Settings = DEFAULTS
-) -> tuple[dict[str, Swing], list[Issue]]:
-    """Swing per door marker handle from the door-layer arc centred on one of its corners
-    (the hinge). A door with no such arc, or with several, gets no swing and an issue."""
-    tol, cap = settings.tolerance_mm, settings.unmapped_ref_cap
-    out: dict[str, Swing] = {}
-    missing, clashes = [], []
-    shared = Counter(f.marker.ref.entity_handle for f in found)
-    for o in (f for f in found if f.kind == "door"):
-        if shared[o.marker.ref.entity_handle] > 1:  # one marker read as several doors: an arc cannot say which
-            missing.append(o)
-            continue
-        x0, y0, x1, y1 = o.marker.rect
-        corners = list(o.marker.quad) if o.ends and o.marker.quad else [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-        mine = [a for a in arcs if any(math.dist(a.centre, c) <= tol for c in corners)]
-        if len(mine) != 1:
-            (clashes if mine else missing).append(o)
-            continue
-        if o.ends:  # a diagonal host: hinge = the span end nearest the arc centre, side = left/right of start -> end
-            (sx, sy), (ex, ey) = o.ends
-            ux, uy = ex - sx, ey - sy
-            a, length = mine[0], math.hypot(ux, uy)
-            along = ((a.centre[0] - sx) * ux + (a.centre[1] - sy) * uy) / length
-            across = (ux * (a.mid[1] - sy) - uy * (a.mid[0] - sx)) / length
-            if min(abs(along), abs(along - length)) > tol or abs(across) <= tol:
-                missing.append(o)  # not centred on a span end, or no side to read
-                continue
-            out[o.marker.ref.entity_handle] = Swing(
-                hinge="start" if abs(along) <= tol else "end",
-                side="left" if across > 0 else "right",
-                source=a.ref,
-            )
-            continue
-        a, i = mine[0], 0 if o.axis == "h" else 1
-        hinge_at = a.centre[i]
-        if abs(hinge_at - o.lo) > tol and abs(hinge_at - o.hi) > tol:
-            missing.append(o)  # centred on a corner but not at a span end: not read
-            continue
-        n = 1 - i  # axis across the wall
-        side = "+" if a.mid[n] > o.c else "-"
-        out[o.marker.ref.entity_handle] = Swing(
-            hinge="start" if abs(hinge_at - o.lo) <= tol else "end",
-            opens_toward=f"{side}{'xy'[n]}",
-            source=a.ref,
-        )
+def swing_issues(missing: list[SourceRef], clashes: list[SourceRef], settings: Settings = DEFAULTS) -> list[Issue]:
+    """The doors left with no swing, because none is drawn or because more than one is."""
+    cap = settings.unmapped_ref_cap
     issues = []
     for code, severity, group, why in (
         ("door_swing_not_found", "warning", missing,
-         "no swing arc on the door layer centred on a marker corner; swing and hinge left unset"),
+         "no swing arc or open leaf drawn that fits the opening; swing and hinge left unset"),
         ("door_swing_ambiguous", "warning", clashes,
-         "several swing arcs centred on its corners; swing and hinge left unset"),
+         "the swing arcs or leaves drawn at it show more than one way to open; swing and hinge left unset"),
     ):
         if group:
             more = f"; first {cap} of {len(group)} listed" if len(group) > cap else ""
             issues.append(Issue(
                 code=code, severity=severity,
                 message=f"{len(group)} door(s): {why}{more}",
-                sources=[g.marker.ref for g in group[:cap]],
+                sources=group[:cap],
             ))
-    return out, issues
+    return issues

@@ -239,8 +239,15 @@ class _Floor:
             t, fw, width = walls[o.wall_id].thickness.value, d.frame_width.value, o.width.value
             s0 = self.z0 + o.sill_height.value
             top, door = s0 + o.height.value, d.panel == "leaf"
-            for part, along, zs in (("frame", (0, width), (s0, top)),
-                                    (d.panel, (fw, width - fw), (s0 if door else s0 + fw, top - fw))):
+            level, sw = (s0 if door else s0 + fw, top - fw), o.swing
+            panels = [(d.panel, (fw, width - fw), level)]
+            if sw and sw.second_leaf:  # a double door: the second leaf at the end away from the hinge
+                b = (width - 2 * fw) * sw.second_leaf
+                ends = [(fw, width - fw - b), (width - fw - b, width - fw)]
+                if sw.hinge == "end":
+                    ends = [(width - y, width - x) for x, y in ends]
+                panels = [("leaf", ends[0], level), ("leaf-2", ends[1], level)]
+            for part, along, zs in (("frame", (0, width), (s0, top)), *panels):
                 pid = f"{o.id}-{part}"
                 if (m := self.mesh(pid)) is None:
                     continue
@@ -251,7 +258,7 @@ class _Floor:
                 self.span(pid, m.bounds[:, 2], zs, "level")
                 if max(n.max(), -n.min()) > t / 2 + self.tol:
                     self.fail(pid, "sticks out of its wall")
-                if part == d.panel:
+                if part != "frame":
                     self.span(pid, n.max() - n.min(), d.panel_thickness.value, "panel thickness")
 
 
@@ -263,7 +270,8 @@ def _expected_names(building, floor: Floor, ground: float, prefix: str, s: Setti
     ids += [r.id for r in floor.ramps if r.rise is not None and r.thickness is not None and r.direction is not None]
     ids += [f"{b.id}-railing" for b in floor.balconies
             if b.railings and b.railing_height is not None and b.railing_thickness is not None]
-    ids += [f"{o.id}-{p}" for o in floor.openings if o.detail is not None for p in ("frame", o.detail.panel)]
+    ids += [f"{o.id}-{p}" for o in floor.openings if o.detail is not None
+            for p in ("frame", o.detail.panel, *(["leaf-2"] if o.swing and o.swing.second_leaf else []))]
     for r in floor.roofs:
         parts = build_roof_parts(r)
         ids += [r.id] if r.base_elevation is not None else []

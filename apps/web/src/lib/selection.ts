@@ -19,7 +19,7 @@ export type OpeningData = {
   height: Measured;
   sill_height: Measured;
   sources: SourceRef[];
-  swing?: { hinge: "start" | "end"; opens_toward?: "+x" | "-x" | "+y" | "-y" | null; side?: "left" | "right" | null; provenance?: "source_extracted" | "user_provided"; source: SourceRef } | null; // doors
+  swing?: { hinge: "start" | "end"; opens_toward?: "+x" | "-x" | "+y" | "-y" | null; side?: "left" | "right" | null; second_leaf?: number | null; provenance?: "source_extracted" | "user_provided"; source: SourceRef } | null; // doors
   detail?: { frame_width: Measured; panel: "leaf" | "glass"; panel_thickness: Measured } | null;
 };
 
@@ -128,8 +128,8 @@ export function describeOpening(o: OpeningData): Panel {
       ...(o.kind === "door"
         ? [
             o.swing
-              ? { label: "Swing", value: `hinge at span ${o.swing.hinge}, opens ${o.swing.opens_toward ? `toward ${o.swing.opens_toward}` : `to the ${o.swing.side}`} (leaf drawn closed)`, provenance: o.swing.provenance ?? ("source_extracted" as const) }
-              : { label: "Swing", value: "not set (no swing arc found in the drawing)" },
+              ? { label: "Swing", value: `${o.swing.second_leaf ? "double door, wider leaf hinged" : "hinge"} at span ${o.swing.hinge}, opens ${o.swing.opens_toward ? `toward ${o.swing.opens_toward}` : `to the ${o.swing.side}`} (${o.swing.second_leaf ? "leaves" : "leaf"} drawn closed)`, provenance: o.swing.provenance ?? ("source_extracted" as const) }
+              : { label: "Swing", value: "not set (no swing arc or open leaf found in the drawing)" },
           ]
         : []),
       ...(o.detail
