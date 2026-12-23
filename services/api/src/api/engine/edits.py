@@ -487,6 +487,12 @@ def _wall(start: Pt, end: Pt, t: float):
     return "v", c, lo, hi, (c - t / 2, lo, c + t / 2, hi)
 
 
+def _goes_on(span: tuple[float, float], others: list[tuple[float, float]], tol: float) -> bool:
+    """Lines on the same line go on from both ends of the span: it is a piece of a crossing wall's face, no end cap."""
+    lo, hi = span
+    return any(a < lo - tol <= b for a, b in others) and any(a <= hi + tol < b for a, b in others)
+
+
 def _drop_across(segs: list[Segment], axis: str, rect: Rect, tol: float) -> list[Segment]:
     """Remove the lines running across a wall from one face to the other inside `rect` (jambs, end caps): what
     they closed is gone. One drawn in pieces has them on the end of `rect`. A crossing
@@ -500,7 +506,12 @@ def _drop_across(segs: list[Segment], axis: str, rect: Rect, tol: float) -> list
                 and (a[3] - a[2] >= cross - tol or min(abs(a[1] - e) for e in ends) <= tol)
                 and inside(rect, s.start, tol) and inside(rect, s.end, tol))
 
-    return [s for s in segs if not across(s)]
+    def cap(s: Segment) -> bool:
+        a = _seg(s, tol)
+        return not _goes_on(a[2:4], [b[2:4] for o in segs if o is not s and (b := _seg(o, tol)) and b[0] == a[0]
+                                     and abs(b[1] - a[1]) <= tol], tol)
+
+    return [s for s in segs if not (across(s) and cap(s))]
 
 
 def _clip(segs: list[Segment], ref: WallRef, tol: float):
@@ -531,6 +542,16 @@ def _markers_in(markers: list[Marker], rect: Rect, tol: float) -> list[Marker]:
 def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, layer: str, handle: str, tol: float):
     """Make the wall solid again across [lo, hi]: join the face lines either side of the gap (or extend one)."""
     for c in faces:
+        runs = [(s, a) for s in segs if (a := _seg(s, tol)) and a[0] == axis and abs(a[1] - c) <= tol]
+        if whole := next((x for x in runs if x[1][2] <= lo + tol and x[1][3] >= hi - tol), None):
+            # a line already runs across it (an added opening never broke the face): one line with those it touches
+            _, (_, _, a, b) = whole
+            met = [x for x in runs if x is not whole and x[1][2] <= b + tol and x[1][3] >= a - tol]
+            if met:
+                gone, s = {id(x[0]) for x in (whole, *met)}, max(met, key=lambda x: x[1][3] - x[1][2])[0]  # keeps the wall's own handle
+                segs = [*(x for x in segs if id(x) not in gone),
+                        _make(s.handle, s.layer, axis, c, min(a, *(x[1][2] for x in met)), max(b, *(x[1][3] for x in met)))]
+            continue
         left = right = None
         for i, s in enumerate(segs):
             a = _seg(s, tol)
@@ -546,8 +567,7 @@ def _close_gap(segs: list[Segment], axis: str, lo: float, hi: float, faces, laye
             segs = [*keep, _make(segs[left].handle, segs[left].layer, axis, c, _seg(segs[left], tol)[2], hi)]
         elif right is not None:
             segs = [*keep, _make(segs[right].handle, segs[right].layer, axis, c, lo, _seg(segs[right], tol)[3])]
-        elif not any((a := _seg(s, tol)) and a[0] == axis and abs(a[1] - c) <= tol and a[2] <= lo + tol and a[3] >= hi - tol
-                     for s in segs):  # unless a line already runs across it: an added opening never broke the face
+        else:
             segs = [*segs, _make(handle, layer, axis, c, lo, hi)]
     return segs
 
@@ -569,12 +589,13 @@ def _bounds(pts) -> Rect:
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def _marker_at(kind: str, ref: SourceRef, fr: _Frame, a: float, b: float, v0: float, v1: float, inferred=False, pane=False) -> Marker:
+def _marker_at(kind: str, ref: SourceRef, fr: _Frame, a: float, b: float, v0: float, v1: float, inferred=False, pane=False,
+               placed=False) -> Marker:
     """A marker over s in [a, b] across v0..v1 of the frame: a turned one when the frame is, else axis-aligned."""
     quad = _quad(fr, a, b, v0, v1)
     if _axis(fr.at(0, 0), fr.at(1, 0)) is None:
-        return Marker(kind, ref, _bounds(quad), inferred, quad, pane)
-    return Marker(kind, ref, _bounds(quad), inferred, pane=pane)
+        return Marker(kind, ref, _bounds(quad), inferred, quad, pane, placed=placed)
+    return Marker(kind, ref, _bounds(quad), inferred, pane=pane, placed=placed)
 
 
 def _clip_diag(segs: list[Segment], ref: WallRef, tol: float):
@@ -607,12 +628,29 @@ def _drop_across_diag(segs: list[Segment], poly: Polygon, fr: _Frame, across: fl
         return (_par(sg, fr, tol) is None and (math.dist(sg.start, sg.end) >= across - tol or on_end(sg))
                 and box.contains(Point(sg.start)) and box.contains(Point(sg.end)))
 
-    return [sg for sg in segs if not crossing(sg)]
+    def up(sg: Segment) -> tuple[float, float, float] | None:
+        (s0, v0), (s1, v1) = fr.to(sg.start), fr.to(sg.end)
+        return (s0, min(v0, v1), max(v0, v1)) if abs(s0 - s1) <= tol else None
+
+    def cap(sg: Segment) -> bool:
+        a = up(sg)
+        return a is None or not _goes_on(a[1:], [b[1:] for o in segs if o is not sg and (b := up(o)) and abs(b[0] - a[0]) <= tol], tol)
+
+    return [sg for sg in segs if not (crossing(sg) and cap(sg))]
 
 
 def _close_gap_diag(segs: list[Segment], fr: _Frame, lo: float, hi: float, faces, layer: str, handle: str, tol: float):
     """_close_gap in the frame: make the wall solid again across [lo, hi] on each face line v."""
     for v in faces:
+        runs = [(sg, a) for sg in segs if (a := _par(sg, fr, tol)) and abs(a[0] - v) <= tol]
+        if whole := next((x for x in runs if x[1][1] <= lo + tol and x[1][2] >= hi - tol), None):  # see _close_gap
+            _, (_, a, b) = whole
+            met = [x for x in runs if x is not whole and x[1][1] <= b + tol and x[1][2] >= a - tol]
+            if met:
+                gone, sg = {id(x[0]) for x in (whole, *met)}, max(met, key=lambda x: x[1][2] - x[1][1])[0]
+                segs = [*(x for x in segs if id(x) not in gone), Segment(sg.handle, sg.layer, fr.at(min(a, *(x[1][1] for x in met)), v),
+                                                                         fr.at(max(b, *(x[1][2] for x in met)), v))]
+            continue
         left = right = None
         for i, sg in enumerate(segs):
             a = _par(sg, fr, tol)
@@ -630,8 +668,8 @@ def _close_gap_diag(segs: list[Segment], fr: _Frame, lo: float, hi: float, faces
             segs = [*keep, Segment(segs[left].handle, segs[left].layer, fr.at(_par(segs[left], fr, tol)[1], v), fr.at(hi, v))]
         elif right is not None:
             segs = [*keep, Segment(segs[right].handle, segs[right].layer, fr.at(lo, v), fr.at(_par(segs[right], fr, tol)[2], v))]
-        elif not any((a := _par(sg, fr, tol)) and abs(a[0] - v) <= tol and a[1] <= lo + tol and a[2] >= hi - tol for sg in segs):
-            segs = [*segs, Segment(handle, layer, fr.at(lo, v), fr.at(hi, v))]  # unless a line already runs across it
+        else:
+            segs = [*segs, Segment(handle, layer, fr.at(lo, v), fr.at(hi, v))]
     return segs
 
 
@@ -854,7 +892,8 @@ def apply_geometry_edits(
                 mks.remove(m)
                 if op.op == "set_opening":
                     a, b = sorted(fr.to(p)[0] for p in (op.start, op.end))
-                    mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), fr, a, b, v0, v1, pane=m.pane))
+                    mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), fr, a, b, v0, v1, pane=m.pane,
+                                          placed=m.placed))
             continue
         if op.op in ("remove_wall", "set_wall"):
             t = op.target
@@ -911,7 +950,7 @@ def apply_geometry_edits(
                 i = 0 if axis == "h" else 1
                 a, b = sorted((op.start[i], op.end[i]))
                 rect = (a, faces[0], b, faces[1]) if axis == "h" else (faces[0], a, faces[1], b)
-                mks.append(Marker(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), rect, pane=m.pane))
+                mks.append(Marker(op.kind, SourceRef(format="edit", layer=m.ref.layer, entity_handle=op.id), rect, pane=m.pane, placed=m.placed))
     return segs, mks, issues
 
 

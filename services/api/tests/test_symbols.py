@@ -3,9 +3,11 @@ a gap of the bottom wall, on the wall drawn through, and between a wall's end an
 read as drawn, turned 30 degrees, and with its entities doubled and in the opposite order."""
 
 import math
+from itertools import combinations
 
 import ezdxf
 import pytest
+from shapely.geometry import LineString
 from test_openings import _codes, _floor
 
 from api.engine.adapters.dxf.reader import read_dxf
@@ -49,14 +51,15 @@ class Pen:
         self._add(lambda msp, at, turn, a: msp.add_text(s, height=150, rotation=turn, dxfattribs=a).set_placement(at(x, y)))
 
 
-def _house(tmp_path, draw, gaps=(), turn=0, odd=False, block=False):
-    """The house with what `draw` puts on a pen; `odd`: everything twice and last first."""
+def _house(tmp_path, draw, gaps=(), turn=0, odd=False, block=False, joint=()):
+    """The house with what `draw` puts on a pen; `odd`: everything twice and last first; `joint`: where the inner face
+    of the bottom wall is broken for a wall that joins it."""
     walls, pen = Pen("A-WALL"), Pen()
     walls.line((0, 5000, 6000, 5000), (200, 4800, 5800, 4800), (0, 0, 0, 5000), (200, 200, 200, 4800), (6000, 0, 6000, 5000),
                (5800, 200, 5800, 4800))
     cuts = [v for g in gaps for v in g]
-    for y, x0, x1 in ((0, 0, 6000), (200, 200, 5800)):
-        ends = [x0, *cuts, x1]
+    for y, x0, x1, own in ((0, 0, 6000, ()), (200, 200, 5800, joint)):
+        ends = [x0, *sorted([*cuts, *own]), x1]
         walls.line(*((a, y, b, y) for a, b in zip(ends[::2], ends[1::2], strict=True)))
     draw(pen)
     c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
@@ -345,3 +348,27 @@ def test_two_doors_in_one_block_are_both_read(tmp_path, turn):
 @pytest.mark.parametrize("gaps", [[GAP], []], ids=["gap", "through"])
 def test_a_door_with_no_glass_on_a_window_layer_stays_a_door(tmp_path, gaps, turn):
     assert _plan(_read(_house(tmp_path, _on("A-GLAZ", _swing(2000, 900)), gaps, turn)), turn) == _low("door", *GAP)
+
+
+@turned
+@pytest.mark.parametrize("joint", [(), (3000, 3100)], ids=["face unbroken", "face broken at the joint"])
+@pytest.mark.parametrize("change, want", [
+    ({"height": 2000}, ("door", 200, 1200)), ({"kind": "window"}, ("window", 200, 1200)), ({"by": 200}, ("door", 400, 1400)),
+], ids=["height", "kind", "move"])
+def test_an_edit_keeps_the_width_of_a_door_beside_a_crossing_wall(tmp_path, change, want, joint, turn):
+    cap = _on("A-WALL", lambda pen: pen.line((3000, 200, 3100, 200))) if joint else (lambda pen: None)
+    path = _house(tmp_path, _both(_stub, cap, lambda pen: (pen.arc(3000, 200, 1000, 90, 180), pen.line((3000, 200, 2000, 200)))),
+                  turn=turn, joint=joint)
+    p = _read(path)
+    assert _plan(p, turn) == [("door", 3050, 200, 3050, 1200)]
+    o, by = _floor(p).openings[0], change.get("by", 0)
+    a = math.radians(turn)
+    move = lambda q: (q[0] - by * math.sin(a), q[1] + by * math.cos(a))
+    op = {"op": "set_opening", "id": "e1", "kind": change.get("kind", "door"), "start": move(o.span.start), "end": move(o.span.end),
+          "target": {"kind": o.kind, "start": o.span.start, "end": o.span.end, "handles": [x.entity_handle for x in o.sources]}}
+    q = _read(path, [op | {k: v for k, v in change.items() if k == "height"}])
+    kind, lo, hi = want
+    assert _plan(q, turn) == [(kind, 3050, lo, 3050, hi)]
+    bars = [LineString([w.centreline.start, w.centreline.end]) for w in _floor(q).walls]
+    assert all(x.buffer(10).intersection(y).length < 50 for x, y in combinations(bars, 2))  # no wall lies on another
+    assert not _codes(q, "blocking")
