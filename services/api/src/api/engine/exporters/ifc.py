@@ -158,10 +158,13 @@ class _Builder:
             for o in hosted.get(w.id, []):
                 zs = z0 + o.sill_height.value
                 line = LineString([o.span.start, o.span.end])
-                hole = self.new(storey, "IfcOpeningElement", f"{o.id}-opening",
+                bare = o.kind == "opening"  # an open passage is the hole itself: nothing fills it
+                hole = self.new(storey, "IfcOpeningElement", o.id if bare else f"{o.id}-opening",
                                 [self.extrude(line.buffer(t / 2, cap_style="flat"), zs, o.height.value)],
-                                {}, "OPENING")
+                                dump(o, "detail", "span", "swing") if bare else {}, "OPENING")
                 ifcopenshell.api.feature.add_feature(self.f, feature=hole, element=wall)
+                if bare:
+                    continue
                 d = o.detail
                 thick = (d.panel_thickness.value if d else
                          DEFAULTS.door_leaf_thickness_mm if o.kind == "door" else DEFAULTS.window_glass_thickness_mm)

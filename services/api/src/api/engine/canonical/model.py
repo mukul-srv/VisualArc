@@ -58,7 +58,9 @@ from api.engine.settings import DEFAULTS
 # gains `provenance` (source_extracted = the arc; user_provided = set in an edit). Older files read unchanged.
 # 0.19.0: Project.check, how far the model is verified against its drawing, and the drawing-to-model transform of
 # each floor. Absent reads as "not checked". Older files read unchanged.
-SCHEMA_VERSION = "0.19.0"
+# 0.20.0: Opening.kind gains "opening", an open passage: a hole down to the floor with no swing and no detail. Older
+# files read unchanged.
+SCHEMA_VERSION = "0.20.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -378,11 +380,11 @@ class OpeningDetail(_Model):
 
 
 class Opening(_Model):
-    """Door or window in a host wall (ADR-002 Option B)."""
+    """Door, window or open passage in a host wall (ADR-002 Option B)."""
 
     id: str  # "opening-001", sorted by (span.start y, x)
     type: Literal["opening"] = "opening"
-    kind: Literal["door", "window"]  # from the marker's layer
+    kind: Literal["door", "window", "opening"]  # from the marker's layer; "opening" = nothing is drawn in the gap
     wall_id: str  # merged host wall on the same Floor
     span: LineGeometry  # on host centreline, start = lower coordinate
     offset: Measured  # host.centreline.start -> span.start
@@ -391,7 +393,7 @@ class Opening(_Model):
     sill_height: Measured  # above floor elevation
     sources: list[SourceRef] = Field(min_length=1)  # marker first, then jamb lines
     swing: Swing | None = None  # doors only; None = no arc symbol found (never guessed)
-    detail: OpeningDetail | None = None  # None = opening too small for frame + panel
+    detail: OpeningDetail | None = None  # None = open passage, or too small for frame + panel
 
     @model_validator(mode="after")
     def _check(self) -> "Opening":
@@ -399,6 +401,8 @@ class Opening(_Model):
             raise ValueError(f"{self.id}: width and height must be > 0 mm")
         if self.sill_height.value < 0 or self.offset.value < 0:
             raise ValueError(f"{self.id}: sill_height and offset must be >= 0 mm")
+        if self.kind == "opening" and (self.swing or self.detail):
+            raise ValueError(f"{self.id}: an open passage has no swing, frame or panel")
         axis = _axis(self.span)
         length = math.dist(self.span.start, self.span.end)
         if axis is not None:

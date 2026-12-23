@@ -169,6 +169,12 @@ class CheckThresholds:
         "GRUNDRISS", "GESCHOSS", "ERDGESCHOSS", "OBERGESCHOSS", "MASSSTAB", "SCHNITT", "ANSICHT", "PLANTA", "ESCALA", "CORTE",
         "ПЛАН", "ЭТАЖ", "ЕТАЖ", "МАСШТАБ", "МАЩАБ",
     )
+    place_words: tuple[str, ...] = ("LEVEL", "STREET")  # of `title_words`: before another word they say where the room is
+    # Rooms that are often one open space, so two of these names in it are right
+    open_words: tuple[str, ...] = (
+        "KITCHEN", "DINING", "DINING ROOM", "LIVING", "LIVING ROOM", "KÜCHE", "ESSEN", "WOHNEN", "COZINHA", "SALA", "COCINA", "COMEDOR", "ESTAR",
+        "CUISINE", "SALON", "SÉJOUR",
+    )
     letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
     machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
     note_reach_mm: float = 1200.0  # a note such as SLIDING DOOR stands this close to what it names
@@ -185,23 +191,45 @@ class CheckThresholds:
     pair_joined_min_mm: float = 1000.0  # the same where the line starts at a wall that was built
     sill_mm: float = 300.0  # the sill or the opened sash of a window reaches this far from its wall
     axis_linetypes: tuple[str, ...] = ("*CENTER*", "*DASHDOT*", "*DASH_DOT*", "*MITTE*", "*EIXO*")
-    # How a word of a layer or block name starts that says its lines are no part of the building. Everything else that the
-    # model does not show is reported (`drawn_not_used`), so a word belongs here only if no wall, opening or stair is drawn under it.
-    harmless_words: tuple[str, ...] = (
-        "FURN", "MOEB", "MÖB", "MOB", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "TABLE", "DESK", "CARPET", "RUG",
-        "FIXT", "SANI", "SANR", "PLUMB", "PFIX", "LOUCA", "LOUÇA", "САНТЕХ", "TOILET", "SINK", "BATHTUB", "SHOWER", "BASIN",
-        "EQPM", "EQUIP", "APPL", "KITCHEN", "KÜCHE", "CASE", "ELEC", "LITE", "LIGHT", "POWR", "HVAC", "MECH",
-        "AXIS", "AXES", "ACHSE", "EIXO", "EJE", "ОСИ", "GRID", "ANNO", "NOTE", "TEXT", "SYMB", "TAG", "LEGEND", "COTA", "BEMASS",
-        "TITLE", "TTLB", "BORDER", "SHEET", "LOGO", "SCHRIFTFELD", "CARIMBO", "MARGEN", "MARGEM", "NORTH", "VIEWPORT", "VPORT",
-        "AREA", "FLOR", "FINISH", "TILE", "PAVE", "PISO", "CLNG", "CEILING",
-        "SITE", "KERB", "CURB", "ROAD", "PLOT", "PROPERTY", "PLANTS", "PLANTING", "TREE", "LANDSC", "GRASS", "VEGET", "CARS", "PEOPLE",
+    # Words of a layer or block name that say its lines are no part of the building: (what they are, how such a word starts,
+    # whole words). Everything else that the model does not show is reported (`drawn_not_used`). A short word stands only as a
+    # whole word: CASE is a cupboard, CASEMENT a window. Lines that look like a building are reported on these layers too.
+    harmless_words: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+        ("thing", (  # as large as a column, or larger
+            "FURN", "MOEB", "MÖB", "MOBEL", "MOBILI", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "CARPET", "FIXT", "SANI", "SANR",
+            "PLUMB", "PFIX", "LOUCA", "LOUÇA", "САНТЕХ", "TOILET", "BATHTUB", "EQPM", "EQUIP", "APPL", "KITCHEN", "KÜCHE", "ELEC", "POWR",
+            "HVAC", "SYMB", "CLNG", "CEILING", "PLANTING", "LANDSC", "VEGET"),
+         ("MOB", "TABLE", "DESK", "RUG", "SINK", "SHOWER", "BASIN", "CASE", "CASEWORK", "COUNTER", "LITE", "LIGHT", "LIGHTING", "MECH", "MECHANICAL",
+          "CAR", "PEOPLE", "PLANT", "TREE", "GRASS")),
+        ("finish", (  # drawn from wall to wall, on the floor or overhead
+            "FINISH", "PAVE"),
+         ("AREA", "FLOR", "FLOORING", "TILE", "TILING", "PISO", "OVHD", "OVERHEAD")),
+        ("note", ("ANNO", "BEMASS", "LEGEND", "TITLE", "TTLB", "SCHRIFTFELD", "CARIMBO", "MARGEN", "MARGEM", "VIEWPORT", "VPORT"),
+         ("AXIS", "AXES", "ACHSE", "ACHSEN", "EIXO", "EJE", "ОСИ", "GRID", "GRIDLINE", "NOTE", "TEXT", "TAG", "COTA", "SECTION",
+          "BORDER", "SHEET", "LOGO", "NORTH", "SITE", "KERB", "CURB", "ROAD", "PLOT", "PROPERTY")),
     )
+    building_words: tuple[str, ...] = ("HOUSE", "BLOCK")  # whole words that outweigh a short harmless one: SITE-HOUSE, not TITLE-BLOCK
+    # What looks like a building on a layer of notes or furniture
+    column_mm: tuple[float, float] = (150.0, 800.0)  # sides of a closed solid that may be a column or a pier
+    solid_fill: float = 0.95  # of the rectangle around it, or of the circle of its outline
+    quiet_wall_ratio: float = 1.25  # of the thickest wall of the plan: a wider double line there is a counter or a table
+    annex_mm: float = 2550.0  # a closed space this wide is a building: wider than a car, a parking bay or a bed
+    annex_reach_mm: float = 7000.0  # and this near the plan
+    annex_drawn: float = 0.75  # of its outline is drawn; the rest are doors
+    drawn_share: float = 0.4  # of the outline of a pier in a corner is drawn, the rest is wall
+    stair_max_mm: float = 1500.0  # width of a flight
+    sheet_share: float = 0.75  # the plan's own part of the sheet; the rest is a title table
+    # In the sweep of a door or at the sill of a window
+    leaf_max_mm: float = 70.0  # a leaf or a frame is thinner than this, a wall is thicker
+    stub_wall_mm: float = 600.0  # two faces this long are a wall
+    sill_share: float = 0.8  # of the opening: a sill or a step is as wide as the opening, a pier is not
+    jamb_tol_mm: float = 15.0  # where both faces of a wall stop at a gap, the opening ends there
     harmless_blocks: tuple[str, ...] = ("BED", "WC", "TUB", "COUCH", "STOVE", "FRIDGE", "LAVATORY", "WARDROBE", "ARMCHAIR")
     stair_words: tuple[str, ...] = ("STAIR", "STRS", "TREPP", "ESCAL", "ESCAD", "SCALA", "STEP", "TREAD", "ЛЕСТН", "TUER", "TÜR",
-                                    "FENST", "PUERTA", "PORTE", "FENETRE", "GLAS", "GLAZ", "VIDR", "ДВЕР", "ОКН")
+                                    "FENST", "PUERTA", "PORTE", "FENETRE", "GLAS", "GLAZ", "VIDR", "ДВЕР", "ОКН", "CASEMENT", "LIGHTWELL")
     # Words in a layer name that say walls or columns, with the "wall" words of Settings.layer_name_hints
     solid_words: tuple[str, ...] = (
-        "PARTITION", "PARTICION", "PARTICIÓN", "TABIQUE", "WAND", "WÄNDE", "WAENDE", "MAUER", "MUR", "CLOISON", "PARETE", "PARETI",
+        "PARTITION", "PARTN", "BLOCKWORK", "BRICKWORK", "MASONRY", "SHEETROCK", "PLASTERBOARD", "PARTICION", "PARTICIÓN", "TABIQUE", "WAND", "WÄNDE", "WAENDE", "MAUER", "MUR", "CLOISON", "PARETE", "PARETI",
         "СТЕН", "ПЕРЕГОРОД", "COLUMN", "COLS", "PILLAR", "PILAR", "COLUMNA", "COLUNA", "STÜTZE", "STUETZE", "POTEAU", "КОЛОНН",
     )
 
@@ -431,6 +459,9 @@ class Settings:
     # other's, within this share of its size. PROVISIONAL.
     hidden_version_share: float = 0.3
     hidden_version_reach: float = 0.001
+    # A block on layer 0 beside lines that already read as walls is the plan (those lines a sheet frame) only when its
+    # extents cover this share of theirs; below it is furniture. PROVISIONAL.
+    plan_block_min_share: float = 0.25
 
     # The plan overlay (source linework under the model) sends at most this many segments; a longer drawing is
     # cut, wall layers kept first, and the response says it was cut.
@@ -600,6 +631,7 @@ class Settings:
     symbol_arc_min_points: int = 6  # a polyline with fewer corners is no drawn curve
     symbol_panel_mm: tuple[float, float] = (10.0, 60.0)
     symbol_slider_door_mm: float = 1700.0  # two sliding sashes at least this wide are a door, narrower ones a window
+    symbol_dashes: tuple[int, float] = (3, 0.8)  # an edge drawn on in dashes: at least so many, over at most this share
     symbol_panel_share: tuple[float, float, float, float] = (0.35, 1.1, 0.2, 0.75)
 
     # Plausible size of a building plan (its longest side). A plan outside this is more likely
@@ -613,6 +645,11 @@ class Settings:
     # paired). Also reused as the "positive area" threshold (in mm2) for floor
     # polygons and junction/leftover regions.
     tolerance_mm: float = 1e-6
+
+    # Coordinate noise of the file (a plan turned in CAD, or saved with few digits): the x (or y) values of the plan's
+    # upright and level lines that lie within this of each other are one value, up to 0.001 mm either way. Far
+    # below the 0.01 mm drafting error that is still reported.
+    coordinate_noise_mm: float = 0.0025
 
     # IFC import (tessellated geometry from IfcOpenShell, so float noise is ~1e-3 mm): corners and levels closer
     # than this are the same; a footprint filling at least `ifc_rect_fill` of its bounding rectangle is read

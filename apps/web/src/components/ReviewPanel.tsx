@@ -41,7 +41,7 @@ export function ReviewPanel(p: { draft: DraftResult; stale?: boolean; busy: bool
           {f.stats && (
             <p>
               {count(f.stats.walls, "wall")},{" "}
-              {f.stats.openings === 1 ? "1 door or window" : f.stats.openings > 0 ? `${f.stats.openings} doors and windows` : "No doors or windows found"},{" "}
+              {f.stats.openings === 1 ? "1 opening" : f.stats.openings > 0 ? `${f.stats.openings} openings` : "No openings found"},{" "}
               {f.stats.rooms > 0 ? `${count(f.stats.rooms, "room")}, ${m2(f.stats.area)} total room area` : "No rooms found yet"}
             </p>
           )}

@@ -11,7 +11,7 @@ type Pt = [number, number];
 
 export type OpeningData = {
   id: string;
-  kind: "door" | "window";
+  kind: "door" | "window" | "opening";
   wall_id: string;
   span: { start: Pt; end: Pt };
   offset: Measured;
@@ -116,7 +116,7 @@ export function pickOpening(
 
 export function describeOpening(o: OpeningData): Panel {
   return {
-    title: o.kind === "door" ? "Door opening" : "Window opening",
+    title: o.kind === "door" ? "Door opening" : o.kind === "window" ? "Window opening" : "Opening",
     id: o.id,
     rows: [
       { label: "Host wall", value: o.wall_id },
@@ -136,7 +136,7 @@ export function describeOpening(o: OpeningData): Panel {
             measured("Frame width", o.detail.frame_width),
             measured(o.detail.panel === "leaf" ? "Leaf thickness" : "Glass thickness", o.detail.panel_thickness),
           ]
-        : [{ label: "Frame and panel", value: "not modelled (opening too small)" }]),
+        : o.kind === "opening" ? [] : [{ label: "Frame and panel", value: "not modelled (opening too small)" }]),
     ],
     sourcesLabel: "Source entities (marker first, then jamb lines, then swing arc)",
     sources: refs([...(o.sources ?? []), ...(o.swing ? [o.swing.source] : [])]),

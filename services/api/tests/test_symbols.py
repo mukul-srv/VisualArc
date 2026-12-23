@@ -129,6 +129,39 @@ def _beside_stub(*spans):
     return _both(_stub, lambda pen: pen.line(*spans))
 
 
+def _dashes(lo, hi, dash=100, step=150):
+    return lambda pen: pen.line(*((x, y, x + dash, y) for y in (0, 200) for x in range(lo, hi, step)))
+
+
+def _on(layer, draw):
+    """`draw` on another layer than the symbols."""
+    def on(pen):
+        pen.layer, was = layer, pen.layer
+        draw(pen)
+        pen.layer = was
+    return on
+
+
+def _wall_on_the_gap(pen):
+    """An inner wall that comes down against the right end of the gap."""
+    _on("A-WALL", lambda q: q.line((2800, 4800, 2800, 200), (2900, 4800, 2900, 200)))(pen)
+
+
+def _facing(overlap):
+    """Two inner walls 900 mm apart, one from the left and one from the right, that pass each other by `overlap`, and a
+    door swing that closes from one to the other."""
+    lo = 3100 - overlap
+    walls = lambda q: q.line((200, 2200, 3100, 2200), (200, 2300, 3100, 2300), (3100, 2200, 3100, 2300),
+                             (lo, 1200, 5800, 1200), (lo, 1300, 5800, 1300), (lo, 1200, lo, 1300))
+    return _both(_on("A-WALL", walls), lambda pen: (pen.arc(3100, 2200, 900, 270, 360), pen.line((3100, 2200, 4000, 2200))))
+
+
+def _hung_off(pen):
+    """A door hung 110 mm off the wall's face, its arc drawn only as far as the wall."""
+    pen.arc(2785, 310, math.hypot(785, 110), 90, 180 + math.degrees(math.atan2(110, 785)))
+    pen.line((2785, 310, 2785, 310 + math.hypot(785, 110)))
+
+
 CASES = {
     "swing in a gap": ([GAP], _swing(2000, 900), _low("door", *GAP)),
     "swing as a polyline": ([GAP], _swing(2000, 900, how="polyline"), _low("door", *GAP)),
@@ -146,7 +179,22 @@ CASES = {
         [], _both(_swing(2000, 900, y=100), lambda pen: pen.line((2000, 100, 2900, 100))), _low("door", *GAP)),
     "passage with its edges dashed": (
         [(2000, 3200)], lambda pen: pen.line(*((x, y, x + 100, y) for y in (0, 200) for x in range(2000, 3200, 150))),
-        _low("door", 2000, 3200)),
+        _low("opening", 2000, 3200)),
+    "passage with its edges dashed and the wall's axis": (
+        [(2000, 3200)], _both(_dashes(2000, 3200), lambda pen: pen.line((2000, 100, 3200, 100))), _low("opening", 2000, 3200)),
+    "glass between the drawn edges of a window": (
+        [(2000, 3200)], lambda pen: pen.line(*((2000, y, 3200, y) for y in (0, 100, 200))), _low("window", 2000, 3200)),
+    "edges drawn on a window layer": (
+        [(2000, 3200)], _on("WINDOW FRAME", lambda pen: pen.line((2000, 0, 3200, 0), (2000, 200, 3200, 200))),
+        _low("window", 2000, 3200)),
+    "garage door in a gap": ([(2000, 4500)], _swing(2000, 2500), _low("door", 2000, 4500)),
+    "swing in a gap with a wall against it": ([GAP], _both(_wall_on_the_gap, _swing(2000, 900)), _low("door", *GAP)),
+    "swing up to a wall line across the gap": (
+        [(2000, 3000)], _both(_wall_on_the_gap, _on("A-WALL", lambda pen: pen.line((2900, 0, 2900, 200))), _swing(2000, 900)),
+        _low("door", *GAP)),
+    "swing between two walls that face each other": ([], _facing(100), [("door", 3050, 1300, 3050, 2200)]),
+    "panel slid open past the gap": ([(2000, 3500)], lambda pen: pen.rect(3000, 215, 4500, 245), _low("door", 2000, 3500)),
+    "swing hung off the wall and cut at its face": ([(2000, 2800)], _hung_off, _low("door", 2000, 2800)),
     "door between a wall's end and the wall across": (
         [], _both(_stub, lambda pen: (pen.arc(3000, 200, 1000, 90, 180), pen.line((3000, 200, 2000, 200)))),
         [("door", 3050, 200, 3050, 1200)]),
@@ -199,6 +247,8 @@ NOTHING = {
     "text box in the wall": lambda pen: pen.rect(3000, 20, 4200, 180),
     "dimension in the wall": lambda pen: pen.line((3000, 100, 4200, 100), (3000, 60, 3000, 140), (4200, 60, 4200, 140)),
     "brickwork in the wall": lambda pen: pen.line((2000, 100, 4150, 100), *((x, 0, x, 200) for x in range(2000, 4151, 215))),
+    "large swing on a wall drawn through": _swing(2000, 2500),
+    "swing between walls that pass each other": _facing(900),
     "a wall's end with nothing beside it": _stub,
     "a wall's end with one edge drawn on": _beside_stub((3000, 200, 3000, 1200)),
 }
@@ -214,7 +264,57 @@ def test_what_is_no_symbol_makes_no_opening(tmp_path, name, turn):
 @turned
 def test_an_empty_gap_is_no_symbol(tmp_path, turn):
     p = _read(_house(tmp_path, lambda pen: None, [GAP], turn))
-    assert [x[1:] for x in _plan(p, turn)] == [(2000, 100, 2900, 100)] and not _codes(p)["opening_from_symbol"]
+    assert _plan(p, turn) == _low("opening", *GAP) and not _codes(p)["opening_from_symbol"]
+
+
+@turned
+@pytest.mark.parametrize("draw", [lambda pen: pen.rect(3550, 215, 5000, 245), _hung_off])
+def test_a_panel_beside_or_a_swing_not_from_jamb_to_jamb_makes_no_door(tmp_path, turn, draw):
+    p = _read(_house(tmp_path, draw, [(2000, 3500)], turn))
+    assert _plan(p, turn) == _low("opening", 2000, 3500)
+
+
+ONLY_A_GAP = {
+    "large swing narrower than the gap": ([(2000, 5000)], _swing(2000, 2500)),
+    "wall against the gap": ([GAP], _wall_on_the_gap),
+    "wall line across the middle of a gap": ([(2000, 4000)], _both(_wall_on_the_gap, _on("A-WALL", lambda pen: pen.line((3400, 0, 3400, 200))))),
+}
+
+
+@turned
+@pytest.mark.parametrize("name", ONLY_A_GAP)
+def test_a_gap_that_no_symbol_fills_takes_none(tmp_path, name, turn):
+    gaps, draw = ONLY_A_GAP[name]
+    assert not _codes(_read(_house(tmp_path, draw, gaps, turn)))["opening_from_symbol"]
+
+
+@turned
+def test_a_wall_added_for_a_door_is_inferred_and_named(tmp_path, turn):
+    p, bare = (_read(_house(tmp_path, d, turn=turn)) for d in (_facing(100), _facing(900)))
+    (door,) = _floor(p).openings
+    wall = next(w for w in _floor(p).walls if w.id == door.wall_id)
+    assert wall.thickness.source == "inferred" and len(_floor(p).walls) == len(_floor(bare).walls) + 1
+    assert any(i.severity == "warning" and "the wall between them was added" in i.message for i in p.issues)
+
+
+@turned
+@pytest.mark.parametrize("slip, found", [(6, 1), (60, 0)])
+def test_a_wall_drawn_with_a_slip_has_one_gap_and_two_walls_have_none(tmp_path, turn, slip, found):
+    walls = lambda pen: pen.line((200, 2200, 2500, 2200), (200, 2300, 2500, 2300), (2500, 2200, 2500, 2300), (3400, 2200 + slip, 5800, 2200 + slip),
+                                 (3400, 2300 + slip, 5800, 2300 + slip), (3400, 2200 + slip, 3400, 2300 + slip))
+    p = _read(_house(tmp_path, _on("A-WALL", walls), turn=turn))
+    assert len(_plan(p, turn)) == found and _codes(p)["unmarked_gap_bridged"] == found
+
+
+@turned
+def test_a_door_beside_a_drawn_window_takes_the_rest_of_the_gap(tmp_path, turn):
+    window = _on("A-GLAZ", lambda pen: pen.rect(2000, 0, 3100, 200))
+    both = [("door", 3100, 100, 4000, 100), ("window", 2000, 100, 3100, 100)]
+    assert _plan(_read(_house(tmp_path, _both(window, _swing(3100, 900)), [(2000, 4000)], turn)), turn) == both
+    alone = _plan(_read(_house(tmp_path, window, [(2000, 4000)], turn)), turn)  # nothing drawn in the rest: no door
+    assert [k for k, *_ in alone] == ["window"]
+    small = _both(window, _swing(3100, 600))  # a swing that leaves a third of the rest free is not the door there
+    assert [k for k, *_ in _plan(_read(_house(tmp_path, small, [(2000, 4000)], turn)), turn)] == ["window"]
 
 
 @turned

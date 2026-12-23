@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.19.0",
+  "schema_version": "0.20.0",
   "id": "fixture_stairs",
   "units": "mm",
   "source_file": "fixture_stairs.dxf",
@@ -781,6 +781,27 @@
   "check": {
     "completed": true,
     "findings": [
+      {
+        "code": "reader_note",
+        "message": "ramp-001: rises 3200 mm (ceiling + slab, a full floor) over 4750 mm = 1:1.5, steeper than the 1:12 limit; built as drawn",
+        "floor_id": "floor-0",
+        "position": [
+          2825.0,
+          2500.0
+        ],
+        "sources": [
+          {
+            "format": "dxf",
+            "layer": "A-FLOR-RAMP",
+            "entity_handle": "3E"
+          },
+          {
+            "format": "dxf",
+            "layer": "A-FLOR-RAMP",
+            "entity_handle": "3F"
+          }
+        ]
+      },
       {
         "code": "scale_not_proven",
         "message": "Nothing in the drawing proves its real size. Confirm one length.",

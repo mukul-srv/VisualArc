@@ -167,27 +167,56 @@ def _loose_boxes(lines: list[Segment], settings: Settings) -> list[tuple[set[str
     """Rectangles drawn as four separate lines that share their corners, one wall thickness wide."""
     tol = settings.diagonal_tol_mm
     at = lambda p: (round(p[0] / tol), round(p[1] / tol))
-    ends: dict[tuple, list[tuple[Segment, Point2]]] = {}
+    copies: dict[frozenset, list[Segment]] = {}  # a line redrawn in one place is searched once: the copies multiply
     for s in lines:
-        ends.setdefault(at(s.start), []).append((s, s.end))
-        ends.setdefault(at(s.end), []).append((s, s.start))
-    out = []
-    for a in lines:
-        length = math.dist(a.start, a.end)
-        for (c, p), (d, q) in ((x, y) for x in ends[at(a.start)] for y in ends[at(a.end)]):
-            width = math.dist(a.start, p)
+        copies.setdefault(frozenset((at(s.start), at(s.end))), []).append(s)
+    ends: dict[tuple, list[tuple[frozenset, Point2]]] = {}
+    firsts = {key: min(own, key=lambda s: sorted((s.start, s.end))) for key, own in copies.items()}
+    for key, s in firsts.items():
+        ends.setdefault(at(s.start), []).append((key, s.end))
+        ends.setdefault(at(s.end), []).append((key, s.start))
+    out: dict[frozenset, tuple[set[str], Polygon]] = {}
+    for a, line in firsts.items():
+        length = math.dist(line.start, line.end)
+        for (c, p), (d, q) in ((x, y) for x in ends[at(line.start)] for y in ends[at(line.end)]):
+            width = math.dist(line.start, p)
             if (a in (c, d) or not settings.wall_thickness_min_mm - tol <= width <= min(length, settings.wall_thickness_max_mm) + tol
-                    or abs(math.dist(p, q) - length) > tol or abs(math.dist(a.start, q) - math.hypot(length, width)) > tol
-                    or abs(math.dist(a.end, p) - math.hypot(length, width)) > tol):
+                    or abs(math.dist(p, q) - length) > tol or abs(math.dist(line.start, q) - math.hypot(length, width)) > tol
+                    or abs(math.dist(line.end, p) - math.hypot(length, width)) > tol):
                 continue
-            out += [({s.handle for s in (a, b, c, d)}, Polygon([a.start, a.end, q, p]))
-                    for b, far in ends[at(p)] if at(far) == at(q) and b not in (a, c, d)]
-    return out
+            b = frozenset((at(p), at(q)))
+            if b in copies and b not in (a, c, d) and (sides := frozenset((a, b, c, d))) not in out:
+                out[sides] = {s.handle for side in sides for s in copies[side]}, Polygon([line.start, line.end, q, p])
+    return list(out.values())
+
+
+VOID = "void:"  # starts the id of an outline that draws the space between walls, not a wall
+
+
+def _is_void(ring: Polygon, others: list[Segment], tree: STRtree, settings: Settings) -> bool:
+    """A closet or a shaft drawn by its inner faces: beyond every side of the outline the next parallel line is a
+    wall's thickness away. A wall touches the walls it meets, or has an open side."""
+    tol, reach = settings.diagonal_tol_mm, settings.wall_thickness_max_mm + settings.diagonal_tol_mm
+    for (x0, y0), (x1, y1) in pairwise(orient(ring.simplify(tol), 1.0).exterior.coords):
+        length = math.dist((x0, y0), (x1, y1))
+        ux, uy = (x1 - x0) / length, (y1 - y0) / length
+        gaps = []
+        for share in (0.25, 0.5, 0.75):  # a doorway may lie before one of them
+            at = Point(x0 + share * (x1 - x0), y0 + share * (y1 - y0))
+            ray = LineString([at, (at.x + uy * reach, at.y - ux * reach)])
+            gaps += [min((at.distance(ray.intersection(LineString([s.start, s.end])))
+                          for s in (others[int(k)] for k in tree.query(ray, predicate="intersects"))
+                          if abs((s.end[0] - s.start[0]) * uy - (s.end[1] - s.start[1]) * ux) <= tol), default=None)]
+        found = [g for g in gaps if g is not None]
+        if not found or min(found) < settings.wall_thickness_min_mm - tol:
+            return False
+    return True
 
 
 def drawn_outlines(segments: list[Segment], settings: Settings = DEFAULTS) -> frozenset[tuple[str, str]]:
     """(line handle, outline id) of the lines that draw one wall footprint: a closed polyline, or four lines, one
-    wall thickness wide all along. An outline drawn twice, or in lengths that overlap, is one."""
+    wall thickness wide all along. An outline drawn twice, or in lengths that overlap, is one. The id of one that
+    draws the space between walls starts with VOID."""
     tol = settings.diagonal_tol_mm
     by_handle: dict[str, list[Segment]] = {}
     for s in segments:
@@ -219,6 +248,12 @@ def drawn_outlines(segments: list[Segment], settings: Settings = DEFAULTS) -> fr
     names: dict[int, str] = {}
     for i, (handles, _) in enumerate(found):
         names[root(i)] = min([*handles, *([names[root(i)]] if root(i) in names else [])])
+    for i, name in list(names.items()):
+        own = [found[k] for k in range(len(found)) if root(k) == i]
+        mine, ring = {h for handles, _ in own for h in handles}, unary_union([g for _, g in own])
+        others = [s for h, lines in by_handle.items() if h not in mine for s in lines]
+        if isinstance(ring, Polygon) and _is_void(ring, others, STRtree([LineString([s.start, s.end]) for s in others]), settings):
+            names[i] = VOID + name
     for i, (handles, _) in enumerate(found):
         for h in handles:
             out[h] = min(out.get(h, names[root(i)]), names[root(i)])
@@ -585,9 +620,17 @@ def pair_walls(
 ) -> tuple[list[PairedWall], list[Issue]]:
     tol = settings.tolerance_mm
     thk_min, thk_max = settings.wall_thickness_min_mm, settings.wall_thickness_max_mm
+    here = {s.handle: s for s in segments}
     segments, groups = skewed_groups(segments, settings)
     axial, issues = _usable(segments, tol)
-    outline = dict(settings.drawn_outlines)
+    outline = {h: o for h, o in settings.drawn_outlines if not o.startswith(VOID)}
+    void = {h: o for h, o in settings.drawn_outlines if o.startswith(VOID)}
+    if settings.diagonal_walls and (hollow := {o: here[h] for h, o in sorted(void.items()) if h in here}):
+        issues.append(Issue(
+            code="outline_read_as_void", severity="warning",
+            message=f"{len(hollow)} closed outline(s) one wall thickness wide have a wall face beyond every side: read "
+            "as the space between walls (a closet, a shaft), not as a solid wall (inferred)",
+            sources=[s.ref for s in hollow.values()][:settings.unmapped_ref_cap]))
     axial, merged = _merge_overlaps(axial, tol, settings.merge_across_layers, outline)
     issues += merged
     axial, shared_lines = _shared_once(axial, tol, outline)
@@ -612,6 +655,8 @@ def pair_walls(
         a, b = axial[i], axial[j]
         shared = min(a.hi, b.hi) - max(a.lo, b.lo)
         if shared <= tol or outline.get(a.seg.handle) != outline.get(b.seg.handle):  # disjoint, touching or two outlines
+            continue
+        if a.seg.handle in void and void[a.seg.handle] == void.get(b.seg.handle):  # the space between them is empty
             continue
         if not thk_min - tol <= abs(a.c - b.c) <= thk_max + tol or (a.seg.handle in outline and not across(a, b)):
             continue
@@ -726,6 +771,8 @@ def pair_walls(
             sources=[s.ref for r in fragments[:cap] for s in r]))
     cavity = [(*r, True) for r in stacks]
     raw = sorted([*raw, *leaves, *corners, *cavity], key=lambda r: wall_order(r[0], r[1]))
+    raw, overlaps = _overlapping_outlines(raw, outline, settings)
+    issues += overlaps + _flush_outlines(raw, outline, settings, tol)
     if stubs := [r for r in raw if math.dist(r[0], r[1]) < settings.wall_min_size_mm]:
         raw = [r for r in raw if math.dist(r[0], r[1]) >= settings.wall_min_size_mm]
         issues.append(Issue(
@@ -780,6 +827,64 @@ def pair_walls(
     return walls, issues
 
 
+def _with_layers(wall: tuple, twin: tuple) -> tuple:
+    """The wall, with the lines of one drawn in its place on other layers: their roles count too."""
+    own = {s.layer for s in wall[3]}
+    return (*wall[:3], (*wall[3], *(s for s in twin[3] if s.layer not in own)), *wall[4:])
+
+
+def _overlapping_outlines(raw: list, outline: dict, settings: Settings) -> tuple[list, list[Issue]]:
+    """A finished outline over another wall that runs the same way is the same material drawn twice. One that lies
+    whole inside the other is built once, as the larger; where neither holds the other both stay. Both are reported."""
+    slack, level = settings.role_face_tolerance_mm, lambda r: r[0][1] == r[1][1]
+    raw = list(raw)
+    rects = [PairedWall("-", *r).rect() for r in raw]
+    tree, drop, once, both = STRtree(rects), set(), [], []
+    for i in sorted(range(len(raw)), key=lambda i: (rects[i].area, -i)):  # small ones first
+        for j in sorted((int(k) for k in tree.query(rects[i])), key=lambda j: (-rects[j].area, j)):
+            if (j == i or j in drop or (rects[j].area, -j) < (rects[i].area, -i) or level(raw[i]) != level(raw[j])
+                    or outline.get(raw[i][3][0].handle) == outline.get(raw[j][3][0].handle)):
+                continue
+            x0, y0, x1, y1 = rects[i].intersection(rects[j]).bounds or (0, 0, 0, 0)
+            if min(x1 - x0, y1 - y0) <= slack:
+                continue
+            if rects[j].buffer(slack, join_style="mitre").covers(rects[i]):
+                raw[j] = _with_layers(raw[j], raw[i])
+                drop.add(i)
+                once.append((i, j))
+                break
+            both.append((i, j))
+    both = [p for p in both if not drop & {*p}]
+    issues = [Issue(
+        code="overlapping_walls", severity="warning", message=f"{len(found)} closed wall outline(s) lie over another wall; {how}",
+        sources=list(dict.fromkeys(s.ref for p in found for k in p for s in raw[k][3]))[:settings.unmapped_ref_cap])
+        for found, how in ((once, "the larger one was built and the one inside it was not (inferred)"),
+                           (both, "neither lies inside the other, so both were built: check which one is right")) if found]
+    return [r for i, r in enumerate(raw) if i not in drop], issues
+
+
+def _flush_outlines(raw: list, outline: dict, settings: Settings, tol: float) -> list[Issue]:
+    """Walls drawn as an outline that lie flat against another wall: a lining, or a cupboard on the wall layer."""
+    level = lambda r: r[0][1] == r[1][1]
+    rects = [PairedWall("-", *r).rect() for r in raw]
+    tree, found = STRtree(rects), {}
+    for i, r in enumerate(raw):
+        if r[3][0].handle not in outline:
+            continue
+        for j in sorted(int(k) for k in tree.query(rects[i].buffer(tol))):
+            o, k = raw[j], 0 if level(r) else 1
+            if (j == i or level(o) != level(r) or abs(abs(o[0][1 - k] - r[0][1 - k]) - (o[2] + r[2]) / 2) > settings.role_face_tolerance_mm
+                    or min(o[1][k], r[1][k]) - max(o[0][k], r[0][k]) <= settings.wall_thickness_min_mm):
+                continue
+            small = min((r, o), key=lambda w: (w[3][0].handle not in outline, math.dist(w[0], w[1]), w[0]))
+            found[small[3][0].handle] = small[3][0]
+    return [Issue(
+        code="outline_beside_wall", severity="warning",
+        message=f"{len(found)} closed outline(s) lie flat against another wall and were built as walls; check that they are "
+        "a second leaf or a lining, not a cupboard drawn on the wall layer",
+        sources=[s.ref for s in found.values()][:settings.unmapped_ref_cap])] if found else []
+
+
 def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
     """Two pairings of the same material: a pair of lines further apart than they are long (the end caps of
     something, a wall drawn as a closed box, the jamb lines of a short stub) next to real walls (pairs at least
@@ -787,6 +892,7 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
     walls already cover is dropped and reported (its lines are their end caps). One that covers material
     nothing else does stays a wall (a pier drawn only by its two short sides) with a warning. Identical
     footprints are kept once."""
+    raw = list(raw)
     rects = [PairedWall("-", *r).rect() for r in raw]
     cross = [math.dist(r[0], r[1]) < r[2] - tol for r in raw]
     drop, issues = set(), []
@@ -811,7 +917,9 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
 
     for i in range(len(raw)):  # equal footprints of real walls (a square box): the first stays
         before = [j for j in near(i) if j < i]
-        if not cross[i] and any(not cross[j] and j not in drop and same(i, j) for j in before):
+        twin = next((j for j in before if not cross[j] and j not in drop and same(i, j)), None)
+        if not cross[i] and twin is not None:
+            raw[twin] = _with_layers(raw[twin], raw[i])
             drop.add(i)
             twin = next(j for j in before if not cross[j] and j not in drop and same(i, j))
             issues.append(note("short_cross_pair_ignored", i, [twin], "the same footprint as another pair, kept once"))

@@ -112,7 +112,7 @@ class WallRef(_M):
 
 
 class OpeningRef(_M):
-    kind: Literal["door", "window"]
+    kind: Literal["door", "window", "opening"]
     start: Pt
     end: Pt
     handles: list[str] = Field(min_length=1, max_length=200)  # marker first, as in the model's sources
@@ -183,7 +183,7 @@ class RemoveWall(_Op):
 class SetOpening(_Op, _Dims):
     op: Literal["set_opening"]
     target: OpeningRef
-    kind: Literal["door", "window"]
+    kind: Literal["door", "window", "opening"]
     start: Pt
     end: Pt
 
@@ -192,6 +192,8 @@ class SetOpening(_Op, _Dims):
         _need_line(self.start, self.end, "an opening")
         if self.swing and self.kind != "door":
             raise ValueError("only a door has a swing")
+        if self.kind == "opening" and self.sill_height:
+            raise ValueError("an open passage has no sill")
         if not _parallel(self.start, self.end, self.target.start, self.target.end):
             raise ValueError("an opening stays on its wall: its span must keep its direction")
         return self
@@ -200,7 +202,7 @@ class SetOpening(_Op, _Dims):
 class AddOpening(_Op, _Dims):
     op: Literal["add_opening"]
     wall: WallRef
-    kind: Literal["door", "window"]
+    kind: Literal["door", "window", "opening"]
     start: Pt
     end: Pt
 
@@ -209,6 +211,8 @@ class AddOpening(_Op, _Dims):
         _need_line(self.start, self.end, "an opening")
         if self.swing and self.kind != "door":
             raise ValueError("only a door has a swing")
+        if self.kind == "opening" and self.sill_height:
+            raise ValueError("an open passage has no sill")
         if not _parallel(self.start, self.end, self.wall.start, self.wall.end):
             raise ValueError("an opening must run along its wall")
         return self
@@ -872,7 +876,7 @@ def apply_geometry_edits(
                     continue
                 fr, half = _Frame(w.start, w.end), w.thickness / 2
                 a, b = sorted(fr.to(p)[0] for p in (op.start, op.end))
-                layer = settings.door_layer if op.kind == "door" else settings.window_layer
+                layer = settings.window_layer if op.kind == "window" else settings.door_layer
                 mks.append(_marker_at(op.kind, SourceRef(format="edit", layer=layer, entity_handle=op.id), fr, a, b, -half, half))
             else:  # remove_opening / set_opening
                 t = op.target
@@ -932,7 +936,7 @@ def apply_geometry_edits(
             a, b = sorted((op.start[i], op.end[i]))
             half = w.thickness / 2
             rect = (a, c - half, b, c + half) if axis == "h" else (c - half, a, c + half, b)
-            layer = settings.door_layer if op.kind == "door" else settings.window_layer
+            layer = settings.window_layer if op.kind == "window" else settings.door_layer
             mks.append(Marker(op.kind, SourceRef(format="edit", layer=layer, entity_handle=op.id), rect))
         elif op.op in ("remove_opening", "set_opening"):
             t = op.target

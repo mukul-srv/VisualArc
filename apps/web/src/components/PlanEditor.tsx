@@ -32,7 +32,7 @@ const DEFAULT_SIZE = { w: 720, h: 520 }; // logical canvas units until the conta
 type Drag =
   | { kind: "move" | "start" | "end"; wall: EditWall; origin: Pt; cur: Pt }
   | { kind: "slide"; opening: EditOpening; host: EditWall; origin: Pt; cur: Pt }
-  | { kind: "draw"; host: EditWall; open: "door" | "window"; dims: { height?: number; sill_height?: number }; origin: Pt; cur: Pt }
+  | { kind: "draw"; host: EditWall; open: EditOpening["kind"]; dims: { height?: number; sill_height?: number }; origin: Pt; cur: Pt }
   | { kind: "pan"; last: [number, number] }
   | { kind: "box"; origin: Pt; cur: Pt }; // shift + drag: accept the suggested walls inside
 
@@ -411,7 +411,7 @@ export function PlanEditor({ projectId, floor, onSaved, onClose, onDirtyChange, 
       commit(addWallOp(id, anchor, constrain(anchor, at, mode), Number(thickness) || EDIT.defaultThicknessMm));
       return setAnchor(null);
     }
-    if (tool === "door" || tool === "window") {
+    if (tool === "door" || tool === "window" || tool === "opening") {
       const host = hit?.kind === "wall" ? hostOf(hit) : undefined; // press on a bare wall; an opening there is edited with Select
       const dims = openingDims(tool, height, sill);
       if (!dims.ok) return setError(dims.error);

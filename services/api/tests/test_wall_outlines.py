@@ -7,7 +7,14 @@ from itertools import pairwise
 
 import pytest
 
-from api.engine.geometry2d.walls import Segment, drawn_outlines, pair_walls
+from api.engine.geometry2d.rooms import find_rooms
+from api.engine.geometry2d.walls import (
+    Segment,
+    _loose_boxes,
+    drawn_outlines,
+    find_junctions,
+    pair_walls,
+)
 from api.engine.settings import DEFAULTS
 
 
@@ -82,3 +89,93 @@ def test_a_square_block_left_with_two_sides_keeps_its_size():
     walls, _ = pair_walls([bottom, right], settings)
     assert [w.rect().bounds for w in walls] == [(0, 0, 300, 300)]
     assert not pair_walls([bottom, right], DEFAULTS)[0]  # two loose lines are no wall
+
+
+def test_a_wall_redrawn_a_hair_off_is_searched_once():
+    # 4 loose lines per copy, 0.04 mm apart: every mix of sides used to be its own rectangle (copies to the 4th power)
+    lines = [replace(s, handle=f"L{k}-{n}") for k in range(5) for n, s in enumerate(
+        _box("", 100 + k * .04, 100 + k * .04, 3100 + k * .04, 300 + k * .04))]
+    assert len(_loose_boxes(lines, DEFAULTS)) == 1
+    found = drawn_outlines(lines)
+    assert len(found) == 20 and len({o for _, o in found}) == 1  # each copy belongs to the one outline
+
+
+def _turned(segments, degrees):
+    a = math.radians(degrees)
+    turn = lambda p: (p[0] * math.cos(a) - p[1] * math.sin(a), p[0] * math.sin(a) + p[1] * math.cos(a))
+    return [replace(s, start=turn(s.start), end=turn(s.end)) for s in segments]
+
+
+def _read(segments):
+    return pair_walls(segments, replace(DEFAULTS, drawn_outlines=drawn_outlines(segments)))
+
+
+# a building outline and the inner face of each room; "B" is a closet 500 deep
+CLOSET = [*_box("A", 0, 0, 5000, 6000), *_box("B", 300, 2700, 4700, 3200), *_box("C", 300, 300, 4700, 2500),
+          *_box("D", 300, 3400, 4700, 5700)]
+
+
+@pytest.mark.parametrize("degrees", [0, 37, 90])
+def test_a_closet_drawn_by_its_inner_faces_is_a_space_not_a_wall(degrees):
+    segments = _turned(CLOSET, degrees)
+    walls, issues = _read(segments)
+    assert {round(w.thickness, 3) for w in walls} == {200, 300}  # none 500 thick
+    assert sum(round(math.dist(w.start, w.end)) for w in walls if round(w.thickness) == 200) == 2 * 4400
+    assert [len(i.sources) for i in issues if i.code == "outline_read_as_void"] == [1]
+    assert len(_read([*segments, *(replace(s, handle=f"{s.handle}2") for s in segments)])[0]) == len(walls)
+
+
+def test_a_shaft_keeps_its_walls_and_the_room_round_it():
+    segments = [*_box("A", 0, 0, 8000, 6000), *_box("B", 300, 300, 7700, 5700),
+                *_box("C", 3000, 3000, 3800, 3800), *_box("D", 3150, 3150, 3650, 3650)]
+    walls, _ = _read(segments)
+    assert sorted(round(w.thickness) for w in walls) == [150] * 4 + [300] * 4
+    rooms, _ = find_rooms(walls, find_junctions(segments, walls)[0], [], DEFAULTS)
+    assert sorted(round(r.area / 1e6, 2) for r in rooms) == [0.25, 39.32]
+
+
+def test_a_wall_between_walls_is_no_void():
+    # it touches the walls at its ends; the parallel walls are a wall's thickness away on both sides
+    walls, issues = _read([*_box("A", 0, 0, 200, 2000), *_box("B", 4000, 0, 4200, 2000), *_box("C", 200, 0, 4000, 200),
+                           *_box("D", 200, 700, 4000, 900), *_box("E", 200, 1400, 4000, 1600)])
+    assert len(walls) == 5 and not [i for i in issues if i.code == "outline_read_as_void"]
+
+
+def _role_box(handle, layer, x0, y0, x1, y1):
+    return _outline(handle, (x0, y0), (x1, y0), (x1, y1), (x0, y1), layer=layer)
+
+
+@pytest.mark.parametrize("degrees", [0, 37])
+def test_two_outlines_in_one_place_are_built_once_and_reported(degrees):
+    def read(*segments):
+        segments = _turned(segments, degrees)
+        walls, issues = pair_walls(segments, replace(DEFAULTS, drawn_outlines=drawn_outlines(segments)))
+        return walls, {i.code for i in issues}
+
+    thin = _role_box("A", "A-WALL-EXTR", 0, 0, 7000, 100)
+    for segments in ([*thin, *_role_box("B", "A-WALL-INTR", 0, 0, 7000, 200)], [*_role_box("B", "A-WALL-INTR", 0, 0, 7000, 200), *thin]):
+        (w,), codes = read(*segments)
+        assert round(w.thickness, 3) == 200 and "overlapping_walls" in codes
+        assert {s.layer for s in w.sources} == {"A-WALL-EXTR", "A-WALL-INTR"}  # both roles are known: a conflict
+    walls, codes = read(*thin, *_role_box("B", "A-WALL-INTR", 3000, 50, 9000, 150))  # neither holds the other
+    assert len(walls) == 2 and "overlapping_walls" in codes
+    for clear in (_role_box("B", "A-WALL-INTR", 3000, 100, 3100, 4000), _role_box("B", "A-WALL-INTR", 3000, 0, 3100, 4000),
+                  _role_box("B", "A-WALL-INTR", 0, 100, 7000, 200)):  # a tee, a crossing, a second leaf
+        walls, codes = read(*thin, *clear)
+        assert len(walls) == 2 and "overlapping_walls" not in codes
+
+
+def test_an_outline_over_a_pair_of_lines_keeps_both_layers():
+    pair = [Segment(f"P{y}", "A-WALL-INTR", (0, y), (7000, y)) for y in (0, 200)]
+    segments = [*_role_box("A", "A-WALL-EXTR", 0, 0, 7000, 200), *pair]
+    (w,), _ = pair_walls(segments, replace(DEFAULTS, drawn_outlines=drawn_outlines(segments)))
+    assert {s.layer for s in w.sources} == {"A-WALL-EXTR", "A-WALL-INTR"}
+
+
+def test_an_outline_flat_against_a_wall_is_reported():
+    wall = _box("A", 0, 0, 300, 6000)
+    for beside, said in ((_box("B", 300, 1000, 900, 3000), ["B"]), (_box("B", 300, 1000, 3000, 1200), []),
+                         (_box("B", 400, 1000, 1000, 3000), [])):  # a cupboard; a wall that meets it; one apart
+        walls, issues = _read([*wall, *beside])
+        assert len(walls) == 2
+        assert [s.entity_handle for i in issues if i.code == "outline_beside_wall" for s in i.sources] == said

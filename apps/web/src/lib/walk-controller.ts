@@ -191,7 +191,7 @@ export function createWalker({ camera, doors, building, view, notify, tour: repo
       while (root.parent && !root.userData.floorRoot) root = root.parent;
       const pool = doors.filter((d) => d.root === root);
       // an open doorway is a way through: the floor seen through its empty aperture wins over the door
-      if (pick.opening && doorFor(pool, opening.id)?.open && goTo(ray)) return;
+      if (pick.opening && (opening.kind === "opening" || doorFor(pool, opening.id)?.open) && goTo(ray)) return;
       onOpening(opening, pool);
     },
     place,

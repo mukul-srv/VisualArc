@@ -193,6 +193,17 @@ test("tool height/sill fields: empty = project default, a door's sill is 0, bad 
   expect(openingDims("window", "1100", "x")).toMatchObject({ ok: false });
 });
 
+test("an open passage has no sill and no swing", () => {
+  expect(openingDims("opening", "2000", "500")).toEqual({ ok: true, value: { height: 2000 } });
+  const o = m.openings[0];
+  const op = setOpeningOp("e1", o, { kind: "opening", sill_height: 900, swing: { hinge: "start", side: "left" } });
+  expect(op).not.toHaveProperty("sill_height");
+  expect(op).not.toHaveProperty("swing");
+  const [open] = applyOps(m, [op]).openings; // the window's height does not carry over
+  expect(open).toMatchObject({ kind: "opening", sill: 0, height: null, swing: null });
+  expect(applyOps(m, [op, setOpeningOp("e2", open, { kind: "window" })]).openings[0]).toMatchObject({ kind: "window", sill: null, height: null });
+});
+
 test("sliding an opening stops at its neighbours on the same wall", () => {
   const host = m.walls[0];
   const a = m.openings[0]; // 1200 wide at x 1000..2200 on the host

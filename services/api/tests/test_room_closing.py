@@ -52,8 +52,67 @@ def test_wall_ends_that_make_no_closet_close_nothing(tmp_path):
     assert len(_closet(tmp_path, (300, 4900, 1200, 5000)).rooms) == 1  # 1.8 m apart: wider than a doorway
 
 
+def test_a_passage_between_two_walls_is_no_closet(tmp_path):
+    for boxes in ([(300, 2000, 4000, 2100), (300, 3200, 4000, 3300)],  # a dead-end corridor, open to the living room
+                  [(1500, 2000, 6000, 2100), (1500, 3200, 6000, 3300)],  # open at both ends
+                  [(3000, 2000, 4000, 2100), (3000, 3000, 4000, 3100)]):  # two free-standing walls
+        (room,) = _plan(tmp_path, *SHELL, *boxes).rooms
+        assert room.area.value > 30e6
+    # narrower than the 1700 by 2100 room behind it: an undrawn doorway, whatever the size of the room
+    rooms = _plan(tmp_path, *SHELL, (300, 2400, 2100, 2500), (2000, 300, 2100, 1500)).rooms
+    assert min(round(r.area.value / 1e6, 2) for r in rooms) == 3.57
+
+
+def test_lines_on_the_wall_faces_close_a_wide_gap_only_as_an_opening():
+    rail = [((0, 0), (1000, 0)), ((0, 200), (1000, 200)), ((4000, 0), (5000, 0)), ((4000, 200), (5000, 200))]
+    walls, _ = pair_walls([Segment(f"H{n}", "WALLS", a, b) for n, (a, b) in enumerate(rail)])
+    faces = [((1000, 0), (4000, 0)), ((1000, 200), (4000, 200))]
+    ends = [((1000, 0), (1000, 200)), ((4000, 0), (4000, 200))]
+
+    def closed(layer, lines, caps="WALLS"):
+        drawn = [Segment(f"D{n}", layer if n < 2 else caps, a, b) for n, (a, b) in enumerate([*lines, *ends])]
+        return bool(complete(walls, [], DEFAULTS, drawn)[1])
+
+    assert not closed("SLAB", faces)  # the edge of a slab or a beam; the walls' own ends are no window
+    assert closed("SLAB", faces, "SLAB")  # a drawn box from jamb to jamb
+    assert closed("A-GLAZ", faces) and closed("MY DOORS", faces)
+    assert closed("SLAB", [((1000, 70), (4000, 70)), ((1000, 130), (4000, 130))])  # glass lies inside the wall
+
+
 def test_glazing_drawn_from_a_corner_to_a_wall_end_closes_a_wide_gap(tmp_path):
     boxes = [*SHELL[:3], (7700, 3000, 8000, 5700)]  # 2.7 m of the right wall is glass
     panes = [((x, 300), (x, 3000)) for x in (7800, 7850, 7900)]
     assert len(_plan(tmp_path, *boxes, glazing=panes).rooms) == 1
     assert not _plan(tmp_path, *boxes).rooms
+
+
+def _half_open(tmp_path, *labels):
+    """A closed room on the left with a nib wall 0.8 m short of its far side, and one on the right whose corner is open."""
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for x0, y0, x1, y1 in (*SHELL[:3], (7700, 1300, 8000, 5700), (4000, 300, 4100, 5700), (300, 2000, 3200, 2100)):
+        msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "A-WALL"})
+    for text, at in labels:
+        msp.add_text(text, height=100, dxfattribs={"layer": "TEXT"}).set_placement(at)
+    doc.saveas(tmp_path / "h.dxf")
+    p = read_dxf(tmp_path / "h.dxf", 3000, ceiling_height=3000)
+    return sorted((r.name, r.area.value) for r in p.buildings[0].floors[0].rooms), {i.code for i in p.issues}
+
+
+def test_closing_an_open_room_leaves_the_closed_ones_as_they_were(tmp_path):
+    living = ("Living", 3700 * 5400 - 2900 * 100)
+    rooms, codes = _half_open(tmp_path, ("Living", (1000, 4000)), ("Bedroom", (5000, 3000)))
+    assert living in rooms and [n for n, _ in rooms] == ["Bedroom", "Living"] and "room_closed_over_gaps" in codes
+
+
+def test_a_closed_room_is_split_only_where_it_holds_a_name_for_each_part(tmp_path):
+    rooms, _ = _half_open(tmp_path, ("Living", (1000, 4000)), ("Dining", (1000, 1000)), ("Bedroom", (5000, 3000)))
+    assert [n for n, _ in rooms] == ["Bedroom", "Dining", "Living"]
+    rooms, _ = _half_open(tmp_path, ("Living", (1000, 4000)), ("12 m2", (1000, 1000)), ("Bedroom", (5000, 3000)))
+    assert [n for n, _ in rooms] == ["Bedroom", "Living"]
+
+
+def test_an_open_space_that_nothing_names_is_not_closed_beside_closed_rooms(tmp_path):
+    rooms, codes = _half_open(tmp_path, ("Living", (1000, 4000)))
+    assert [n for n, _ in rooms] == ["Living"] and "room_closed_over_gaps" not in codes
