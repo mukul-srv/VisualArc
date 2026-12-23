@@ -3,6 +3,9 @@ import * as THREE from "three";
 // Viewer-only depth cues derived from the loaded meshes: edge lines and soft contact shading baked once
 // into a small canvas (no per-frame pass). Nothing here is pickable, measured or exported.
 
+/** Outlines are for looking at the model; a walking camera leaves them out, a real room has no ink lines. */
+export const OUTLINE_LAYER = 2;
+
 const SOLID = ["wall", "junction"];
 const meshesOf = (root: THREE.Object3D, types: string[]) => {
   const out: THREE.Mesh[] = [];
@@ -18,11 +21,14 @@ function decor<T extends THREE.Object3D>(o: T): T {
   return o;
 }
 
-const lines = (points: ArrayLike<number>) =>
-  decor(new THREE.LineSegments(
+const lines = (points: ArrayLike<number>) => {
+  const l = decor(new THREE.LineSegments(
     new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points as number[], 3)),
     new THREE.LineBasicMaterial({ color: 0x3a2f26, transparent: true, opacity: 0.4 }),
   ));
+  l.layers.set(OUTLINE_LAYER);
+  return l;
+};
 
 /** Outline walls, roofs and openings. An edge shared by exactly two wall pieces is a seam in a continuous face and is left out. */
 export function addEdges(root: THREE.Object3D): void {
