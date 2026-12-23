@@ -116,6 +116,13 @@ test("panel text spells out provenance, incl. defaulted opening dimensions", () 
   expect(html).toContain(o.wall_id);
 });
 
+test("an open passage names no leaf, glass or swing", () => {
+  const m = (value: number) => ({ value, unit: "mm", source: "defaulted" as const });
+  const p = describeOpening({ id: "o1", kind: "opening", wall_id: "w1", span: { start: [0, 0], end: [900, 0] }, offset: m(0), width: m(900), height: m(2100), sill_height: m(0), sources: [] } as unknown as OpeningData);
+  expect(p.title).toBe("Opening");
+  expect(p.rows.map((r) => r.label)).toEqual(["Host wall", "Offset along host", "Width", "Height", "Sill height"]);
+});
+
 test("empty selection prompts instead of showing stale data", () => {
   expect(renderToStaticMarkup(<MetadataPanel panel={null} />)).toContain("Click a wall");
 });

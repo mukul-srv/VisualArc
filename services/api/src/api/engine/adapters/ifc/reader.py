@@ -384,6 +384,10 @@ def _openings(ctx: _Ctx, els, wall_of, finished, wall_models) -> list[Opening]:
     kept: list[Opening] = []
     cand = []
     for e in els:
+        if e.is_a("IfcOpeningElement") and not e.HasFillings:
+            if (got := _passage(ctx, e, wall_of, finished)) is not None:
+                cand.append(got)
+            continue
         if not (e.is_a("IfcDoor") or e.is_a("IfcWindow")):
             continue
         hole = next((r.RelatingOpeningElement for r in getattr(e, "FillsVoids", [])), None)
@@ -415,10 +419,10 @@ def _openings(ctx: _Ctx, els, wall_of, finished, wall_models) -> list[Opening]:
         sill = float(v[:, 2].min()) - finished
         try:
             return Opening(
-                id=f"opening-{n:03d}", kind="door" if door else "window", wall_id=w.id,
+                id=f"opening-{n:03d}", kind="door" if door else "window" if e.is_a("IfcWindow") else "opening", wall_id=w.id,
                 span=LineGeometry(start=tuple(a), end=tuple(b)), offset=_m(lo, "inferred"),
                 width=_m(hi - lo), height=_m(height), sill_height=_m(max(sill, 0.0) if sill > -ctx.s.ifc_snap_mm else sill),
-                sources=[_ref(e)], detail=_detail(hi - lo, height, door, ctx.s))
+                sources=[_ref(e)], detail=None if e.is_a("IfcOpeningElement") else _detail(hi - lo, height, door, ctx.s))
         except (ValueError, ValidationError) as err:
             reject(e, err)
             return None
@@ -448,6 +452,20 @@ def _openings(ctx: _Ctx, els, wall_of, finished, wall_models) -> list[Opening]:
             kept.append(o)
     kept.sort(key=lambda o: (o.span.start[1], o.span.start[0]))
     return [o.model_copy(update={"id": f"opening-{n:03d}"}) for n, o in enumerate(kept, 1)]
+
+
+def _passage(ctx: _Ctx, e, wall_of, finished: float):
+    """(hole, wall, vertices above the floor) when an unfilled opening of an imported wall is an open passage: down to
+    the floor and through the whole wall. shortcut: other holes (ducts, niches) stay unread, as the model has no such kind."""
+    w = next((wall_of[r.RelatingBuildingElement.id()] for r in e.VoidsElements if r.RelatingBuildingElement.id() in wall_of), None)
+    if w is None or (axis := _axis(w.centreline)) is None or (mv := ctx.mesh(e)) is None:
+        return None
+    v, snap, half = mv[0].copy(), ctx.s.ifc_snap_mm, w.thickness.value / 2
+    across = v[:, 1 - axis] - w.centreline.start[1 - axis]
+    if v[:, 2].min() > finished + snap or v[:, 2].max() <= finished or across.min() > snap - half or across.max() < half - snap:
+        return None
+    v[:, 2] = np.where(v[:, 2] <= finished + snap, finished, v[:, 2])
+    return e, w, v
 
 
 def _detail(width: float, height: float, door: bool, s: Settings) -> OpeningDetail | None:

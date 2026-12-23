@@ -105,7 +105,7 @@ export function buildDoors(model: THREE.Object3D): Door[] {
 
 /** Why an opening cannot be toggled (shown to the user), or null when it can. */
 export function whyNoToggle(o: OpeningData | null | undefined, doors: Door[]): string | null {
-  if (!o) return null;
+  if (!o || o.kind === "opening") return null; // an open passage has nothing to move
   if (o.kind === "window") return "Windows do not open in this model (no hinge or sliding data).";
   if (!doors.some((d) => d.opening.id === o.id)) return "This door has no swing arc in the drawing, so its hinge side is unknown and it stays closed.";
   return null;

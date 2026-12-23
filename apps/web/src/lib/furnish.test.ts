@@ -96,6 +96,11 @@ test("pieces stay inside their room, off each other and out of door swings", () 
   }
 });
 
+test("an open passage is kept clear like a door", () => {
+  const as = (kind: string) => furnish({ ...house, openings: house.openings.map((o) => (o.kind === "door" ? { ...o, kind } : o)) });
+  expect(as("opening")).toEqual(as("door"));
+});
+
 test("an L-shaped room keeps pieces out of the missing corner", () => {
   const L: Pt[] = [[0, 0], [6000, 0], [6000, 2500], [2500, 2500], [2500, 6000], [0, 6000]];
   const { pieces } = furnish({ rooms: [room("Living", L)], openings: [] });

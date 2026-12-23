@@ -49,7 +49,7 @@ Rect = tuple[float, float, float, float]  # x0, y0, x1, y1
 
 @dataclass(frozen=True)
 class Marker:
-    kind: str  # "door" | "window": the layer is the kind (ADR-002 §1)
+    kind: str  # "door" | "window": the layer is the kind (ADR-002 §1); "opening": an open passage
     ref: SourceRef
     rect: Rect
     inferred: bool = False  # made from an unmarked gap (kind by rule), not drawn
@@ -849,7 +849,7 @@ def _lane(
     """The walls settled around the markers (`_repair` gives the drawn ones that do not fit their best reading) and
     resolved, then each unmarked gap of a plausible width becomes an opening and the walls are resolved
     again with it. Kind: a door when a door-swing arc is centred at the gap (`door_hints`: arc centres, mm),
-    otherwise a window (default sill), and the report says which and why. Gaps outside the width range stay
+    otherwise an open passage (nothing is drawn in it), and the report says which and why. Gaps outside the width range stay
     unmarked gaps; nothing is bridged that has a face line across it or differing walls either side."""
     markers = drawn = sorted(markers, key=_rank)
     st = _settle(segments, markers, settings, across=across)
@@ -872,12 +872,12 @@ def _lane(
         if not g.host_ok:  # in one of the two walls, which is run on across the gap
             rect = _side_rect(g.axis, g.lo, g.hi, *_faces_of(_host(g, rect, settings.diagonal_tol_mm)))
         swing = next((p for p in door_hints if box(*rect).buffer(t / 2).covers(Point(p))), None)
-        kind = "door" if swing else "window"
+        kind = "door" if swing else "opening"
         m = Marker(kind, g.a.sources[0].ref, rect, inferred=True, placed=not g.host_ok)
         new.append(m)
         why[id(m)] = (
             f"a door-swing arc is centred at ({swing[0]:g}, {swing[1]:g})" if swing
-            else "no door-swing arc at the gap, so assumed a window (default sill)"
+            else "no swing, leaf or glass is drawn in it"
         )
     if new:
         markers = [*markers, *new]
@@ -890,8 +890,8 @@ def _lane(
             Issue(
                 code="unmarked_gap_bridged",
                 severity="warning",
-                message=f"unmarked gap {o.lo:g}..{o.hi:g} ({o.hi - o.lo:g} mm) on {o.wall_id} bridged as a "
-                f"{m.kind} opening (inferred, not drawn): {why[id(m)]}. Mark it on the door or window "
+                message=f"unmarked gap {o.lo:g}..{o.hi:g} ({o.hi - o.lo:g} mm) on {o.wall_id} bridged as "
+                f"{'a door' if m.kind == 'door' else 'an open passage'} (inferred, not drawn): {why[id(m)]}. Mark it on the door or window "
                 "layer to say otherwise",
                 sources=[m.ref, *(j.ref for j in o.jambs)],
             )
@@ -1170,11 +1170,18 @@ def _squared(
     return replace(m, rect=_bbox(quad), quad=quad if n else None, guessed=True), abs(math.degrees(turn))
 
 
-def as_built(markers: list[Marker], res: Resolution, new_walls: bool = False) -> tuple[list[Marker], list[Issue], list[Issue]]:
+def _middle(m: Marker) -> Point2:
+    x0, y0, x1, y1 = m.rect
+    return (x0 + x1) / 2, (y0 + y1) / 2
+
+
+def as_built(markers: list[Marker], res: Resolution, new_walls: bool = False, spots: Sequence[Point2] = (),
+             tol: float = 0.0) -> tuple[list[Marker], list[Issue], list[Issue]]:
     """The markers with each one that was given a best reading in `res` replaced by the outline(s) built from it (still
     marked as an assumption), the notes that say what was assumed, and a note for each marker left out: one that made
     no opening beside the others must not turn up when one of those is edited. With `new_walls` (an edit draws or
-    moves a wall) a marker on no wall stays: that wall may be its own."""
+    moves a wall) a marker on no wall stays: that wall may be its own. An opening made from an unmarked gap has no
+    marker of its own; one with its middle at one of the `spots` (what the edits act on) gets one."""
     built: dict[SourceRef, list[Marker]] = {}
     for m in (o.marker for o in res.openings):
         if (m.placed or m.guessed) and not (m.pane or m.inferred):  # one read from a symbol is in its place as it is
@@ -1184,6 +1191,8 @@ def as_built(markers: list[Marker], res: Resolution, new_walls: bool = False) ->
     gone = {id(m): m for m in markers
             if m.ref not in made and not m.pane and not (new_walls and code.get(m.ref) == "opening_marker_outside_wall")}
     out = [b for m in markers if id(m) not in gone for b in built.get(m.ref, [m])]
+    out += [m for m in (o.marker for o in res.openings) if m.inferred and any(math.dist(_middle(m), p) <= tol for p in spots)
+            and not any(x.ref == m.ref and math.dist(_middle(x), _middle(m)) <= tol for x in out)]
     left = [Issue(code=code.get(m.ref, "opening_marker_without_gap"), severity="warning", sources=[m.ref],
                   message=f"{_name(m)} made no opening when the drawing was read, and none was made after the edits; add the "
                   "opening in the plan if it is wanted") for m in gone.values()]
@@ -1405,7 +1414,7 @@ def build_openings(
     """Canonical Openings with ADR-002 §5/§7 provenance.
 
     `heights`: kind -> (height flag, sill flag); None = use the Settings default.
-    Door sill has no flag (always defaulted).
+    Door and open passage sills have no flag (always defaulted).
     `edited`: marker handle -> (height, sill the user gave in an edit (None = not given), width changed, offset
     changed). Only those values are `user_modified`; the rest keep their provenance.
     """
@@ -1414,13 +1423,14 @@ def build_openings(
     defaults = {
         "door": (s.default_door_height_mm, s.default_door_sill_mm),
         "window": (s.default_window_height_mm, s.default_window_sill_mm),
+        "opening": (s.default_door_height_mm, 0.0),  # its floor runs through
     }
     measured_default = "user_provided" if from_user else "source_extracted"
     # span start (y, x): the opening id order, also used for issue refs
     found = sorted(found, key=lambda o: (o.ends[0][1], o.ends[0][0]) if o.ends else
                    (o.c, o.lo) if o.axis == "h" else (o.lo, o.c))
     openings, issues = [], []
-    for kind in ("door", "window"):
+    for kind in ("door", "window", "opening"):
         mine = [o for o in found if o.kind == kind]
         # openings whose height and sill were both given in an edit are not "defaulted"
         mine_d = [o for o in mine if None in edited.get(o.marker.ref.entity_handle, (None, None))[:2]]
@@ -1440,7 +1450,7 @@ def build_openings(
                 Issue(
                     code="opening_dimension_defaulted",
                     severity="warning",
-                    message=f"{len(mine_d)} {kind} opening(s): {', '.join(dflt)} from "
+                    message=f"{len(mine_d)} {'open passage' if kind == 'opening' else f'{kind} opening'}(s): {', '.join(dflt)} from "
                     f"provisional Settings defaults (not in the DXF){more}",
                     sources=[o.marker.ref for o in mine_d[:cap]],
                 )
@@ -1474,7 +1484,7 @@ def build_openings(
             openings.append((o, ends, h, h_src, sill, sill_src))
     openings.sort(key=lambda t: (t[1][0][1], t[1][0][0]))
     details = [_detail(o, h, sill, s) for o, _, h, _, sill, _ in openings]
-    bare = [t[0] for t, d in zip(openings, details, strict=True) if d is None]
+    bare = [t[0] for t, d in zip(openings, details, strict=True) if d is None and t[0].kind != "opening"]
     if bare:
         issues.append(
             Issue(
@@ -1511,9 +1521,9 @@ def _span_source(o: FoundOpening, measured_default: str, edited: dict, flag: int
 
 
 def _detail(o: FoundOpening, height: float, sill: float, s: Settings) -> OpeningDetail | None:
-    """Frame + panel sizes; None when the frame leaves no room for the panel (no guessing)."""
+    """Frame + panel sizes; None for an open passage and when the frame leaves no room for the panel (no guessing)."""
     fw = s.opening_frame_width_mm
-    if o.hi - o.lo <= 2 * fw or height <= (fw if o.kind == "door" else 2 * fw):
+    if o.kind == "opening" or o.hi - o.lo <= 2 * fw or height <= (fw if o.kind == "door" else 2 * fw):
         return None
     door = o.kind == "door"
     return OpeningDetail(

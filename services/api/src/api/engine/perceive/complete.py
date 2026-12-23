@@ -1,18 +1,17 @@
-"""Complete intent (inferred walls only): straighten traced lines, read windows from lines inside a wall and doors
-from jambs, join wall ends that almost meet and close rooms across doorways. Every change is inferred and
+"""Complete intent (inferred walls only): straighten traced lines, read windows from lines inside a wall,
+join wall ends that almost meet and close rooms across doorways. Every change is inferred and
 reported; nothing here runs for a drawing whose layers are mapped."""
 
 import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
-from dataclasses import replace
 
 from shapely import STRtree
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
 from api.engine.canonical.model import Issue
-from api.engine.geometry2d.openings import Marker, Resolution
+from api.engine.geometry2d.openings import Marker
 from api.engine.geometry2d.rooms import free_ends
 from api.engine.geometry2d.walls import (
     JunctionPiece,
@@ -178,20 +177,6 @@ def windows(segments: list[Segment], settings: Settings, skip=(), only=None) -> 
             at = max(at, hi)
     return out, [Marker("window", s.ref, _rect(axis, lo, hi, c0, c1), inferred=True)
                  for axis, lo, hi, c0, c1, s in found]
-
-
-def doors_from_jambs(res: Resolution, drawn: list[Marker]) -> None:
-    """A bridged gap closed by a jamb line on both sides, with no window lines in it, is a door (not the window a
-    bare gap is assumed to be). `drawn` are the markers that already say their kind."""
-    for n, o in enumerate(res.openings):
-        if o.kind != "window" or not o.marker.inferred or o.marker in drawn or len(o.jambs) < 2:
-            continue
-        res.openings[n] = replace(o, kind="door", marker=replace(o.marker, kind="door"))
-        for i, issue in enumerate(res.issues):
-            if issue.code == "unmarked_gap_bridged" and issue.message.startswith(f"unmarked gap {o.lo:g}..{o.hi:g} "):
-                res.issues[i] = issue.model_copy(update={
-                    "message": f"unmarked gap {o.lo:g}..{o.hi:g} ({o.hi - o.lo:g} mm) on {o.wall_id} bridged as a door "
-                    "opening (inferred, not drawn): jamb lines close both sides and no window lines cross it"})
 
 
 def _span(w: PairedWall) -> tuple[int, float, float, float]:

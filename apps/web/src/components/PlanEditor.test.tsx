@@ -13,9 +13,15 @@ const noop = () => {};
 const bar = (o: Partial<Parameters<typeof EditorToolbar>[0]> = {}) =>
   renderToStaticMarkup(<EditorToolbar tool="select" setTool={noop} height="" setHeight={noop} sill="" setSill={noop} thickness="200" setThickness={noop} mode="ortho" setMode={noop} canUndo={false} canRedo={false} onUndo={noop} onRedo={noop} pending={0} busy={false} onSave={noop} onDiscard={noop} {...o} />);
 
+test("toolbar: the opening tool asks for a height and no sill", () => {
+  const html = bar({ tool: "opening" });
+  expect(html).toContain("Opening height (mm)");
+  expect(html).not.toContain("New window sill");
+});
+
 test("toolbar: every tool, the pressed one marked; undo, save and discard wait for a change", () => {
   const html = bar();
-  for (const t of ["Select / move", "Add wall", "Add door", "Add window", "Delete"]) expect(html).toContain(t);
+  for (const t of ["Select / move", "Add wall", "Add door", "Add window", "Add opening", "Delete"]) expect(html).toContain(t);
   expect(html).toMatch(/aria-pressed="true"[^>]*>Select \/ move/);
   expect(html).toMatch(/<button type="button" disabled="">Undo/);
   expect(html).toMatch(/<button type="button" disabled="">Save/);

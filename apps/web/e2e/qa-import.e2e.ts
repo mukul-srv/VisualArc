@@ -62,7 +62,7 @@ test("layer conventions: a changed role changes the rebuilt result and is saved 
   await expect(page.getByRole("button", { name: "Check my plan", exact: true })).toBeEnabled(SLOW);
   await expect(page.getByText(/Blocking issues \(\d+\)/)).toHaveCount(0);
   await check(page);
-  await expect(stats).toContainText(/[1-9]\d* doors and windows/);
+  await expect(stats).toContainText(/[1-9]\d* openings/);
 
   // saved on the project: build it into a new project, then read the mapping back on the project page
   await review(page).getByRole("button", { name: "Back to settings" }).click();

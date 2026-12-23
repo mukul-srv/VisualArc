@@ -37,19 +37,20 @@ test("answers: lines away from a wall become the wall that is drawn", () => {
   expect(a).toEqual({ label: "Wall", ops: [{ op: "add_wall", id: "e5", start: [575, 3000], end: [575, 5000], thickness: 150 }] });
 });
 
-test("answers: lines across a wall become a door or window of the drawn width, never over another opening", () => {
+test("answers: lines across a wall become a door, window or opening of the drawn width, never over another opening", () => {
   const jambs = (x: number) => [seg("a", x, 0, x + 1203, 0), seg("b", x, 200, x + 1203, 200)];
   const got = answersFor(finding(["a", "b"], [4000, 100]), model, jambs(3500), []);
-  expect(got.map((g) => g.label)).toEqual(["Door", "Window"]);
+  expect(got.map((g) => g.label)).toEqual(["Door", "Window", "Opening"]);
   expect(got[1].ops[0]).toMatchObject({ op: "add_opening", id: "e1", kind: "window", start: [3500, 100], end: [4703, 100], wall: { handles: ["A"] } });
   expect(answersFor(finding(["a", "b"]), model, jambs(1500), [])).toEqual([]);
 });
 
-test("answers: a finding on an opening offers the other kind, or the wall without it; one with nothing drawn only ignore", () => {
+test("answers: a finding on an opening offers the other kinds, or the wall without it; one with nothing drawn only ignore", () => {
   const got = answersFor(finding([], [1400, 120]), model, [], []);
-  expect(got.map((g) => g.label)).toEqual(["Wall", "Window"]);
+  expect(got.map((g) => g.label)).toEqual(["Wall", "Window", "Opening"]);
   expect(applyOps(model, got[0].ops).openings).toEqual([]);
   expect(applyOps(model, got[1].ops).openings[0].kind).toBe("window");
+  expect(applyOps(model, got[2].ops).openings[0].kind).toBe("opening");
   expect(answersFor(finding(["gone"], [5000, 3000]), model, [], [])).toEqual([]);
   expect(answersFor(finding([]), model, [], [])).toEqual([]);
 });

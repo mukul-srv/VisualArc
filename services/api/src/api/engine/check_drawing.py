@@ -55,6 +55,10 @@ _OPENING_CODES = ("symbol_without_opening", "opening_type_differs", "opening_siz
                   "opening_place_unsure", "opening_edge_differs", "closed_stretch_in_wall", "opening_note_differs")
 
 
+def _a(kind: str) -> str:
+    return f"{'an' if kind == 'opening' else 'a'} {kind}"
+
+
 class _OutOfTime(Exception):
     pass
 
@@ -762,7 +766,7 @@ class _Run:
         self.openings: list[tuple[int, Span, object]] = []
         for o in self.floor.openings:
             if (i := index.get(o.wall_id)) is None:
-                self.add("opening_without_wall", f"The model has a {o.kind} that is in none of its walls.", o.span.start, o.sources)
+                self.add("opening_without_wall", f"The model has {_a(o.kind)} that is in none of its walls.", o.span.start, o.sources)
             else:
                 a, b = sorted(self.walls[i].to(p)[0] for p in (o.span.start, o.span.end))
                 self.openings.append((i, (a, b), o))
@@ -1153,15 +1157,15 @@ class _Run:
             at = self.walls[w].at(sum(span) / 2)
             by = self.edited(o, w, sum(span) / 2)
             if i not in got:
-                if not by & {"kind", "place"}:
+                if o.kind != "opening" and not by & {"kind", "place"}:  # an open passage has no symbol
                     self.add("opening_without_symbol", f"The model has a {o.kind} here, but the drawing shows only a gap.", at, o.sources)
                 continue
             j, p = got[i]
             s, width = found[j], span[1] - span[0]
             if s.kind != o.kind and "kind" not in by:
                 known = s.kind in ("door", "window")
-                self.add("opening_type_differs", f"The drawing shows a {s.kind} here, the model has a {o.kind}." if known else
-                         f"The drawing does not say whether this is a door or a window; the model has a {o.kind}.", at, s.refs)
+                self.add("opening_type_differs", f"The drawing shows a {s.kind} here, the model has {_a(o.kind)}." if known else
+                         f"The drawing does not say whether this is a door or a window; the model has {_a(o.kind)}.", at, s.refs)
             loose = max(self.c.opening_tol_mm, self.c.opening_tol_ratio * width) if s.swing else max(self.tol, self.c.symbol_gap_mm)
             # a frame on one side only moves the middle by half of what it takes from the width
             shift, wide = (loose / 2, loose) if s.swing else (loose, 2 * loose)

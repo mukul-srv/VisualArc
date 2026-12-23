@@ -273,16 +273,18 @@ def _parallel(p: Point2, q: Point2, slack: float) -> bool:
     return abs(p[1] - q[1]) <= slack < q[0] - p[0]
 
 
-def _swing_spans(h: Host, swings: Sequence[Swing], settings: Settings) -> list[tuple[Swing, float, float]]:
-    """(swing, hinge, closed end) along the host for each swing whose leaf closes along it."""
+def _swing_spans(h: Host, swings: Sequence[Swing], settings: Settings, far: bool = False) -> list[tuple[Swing, float, float]]:
+    """(swing, hinge, closed end) along the host for each swing whose leaf closes along it. `far`: also one hung a
+    little further off the wall, whose arc is drawn only as far as the wall and so ends short of closed."""
     out = []
-    reach = h.half + settings.symbol_reach_mm
     for a in swings:
+        reach = h.half + settings.symbol_reach_mm + (settings.block_rel_tolerance * a.radius if far else 0.0)
         c = h.local(a.centre)
         if abs(c[1]) > reach:
             continue
         for e in map(h.local, a.ends):
-            if abs(e[1]) <= reach and abs(e[1] - c[1]) <= a.radius * settings.block_rel_tolerance:
+            if (abs(e[1]) <= reach and abs(e[1] - c[1]) <= a.radius * settings.block_rel_tolerance
+                    or far and abs(e[1]) <= h.half + settings.role_face_tolerance_mm):
                 out.append((a, c[0], c[0] + math.copysign(a.radius, e[0] - c[0])))
     return out
 
@@ -443,7 +445,7 @@ def _framed(h: Host, lo: float, hi: float, near, walls: set[str], settings: Sett
 def _passage(h: Host, lo: float, hi: float, near, walls: set[str], settings: Settings) -> Found | None:
     """A gap with nothing in it but the wall's two edges, drawn on by lines that are no wall lines."""
     refs = _edges(h, lo, hi, near, walls, settings)
-    return Found("door", lo, hi, refs, "only the wall's two edges drawn on, as at an open passage") if refs else None
+    return Found("opening", lo, hi, refs, "only the wall's two edges drawn on, as at an open passage") if refs else None
 
 
 def _edges(h: Host, lo: float, hi: float, near, walls: set[str], settings: Settings) -> tuple[SourceRef, ...]:
@@ -471,8 +473,9 @@ def _fills(a: float, b: float, lo: float, hi: float, settings: Settings) -> bool
     return a >= lo - reach and b <= hi + reach and b - a >= (hi - lo) * (1 - 2 * settings.block_rel_tolerance)
 
 
-def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, spans, walls: set[str], settings: Settings) -> Found | None:
-    """What the symbol in a gap says it is. A swing says most; glass says more than bare jambs."""
+def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, spans, far, walls: set[str], settings: Settings) -> Found | None:
+    """What the symbol in a gap says it is. A swing says most; glass says more than bare jambs. `far`: the swings with
+    those a little further off the wall, which count only if they run from jamb to jamb."""
     width, reach = hi - lo, settings.symbol_reach_mm
     for a, b, arcs in spans:
         if _fills(a, b, lo, hi, settings):
@@ -480,7 +483,8 @@ def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, spans, walls: set[str]
     near = lines.near(h, lo - reach, hi + reach, reach)
     if _dashed(h, lo, hi, near, settings) and (found := _passage(h, lo, hi, near, walls, settings)):
         return found  # whatever line runs down its middle is the wall's axis, not glass
-    if panels := _panels(h, lo, hi, near, settings):
+    longest = settings.symbol_panel_share[1] * width  # a panel slid open ends well past the gap
+    if panels := _panels(h, lo, hi, lines.near(h, lo - longest, hi + longest, reach), settings):
         return Found("window" if _named_window(panels, settings) else "door", lo, hi, tuple(panels), "sliding panel")
     glass = _gap_glass(h, lo, hi, near, settings)
     if (sashes := _slider(h, lo, hi, near, settings)) and not _named_window(sashes, settings) and (
@@ -490,6 +494,8 @@ def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, spans, walls: set[str]
         return Found("window", lo, hi, tuple(glass), "lines from jamb to jamb")
     if leaf := _leaf(h, lo, hi, near, settings):
         return Found("door", lo, hi, tuple(leaf), "door leaf")
+    if arcs := next((x for a, b, x in far if abs(a - lo) <= reach and abs(b - hi) <= reach), None):
+        return Found("door", lo, hi, tuple(x.ref for x in arcs), "swing arc")
     return _framed(h, lo, hi, near, walls, settings) or _passage(h, lo, hi, near, walls, settings)
 
 
@@ -533,18 +539,19 @@ def read_symbols(
     swings = [a for a in swings if a.radius <= settings.door_leaf_mm[1]]
     for n, h in enumerate(every):
         spans = _paired(_swing_spans(h, swings, settings), h, settings)
+        far = _paired(_swing_spans(h, swings, settings, far=True), h, settings) if h.bridged else []
         gates = _swing_spans(h, large, settings)
         for lo, hi, o in h.bridged:
             wide = [(*sorted((s, e)), (a,)) for a, s, e in gates
                     if max(abs(min(s, e) - lo), abs(max(s, e) - hi)) <= settings.symbol_reach_mm]
-            if found := _in_gap(h, lo, hi, index, spans + wide, walls, settings):
+            if found := _in_gap(h, lo, hi, index, spans + wide, far, walls, settings):
                 placed.append((h, found, "gap"))
                 used |= {a for a in swings if a.ref in found.refs}
         for found in _beside(h, index, spans, settings):
             placed.append((h, found, "beside"))
             used |= {a for a in swings if a.ref in found.refs}
         for lo, hi in h.cut:
-            if found := _in_gap(h, *_jambs(h, lo, hi, index, walls, settings), index, spans, walls, settings):
+            if found := _in_gap(h, *_jambs(h, lo, hi, index, walls, settings), index, spans, [], walls, settings):
                 placed.append((h, replace(found, run=(lo, hi)), "corner"))
                 used |= {a for a in swings if a.ref in found.refs}
         for lo, hi in h.corners:

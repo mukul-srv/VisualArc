@@ -97,6 +97,7 @@ test("a door without swing data is not interactive and the reason is given; wind
   expect(whyNoToggle(door({ swing: null }), doors)).toMatch(/no swing arc/);
   expect(whyNoToggle(door({ kind: "window" }), doors)).toMatch(/Windows do not open/);
   expect(whyNoToggle(null, doors)).toBeNull();
+  expect(whyNoToggle(door({ kind: "opening", swing: null }), doors)).toBeNull(); // nothing to open, nothing to say
   const ok = buildDoors(modelWithLeaf().g);
   expect(whyNoToggle(door(), ok)).toBeNull();
   expect(doorFor(ok, "opening-003")).toBe(ok[0]);
