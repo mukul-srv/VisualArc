@@ -584,6 +584,7 @@ class Settings:
     # close doorways and broken wall lines; the smallest that encloses the name makes the room, if its area (m2)
     # is plausible. PROVISIONAL: round values.
     room_seed_closing_mm: tuple[float, ...] = (100.0, 200.0, 350.0, 450.0)
+    room_void_area_m2: float = 0.1  # a closed space this small with no text in it is a void in a wall, not a room
     room_seed_area_m2: tuple[float, float] = (2.0, 60.0)
     # A space as wide as the undrawn gap into it is the rest of a corridor when it is at least this many times longer than wide.
     room_corridor_ratio: float = 2.0

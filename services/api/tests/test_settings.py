@@ -115,6 +115,7 @@ def test_defaults_match_document_08():
         "complete_virtual_max_mm": 1500.0,
         "close_rooms_when_none": True,
         "room_seed_closing_mm": (100.0, 200.0, 350.0, 450.0),
+        "room_void_area_m2": 0.1,
         "room_seed_area_m2": (2.0, 60.0),
         "room_corridor_ratio": 2.0,
         "room_outline_share": 0.9,

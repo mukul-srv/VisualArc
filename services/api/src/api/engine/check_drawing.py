@@ -44,6 +44,7 @@ from api.engine.canonical.model import (
     SourceRef,
 )
 from api.engine.geometry2d.union import unary_union
+from api.engine.perceive.text import text_place
 from api.engine.settings import CHECK, DEFAULTS, CheckThresholds, Settings
 
 log = logging.getLogger(__name__)
@@ -530,22 +531,7 @@ class _Run:
             d.unread.append((kind, None, ref))
 
     def text(self, e, text: str, raw: str, ref: SourceRef) -> _Text:
-        """A text with the middle of the box it fills, from its height, letters and alignment."""
-        rows = raw.strip().split("\n")
-        if e.dxftype() == "MTEXT":
-            at, high, across, up = e.dxf.insert, e.dxf.char_height, (e.dxf.attachment_point - 1) % 3, (e.dxf.attachment_point - 1) // 3
-            wide = self.c.letter_ratio * high * max(map(len, rows))
-            turn = math.radians(e.get_rotation())
-            x, y = (1 - across) * wide / 2, (up - 1) * high * len(rows) / 2
-        else:
-            align, at, _ = e.get_placement()
-            high, turn = e.dxf.height, math.radians(e.dxf.rotation)
-            wide = self.c.letter_ratio * high * e.dxf.width * len(text)
-            x = 0.0 if "CENTER" in align.name or align.name == "MIDDLE" else -wide / 2 if "RIGHT" in align.name else wide / 2
-            y = 0.0 if "MIDDLE" in align.name else -high / 2 if "TOP" in align.name else high / 2
-        mid = (at[0] + x * math.cos(turn) - y * math.sin(turn), at[1] + x * math.sin(turn) + y * math.cos(turn), at[2] if len(at) > 2 else 0.0)
-        if e.dxftype() != "MTEXT":
-            at, mid = e.ocs().to_wcs(at), e.ocs().to_wcs(mid)
+        at, mid = text_place(e, text, raw)
         return _Text(text, self.mm(at), ref, self.mm(mid))
 
     def width(self, e) -> float:

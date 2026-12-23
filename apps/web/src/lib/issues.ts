@@ -232,7 +232,7 @@ const CATALOG: Record<string, Entry> = {
   room_name_ambiguous: { title: "Several labels in one room", help: "Every label that is a room's name was used, or else the first one (top to bottom, left to right). Remove the extras or map their layer to ignore." },
   room_name_defaulted: { title: "Room names assumed", help: "No text label was found inside these rooms, so numbered names were used. Add a TEXT or MTEXT label inside the room.", info: true },
   room_outline_open: { title: "Wall outline not closed", help: "Some wall ends are not joined to another wall, so no room closes through them. Join the walls in the drawing." },
-  room_region_unusable: { title: "Room region not usable", help: "A closed region could not be turned into one room because of free-standing wall pieces inside it." },
+  room_region_unusable: { title: "Room region not usable", help: "A closed region was not made a room: free-standing wall pieces cut it up, or it is too small to be one." },
   rooms_not_built: { title: "Rooms not built", help: "There are no walls, so text labels were not used as room names." },
   slab_hole_without_floor: { title: "Room without a floor outline", help: "An enclosed space has no closed polyline on the floor layer, so it got no floor slab (and no walking surface). Draw the floor outline, or ignore this for a courtyard." },
   slab_thickness_defaulted: { title: "Slab thickness assumed", help: "The drawing gives none, so the preset value was used. Set it under Parameters.", info: true },

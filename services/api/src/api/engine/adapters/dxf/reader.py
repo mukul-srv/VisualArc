@@ -138,6 +138,7 @@ from api.engine.perceive.reading import (
     read_drawing,
 )
 from api.engine.perceive.symbols import Hung, collect, door_pieces, hang, read_symbols
+from api.engine.perceive.text import text_place
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
 
@@ -1147,7 +1148,7 @@ def read_dxf(
                 tags.append(_ref(e))
             if text:
                 at = e.ocs().to_wcs(e.dxf.insert) if kind == "TEXT" else e.dxf.insert
-                labels.append(Label(text, mm(at), _ref(e)))
+                labels.append(Label(text, mm(at), _ref(e), mid=mm(text_place(e, text, drawn)[1])))
         floor_layer_seen |= layer in floor_layers
         if inferred_walls:
             if e.dxf.handle in auto.handles:  # taken as walls, or reported as noise
