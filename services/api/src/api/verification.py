@@ -82,7 +82,7 @@ def check_code(email: str, code: str, password_hash: Callable[[], str]) -> UserR
     with session() as db:
         row = db.get(EmailCodeRow, (email, "verify"), with_for_update=True)
         user = db.query(UserRow).filter(UserRow.email == email).one_or_none()
-        if row is None or user is None or row.expires_at < now or row.attempts >= MAX_ATTEMPTS:
+        if row is None or user is None or user.email_verified_at or row.expires_at < now or row.attempts >= MAX_ATTEMPTS:
             return None
         row.attempts += 1
         if not hmac.compare_digest(row.code_hash, _hash(email, code.strip())):

@@ -270,3 +270,13 @@ def test_reset_mail_says_reset_code(client, sent):
     _register(client, "rs@verify.example")
     client.post(f"{A}/reset/request", json={"email": "rs@verify.example"})
     assert "password reset code" in sent[-1][1] and "verification code" not in sent[-1][1].split("<")[0]
+
+
+def test_a_code_never_changes_the_password_of_a_verified_account(client, sent):
+    _register(client, "done@verify.example")
+    with session() as db:  # verified another way while the code is still live
+        db.execute(update(UserRow).where(UserRow.email == "done@verify.example").values(email_verified_at=datetime.now(UTC)))
+        db.commit()
+    body = {"email": "done@verify.example", "password": "another-long-password", "code": _code(sent)}
+    assert client.post(f"{A}/verify", json=body).status_code == 400
+    assert TestClient(app).post(f"{A}/login", json={**body, "password": PW}).status_code == 200
