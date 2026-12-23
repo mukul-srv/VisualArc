@@ -20,7 +20,7 @@ import ezdxf
 from ezdxf import bbox as ezbbox
 from ezdxf import units
 from ezdxf.math import Matrix44
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
@@ -1438,7 +1438,7 @@ def read_dxf(
             pts = [mm(p) for p in _wcs_xy(e)]
             if len(pts) > 3 and (shape := Polygon(pts)).is_valid:
                 by_layer.setdefault(e.dxf.layer, []).append(shape)
-    room_outlines = [v for v in by_layer.values() if len(v) > 1]
+    room_outlines = {k: v for k, v in by_layer.items() if len(v) > 1}
 
     def close_rooms(ps, juncs, segs, found=None):
         """(fills, virtual edges, their issues, the rooms with them, the rooms' issues): the gaps between wall ends closed,
@@ -1494,11 +1494,16 @@ def read_dxf(
                 gaps = open_passages(edges_, closed_, ps, lines, settings)
         while gaps:  # one that does not fit stays an open edge
             trial_ = [*segments, *(s for _, own, _ in gaps for s in own)], [*markers, *(m for m, _, _ in gaps)]
-            made = {id(o.marker) for o in resolve(*trial_)[1].openings}
-            if all(id(m) in made for m, _, _ in gaps):
+            got_ = [o.marker for o in resolve(*trial_)[1].openings]
+            made = {id(m) for m in got_}
+            fits = [g for g in gaps if id(g[0]) in made]
+            lost_ = [box(*o.marker.rect) for o in read_once.openings if o.marker not in got_]
+            if fits and lost_:  # nor may one take the place of a door or window
+                fits.remove(min(fits, key=lambda g: box(*g[0].rect).distance(lost_[0])))
+            if len(fits) == len(gaps):
                 segments, markers = trial_
                 break
-            gaps = [g for g in gaps if id(g[0]) in made]
+            gaps = fits
         for m, own, across in gaps:
             added |= {s.handle for s in own if across}
             x0, y0, x1, y1 = m.rect

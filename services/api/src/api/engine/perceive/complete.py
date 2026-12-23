@@ -8,13 +8,13 @@ from collections.abc import Sequence
 
 from shapely import STRtree, set_precision
 from shapely.geometry import Point, Polygon, box
-from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue
 from api.engine.conventions import known_roles, layer_hint_role
 from api.engine.geometry2d.openings import Marker
 from api.engine.geometry2d.rooms import RoomPiece, free_ends
+from api.engine.geometry2d.union import unary_union
 from api.engine.geometry2d.walls import (
     JunctionPiece,
     PairedWall,
@@ -381,6 +381,7 @@ def complete(
             elif lean(t) or lean(w):  # up to the leaning face itself: a level end would leave a sliver open there
                 shape = _strip(i, end - out * w.thickness * lean(w), end + out * (gap + t.thickness / 2), c, w.thickness).difference(
                     unary_union([w.rect(), t.rect()]))
+                shape = set_precision(shape, tol * 1000)  # as above: noise beside a corner makes its ring cross itself
                 shape = max(getattr(shape, "geoms", [shape]), key=lambda g: g.area)
             virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}", _ring(shape), ids))
             closed.append((w, t))

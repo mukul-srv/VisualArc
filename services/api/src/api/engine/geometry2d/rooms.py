@@ -8,15 +8,16 @@ Openings do not split walls, so doors and windows never open a room.
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations, pairwise
 
 from shapely import STRtree, union_all
 from shapely.geometry import LineString, Point, Polygon, box
-from shapely.ops import linemerge, polygonize, unary_union
+from shapely.ops import linemerge, polygonize
 
 from api.engine.canonical.model import Issue, Point2, SourceRef
+from api.engine.geometry2d.union import unary_union
 from api.engine.geometry2d.walls import (
     JunctionPiece,
     PairedWall,
@@ -28,6 +29,8 @@ from api.engine.settings import CHECK, DEFAULTS, Settings
 
 _OPENING_WORDS = re.compile(r"\b(door|doors|window|windows|sliding|dr|wd)\b", re.IGNORECASE)
 _WORD = re.compile(r"[^\W\d_]{3}")  # a name, not a size or an area
+_ROOM_WORD = re.compile(r"\b(" + "|".join(map(re.escape, {*DEFAULTS.room_words, *CHECK.room_words})) + r")\b", re.IGNORECASE)
+_AREA = re.compile(r"\d\s*(?:[mм][2²]|qm\b|sq\.?\s*(?:m|ft)\b)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -138,17 +141,43 @@ def _seeded(union, regions: list[Polygon], labels: list[Label], settings: Settin
     return out
 
 
-def _split_by_outlines(region: Polygon, layers: Sequence[Sequence[Polygon]], settings: Settings) -> list[Polygon]:
+def _own_outlines(region: Polygon, outlines: Sequence[Polygon], tree: STRtree, settings: Settings) -> list[Polygon]:
+    """The outlines of one layer that lie in a region and are as large as a room."""
+    near = (outlines[i] for i in sorted(tree.query(region, predicate="intersects")))
+    return [o for o in near if o.area >= settings.room_seed_area_m2[0] * 1e6
+            and o.intersection(region).area >= settings.room_outline_share * o.area]
+
+
+def _traces_rooms(regions: Sequence[Polygon], outlines: Sequence[Polygon], tree: STRtree, settings: Settings) -> bool:
+    """Whether a layer outlines most of these rooms, each as a whole: then what it draws are rooms, not rugs or tiles."""
+    share, rooms = settings.room_outline_share, [g for g in regions if g.area >= settings.room_seed_area_m2[0] * 1e6]
+    traced = sum(any(outlines[i].intersection(g).area >= share * max(g.area, outlines[i].area)
+                     for i in tree.query(g, predicate="intersects")) for g in rooms)
+    return traced >= settings.room_outline_rooms_min and 2 * traced >= len(rooms)
+
+
+def _split_by_outlines(region: Polygon, layers: Mapping[str, tuple[Sequence[Polygon], STRtree]], others: Sequence[Polygon],
+                       labels: Sequence[Label], settings: Settings) -> list[Polygon]:
     """The parts of a region that the drawing outlines as rooms: outlines of one layer that lie side by side and together
-    fill it. It is cut along the edges they share; what no outline covers (a niche) stays with the part it borders most."""
+    fill it. It is cut along the edges they share; what no outline covers (a niche) stays with the part it borders most.
+    Floor finishes, ceilings and rugs lie side by side too, so something must say that these are rooms: a room name or an
+    area in each, the other rooms (`others`) traced on the same layer, or a layer of areas where nothing in the region is named."""
     slack, share = settings.role_face_tolerance_mm, settings.room_outline_share
-    for outlines in layers:
-        own = [o for o in outlines if o.area >= settings.room_seed_area_m2[0] * 1e6 and o.intersection(region).area >= share * o.area]
-        if (len(own) < 2 or unary_union(own).intersection(region).area < share * region.area
-                or any(a.intersection(b).area > slack * a.length for a, b in combinations(own, 2))):
+    inside = [x for x in labels if region.covers(Point(x.point))]
+    said = [Point(x.point) for x in inside if _ROOM_WORD.search(x.text) or _AREA.search(x.text)]
+    for layer, (outlines, tree) in layers.items():
+        own = _own_outlines(region, outlines, tree, settings)
+        if len(own) < 2 or not (all(any(o.contains(p) for p in said) for o in own)
+                                or not inside and any(w.startswith(settings.room_outline_words) for w in re.split(r"[\W\d_]+", layer.upper()))
+                                or _traces_rooms(others, outlines, tree, settings)):
+            continue
+        near = STRtree(own)
+        pairs = [(own[i], own[j]) for i, j in sorted(map(tuple, near.query(own, predicate="dwithin", distance=slack).T.tolist())) if i < j]
+        if (unary_union(own).intersection(region).area < share * region.area
+                or any(a.intersection(b).area > slack * a.length for a, b in pairs)):
             continue
         cuts = []
-        for a, b in combinations(own, 2):
+        for a, b in pairs:
             edge = a.exterior.intersection(b.buffer(slack))
             shared = [g for g in getattr(edge, "geoms", [edge]) if g.geom_type == "LineString" and not g.is_empty]
             merged = linemerge(shared) if shared else LineString()
@@ -156,29 +185,30 @@ def _split_by_outlines(region: Polygon, layers: Sequence[Sequence[Polygon]], set
                 if line.length <= settings.wall_thickness_max_mm:
                     continue
                 pts = list(line.coords)
-                while math.dist(*pts[:2]) <= 2 * slack:  # the reach of the slack round a corner
-                    pts.pop(0)
-                while math.dist(*pts[-2:]) <= 2 * slack:
-                    pts.pop()
-                for end, (p, q) in ((0, pts[:2]), (len(pts), pts[:-3:-1])):  # an outline may stop short of the wall
+                for _ in range(2):  # both ends: the reach of the slack round a corner; a curve may have points as close
+                    tip = pts[0]
+                    while len(pts) > 2 and math.dist(tip, pts[1]) <= 2 * slack:
+                        pts.pop(0)
+                    (p, q) = pts[:2]  # an outline may stop short of the wall
                     d = settings.complete_snap_mm / math.dist(p, q)
-                    pts.insert(end, (p[0] + (p[0] - q[0]) * d, p[1] + (p[1] - q[1]) * d))
+                    pts.insert(0, (p[0] + (p[0] - q[0]) * d, p[1] + (p[1] - q[1]) * d))
+                    pts.reverse()
                 cuts.append(LineString(pts))
         parts: list[list[Polygon]] = [[] for _ in own]
         rest = []
         for f in polygonize(unary_union([region.boundary, *cuts])):
             if not region.covers(f.representative_point()):
                 continue
-            inside = [f.intersection(o).area for o in own]
-            (parts[inside.index(max(inside))] if max(inside) >= f.area / 2 else rest).append(f)
+            size, at = max(((f.intersection(own[i]).area, -i) for i in near.query(f).tolist()), default=(0.0, 0))
+            (parts[-at] if size >= f.area / 2 else rest).append(f)
         if not all(parts):
             continue
         rooms = []
         for p in parts:  # an outline that runs on through a wall cuts a bit off the space behind it
             whole = unary_union(p)
-            first, *others = sorted(getattr(whole, "geoms", [whole]), key=lambda g: -g.area)
+            first, *more = sorted(getattr(whole, "geoms", [whole]), key=lambda g: -g.area)
             rooms.append(first)
-            rest += others
+            rest += more
         for f in rest:
             border = [f.intersection(g).length for g in rooms]
             rooms[border.index(max(border))] = unary_union([rooms[border.index(max(border))], f])
@@ -194,7 +224,7 @@ def find_rooms(
     settings: Settings = DEFAULTS,
     lines: Sequence[tuple[Point2, Point2]] = (),  # wall-like lines that made no wall: they still bar a seeded room
     closing: Sequence[tuple[Point2, Point2]] = (),  # see free_ends
-    outlines: Sequence[Sequence[Polygon]] = (),  # the closed outlines drawn on each layer that holds no wall
+    outlines: Mapping[str, Sequence[Polygon]] | None = None,  # layer -> the closed outlines on it, where it holds no wall
 ) -> tuple[list[RoomPiece], list[Issue]]:
     tol = settings.tolerance_mm
     parts = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
@@ -202,7 +232,7 @@ def find_rooms(
     # join, and give the same back to every closed region below. Orthogonal drawings need no buffer (eps = 0), but
     # rescaled ones (metres x 1000) leave abutting pieces ~1e-11 mm apart: snap to a tol grid so they touch
     eps = tol * 1000 if any(w.start[0] != w.end[0] and w.start[1] != w.end[1] for w in walls) else 0.0
-    union = union_all([p.buffer(eps, join_style="mitre") for p in parts]) if eps else union_all(parts, grid_size=tol)
+    union = unary_union([p.buffer(eps, join_style="mitre") for p in parts]) if eps else union_all(parts, grid_size=tol)
     polys = [g for g in getattr(union, "geoms", [union]) if isinstance(g, Polygon)]
     regions: list[Polygon] = []
     issues: list[Issue] = []
@@ -229,15 +259,18 @@ def find_rooms(
                     message=f"closed region {x0:.1f},{y0:.1f}..{x1:.1f},{y1:.1f} holds "
                     f"{len(islands)} free-standing wall piece(s); their area is excluded from the room",
                 ))
-            parts = _split_by_outlines(region, outlines, settings)
-            if len(parts) > 1:
-                x0, y0, x1, y1 = hole.bounds
-                issues.append(Issue(
-                    code="room_split_by_outlines", severity="warning",
-                    message=f"closed region {x0:.1f},{y0:.1f}..{x1:.1f},{y1:.1f} has no wall inside, but the drawing outlines "
-                    f"{len(parts)} rooms in it; it was split along the edges they share (inferred, no wall was built there)",
-                ))
-            regions += parts
+            regions.append(region)
+    layers = {k: (v, STRtree(v)) for k, v in (outlines or {}).items()}
+    for region in regions[:] if layers else ():
+        cut = _split_by_outlines(region, layers, [g for g in regions if g is not region], labels, settings)
+        if len(cut) > 1:
+            x0, y0, x1, y1 = region.bounds
+            issues.append(Issue(
+                code="room_split_by_outlines", severity="warning",
+                message=f"closed region {x0:.1f},{y0:.1f}..{x1:.1f},{y1:.1f} has no wall inside, but the drawing outlines "
+                f"{len(cut)} rooms in it; it was split along the edges they share (inferred, no wall was built there)",
+            ))
+            regions = [g for g in regions if g is not region] + cut
     seeded = _seeded(union, regions, [x for x in labels if x.inferred], settings, lines)
     regions += [g for g, _ in seeded]
     regions.sort(key=lambda g: (g.bounds[1], g.bounds[0]))
