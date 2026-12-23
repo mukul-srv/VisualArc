@@ -468,8 +468,9 @@ def _panels(h: Host, lo: float, hi: float, near, settings: Settings) -> list[tup
     return [(p[0], q[0], within, ref) for p, q, ref in flat if (within := panel(p, q)) is not None]
 
 
-def _leaf(h: Host, lo: float, hi: float, near, settings: Settings) -> list[SourceRef]:
-    """A line as long as the gap that starts at one of its ends and leaves the wall: an open leaf with no swing drawn."""
+def _leaf(h: Host, lo: float, hi: float, near, settings: Settings) -> list[tuple[SourceRef, bool, bool]]:
+    """A line as long as the gap that starts at one of its ends and leaves the wall: an open leaf with no swing drawn.
+    Each with whether it starts at `lo`, and whether it stands to the left of the wall's direction."""
     reach, rel = settings.symbol_reach_mm, settings.block_rel_tolerance
     out = []
     for s, a, b in near:
@@ -477,8 +478,8 @@ def _leaf(h: Host, lo: float, hi: float, near, settings: Settings) -> list[Sourc
             if (abs(math.dist(p, q) - (hi - lo)) <= rel * (hi - lo) and min(abs(p[0] - lo), abs(p[0] - hi)) <= reach / 2
                     and h.half - reach <= abs(p[1]) <= h.half + reach / 2 and abs(q[1]) >= h.half + (hi - lo) / 3
                     and lo - reach <= q[0] <= hi + reach):
-                out.append((s, a, b))
-    return [s.ref for s, *_ in out] if len(out) >= 2 else []  # a leaf has two sides; one line is any line
+                out.append((s.ref, abs(p[0] - lo) < abs(p[0] - hi), q[1] > 0))
+    return out if len(out) >= 2 else []  # a leaf has two sides; one line is any line
 
 
 def _rects(h: Host, near, slack: float) -> Iterable[tuple[float, float, float, float]]:
@@ -664,7 +665,7 @@ def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, arcs: tuple[Swing, ...
     if glass:
         return Found("window", lo, hi, tuple(glass), "lines from jamb to jamb")
     if leaf := _leaf(h, lo, hi, near, settings):
-        return Found("door", lo, hi, tuple(leaf), "door leaf")
+        return Found("door", lo, hi, tuple(ref for ref, *_ in leaf), "door leaf")
     if arcs := next((x for a, b, x in far if abs(a - lo) <= reach and abs(b - hi) <= reach), None):
         return Found("door", lo, hi, tuple(x.ref for x in arcs), "swing arc", arcs)
     return _framed(h, lo, hi, near, walls, settings) or _passage(h, lo, hi, near, walls, settings)
@@ -821,6 +822,70 @@ def read_symbols(
 _WHERE = {"gap": "in a wall gap", "beside": "in what a marker leaves free of its wall gap", "corner": "between the end of a wall and the wall across it, up to which it was run on",
           "facing": "between two walls that face each other over one wall's thickness; the wall between them was added",
           "wall": "on a wall that runs through"}
+
+
+@dataclass(frozen=True)
+class Hung:
+    """How a door hangs in its opening: at which end, and to which side of start -> end (y up) it opens."""
+    hinge: str
+    side: str
+    second: float | None  # of a double door: the share of the width its other, smaller leaf takes
+    ref: SourceRef
+
+
+def hang(doors: Sequence[tuple[Point2, Point2, float]], lines: Sequence[Segment], swings: Sequence[Swing], walls: set[str],
+         settings: Settings) -> list[Hung | str | None]:
+    """How each door (the ends of its opening, half its wall's thickness) opens, from the swing arcs that fill the
+    opening or else from an open leaf. None: nothing drawn that says it; "several": what is drawn says more than one
+    way. `walls`: the handles of the wall lines, which are no leaf."""
+    index, reach, face = _Lines(lines), settings.symbol_reach_mm, settings.role_face_tolerance_mm
+    frames, claims = [], []
+    for i, (start, end, half) in enumerate(doors):
+        width = math.dist(start, end)
+        h = Host(start, ((end[0] - start[0]) / width, (end[1] - start[1]) / width), half)
+        frames.append((h, width))
+        spans = [s for s in _swing_spans(h, swings, settings, far=True) if all(-reach <= x <= width + reach for x in s[1:])]
+        fits = [p for p in _paired(spans, h, settings) if _fills(*p[:2], 0, width, settings)]
+        if not fits:  # drawn as a door and hung exactly on a jamb: also beside a fixed part
+            fits = [(*sorted(s[1:]), s[:1]) for s in spans if s[0].role == "door" and min(abs(s[1]), abs(s[1] - width)) <= face
+                    and abs(abs(h.local(s[0].centre)[1]) - half) <= face]
+        double = {a for *_, arcs in fits if len(arcs) == 2 for a in arcs}
+        for lo, hi, arcs in fits:
+            off = max(abs(h.local(a.centre)[1]) - half for a in arcs)
+            rests = _shuts_elsewhere(h, arcs, min(lo, 0), max(hi, width), index, settings)
+            if len(arcs) == 1 and arcs[0] in double or rests and off > face:
+                continue
+            claims.append((rests, abs(lo) + abs(hi - width) + max(off, 0), i, arcs))
+    claims.sort(key=lambda c: c[:3])
+    owner: dict[Swing, int | None] = {}  # one arc is one leaf: it goes to the door it fits best
+    for rests, _, i, arcs in claims:
+        for a in arcs:
+            first = next(c for c in claims if a in c[3])
+            (ux, uy), (vx, vy) = frames[first[2]][0].along, frames[i][0].along
+            if first[0] == rests and abs(ux * vy - uy * vx) > settings.block_rel_tolerance:
+                owner[a] = None  # an arc in a corner fits a door in either wall, and no leaf tells which
+            owner.setdefault(a, first[2])
+    out: list[Hung | str | None] = []
+    for i, (h, width) in enumerate(frames):
+        mine = [c for c in claims if c[2] == i and all(owner[a] == i for a in c[3])]
+        ways: dict[tuple, Hung] = {}
+        for *_, arcs in (c for c in mine if c[0] == mine[0][0]):  # a leaf at rest along the wall only if none stands open
+            side = "left" if _side(h, arcs[0]) else "right"
+            if len(arcs) == 2:
+                (a, b) = arcs
+                wide, less = (a, b) if a.radius >= b.radius - face else (b, a)
+                share = round(min(0.5, less.radius / (a.radius + b.radius)), 3)
+                ways.setdefault((side, "both"), Hung("start" if wide is a else "end", side, share, wide.ref))
+            else:
+                hinge = "start" if h.local(arcs[0].centre)[0] < width / 2 else "end"
+                ways.setdefault((side, hinge), Hung(hinge, side, None, arcs[0].ref))
+        if not mine:
+            near = [n for n in index.near(h, -face, width + face, reach) if n[0].handle not in walls]
+            for ref, low, left in _leaf(h, 0, width, near, settings):
+                hinge, side = "start" if low else "end", "left" if left else "right"
+                ways.setdefault((side, hinge), Hung(hinge, side, None, ref))
+        out.append(next(iter(ways.values())) if len(ways) == 1 else "several" if ways else None)
+    return out
 
 
 def _notes(kept, unsure: list[SourceRef], unlike: list[SourceRef], alike: list[SourceRef], loose: list[Swing], index: _Lines,

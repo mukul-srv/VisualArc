@@ -75,10 +75,23 @@ def _slab_box(axis: int, a0, a1, n0, n1, z0, z1) -> trimesh.Trimesh:
     return trimesh.creation.box(bounds=[lo, hi])
 
 
+def panels(o: Opening) -> dict[str, tuple[float, float]]:
+    """The panel(s) of an opening with a detail: name -> its two ends in mm from the span's lower end. A double door has
+    its `leaf` at the hinge and a `leaf-2` at the other end."""
+    fw, (s, e) = o.detail.frame_width.value, (o.span.start, o.span.end)
+    lo, hi = fw, math.dist(s, e) - fw
+    if not (o.swing and o.swing.second_leaf):
+        return {o.detail.panel: (lo, hi)}
+    axis = _axis(o.span)
+    low = (o.swing.hinge == "start") == (axis is None or s[axis] <= e[axis])  # the hinge is at the lower end
+    cut = lo + (hi - lo) * (1 - o.swing.second_leaf if low else o.swing.second_leaf)
+    return {"leaf": (lo, cut) if low else (cut, hi), "leaf-2": (cut, hi) if low else (lo, cut)}
+
+
 def build_opening_parts(
     floor: Floor, insets: dict[str, tuple[float, int]] | None = None
 ) -> dict[str, tuple[str, Opening, trimesh.Trimesh]]:
-    """Medium detail per opening with a `detail`: `<id>-frame` and `<id>-leaf` / `<id>-glass`
+    """Medium detail per opening with a `detail`: `<id>-frame` and `<id>-leaf` (+ `-leaf-2`) / `<id>-glass`
     (id -> (part, opening, mesh)). The panel is drawn closed, centred in the wall. `insets` (facade:
     opening id -> (depth, +1/-1 = outward is the +/- across-wall direction)) sets that opening's frame
     and panel back from the exterior face by `depth`, flush with the interior face."""
@@ -118,8 +131,8 @@ def build_opening_parts(
         if not door:
             frame.append(box(a0 + fw, a1 - fw, s, s + fw))
         out[f"{o.id}-frame"] = ("frame", o, trimesh.util.concatenate(frame))
-        out[f"{o.id}-{d.panel}"] = (
-            d.panel, o, box(a0 + fw, a1 - fw, s if door else s + fw, top - fw, pt))
+        for name, (x0, x1) in panels(o).items():
+            out[f"{o.id}-{name}"] = (d.panel, o, box(a0 + x0, a0 + x1, s if door else s + fw, top - fw, pt))
     return out
 
 

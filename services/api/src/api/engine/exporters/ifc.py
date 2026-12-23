@@ -175,6 +175,8 @@ class _Builder:
                 if o.swing:
                     props["swing_hinge"] = o.swing.hinge
                     props["swing_opens_toward" if o.swing.opens_toward else "swing_side"] = o.swing.opens_toward or o.swing.side
+                    if o.swing.second_leaf:
+                        props["swing_second_leaf"] = o.swing.second_leaf
                 e = self.new(storey, "IfcDoor" if o.kind == "door" else "IfcWindow", o.id,
                              [self.extrude(line.buffer(thick / 2, cap_style="flat"), zs, o.height.value)],
                              props, o.kind.upper())

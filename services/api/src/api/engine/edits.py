@@ -141,6 +141,7 @@ class OpSwing(_M):
 
     hinge: Literal["start", "end"]
     side: Literal["left", "right"]
+    second_leaf: Annotated[float | None, Field(gt=0, le=0.5, allow_inf_nan=False)] = None  # as in the model's Swing
 
 
 class _Dims(_M):
@@ -961,18 +962,23 @@ def apply_geometry_edits(
 def user_swing(op, span: tuple[Pt, Pt], settings: Settings = DEFAULTS) -> Swing:
     """The swing an edit sets on the opening it made (`span` = the built opening's span, start -> end). The op's hinge
     and side are read against the op's own start -> end (a drag can run either way), so a reversed op is mapped."""
+    return swing_on(span, (op.start, op.end), op.swing.hinge, op.swing.side, op.swing.second_leaf, "user_provided", _ref(op.id), settings)
+
+
+def swing_on(span: tuple[Pt, Pt], run: tuple[Pt, Pt], hinge: str, side: str, second: float | None, provenance: str,
+             source: SourceRef, settings: Settings = DEFAULTS) -> Swing:
+    """The swing of the opening over `span`, from a hinge and a side that are said against the direction of `run`."""
     (sx, sy), (ex, ey) = span
-    flip = (op.end[0] - op.start[0]) * (ex - sx) + (op.end[1] - op.start[1]) * (ey - sy) < 0
-    hinge = {"start": "end", "end": "start"}[op.swing.hinge] if flip else op.swing.hinge
-    side = {"left": "right", "right": "left"}[op.swing.side] if flip else op.swing.side
+    if (run[1][0] - run[0][0]) * (ex - sx) + (run[1][1] - run[0][1]) * (ey - sy) < 0:
+        hinge = {"start": "end", "end": "start"}[hinge]
+        side = {"left": "right", "right": "left"}[side]
     sign = 1 if side == "left" else -1
     lx, ly = -(ey - sy) * sign, (ex - sx) * sign  # the side's direction, perpendicular to the span
     toward = None
     if _axis(span[0], span[1], settings.edit_match_tolerance_mm):  # axis host: the enum names the side
         toward = f"{'+' if lx + ly > 0 else '-'}{'x' if abs(lx) > abs(ly) else 'y'}"
     return Swing(
-        hinge=hinge, opens_toward=toward, side=None if toward else side,
-        provenance="user_provided", source=_ref(op.id),
+        hinge=hinge, opens_toward=toward, side=None if toward else side, second_leaf=second, provenance=provenance, source=source,
     )
 
 
