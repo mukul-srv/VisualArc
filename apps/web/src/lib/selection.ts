@@ -179,10 +179,10 @@ const metres = (v: number) => `${Number(v.toFixed(3))} m`;
 const ENTRANCE_WHY = "The entrance is the exterior ground-floor door on the longest outside wall. We chose it; it is not drawn.";
 const FACADE_WHY: Record<string, string> = { step: ENTRANCE_WHY, canopy: ENTRANCE_WHY, post: ENTRANCE_WHY };
 
-/** `size` (metres, measured from the part's mesh by the viewer): height, and how far it sticks out of the wall. */
-const heading = (ud: ElementUserData) =>
+const heading = (ud: ElementData) =>
   ud.direction ? ud.direction + (ud.turn ? `, turned ${ud.turn.toFixed(1)}°` : "") : "not set (no usable arrow line)";
 
+/** `size` (metres, measured from the part's mesh by the viewer): height, and how far it sticks out of the wall. */
 export function describeElement(ud: ElementData, size?: { height: number; projection?: number }, floorName?: string): Panel {
   const where: Row[] = ud.floor_id ? [{ label: "Floor", value: ud.floor_id }] : [];
   if (ud.type === "column") {
