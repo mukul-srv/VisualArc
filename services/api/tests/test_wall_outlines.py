@@ -6,6 +6,8 @@ from dataclasses import replace
 from itertools import pairwise
 
 import pytest
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 from api.engine.geometry2d.rooms import find_rooms
 from api.engine.geometry2d.walls import (
@@ -186,3 +188,33 @@ def test_a_short_stub_in_a_t_is_one_wall_with_its_corner():
     walls = _walls(_outline("T", *points))
     assert [w for w in walls if min(w[0][1], w[1][1]) < 250] == [((550, 150), (550, 250), 150)]  # along its own axis
     assert not [w for w in walls if w[0][1] == w[1][1] and w[2] > 150]  # and no second wall across it
+
+
+@pytest.mark.parametrize("lean", [0, 0.03])
+@pytest.mark.parametrize("degrees", [0, 37])
+def test_a_closet_drawn_inside_the_outline_of_its_walls_is_a_space(degrees, lean):
+    # the outline runs on past the closet as a wall 240 thick, up and to the right
+    walls_drawn = _outline("A", (0, 0), (6000, 0), (6000, 240), (2280, 240), (2280, 914), (240, 914), (240, 4000), (0, 4000))
+    drawn = [*walls_drawn, *_box("B", 240, 240, 2040, 674)]
+    drawn = [replace(s, start=(s.start[0] + lean * s.start[1], s.start[1]), end=(s.end[0] + lean * s.end[1], s.end[1])) for s in drawn]
+    segments = _turned(drawn, degrees)
+    walls, _ = _read(segments)
+    assert walls and all(abs(w.thickness - 240) < 1 for w in walls)
+    rooms, _ = find_rooms(walls, find_junctions(segments, walls)[0], [], DEFAULTS)
+    assert [round(r.area / 1e6, 2) for r in rooms] == [0.78]
+
+
+def test_a_closet_that_its_walls_only_graze_leaves_their_corners_filled():
+    # one face of the closet leans by a mm, so the wall along it, read straight, reaches a hair into the closet
+    drawn = [*_outline("A", (0, 0), (6000, 0), (6000, 240), (2280, 240), (2280, 914), (240, 914), (240, 4000), (0, 4000)),
+             *_outline("B", (240, 240), (2040, 241), (2040, 673), (240, 674))]
+    segments = _turned(drawn, 37)
+    walls, _ = _read(segments)
+    solid = unary_union([*(w.rect() for w in walls), *(Polygon(j.polygon) for j in find_junctions(segments, walls)[0])])
+    outline, closet = (Polygon([s.start for s in segments if s.handle == h]) for h in "AB")
+    assert outline.difference(closet).difference(solid).area < 1000 and solid.intersection(closet).area < 1000
+
+
+def test_a_core_drawn_inside_one_thick_wall_is_no_space():
+    walls = _walls([*_box("A", 0, 0, 5000, 400), *_box("B", 100, 100, 4900, 300)])
+    assert ((0, 200), (5000, 200), 400) in walls and not [w for w in walls if w[2] == 100]

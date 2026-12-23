@@ -285,6 +285,15 @@ def _merge_overlaps(axial: list[_Axial], tol: float, across_layers: bool = False
             i < len(by_line)
             and by_line[i].axis == first.axis
             and layer(by_line[i]) == layer(first)
+    for i, (_, ring) in enumerate(found):
+        # a closet drawn as an outline inside the outline of the walls round it is a hole in them, and shares their faces
+        inner = [j for j in (int(j) for j in tree.query(ring, predicate="contains_properly")) if root(j) != root(i)]
+        left = ring.difference(unary_union([found[j][1] for j in inner])) if inner else ring
+        width = 2 * left.area / left.length
+        for j in inner if width >= settings.wall_thickness_min_mm - tol else ():
+            # narrower, it may be the core drawn inside one thick wall
+            if _outline_width(found[j][1]) + 2 * width > settings.wall_thickness_max_mm + tol:
+                first[max(root(i), root(j))] = min(root(i), root(j))
             and abs(by_line[i].c - first.c) <= tol
             and by_line[i].lo < hi - tol
         ):
@@ -1058,7 +1067,7 @@ def find_junctions(
     sliver = settings.wall_thickness_min_mm / 4
     for f in faces:
         over = f.intersection(covered)
-        if over.area <= touch:
+        if over.area <= touch or diagonal and over.buffer(-sliver).is_empty:  # a space that walls which lean only graze
             continue
         solid = over.area > f.area / 2  # the outline of the walls themselves: all it encloses is wall
         for g in _polygons(f.difference(covered)):
