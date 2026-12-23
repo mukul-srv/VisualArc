@@ -240,6 +240,9 @@ class CheckThresholds:
     annex_drawn: float = 0.75  # of its outline is drawn; the rest are doors
     drawn_share: float = 0.4  # of the outline of a pier in a corner is drawn, the rest is wall
     stair_max_mm: float = 1500.0  # width of a flight
+    # Words in a flight that say which way its arrow points
+    up_words: tuple[str, ...] = ("UP", "AUF", "SUBE", "SOBE")
+    down_words: tuple[str, ...] = ("DN", "DOWN", "AB", "BAJA", "DESCE")
     sheet_share: float = 0.75  # the plan's own part of the sheet; the rest is a title table
     # In the sweep of a door or at the sill of a window
     leaf_max_mm: float = 70.0  # a leaf or a frame is thinner than this, a wall is thicker

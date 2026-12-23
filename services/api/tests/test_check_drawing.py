@@ -1779,3 +1779,67 @@ def test_a_crowded_spot_does_not_break_the_time_budget(read, monkeypatch, draw):
     monkeypatch.setattr(reader, "check_drawing", timed)
     assert read(doc).check.status != "checked"
     assert max(spent) < 5  # one step that nothing can stop may still run on for a moment
+
+
+# ---- a partition with a doorway on a layer of things or notes --------------------------------------------------------
+@pytest.mark.parametrize(("layer", "pieces", "faces"), [
+    ("A-FURN", [(200, 2000), (3300, 4800)], 2),
+    ("KITCHEN", [(200, 700), (700, 1300), (1300, 2000), (3000, 3600), (3600, 4200), (4200, 4800)], 2),
+    ("NOTES", [(200, 700), (700, 1300), (1300, 2000), (3000, 3600), (3600, 4200), (4200, 4800)], 2),
+    ("A-FURN", [(200, 2000), (2900, 4800)], 1),
+    ("NOTES", [(200, 2000), (2900, 4800)], 1),
+])
+def test_a_partition_drawn_in_pieces_is_still_a_partition(read, layer, pieces, faces):
+    doc = _draw(labels=("", "BEDROOM"))
+    for x in (2000, 2100)[:faces]:
+        for a, b in pieces:
+            _line(doc, (x, a), (x, b), layer)
+    p = read(doc)
+    assert p.check.status == "to_check" and _near(p, "wall_like_lines_unread", 2050, 2500, 2700), p.check.findings
+
+
+def test_things_in_line_on_both_sides_of_a_wall_are_no_partition(read):
+    doc = _draw()
+    for x in (3000, 4300):  # a shelf at each side of the inner wall, their faces in line
+        for y in (400, 520):
+            _line(doc, (x, y), (x + 800, y), "A-FURN")
+    assert read(doc).check.status == "checked"
+
+
+# ---- stairs ----------------------------------------------------------------------------------------------------------
+def _stair(steps=16, tip=None, text=None, turned=False):
+    doc = _draw(door=(4000, 4800), window=(500, 1500), labels=("", "BEDROOM"))
+    m, (x, y, w, n) = doc.modelspace(), (300, 300, 900, 4480)
+    m.add_lwpolyline([(x, y), (x + w, y), (x + w, y + n), (x, y + n)], close=True, dxfattribs={"layer": "A-FLOR-STRS"})
+    a, b = (x + w / 2, y + 100), (x + w / 2, y + n - 100)
+    m.add_line(*((b, a) if turned else (a, b)), dxfattribs={"layer": "A-FLOR-STRS"})
+    for i in range(1, steps):
+        _line(doc, (x, y + n / steps * i), (x + w, y + n / steps * i), "A-FLOR-STRS-TRED")
+    if tip:
+        end, back = (b, -150) if tip == "top" else (a, 150)
+        for side in (80, -80):
+            _line(doc, end, (end[0] + side, end[1] + back), "A-FLOR-IDEN")
+    if text:
+        m.add_text(text, height=120, dxfattribs={"layer": "A-FLOR-IDEN"}).set_placement((x + 100, y + n / 2))
+    return doc
+
+
+@pytest.mark.parametrize(("change", "code"), [
+    ({}, None), ({"steps": 15}, None), ({"steps": 0}, None), ({"tip": "top"}, None), ({"tip": "top", "text": "UP"}, None),
+    ({"tip": "bottom", "text": "DN"}, None),  # drawn from the floor above
+    ({"tip": "bottom", "text": "UP / DN"}, None),  # says nothing certain
+    ({"steps": 5}, "stair_steps_differ"), ({"steps": 12}, "stair_steps_differ"), ({"steps": 20}, "stair_steps_differ"), ({"steps": 30}, "stair_steps_differ"),
+    ({"tip": "bottom"}, "stair_direction_differs"), ({"tip": "top", "turned": True}, "stair_direction_differs"),
+    ({"tip": "top", "text": "DOWN"}, "stair_direction_differs"),
+])
+def test_a_stair_has_the_drawn_steps_and_climbs_the_drawn_way(read, change, code):
+    p = read(_stair(**change))
+    assert _floor(p).stairs[0].riser_count == 17
+    assert {c for c in _codes(p) if c.startswith("stair")} == ({code} if code else set()), p.check.findings
+    assert p.check.status == ("to_check" if code else "checked"), p.check.findings
+
+
+@pytest.mark.parametrize("box", [(300, 300, 2100, 4780), (1300, 300, 2200, 4780), (300, 300, 750, 4780)])
+def test_a_stair_stands_where_it_is_drawn(read, box):
+    p = read(_stair(), alter=lambda f: {"stairs": [f.stairs[0].model_copy(update={"polygon": _box(*box)})]})
+    assert "stair_not_drawn" in _codes(p)

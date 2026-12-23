@@ -316,10 +316,11 @@ def find_rooms(
 
     rooms, unnamed = [], []
     word = re.compile(r"(?<!\w)(" + "|".join(map(re.escape, (*settings.room_words, *CHECK.room_words))) + r")(?!\w)", re.IGNORECASE)
+    no_name = {*CHECK.furniture_words, *CHECK.up_words, *CHECK.down_words}
     for i, g in enumerate(regions):
         rid, labs = f"room-{i + 1:03d}", sorted(inside[i], key=_reading)
         labs = [x for x in labs if not x.inferred] or labs
-        say = [x for x in labs if not set(re.findall(r"[^\W\d_]+", x.text.upper()) or [""]) <= set(CHECK.furniture_words)]
+        say = [x for x in labs if not set(re.findall(r"[^\W\d_]+", x.text.upper()) or [""]) <= no_name]
         if say:
             # an open plan holds several rooms in one space: every one of them names it
             names: dict[str, str] = {}
