@@ -26,7 +26,11 @@ jobs:
   api:
     if: github.event_name != 'schedule' && github.event.action != 'labeled'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3] # the test files are dealt out over the parts; every file runs in exactly one
     services:
       postgres:
         image: postgres:17
@@ -50,7 +54,7 @@ jobs:
           cache-dependency-glob: services/api/uv.lock
       - run: uv sync --locked # NOSONAR --no-build cannot cover the root project (uv_build editable); deps are wheel-only, verified
       - run: uv run --locked ruff check # NOSONAR root project is editable (uv_build), --no-build cannot apply; synced above
-      - run: uv run --locked pytest -q # NOSONAR as above
+      - run: uv run --locked pytest -q --durations=10 $(find tests -name 'test_*.py' | sort | awk 'NR % 4 == ${{ matrix.part }}') # NOSONAR as above
       # advisory: pip-audit needs the PyPI advisory feed, so a network blip must not block merges
       - run: uv export --locked --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
       - run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt"
