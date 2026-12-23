@@ -6,6 +6,7 @@ import logging
 import os
 import secrets
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from api import mail
@@ -74,8 +75,9 @@ def send_notice(email: str) -> None:
            "If it was you, sign in or use the password reset. If not, ignore this email; nothing changed.")
 
 
-def check_code(email: str, code: str) -> UserRow | None:
-    """Mark the account verified when the code matches; None for any failure (no detail leaked)."""
+def check_code(email: str, code: str, password_hash: Callable[[], str]) -> UserRow | None:
+    """When the code matches, mark the account verified and set its password (hashed only then); None for any
+    failure (no detail leaked)."""
     now = datetime.now(UTC)
     with session() as db:
         row = db.get(EmailCodeRow, (email, "verify"), with_for_update=True)
@@ -86,7 +88,7 @@ def check_code(email: str, code: str) -> UserRow | None:
         if not hmac.compare_digest(row.code_hash, _hash(email, code.strip())):
             db.commit()
             return None
-        user.email_verified_at = now
+        user.email_verified_at, user.password_hash = now, password_hash()
         db.delete(row)
         db.commit()
         db.refresh(user)

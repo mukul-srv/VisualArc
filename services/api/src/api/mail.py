@@ -48,8 +48,11 @@ def send(to: str, subject: str, body: str, html: str | None = None) -> None:
 # Inline styles and tables only: mail clients ignore stylesheets. Colours and the serif wordmark
 # follow the app's graphite theme (apps/web/src/styles/tokens.css).
 def code_email(code: str, minutes: int, purpose: str = "verify") -> tuple[str, str]:
-    """(plain text, HTML) for a sign-up code."""
-    kind = {"reset": "password reset", "reauth": "confirmation"}.get(purpose, "verification")
+    """(plain text, HTML) for a one-time code."""
+    kind, eyebrow, action = {
+        "reset": ("password reset", "Reset your password", "Enter this code to choose a new password."),
+        "reauth": ("confirmation", "Confirm it is you", "Enter this code to confirm the change to your account."),
+    }.get(purpose, ("verification", "Verify your email", "Enter this code to finish creating your account."))
     text = f"Your Edifeye {kind} code is {code}.\nIt expires in {minutes} minutes. If you did not ask for it, ignore this email."
     digits = "".join(
         f'<td style="width:44px;height:56px;margin:0 3px;background:#26282B;border:1px solid #3a3c40;border-radius:10px;'
@@ -68,9 +71,9 @@ def code_email(code: str, minutes: int, purpose: str = "verify") -> tuple[str, s
 <td style="vertical-align:middle"><img src="cid:wordmark" width="96" height="33" alt="Edifeye" style="display:block;border:0;color:#F1EFEA;font:300 24px Georgia,serif"></td>
 </tr></table></td></tr>
 <tr><td bgcolor="#1F2023" style="background:#1F2023;border:1px solid #2e3034;border-radius:16px;padding:36px 32px">
-<p style="margin:0 0 6px;font:600 12px/1 Arial,Helvetica,sans-serif;letter-spacing:2px;text-transform:uppercase;color:#F0A285">Verify your email</p>
+<p style="margin:0 0 6px;font:600 12px/1 Arial,Helvetica,sans-serif;letter-spacing:2px;text-transform:uppercase;color:#F0A285">{eyebrow}</p>
 <h1 style="margin:0 0 14px;font:400 26px/1.25 Georgia,'Times New Roman',serif;color:#F1EFEA">Your code is ready</h1>
-<p style="margin:0 0 26px;font:400 15px/1.6 Arial,Helvetica,sans-serif;color:#bdbbb6">Enter this code to finish creating your account.</p>
+<p style="margin:0 0 26px;font:400 15px/1.6 Arial,Helvetica,sans-serif;color:#bdbbb6">{action}</p>
 <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto 26px"><tr>{digits}</tr></table>
 <p style="margin:0;font:400 13px/1.6 Arial,Helvetica,sans-serif;color:#8f8d89">It expires in {minutes} minutes. If you did not ask for it, you can ignore this email; nothing happens until the code is used.</p>
 </td></tr>

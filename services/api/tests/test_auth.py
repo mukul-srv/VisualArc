@@ -114,6 +114,19 @@ def test_session_idles_out_after_14_days_and_slides_on_use(client):
         assert db.get(SessionRow, sid).expires_at - datetime.now(UTC) > timedelta(days=13)
 
 
+def test_a_session_in_use_still_ends_after_30_days(client):
+    _register(client, "abs@example.com")
+    sid = auth._digest(client.cookies.get(auth.COOKIE))
+    for age, answer in ((29, "abs@example.com"), (31, None)):
+        with session() as db:
+            db.get(SessionRow, sid).created_at = datetime.now(UTC) - timedelta(days=age)
+            db.commit()
+        me = client.get(f"{A}/me").json()
+        assert (me and me["email"]) == answer
+    with session() as db:
+        assert db.get(SessionRow, sid) is None
+
+
 def test_delete_sessions_keeps_the_current_one(client):
     _register(client, "o@example.com")
     other = TestClient(app)

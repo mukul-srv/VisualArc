@@ -43,8 +43,9 @@ export type Registered = User | { verify: true; email: string };
 export const register = (email: string, password: string, display_name: string, consent: boolean, f: Fetch = fetch) =>
   send<Registered>(() => call("/register", "POST", { email, password, consent, ...(display_name ? { display_name } : {}) }, f));
 
-export const verifyEmail = (email: string, code: string, f: Fetch = fetch) =>
-  send<User>(() => call("/verify", "POST", { email, code }, f));
+// The password goes along again: the one who proves the mailbox sets it, whoever started the sign-up.
+export const verifyEmail = (email: string, code: string, password: string, f: Fetch = fetch) =>
+  send<User>(() => call("/verify", "POST", { email, code, password }, f));
 
 export const resendCode = async (email: string, f: Fetch = fetch) => {
   try {

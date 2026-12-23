@@ -106,7 +106,8 @@ def current_user(request: Request) -> UserRow:
         with session() as db:
             row = db.get(SessionRow, _digest(token))
             now = datetime.now(UTC)
-            if row is not None and row.expires_at > now:
+            # idle limit, and an absolute one: a stolen token that stays in use must still end
+            if row is not None and row.expires_at > now and row.created_at > now - timedelta(days=SESSION_DAYS):
                 user = db.get(UserRow, row.user_id)
                 if user is not None:
                     if row.expires_at < now + timedelta(days=IDLE_DAYS - 1):  # slide, at most one write a day
@@ -369,10 +370,14 @@ def register(req: RegisterRequest):
     return _login_response(user, 201)
 
 
-class VerifyRequest(BaseModel):
+class CodeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: Email
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class VerifyRequest(CodeRequest):
+    password: Annotated[str, AfterValidator(_check_password)] = Field(min_length=MIN_PASSWORD, max_length=1024)
 
 
 class ResendRequest(BaseModel):
@@ -382,7 +387,8 @@ class ResendRequest(BaseModel):
 
 @router.post("/verify", dependencies=[Depends(rate_limit)])
 def verify(req: VerifyRequest):
-    user = verification.check_code(req.email, req.code)
+    # whoever proves the mailbox sets the password: the sign-up may have been started by someone else
+    user = verification.check_code(req.email, req.code, lambda: _hasher.hash(req.password))
     if user is None:
         raise HTTPException(400, "that code is wrong or has expired")
     with session() as db:
@@ -404,7 +410,7 @@ def _send_verify(email: str) -> None:
         verification.send_code(user.email)
 
 
-class ResetRequest(VerifyRequest):
+class ResetRequest(CodeRequest):
     new_password: Annotated[str, AfterValidator(_check_password)] = Field(min_length=MIN_PASSWORD, max_length=1024)
 
 
