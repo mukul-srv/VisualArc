@@ -364,7 +364,8 @@ def complete(
             if lean(w) or lean(t):  # a corner float noise beside a turned wall's own makes later unions fail
                 left = set_precision(left, tol * 1000)
             for part in getattr(left, "geoms", [left]):
-                if isinstance(part, Polygon) and part.area > tol and not part.interiors and not barred(part):
+                if (isinstance(part, Polygon) and part.area > tol and not part.interiors
+                        and len(_ring(part)) > 2 and not barred(part)):  # float noise has no ring left
                     # "gap": its own id says the fill bridges what was not drawn, unlike a measured corner
                     fills.append(JunctionPiece(f"junction-gap-{len(fills) + 1:03d}", _ring(part), ids))
                     joined.append((w, t))

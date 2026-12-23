@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 import pytest
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
 from api.engine.geometry2d.roofs import wall_outlines
 from api.engine.geometry2d.walls import Segment, find_junctions, pair_walls
@@ -377,3 +377,35 @@ def test_thickness_mode_tolerates_drawing_rounding():
              ((0, 10000), (3000, 10000)), ((0, 10152.6), (3000, 10152.6)), ((0, 10400), (3000, 10400))]
     walls, _, _ = run(lines)
     assert sorted(round(w.thickness, 1) for w in walls if w.start[1] > 9000) == [152.6]
+
+
+def _ring_lines(*points):
+    return [(a, points[(i + 1) % len(points)]) for i, a in enumerate(points)]
+
+
+OUTSIDE = [(0, 0), (6000, 0), (6000, 5000), (0, 5000)]
+INSIDE = [(300, 300), (5700, 300), (5700, 4700), (300, 4700)]
+
+
+def _filled(junctions, x, y):
+    return any(Polygon(j.polygon).covers(Point(x, y)) for j in junctions)
+
+
+def test_corners_strung_together_by_leaning_walls_are_filled_one_by_one():
+    walls, _ = pair_walls(segs(*_ring_lines(*OUTSIDE), *_ring_lines(*INSIDE)))
+    # the walls are read straight, the outside faces lean by 6 mm: a sliver runs along each wall from corner to corner
+    leaning = segs(*_ring_lines((0, 0), (6000, -6), (6006, 5000), (-6, 5006)), *_ring_lines(*INSIDE))
+    junctions, issues = find_junctions(leaning, walls)
+    assert len(junctions) == 4 and not issues
+    assert all(_filled(junctions, x, y) for x in (150, 5850) for y in (150, 4850))
+
+
+def test_a_thick_corner_of_a_closed_wall_outline_is_filled_but_not_the_void_in_it():
+    inside = [(1000, 300), *INSIDE[1:], (300, 1000), (1000, 1000)]
+    walls, _ = pair_walls(segs(*_ring_lines(*OUTSIDE), *_ring_lines(*inside)))
+    outline = [*_ring_lines(*OUTSIDE), *_ring_lines(*inside)]
+    junctions, issues = find_junctions(segs(*outline), walls)
+    assert len(junctions) == 4 and not issues and _filled(junctions, 900, 900)
+    void = _ring_lines((400, 400), (600, 400), (600, 600), (400, 600))
+    junctions, _ = find_junctions(segs(*outline, *void), walls)
+    assert _filled(junctions, 900, 900) and not _filled(junctions, 500, 500)

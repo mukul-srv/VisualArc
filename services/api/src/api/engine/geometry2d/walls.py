@@ -1006,6 +1006,20 @@ def _mitres(walls: list[PairedWall], settings: Settings) -> list[Polygon]:
     return out
 
 
+def _polygons(g) -> list[Polygon]:
+    return [p for p in getattr(g, "geoms", [g]) if isinstance(p, Polygon) and not p.is_empty]
+
+
+def _without_holes(p: Polygon) -> list[Polygon]:
+    """The polygon cut through its holes: a junction piece is one ring, and a void in a corner is not filled."""
+    if not p.interiors:
+        return [p]
+    x0, y0, x1, y1 = p.bounds
+    x = p.interiors[0].centroid.x
+    return [q for side in (box(x0, y0, x, y1), box(x, y0, x1, y1)) for part in _polygons(p.intersection(side))
+            for q in _without_holes(part)]
+
+
 def find_junctions(
     segments: list[Segment], walls: list[PairedWall], settings: Settings = DEFAULTS
 ) -> tuple[list[JunctionPiece], list[Issue]]:
@@ -1027,8 +1041,31 @@ def find_junctions(
     faces = polygonize(union_all(net, grid_size=tol * 1000 if diagonal else None))  # also nodes a T on a turned face
     # on the thousandth-mm grid a face next to turned walls overlaps them by strips of that width: not material
     touch = tol * 1000 * sum(math.dist(w.start, w.end) for w in walls) if diagonal else tol
-    material = unary_union([f for f in faces if f.intersection(covered).area > touch])
-    leftover = material.difference(covered)
+    # A room can hold a piece of a wall too: a sliver as long as the wall where that was read straight between slightly
+    # leaning lines, or a wall whose ends are drawn open. What is too wide for a wall is kept apart, or it would join
+    # the corner pieces it touches into one region and none of them would be filled.
+    small, big, wide = [], [], []
+    sliver = settings.wall_thickness_min_mm / 4
+    for f in faces:
+        over = f.intersection(covered)
+        if over.area <= touch:
+            continue
+        solid = over.area > f.area / 2  # the outline of the walls themselves: all it encloses is wall
+        for g in _polygons(f.difference(covered)):
+            if _min_side(g) <= thk_max + tol:
+                small.append(g)
+                continue
+            # corners strung together by the slivers beside walls that lean
+            for part in _polygons(g.buffer(-sliver, join_style="mitre").buffer(sliver, join_style="mitre").intersection(g)):
+                if _min_side(part) <= thk_max + tol and not part.interiors:
+                    small.append(part)
+                elif solid and _min_side(part) <= 2 * thk_max:
+                    big += _without_holes(part)
+                elif not over.buffer(-sliver).is_empty:
+                    wide.append(part)
+    leftover = unary_union(small)
+    if big:
+        leftover = leftover.difference(unary_union(big))
     # an L joint whose face lines stop at the centre point leaves its outer square open: no enclosed region,
     # so the lines alone never fill it. The square is inferred from the two thicknesses (a junction piece).
     horiz = lambda w: w.start[1] == w.end[1] and w.start[0] != w.end[0]
@@ -1061,6 +1098,8 @@ def find_junctions(
         for g in getattr(leftover, "geoms", [leftover])
         if isinstance(g, Polygon) and g.area > tol and _min_side(g) >= settings.wall_min_size_mm
     ]
+    parts += [*big, *wide]
+    fills = {id(g) for g in big}
     parts.sort(key=lambda g: (g.bounds[1], g.bounds[0]))
 
     wall_ids = list(rects)
@@ -1069,7 +1108,7 @@ def find_junctions(
     for p in parts:
         x0, y0, x1, y1 = p.bounds
         touching = [wall_ids[i] for i in sorted(int(k) for k in rect_tree.query(p, predicate="dwithin", distance=tol))]
-        if _min_side(p) <= thk_max + tol and touching and not p.interiors:
+        if id(p) in fills or _min_side(p) <= thk_max + tol and touching and not p.interiors:
             junctions.append(
                 JunctionPiece(f"junction-{len(junctions) + 1:03d}", _ring(p), touching)
             )
