@@ -14,6 +14,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { facadeSize, hasFacade, paintFacade, setFacadeVisible } from "@/lib/facade-paint";
 import { buildFloorFinishes, defaultMaterials, paintRoof, paintStaged, STYLES, userChoseFloor, type StyleId } from "@/lib/finishes";
+import { buildRoofDecor, type Level } from "../lib/roof-decor";
 import { buildTrim } from "@/lib/trim";
 import { buildCeiling, ceilingY } from "@/lib/ceiling";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
@@ -486,6 +487,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const trims = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged skirting and casings
     const dressers = new Map<THREE.Object3D, () => number>(); // per floor: (re)build its style-dependent staging
     const ceilings = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged cornice, recessed lights, fans
+    const roofDecor = new Map<THREE.Object3D, THREE.Group>(); // per floor: rainwater pipes, water tank
     let ceilingShown = true; // the Ceiling toggle (drawn only while walking)
     // --- baked light (lib/bake.ts): shown in the open-top view and while walking, live light everywhere else
     const view3d = { roof: true, rendering: false };
@@ -544,6 +546,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         if (fin) fin.visible = useDefaults && !userChoseFloor(r, fid, map);
         const trim = trims.get(r);
         if (trim) trim.visible = useDefaults;
+        const carried = roofDecor.get(r);
+        if (carried) carried.visible = useDefaults;
         const overhead = ceilings.get(r);
         if (overhead) overhead.visible = useDefaults && ceilingShown;
       });
@@ -1215,6 +1219,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
               }),
           ]),
         );
+        // the whole building, lowest floor first: a rainwater pipe runs down past every floor under its roof
+        const building: Promise<Level[]> = Promise.all(
+          [...canonical].map(async ([id, own]): Promise<Level | null> => {
+            const floor = await own.catch(() => null);
+            const at = buildingRef.current?.floors.find((x) => x.id === id);
+            return floor?.rooms ? { id, floor, offset: at?.offset ?? { x: 0, y: 0 }, elevation: at?.elevation ?? floor.elevation.value } : null;
+          }),
+        ).then((all) => all.filter((x): x is Level => !!x).sort((a, b) => a.elevation - b.elevation));
         loads.forEach((l) => {
           const root = roots.get(l.id);
           const own = canonical.get(l.id);
@@ -1224,8 +1236,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           const levels = buildingRef.current?.floors ?? [];
           const here = levels.find((x) => x.id === l.id);
           const below = here && levels.filter((x) => x.elevation < here.elevation).at(-1);
-          Promise.all([own, below && canonical.get(below.id)])
-            .then(([fl, low]) => {
+          Promise.all([own, below && canonical.get(below.id), building])
+            .then(([fl, low, storeys]) => {
               if (disposed) return;
               if (!fl?.rooms || (below && !low)) return settled(l.id); // stairwell unknown: nothing staged rather than furniture over it
               const stairs = below ? [...(fl.stairs ?? []), ...arriving(low.stairs ?? [], below.offset, here.offset)] : fl.stairs;
@@ -1281,6 +1293,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                     root.add(overhead);
                     ceilings.set(root, overhead);
                   }
+                  const bare = roofDecor.get(root), carried = buildRoofDecor(storeys, l.id, STYLES[styleRef.current].roof.roof_gutter ?? "#e9e1d4");
+                  if (bare) disposeFurniture(bare);
+                  roofDecor.delete(root);
+                  if (carried) {
+                    root.add(carried);
+                    roofDecor.set(root, carried);
+                  }
                   return trim.skipped;
                 };
                 if (kept) {
@@ -1299,7 +1318,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   }
                 } else {
                   untrimmed = 0;
-                  [finishes, trims, ceilings].forEach((m) => {
+                  [finishes, trims, ceilings, roofDecor].forEach((m) => {
                     const old = m.get(root);
                     if (old) disposeFurniture(old);
                     m.delete(root);
@@ -1417,6 +1436,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       trims.clear();
       ceilings.forEach(disposeFurniture);
       ceilings.clear();
+      roofDecor.forEach(disposeFurniture);
+      roofDecor.clear();
       dressers.clear();
       setTrimSkipped(0);
       restyle.current = () => {};
