@@ -1067,7 +1067,7 @@ _BUILDING = {  # each looks like a building, whatever its layer says
         _pline(d, [(10200, 1000), (10200, 200), (12800, 200), (12800, 2800), (10200, 2800), (10200, 1900)], l)],
     "ring": lambda d, l: [_pline(d, _box(-r, -r, W + r, H + r), l, close=True) for r in (1000, 1200)],
 }
-_LIKE_FURNITURE = ("column", "short wall", "single wall")  # a table, a shelf and the edge of a cupboard look the same
+_LIKE_FURNITURE = ("column", "short wall")  # a table and a shelf look the same
 
 
 @pytest.mark.parametrize(("shape", "layer"), [
@@ -1196,3 +1196,58 @@ def test_a_length_written_by_hand_may_speak_against_the_scale(read, layer, texts
         doc.modelspace().add_text(text, height=150, dxfattribs={"layer": layer}).set_placement((x - 200, -900))
     p = read(doc)
     assert (_codes(p), p.check.status) == (({"dimension_differs"}, "to_check") if wrong else (set(), "checked"))
+
+
+def _fill(doc, pts, layer):
+    doc.modelspace().add_hatch(dxfattribs={"layer": layer}).paths.add_polyline_path(pts, is_closed=True)
+
+
+def _steps(doc, layer):
+    for n in range(12):
+        _line(doc, (6000, 300 + n * 280), (7000, 300 + n * 280), layer)
+
+
+_ON_THE_FLOOR = {
+    "line that parts the room": (lambda d, l: _line(d, (6500, 200), (6500, 4800), l), (6500, 2500)),
+    "stair": (_steps, (6500, 300)),
+    "filled column": (lambda d, l: (_pline(d, _box(6000, 2000, 6400, 2400), l, close=True), _fill(d, _box(6000, 2000, 6400, 2400), l)), (6200, 2200)),
+    "hatch of a column": (lambda d, l: _fill(d, _box(6000, 2000, 6400, 2400), l), (6200, 2200)),
+    "solid column": (lambda d, l: d.modelspace().add_solid([(6000, 2000), (6400, 2000), (6000, 2400), (6400, 2400)], dxfattribs={"layer": l}), (6200, 2200)),
+}
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize("layer", ["FLOR", "PISO-1", "TABLE", "MOB", "CASE", "EQUIPMENT"])
+@pytest.mark.parametrize("shape", _ON_THE_FLOOR)
+def test_a_finish_or_furniture_layer_does_not_excuse_a_building(read, shape, layer, turn):
+    add, (x, y) = _ON_THE_FLOOR[shape]
+    doc = _draw()
+    add(doc, layer)
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    p = read(_turned(doc, turn))
+    assert p.check.status == "to_check" and _near(p, "wall_like_lines_unread", x * c - y * s, x * s + y * c), p.check.findings
+
+
+def _grid(doc, layer, x1, step=300):
+    for n in range(1, (x1 - 4100) // step):
+        _line(doc, (4100 + n * step, 200), (4100 + n * step, 4800), layer)
+    for n in range(1, 4600 // step):
+        _line(doc, (4100, 200 + n * step), (x1, 200 + n * step), layer)
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize(("layer", "add"), [
+    ("FLOR", lambda d, l: _grid(d, l, 7800)),
+    ("FLOR", lambda d, l: _grid(d, l, 5500)),  # rows as wide as a stair
+    ("PISO", lambda d, l: [_line(d, (4100, 200 + n * 600), (7800, 200 + n * 600), l) for n in range(1, 8)]),
+    ("CASE", lambda d, l: _line(d, (4100, 800), (7800, 800), l)),  # the front of a worktop from wall to wall
+    ("MOB", lambda d, l: [_line(d, (x, 200), (x, 4800), l) for x in (7200, 7220)]),  # a wardrobe with its doors
+    ("TABLE", lambda d, l: _pline(d, _box(5000, 1500, 6800, 2400), l, close=True)),
+    ("TABLE", lambda d, l: _fill(d, _box(5000, 1500, 6800, 2400), l)),
+    ("A-CLNG", lambda d, l: _line(d, (6500, 200), (6500, 4800), l)),
+], ids=["tiles", "narrow tiles", "large tiles", "worktop", "wardrobe", "table", "filled table", "ceiling"])
+def test_finishes_and_furniture_stay_excused(read, layer, add, turn):
+    doc = _draw()
+    add(doc, layer)
+    p = read(_turned(doc, turn))
+    assert p.check.findings == [] and p.check.status == "checked"

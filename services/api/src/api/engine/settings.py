@@ -215,6 +215,11 @@ class CheckThresholds:
     column_mm: tuple[float, float] = (150.0, 800.0)  # sides of a closed solid that may be a column or a pier
     solid_fill: float = 0.95  # of the rectangle around it, or of the circle of its outline
     quiet_wall_ratio: float = 1.25  # of the thickest wall of the plan: a wider double line there is a counter or a table
+    square_ratio: float = 1.25  # the longer side to the shorter: a filled square is a column, whatever its layer says
+    # A strip narrower than this beside a line from wall to wall is a worktop, a wardrobe or a row of tiles, not a room
+    part_min_mm: float = 900.0
+    # Starts of words of harmless layers with lines from wall to wall that part no room: measured areas, ceilings, pipes, wires
+    overhead_words: tuple[str, ...] = ("AREA", "OVHD", "OVERHEAD", "CLNG", "CEILING", "ELEC", "POWR", "HVAC", "LITE", "LIGHT", "MECH", "PLUMB")
     annex_mm: float = 2550.0  # a closed space this wide is a building: wider than a car, a parking bay or a bed
     annex_reach_mm: float = 7000.0  # and this near the plan
     annex_drawn: float = 0.75  # of its outline is drawn; the rest are doors

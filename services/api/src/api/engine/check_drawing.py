@@ -76,6 +76,7 @@ class _Seg:
     axis: bool = False  # drawn in the linetype of an axis
     fill: bool = False  # the edge of a hatch
     closed: int = 0  # the closed line it is a piece of
+    filled: bool = False  # the edge of something filled: a hatch or a solid
 
     @property
     def length(self) -> float:
@@ -536,6 +537,7 @@ class _Run:
         if width:  # its two edges, as if they were drawn
             areas = [LineString(pts).buffer(width / 2, cap_style="flat", join_style="mitre") for pts in lines if len(pts) > 1]
             lines = [list(r.coords) for a in areas for g in getattr(a, "geoms", [a]) for r in (g.exterior, *g.interiors)]
+        filled = e.dxftype() in ("HATCH", "MPOLYGON", "SOLID", "TRACE")
         fill, blocks, axis = e.dxftype() in ("HATCH", "MPOLYGON"), "|".join(self.blocks), self.axis(e)
         for pts in lines:
             closed = len(pts) > 3 and math.dist(pts[0], pts[-1]) <= self.c.outline_tol_mm
@@ -549,7 +551,7 @@ class _Run:
                     runs.append([(a, b)])
             for run in runs:
                 d.runs += 1
-                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring) for a, b in run]
+                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring, filled) for a, b in run]
 
     def axis(self, e) -> bool:
         name = e.dxf.get("linetype", "BYLAYER").upper()
@@ -1633,8 +1635,9 @@ class _Run:
         """What looks like a building among the lines that say they are something else: a column, a stretch of wall, a stair,
         a space beside the plan, a second ring of walls around it."""
         groups: dict[tuple[str, str], list[_Seg]] = {}
+        squares = self.filled_squares(d.segs)
         for s in d.segs:
-            if self.role(s.layer) != "wall" and not s.fill and (kind := self.kind(s)) not in ("", "own"):
+            if self.role(s.layer) != "wall" and (not s.fill or s.closed in squares) and (kind := self.kind(s)) not in ("", "own"):
                 groups.setdefault((s.layer, kind), []).append(s)
         plan, out = self.plan(), []
         for (layer, kind), segs in sorted(groups.items()):
@@ -1644,15 +1647,33 @@ class _Run:
                 continue
             shapes = [LineString([s.a, s.b]) for s in free]
             tree, ink = STRtree(shapes), unary_union(shapes)
-            found = [p for p in self.closed_shapes(segs, free) if self.solid_shape(p, kind, tree) and p.intersects(plan)]
+            found = [p for p in self.closed_shapes(segs, free) if self.solid_shape(p, "note" if any(
+                p.symmetric_difference(q).area <= (1 - self.c.solid_fill) * p.area for q in squares.values()) else kind, tree) and p.intersects(plan)]
             found += self.yard_spaces(ink, plan) + self.rings(ink, plan)
             ground = prep(unary_union([p.exterior.buffer(self.c.outline_tol_mm) for p in found]))
             lost = [s for s, shape in zip(free, shapes, strict=True) if ground.covers(shape)]
             if kind == "note":
                 lost += [s for s in self.treads(free) if plan.covers(LineString([s.a, s.b])) and s.length <= self.c.stair_max_mm]
                 lost += self.between_walls(segs)
+            elif not self.overhead(layer):
+                lost += [s for s in self.treads(free) if plan.covers(LineString([s.a, s.b])) and s.length <= self.c.stair_max_mm and sum(
+                    shapes[n].crosses(LineString([s.a, s.b])) for n in tree.query(LineString([s.a, s.b]), predicate="intersects")) < 2]  # tiles
+                lost += self.parting(self.between_walls(segs), segs)
             if lost:
                 out.append((layer, list({id(s): s for s in lost}.values())))
+        return out
+
+    def overhead(self, layer: str) -> bool:
+        return any(w.startswith(self.c.overhead_words) for w in _words(layer))
+
+    def filled_squares(self, segs: Sequence[_Seg]) -> dict[int, Polygon]:
+        """The filled squares and circles as large as a column, by their closed line."""
+        out, (lo, hi) = {}, self.c.column_mm
+        for k, g in _grouped((s for s in segs if s.filled and s.closed), lambda s: s.closed).items():
+            if len(g) > 2 and (p := Polygon([s.a for s in g])).is_valid and p.area and self.full(p):
+                a, b = _sides(p)
+                if lo <= a and b <= min(hi, self.c.square_ratio * a):
+                    out[k] = p
         return out
 
     def closed_shapes(self, segs: Sequence[_Seg], free: Sequence[_Seg]) -> list[Polygon]:
@@ -1733,6 +1754,24 @@ class _Run:
             line = LineString([s.a, s.b])
             if s.length >= self.c.pair_joined_min_mm and not s.curved and not s.axis and shut.intersects(Point(s.a)) and shut.intersects(Point(s.b)) and (
                     line.intersection(self.built).length <= 2 * self.c.near_tols * self.tol) and not self.steps.intersects(line):
+                out.append(s)
+        return out
+
+    def parting(self, lines: Sequence[_Seg], segs: Sequence[_Seg]) -> list[_Seg]:
+        """Those `lines` from wall to wall that part a room in two, and are none of a row or a grid of `segs`."""
+        rooms, wide, out = [Polygon(r.polygon, r.holes) for r in self.floor.rooms], self.c.part_min_mm, []
+        for s in lines:
+            line = LineString([s.a, s.b])
+            cut = LineString([_on(s.a, s.b, -self.t), _on(s.a, s.b, s.length + self.t)]).buffer(self.c.outline_tol_mm)
+            if not any(sum(not g.buffer(-wide / 2).is_empty for g in _polygons(r.difference(cut))) > 1
+                       for r in rooms if r.intersection(line).length >= self.c.half_ratio * s.length):
+                continue
+            for o in segs:
+                (a, va), (b, vb) = _rel(s.a, s.b, o.a), _rel(s.a, s.b, o.b)
+                if (self.tol < abs(va + vb) / 2 <= wide and abs(va - vb) <= self.c.parallel_ratio * abs(a - b)
+                        and _overlap((0.0, s.length), (min(a, b), max(a, b))) >= self.c.half_ratio * s.length) or line.crosses(LineString([o.a, o.b])):
+                    break
+            else:
                 out.append(s)
         return out
 
