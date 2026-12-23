@@ -199,6 +199,7 @@ const CATALOG: Record<string, Entry> = {
   ramp_slope_steep: { title: "Ramp steeper than the limit", help: "The ramp is drawn too short for the rise (ceiling + slab). It was built as drawn; lengthen it or check the heights." },
   roof_base_unknown: { title: "Roof has no base height", help: "The roof sits on the wall tops, and there is no wall height, so it was recorded but not built." },
   roof_not_top_floor: { title: "Roof outline on a lower floor", help: "Only the top floor of a project gets a roof, so a roof-plan outline on another floor was not built." },
+  floor_not_rebuilt: { title: "A floor needs another look", help: "It depends on a floor that changed, but could not be built again. Add it again from its drawing." },
   roof_on_lower_floor: { title: "A lower floor still has a roof", help: "The previous top floor could not be regenerated without its roof. Re-generate it from the project." },
   roof_outlines_overlap: { title: "Roof outlines overlap", help: "Two roof-plan outlines overlap. Both were built as drawn; check the drawing." },
   roof_pitch_defaulted: { title: "Roof pitch assumed", help: "No pitch was given, so the preset value was used. Set it under Parameters.", info: true },

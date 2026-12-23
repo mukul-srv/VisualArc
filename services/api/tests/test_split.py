@@ -405,8 +405,9 @@ def test_block_inserted_with_zero_scale_does_not_crash_the_reader(tmp_path):
     assert note.severity == "warning" and "TITLE" in note.message and note.sources
 
 
-def test_the_check_of_a_floor_knows_the_other_built_floors(client):
+def test_the_check_of_a_floor_knows_the_other_built_floors(client, monkeypatch):
     """Also after the project is built again: the floors a split built are not left out, an excluded one is."""
+    monkeypatch.setattr(jobs, "submit", lambda job_id: None)  # no pool: `again` runs the job itself
     def outside(pid):
         floors = client.get(f"/api/v1/projects/{pid}").json()["floors"]
         found = [client.get(f"/api/v1/generations/{f['generation_id']}/artifacts/canonical").json()["check"]["findings"] for f in floors]
@@ -416,14 +417,16 @@ def test_the_check_of_a_floor_knows_the_other_built_floors(client):
     both = _post(client, pre, _body(pre))
     pid = both.json()["project_id"]
     assert both.status_code == 201 and outside(pid) == [False, False]
-    high = client.get(f"/api/v1/projects/{pid}").json()["floors"][1]["id"]
+    low = client.get(f"/api/v1/projects/{pid}").json()["floors"][0]["id"]
 
     def again(height):
         r = client.post(f"/api/v1/jobs/projects/{pid}/parameters", json={"wall_height": height})
         jobs.execute(r.json()["job_id"])
         return outside(pid)
     assert again(3100) == [False, False]
-    assert client.delete(f"/api/v1/projects/{pid}/floors/{high}").status_code == 200
+    assert client.delete(f"/api/v1/projects/{pid}/floors/{low}").status_code == 200  # the roof stays
+    (left,) = client.get(f"/api/v1/projects/{pid}").json()["floors"]
+    assert outside(pid) == [True] and left["check"]["status"] == "to_check"  # at once, not at the next rebuild
     assert again(3200) == [True]  # nothing else looks after the lines of the removed floor
     body = _body(pre)
     body["floors"][1]["exclude"] = True

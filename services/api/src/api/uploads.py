@@ -327,7 +327,7 @@ def split_plan(upload_id: str, req: GenerationRequest, rows: list[FloorConfirm],
             FloorScope(cands[f.key].handles, (f.offset_x, f.offset_y), notes, built - cands[f.key].handles),
             assumed.get(f.key),
         )
-        for f in kept
+        for f in sorted(kept, key=lambda f: elev[f.key])  # lowest first: each floor opens over the stairs below it
     ]
     return jobs, notes, elev
 
