@@ -8,7 +8,8 @@ paths:
   - "services/api/src/api/engine/exporters/**"
 ---
 # API: Projects, building, exports and sharing
-- Floors after generation (`projects.py`): `PATCH/DELETE /projects/{pid}/floors/{fid}` rename/remove (editor+, each a new version; geometry editing is Section D); `POST /projects/from-generation` turns a standalone model into a project. New floor ids are max index + 1.
+- Versions (`_version` in `projects.py`): floor changes always append a version. Other saves of the same kind by the same user within `COALESCE_MINUTES` overwrite the newest version in place, so a version number's content can change. "New version" below means this.
+- Floors after generation (`projects.py`): `PATCH/DELETE /projects/{pid}/floors/{fid}` rename/remove (editor+, each a new version); `POST /projects/from-generation` turns a standalone model into a project. New floor ids are max index + 1.
 - Comments (`projects.py`, migration 0009): session only (never a share link), any member incl. viewers may post, anchored to project/floor/element (floor name and generation id recorded; a changed floor is reported, not re-anchored). Off per project (`comment-settings`, owner, blocks everyone, reading stays) or per viewer (`can_comment` on grants AND invites: carry it on every path that creates a grant).
 - Building (`building.py`): `GET /projects/{pid}/building` (viewer) = floors by elevation with plan offsets, stair pairings, issues, stats; `PUT /floors/{fid}/offset`, `PUT /building/pairings` (confirm/re-pair), `POST /building/pairings/unpair` (editor+, each a version). Offsets and `pairings` live in the manifest (snapshotted); `auto` pairs are recomputed on read. Alignment and stair issues are warnings, nothing is auto-shifted.
 - Viewpoints (`building.py`): `POST/DELETE /projects/{pid}/viewpoints[/{id}]` (editor+) keep the manifest `viewpoints` list; each change is a new version, no migration; read-only on shares; export and import ignore them.

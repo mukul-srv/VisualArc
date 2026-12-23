@@ -6,7 +6,7 @@ Portfolio project: restricted DXF floor plans → canonical building model with 
 - `services/api/`: Python engine + FastAPI. Area rules and commands: `services/api/CLAUDE.md`.
 - `apps/web/`: Next.js + Three.js viewer. Area rules and commands: `apps/web/CLAUDE.md`.
 - `fixtures/`: input DXFs, expected outputs, `LICENCES.md`.
-- `docs/` (local only): `project/` specs, `implementation/` plans (`phase-1-plan.md` = Phase 1 roadmap; `remaining-work-plan.md` = Phase 0 history), `architecture/decisions/` ADRs, `learning/` Obsidian vault.
+- `docs/` (local only): `project/` specs, `implementation/` plans (`product-roadmap.md` = active plan; older plans are history), `architecture/decisions/` ADRs, `learning/` Obsidian vault.
 
 ## Always
 - UX: premium, luxurious, smooth. Simplicity is the luxury: minimum text and controls on screen, never overwhelm the user. Explanations go behind a "?" or a hover, not in the page. Actions happen in place (dialog or inline), never by sending the user to another tab.
