@@ -255,13 +255,14 @@ class _Builder:
                            "roof has no base elevation (no walls); kept as a footprint")
             else:
                 parts = build_roof_parts(r)
+                apart = (*RAILING_PARTS, "gutter")  # not the roof itself: in it, they would change its size
                 shell = ("surface", "soffit", "fascia") if r.kind not in FLAT_ROOFS else ()  # one closed shell
                 ptype = r.kind
                 if shell and "soffit" not in parts:  # no underside (the skeleton did not raise): the sheet alone, said so
                     shell, ptype = tuple(k for k in shell if k in parts), "flat"
                     self.issues.append({"code": "ifc_roof_fallback", "element": r.id, "message":
                                         f"{r.kind} roof has no soffit mesh; exported as a flat roof of its sheet"})
-                rest = [self.brep(m) for k, m in parts.items() if k not in (shell or ("surface",)) and k not in RAILING_PARTS]
+                rest = [self.brep(m) for k, m in parts.items() if k not in (shell or ("surface",)) and k not in apart]
                 if ptype != r.kind and not shell:
                     self.proxy(storey, r.id, r.id, r.polygon, dump(r), "ifc_roof_fallback",
                                "roof has no surface mesh; kept as a footprint")
@@ -275,13 +276,14 @@ class _Builder:
                 self.new(storey, "IfcRoof", r.id, solids, dump(r),
                          {"flat": "FLAT_ROOF", "gable": "GABLE_ROOF", "hip": "HIP_ROOF", "shed": "SHED_ROOF", "terrace": "FLAT_ROOF"}[ptype],
                          kind="Brep" if rest or r.kind not in FLAT_ROOFS else "SweptSolid")
-                for k in RAILING_PARTS:  # posts, handrail and balusters: proxies, said so
+                for k in apart:  # posts, handrail, balusters and gutters: proxies, said so
                     if k in parts:
-                        why = f"terrace railing {k} is exported as a proxy"
+                        code, what = ("ifc_gutter_proxy", "roof gutter") if k == "gutter" else ("ifc_railing_proxy", f"terrace railing {k}")
+                        why = f"{what} is exported as a proxy"
                         self.new(storey, "IfcBuildingElementProxy", f"{r.id}-{k}", [self.brep(parts[k])],
                                  {"id": f"{r.id}-{k}", "part": k, "roof_id": r.id, "source": "inferred",
-                                  "ExportIssue": f"ifc_railing_proxy: {why}"}, kind="Brep")
-                        self.issues.append({"code": "ifc_railing_proxy", "element": f"{r.id}-{k}", "message": why})
+                                  "ExportIssue": f"{code}: {why}"}, kind="Brep")
+                        self.issues.append({"code": code, "element": f"{r.id}-{k}", "message": why})
         for pid, fp in build_facade(floor, ground, above=above).parts.items():  # no IFC class fits: proxies, said so
             why = f"facade {fp.part} has no IFC type here; exported as a proxy"
             e = self.new(storey, "IfcBuildingElementProxy", pid, [self.brep(fp.mesh)],

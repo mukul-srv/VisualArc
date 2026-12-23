@@ -329,17 +329,19 @@ class Settings:
     roof_thickness_mm: float = 200.0  # flat roof slab
     roof_overhang_mm: float = 500.0  # eave: the roof edge beyond the wall line (450-600 typical)
     roof_verge_mm: float = 300.0  # verge: the sloped edge over a gable end
-    roof_edge_mm: float = 120.0  # pitched roof sheet thickness = fascia height (100-150 typical)
+    roof_edge_mm: float = 150.0  # pitched roof sheet thickness = fascia height (100-150 typical)
     roof_gable_wall_mm: float = 200.0  # thickness of the wall that rises to a gable or shed high side
     roof_ridge_cap_w_mm: float = 250.0
-    roof_ridge_cap_h_mm: float = 80.0
-    roof_gutter: bool = False  # optional gutter box along the horizontal eaves
+    roof_ridge_cap_h_mm: float = 45.0  # how far a ridge or hip tile stands above the roof face
+    roof_gutter: bool = True  # channel along the horizontal eaves
     roof_gutter_w_mm: float = 120.0
     roof_gutter_h_mm: float = 100.0
+    roof_gutter_wall_mm: float = 10.0
+    roof_gutter_drop_mm: float = 15.0  # its rim below the top of the roof edge
     roof_parapet_mm: float = 600.0  # flat roof: parapet top (coping included) above the slab top; 0 = none
     roof_parapet_thickness_mm: float = 150.0
-    roof_coping_mm: float = 40.0
-    roof_coping_overhang_mm: float = 30.0
+    roof_coping_mm: float = 75.0  # precast or stone
+    roof_coping_overhang_mm: float = 50.0
     # Gable only on an outline that fills its minimum rotated rectangle this much and whose long
     # side is at least `roof_gable_aspect` times the short one (a clear ridge axis); else a hip roof.
     roof_rect_fill: float = 0.995
@@ -352,8 +354,7 @@ class Settings:
     roof_shed_pitch_deg: float = 10.0  # shed (mono-pitch) default; a project pitch tuned for gables is far too steep
     roof_shed_max_rise_mm: float = 1500.0  # high-side rise cap for a default shed pitch; a user's pitch above it is only reported
     roof_offset_area_tol: float = 0.01  # an overhang that changes the outline's area by more closed a notch
-    roof_cap_fit_steps: int = 16  # a ridge cap end is pulled in at most this many steps to fit on the roof
-    roof_cap_step_ratio: float = 0.25  # of the cap width per step
+    roof_cap_max_share: float = 0.5  # caps covering more of the roof than this are too big for it: left out
     roof_cap_min_dihedral_deg: float = 5.0  # flatter ridges and hips (facets of a round roof) get no cap
     # Terrace roof (a flat deck with a low parapet kerb, a railing on every open edge, a stair up).
     terrace_parapet_mm: float = 300.0  # kerb: top (coping included) above the deck; the railing stands on it

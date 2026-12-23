@@ -137,8 +137,8 @@ def test_commercial_default_is_a_flat_slab():
     assert (r.parapet_height.value, r.parapet_height.source) == (DEFAULTS.roof_parapet_mm, "defaulted")
     assert build_meshes(_floor(p))[r.id].volume == pytest.approx(7000 * 5000 * 200)
     assert parts["surface"].bounds[:, 2].tolist() == [3250, 3450]  # 250 mm slab + 3000 walls, then 200 mm of roof
-    # the parapet stands on the slab, the coping caps it: 600 mm in all
-    assert parts["parapet"].bounds[:, 2].tolist() == [3450, 3450 + 600 - DEFAULTS.roof_coping_mm]
+    # the parapet stands on the slab (its finish covers the slab's edge), the coping caps it: 600 mm in all
+    assert parts["parapet"].bounds[:, 2].tolist() == [3250, 3450 + 600 - DEFAULTS.roof_coping_mm]
     assert parts["coping"].bounds[:, 2].tolist() == [3450 + 600 - DEFAULTS.roof_coping_mm, 4050]
     assert all(m.is_watertight for m in parts.values())
 
@@ -200,8 +200,8 @@ def test_roof_not_on_the_top_floor_is_reported():
 
 
 def test_roof_nodes_export_in_the_glb():
-    for kw, parts in (({}, {"fascia", "soffit", "ridge", "gable_wall"}), ({"params": {"roof_type": "hip"}}, {"fascia", "soffit", "ridge"}),
-                      ({"params": {"roof_type": "shed"}}, {"fascia", "soffit", "gable_wall"}),
+    for kw, parts in (({}, {"fascia", "soffit", "ridge", "gable_wall", "gutter"}), ({"params": {"roof_type": "hip"}}, {"fascia", "soffit", "ridge", "gutter"}),
+                      ({"params": {"roof_type": "shed"}}, {"fascia", "soffit", "gable_wall", "gutter"}),
                       ({"building_type": "commercial"}, {"parapet", "coping"})):
         p = _read(**kw)
         el = build_meta(p, build_scene(p))["elements"]
@@ -329,4 +329,6 @@ def test_default_gable_sits_on_the_wall_tops_with_filled_ends(tmp_path, which):
     # gable ends: a full triangle from the wall top up to the ridge, one at each end wall
     g = parts["gable_wall"]
     assert g.is_watertight and g.bounds[0][2] == pytest.approx(hi) and g.bounds[1][2] == pytest.approx(hi + r.ridge_height.value)
-    assert g.bounds[:, 0].tolist() == [x0, x1] and g.volume == pytest.approx(2 * 0.5 * (y1 - y0) * r.ridge_height.value * DEFAULTS.roof_gable_wall_mm)
+    k = DEFAULTS.facade_skin_mm  # flush with the finish of the walls below
+    assert g.bounds[:, 0].tolist() == [x0 - k, x1 + k]
+    assert g.volume == pytest.approx(2 * 0.5 * (y1 - y0) * r.ridge_height.value * (DEFAULTS.roof_gable_wall_mm + k))

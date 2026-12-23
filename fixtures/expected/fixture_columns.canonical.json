@@ -629,7 +629,7 @@
                 "source": "defaulted"
               },
               "edge_thickness": {
-                "value": 120.0,
+                "value": 150.0,
                 "unit": "mm",
                 "source": "defaulted"
               },
