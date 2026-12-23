@@ -1653,6 +1653,31 @@ class _Run:
                 self.add("rooms_joined", f"\"{r.name}\" runs through a wall of the model. It may be two rooms.", at,
                          [x for w in across for x in w.refs])
 
+        self.outlined(rooms)
+
+    def outlined(self, rooms) -> None:
+        """Outlines of one layer that lie side by side and together fill one room of the model: they may be rooms of their own."""
+        share, layers = self.s.room_outline_share, {}
+        for run in _grouped([s for s in self.d.segs if s.closed and not s.filled], lambda s: s.closed).values():
+            s = run[0]
+            if self.role(s.layer) or self.harmless(s) and not any(w.startswith(self.s.room_outline_words) for w in _words(s.layer)):
+                continue
+            if len(run) > 2 and (p := Polygon([g.a for g in run])).is_valid and p.area >= self.s.room_seed_area_m2[0] * 1e6:
+                layers.setdefault(s.layer, []).append((p, s.ref))
+        for r, p in rooms:
+            for shapes in layers.values():
+                self.tick()
+                own = [(o, ref) for o, ref in shapes if o.intersection(p).area >= share * o.area]
+                whole = unary_union([o for o, _ in own])
+                if (len(own) < 2 or whole.area < share * sum(o.area for o, _ in own) or whole.intersection(p).area < share * p.area
+                        or any(o.intersection(p).area >= share * p.area for o, _ in own)):
+                    continue
+                at = own[0][0].representative_point().coords[0]
+                if not self.excuse(at):
+                    self.add("rooms_joined", f"The drawing outlines {len(own)} spaces inside \"{r.name}\", but no wall parts them. They may be "
+                             "rooms of their own.", at, [ref for _, ref in own])
+                break
+
     def far(self, pts: list[Pt]) -> bool:
         return max(math.dist(p, q) for p in pts for q in pts) > self.c.group_mm
 

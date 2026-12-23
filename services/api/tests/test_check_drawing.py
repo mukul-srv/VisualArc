@@ -1667,3 +1667,20 @@ def test_a_wide_thin_panel_on_a_layer_without_a_name_may_be_a_garage_door(read, 
         _line(doc, (1000, y), (1000 + width, y), layer)
     p = read(_draw(window=(1000, 1000 + width)), drawn=doc)
     assert _near(p, "opening_type_differs", 1000 + width / 2, 100) is found
+
+
+@pytest.mark.parametrize(("layer", "parts", "found"), [
+    ("ROOMS", ((220, 4000), (4000, 7780)), True),
+    ("A-AREA", ((220, 3950), (4050, 7780)), True),  # each a little off the wall that is not there
+    ("A-AREA", ((220, 7780),), False),
+    ("A-AREA", ((220, 4000), (4000, 6000)), False),  # they do not fill the room
+    ("CARPET", ((220, 4000), (4000, 7780)), False),
+    ("A-CLNG", ((220, 4000), (4000, 7780)), False),
+])
+def test_two_outlined_rooms_without_a_wall_between_them_are_doubted(read, layer, parts, found):
+    doc = _draw(inner=False, door=None, labels=("LIVING", ""))
+    for a, b in parts:
+        _pline(doc, _box(a, 220, b, 4780), layer, close=True)
+    p = read(doc)
+    assert len(_floor(p).rooms) == 1
+    assert ("rooms_joined" in _codes(p)) is found and (p.check.status == "to_check") is found
