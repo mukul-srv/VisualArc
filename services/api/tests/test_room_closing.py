@@ -9,12 +9,13 @@ from api.engine.perceive.complete import complete, open_passages
 from api.engine.settings import DEFAULTS
 
 
-def _plan(tmp_path, *boxes, glazing=(), outlines=()):
+def _plan(tmp_path, *boxes, glazing=(), outlines=(), lean=0):
     doc = ezdxf.new("R2018")
     doc.header["$INSUNITS"] = 4
     msp = doc.modelspace()
-    for x0, y0, x1, y1 in boxes:
-        msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "WALLS"})
+    for n, (x0, y0, x1, y1) in enumerate(boxes):
+        up = 0 if n else lean  # the first box rises by this much along its length; its ends stay upright
+        msp.add_lwpolyline([(x0, y0), (x1, y0 + up), (x1, y1 + up), (x0, y1)], close=True, dxfattribs={"layer": "WALLS"})
     for a, b in glazing:
         msp.add_line(a, b, dxfattribs={"layer": "GLASS"})
     for x0, y0, x1, y1 in outlines:
@@ -179,6 +180,20 @@ def test_an_open_space_is_split_where_the_drawing_outlines_its_rooms(tmp_path):
         assert len(_plan(tmp_path, *SHELL, nook, outlines=outlines).rooms) == 1
 
 
+def test_a_wall_end_reaches_an_outer_wall_that_leans_a_little(tmp_path):
+    boxes = [*SHELL[:3], (7700, 1300, 8000, 5700), (300, 1300, 6000, 1400), (6000, 1300, 6100, 5700)]
+    straight, leaning = (_plan(tmp_path, *boxes, lean=n).rooms for n in (0, 5))
+    assert len(straight) == len(leaning) == 2
+    for a, b in zip(straight, leaning, strict=True):
+        assert abs(a.area.value - b.area.value) < 8000 * 5
+
+
 def test_room_outlines_that_do_not_touch_split_nothing(tmp_path):
     outlines = [(320, 320, 3900, 5680), (4100, 320, 7680, 5680)]
     assert len(_plan(tmp_path, *SHELL, outlines=outlines).rooms) == 1
+
+
+def test_a_shell_with_one_slightly_leaning_wall_is_one_room(tmp_path):
+    for lean in (0.01, 0.5, 1, 2, 3, 5, 8, -0.5, -2, -5):
+        model = _plan(tmp_path, *SHELL, lean=lean)
+        assert (len(model.walls), len(model.rooms)) == (4, 1), lean

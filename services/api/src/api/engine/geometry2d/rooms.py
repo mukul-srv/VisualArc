@@ -212,8 +212,8 @@ def find_rooms(
             islands = [q for q in polys if q is not poly and hole.contains(q)]
             # a hollow one (a shaft) counts whole: the space in it is a region of its own
             region = hole.difference(unary_union([Polygon(q.exterior) for q in islands])) if islands else hole
-            if isinstance(region, Polygon) and region.area <= tol:
-                continue  # numerical sliver
+            if isinstance(region, Polygon) and (region.area <= tol or eps and region.buffer(-settings.wall_min_size_mm / 2).is_empty):
+                continue  # numerical sliver, or the slit a turned wall's square end leaves at an upright one
             if not isinstance(region, Polygon):
                 x0, y0, x1, y1 = hole.bounds
                 issues.append(Issue(
