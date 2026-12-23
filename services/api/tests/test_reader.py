@@ -527,6 +527,21 @@ def test_polylines_without_markers_in_a_file_with_no_version_keep_their_layer_an
     assert (e.dxf.layer, e.closed, len(e)) == ("A-WALL", True, 4)
 
 
+@pytest.mark.parametrize("version", [None, "AC1009", "AC1015"])
+@pytest.mark.parametrize("case", ["entity marker only", "xdata", "flag before count", "no count"])
+def test_polylines_without_a_polyline_marker_keep_all_they_say(tmp_path, version, case):
+    ring = "".join(f"10\n{x}\n20\n{y}\n" for x, y in ((0, 0), (4000, 0), (4000, 200), (0, 200)))
+    entity = "100\nAcDbEntity\n" if case == "entity marker only" else ""
+    counts = {"flag before count": "70\n1\n90\n4\n", "no count": "70\n1\n"}.get(case, "90\n4\n70\n1\n")
+    extra = "1001\nACAD\n1070\n90\n1000\n8\n" if case == "xdata" else ""
+    header = f"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n{version}\n0\nENDSEC\n" if version else ""
+    path = tmp_path / "old.dxf"
+    path.write_text(f"{header}0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n{entity}8\nA-WALL\n62\n3\n{counts}{ring}{extra}"
+                    "0\nENDSEC\n0\nEOF\n")
+    (e,) = load_doc(path).modelspace()
+    assert (e.dxf.layer, e.dxf.color, e.closed, len(e)) == ("A-WALL", 3, True, 4)
+
+
 def test_implausible_units_carry_a_units_suggestion_and_change_nothing(tmp_path: Path):
     # mm coordinates flagged as metres: 8000 "m" is far too large; mm is the only unit that fits
     walls = [((0, 0), (8000, 0)), ((0, 150), (8000, 150)), ((0, 4000), (8000, 4000)), ((0, 4150), (8000, 4150))]
