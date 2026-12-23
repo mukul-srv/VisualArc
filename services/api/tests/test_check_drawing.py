@@ -983,3 +983,65 @@ def test_an_ordinary_drawing_is_checked(read, name, turn):
     p = read(_turned(doc, turn))
     assert len(_floor(p).openings) == 2
     assert p.check.findings == [] and p.check.status == "checked"
+
+
+def _written(doc, text):
+    doc.modelspace().add_linear_dim(base=(0, -900), p1=(0, 0), p2=(W, 0), angle=0, text=text, dxfattribs={"layer": "A-ANNO-DIMS"}).render()
+    return doc
+
+
+@pytest.mark.parametrize("gap", [" ", "\u00a0", "\u202f", "'", "’"])
+def test_a_separator_of_thousands_is_read(read, gap):
+    assert "dimension_differs" in _codes(read(_written(_draw(), f"9{gap}000")))
+    assert read(_written(_draw(), f"8{gap}000")).check.status == "checked"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    ("8'100\"", (196, 25.4)), ("26' 3\"", (315, 25.4)), ("26'-3 1/2\"", (315.5, 25.4)), ("100'", (1200, 25.4)), ("9 000 mm", (9000, 1)),
+    ("1 234 567", (1234567, None)), ("12 34", None), ("9 0000", None)])
+def test_feet_and_inches_are_not_thousands(text, value):
+    assert cd._stated(text) == value
+
+
+@pytest.mark.parametrize("layer", ["A-CASEMENT", "LIGHTWELL", "SITE-HOUSE", "A-GRID-BLOCK", "PISOTON", "LIGHT-PARTN", "SHEETROCK", "TILED-BLOCKWORK"])
+def test_a_short_harmless_word_is_a_whole_word(read, layer):
+    doc = _draw()
+    _line(doc, (6500, 200), (6500, 4800), layer)
+    assert read(doc).check.status == "to_check"
+
+
+@pytest.mark.parametrize("layer", ["TITLEBLOCK", "TITLE-BLOCK", "A-FURNITURE", "NOTES", "CAR", "COUNTER", "SECTION", "A-OVHD", "GRID-LINES"])
+def test_a_line_on_a_harmless_layer_is_excused(read, layer):
+    doc = _draw()
+    _line(doc, (4500, 2600), (7000, 2600), layer)
+    assert read(doc).check.status == "checked"
+
+
+@pytest.mark.parametrize(("linetype", "close", "status"), [
+    ("CENTER", True, "to_check"), ("DASHDOT", True, "to_check"), ("CENTER", False, "checked"), ("DASHDOT", False, "checked")])
+def test_a_linetype_excuses_open_lines_only(read, linetype, close, status):
+    doc = _draw()
+    if close:
+        _pline(doc, _box(6000, 2000, 6400, 2400), "0", close=True, linetype=linetype)
+    else:
+        _line(doc, (4500, 2600), (7000, 2600), "0", linetype=linetype)
+    assert read(doc).check.status == status
+
+
+@pytest.mark.parametrize(("text", "status"), [
+    ("LEVEL 2 LOUNGE", "to_check"), ("STREET SHOP", "to_check"), ("EQUIPMENT ROOM", "to_check"), ("DINING", "checked"), ("KITCHEN", "to_check"),
+    ("STREET LEVEL", "checked"), ("FLOOR DRAIN", "checked"), ("COFFEE TABLE", "checked")])
+def test_a_second_name_in_a_room(read, text, status):
+    doc = _draw()
+    doc.modelspace().add_text(text, height=150, dxfattribs={"layer": "A-ANNO-TEXT"}).set_placement((1500, 1500))
+    assert read(doc).check.status == status
+
+
+@pytest.mark.parametrize("plan_clear", [True, False])
+def test_a_title_table_in_the_sheet_frame(read, plan_clear):
+    doc = _draw()
+    r = 3000 if plan_clear else 1000  # closer than a sheet is drawn, it may be a building
+    _pline(doc, _box(-r, -4000, 15000, 9000), "0", close=True)
+    _pline(doc, _box(11000, -4000, 15000, -2000), "0", close=True)
+    _line(doc, (11000, -3000), (15000, -3000), "0")
+    assert read(doc).check.status == ("checked" if plan_clear else "to_check")

@@ -71,6 +71,7 @@ class _Seg:
     block: str = ""  # the names of the blocks it is drawn in, the innermost last
     axis: bool = False  # drawn in the linetype of an axis
     fill: bool = False  # the edge of a hatch
+    closed: int = 0  # the closed line it is a piece of
 
     @property
     def length(self) -> float:
@@ -277,7 +278,7 @@ class _Run:
         self.findings: list[CheckFinding] = []
         self.layers: dict[str, str | None] = {}
         self.blocks: tuple[str, ...] = ()  # the blocks around the entity that is being read
-        self.quiet: dict[str, bool] = {}
+        self.quiet: dict[str, str] = {}
         self.ignored = {strip_floor_prefix(r.layer, settings).upper() for i in issues if i.code == "layer_ignored_by_user"
                         for r in i.sources if r.layer}
         self.told: set[SourceRef] = set()  # what a finding with a place already names
@@ -379,17 +380,33 @@ class _Run:
         return any(fnmatchcase(layer, p) for p in self.s.auto_skip_layer_patterns)
 
     def harmless(self, s: _Seg) -> bool:
-        """Whether a line says itself that it is no part of the building: by its layer, its block or its linetype. A name
-        that also speaks of a wall, a column, a stair or an opening does not."""
-        def says(name: str) -> bool:
-            words = re.findall(r"[^\W_]+", name)
-            return any(w.startswith(self.c.harmless_words) for w in words) and not self.building(name)
+        """Whether a line says itself that it is no part of the building: by its layer, its block or its linetype."""
+        return bool(self.kind(s))
 
-        if s.layer not in self.quiet:
-            self.quiet[s.layer] = s.layer in self.s.floor_layers | self.s.roof_layers or s.layer in self.ignored or (
-                self.annotation(s.layer) and not self.named(s.layer)) or says(s.layer)
-        return s.axis or self.quiet[s.layer] or any(
-            says(b) or set(re.findall(r"[^\W\d_]+", b)) & set(self.c.harmless_blocks) and not self.building(b) for b in s.block.split("|") if b)
+    def kind(self, s: _Seg) -> str:
+        """What such a line says it is (CheckThresholds.harmless_words), "own" for a layer that is read or ignored as a whole."""
+        return self.layer_kind(s.layer) or next((k for b in s.block.split("|") if b and (k := self.block_kind(b))), "") or ("note" if s.axis else "")
+
+    def layer_kind(self, layer: str) -> str:
+        if layer not in self.quiet:
+            if layer in self.s.floor_layers | self.s.roof_layers or layer in self.ignored:
+                self.quiet[layer] = "own"
+            else:
+                self.quiet[layer] = self.says(layer) or (
+                    "note" if self.annotation(layer) and not self.named(layer) and not set(_words(layer)) & set(self.c.building_words) else "")
+        return self.quiet[layer]
+
+    def block_kind(self, name: str) -> str:
+        return self.says(name) or ("thing" if set(_words(name)) & set(self.c.harmless_blocks) and not self.building(name) else "")
+
+    def says(self, name: str) -> str:
+        """What a name says its lines are. One that also speaks of a wall, a column, a stair or an opening says nothing."""
+        words = _words(name)
+        if self.building(name):
+            return ""
+        whole = not set(words) & set(self.c.building_words)
+        return next((kind for kind, starts, full in self.c.harmless_words if any(
+            w.startswith(starts) or whole and (w in full or w.removesuffix("S") in full) for w in words)), "")
 
     def building(self, name: str) -> bool:
         return self.named(name) or any(w in name for w, _ in (*self.s.layer_name_hints, *self.s.block_name_hints)) or any(
@@ -517,6 +534,8 @@ class _Run:
             lines = [list(r.coords) for a in areas for g in getattr(a, "geoms", [a]) for r in (g.exterior, *g.interiors)]
         fill, blocks, axis = e.dxftype() in ("HATCH", "MPOLYGON"), "|".join(self.blocks), self.axis(e)
         for pts in lines:
+            closed = len(pts) > 3 and math.dist(pts[0], pts[-1]) <= self.c.outline_tol_mm
+            ring = d.runs + 1 if closed else 0
             pieces = [(a, b) for a, b in pairwise(pts) if math.dist(a, b) > self.s.tolerance_mm]
             runs: list[list[tuple[Pt, Pt]]] = []
             for a, b in pieces:
@@ -526,7 +545,7 @@ class _Run:
                     runs.append([(a, b)])
             for run in runs:
                 d.runs += 1
-                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis, fill) for a, b in run]
+                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring) for a, b in run]
 
     def axis(self, e) -> bool:
         name = e.dxf.get("linetype", "BYLAYER").upper()
@@ -1273,9 +1292,11 @@ class _Run:
 
     def named_so(self, t: _Text) -> bool:
         """Whether a text without a known room word may still be the name of a room (ATELIER): a few plain words."""
-        words = re.findall(r"[^\W\d_]+", t.text.upper())
+        words = _words(t.text.upper())
+        said = set(words[-1:]) | set(words) - set(self.c.place_words)  # LEVEL 2 LOUNGE is a lounge
         return (0 < len(words) <= self.c.name_max_words and max(map(len, words)) >= 3 and not re.search('[=:"]', t.text)
-                and not set(words) & {*self.c.title_words, *self.c.harmless_blocks} and not any(w.startswith(self.c.harmless_words) for w in words))
+                and not said & {*self.c.title_words, *self.c.harmless_blocks} and not any(
+                    w.startswith(starts) or w in full or w.removesuffix("S") in full for w in said for _, starts, full in self.c.harmless_words))
 
     def rooms(self) -> None:
         renamed = [Point(e.point) for e in self.edits.values() if e.op == "rename_room"]
@@ -1307,7 +1328,8 @@ class _Run:
             also = also if len(also) > 1 and self.far([t.at for t in also]) else []  # else one name in two lines
             names = {frozenset(w): t for t, w in reversed(here)}
             twice += [also] if also else []
-            if len(here) > 1 and (len(names) > 1 or len({t.text for t, _ in here}) > 1 or self.far([t.at for t, _ in here])):
+            one = len(names) == len(here) and all(w <= set(self.c.open_words) for _, w in here)
+            if len(here) > 1 and not one and (len(names) > 1 or len({t.text for t, _ in here}) > 1 or self.far([t.at for t, _ in here])):
                 self.add("rooms_joined", f"One room in the model holds {len(here)} room names: "
                          f"{', '.join(t.text for t, _ in here)}. A wall between them may be missing.", at, [t.ref for t, _ in here])
             if any(p.covers(q) for q in renamed):
@@ -1526,10 +1548,15 @@ class _Run:
         return not self.frame(lines, plan) and any(not p.buffer(-self.c.lone_space_mm / 2).is_empty for p in polygonize(unary_union(lines)))
 
     def frame(self, lines: list[LineString], plan) -> bool:
-        """Whether lines are the frame of the sheet: one closed rectangle, well away from the plan on every side."""
-        ring = polygonize(unary_union(lines))
-        return len(ring := list(ring)) == 1 and ring[0].contains(plan) and ring[0].exterior.distance(plan) >= self.c.lone_space_mm and (
-            ring[0].area >= self.s.roof_rect_fill * ring[0].minimum_rotated_rectangle.area)
+        """Whether lines are the frame of the sheet: one closed rectangle, perhaps with a title table
+        in it, well away from the plan on every side."""
+        parts = list(polygonize(unary_union(lines)))
+        around = next((p for p in parts if p.contains(plan)), None)
+        if around is None or around.exterior.distance(plan) < self.c.lone_space_mm:
+            return False
+        sheet = unary_union(parts)
+        return sheet.geom_type == "Polygon" and around.area >= self.c.sheet_share * sheet.area and (
+            sheet.area >= self.s.roof_rect_fill * sheet.minimum_rotated_rectangle.area)
 
     def named(self, layer: str) -> bool:
         """Whether the layer's name says it holds walls or columns, whatever else it says."""
@@ -1623,6 +1650,10 @@ class _Run:
         return total >= count
 
 
+def _words(name: str) -> list[str]:
+    return re.findall(r"[^\W\d_]+", name)
+
+
 def _grouped(items, key) -> dict:
     out: dict = {}
     for i in items:
@@ -1634,11 +1665,18 @@ _FEET = re.compile(r"""^\s*(?:(\d+(?:\.\d+)?)\s*')?\s*-?\s*(?:(\d+(?:\.\d+)?)?(?
 _NUMBER = re.compile(r"""(?:\d+(?:\.\d+)?\s*'(?!')\s*-?\s*)?\d+(?:\.\d+)?(?:[ -]\d+/\d+|/\d+)?\s*(?:"|'')|\d+(?:\.\d+)?\s*'(?!')|\d+/\d+|"""
                      r"""\d+(?:[.,]\d+)?\s*(?:(?:mm|cm|m)\b)?""", re.IGNORECASE)
 _TIMES = re.compile(r"(\d+)\s*[x×@*]\s*(\d+(?:[.,]\d+)?\s*(?:(?:mm|cm|m)\b)?)", re.IGNORECASE)
+_THOUSANDS = re.compile(r"""(?<![\d.,'’])\d{1,3}(?:[ \u00a0\u2009\u202f'’]\d{3})+(?![\d"'’/])""")  # 9 000 and 8'000, but not 8'100"
 _METRIC = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\s*$", re.IGNORECASE)
+
+
+def _joined(text: str) -> str:
+    """The text without the separators of thousands."""
+    return _THOUSANDS.sub(lambda m: re.sub(r"\D", "", m[0]), text)
 
 
 def _stated(text: str) -> tuple[float, float | None] | None:
     """(number, mm per unit or None when no unit is written) of a dimension text; None when it is not one length."""
+    text = _joined(text)
     if m := _METRIC.match(text):
         unit = {"mm": 1.0, "cm": 10.0, "m": 1000.0}.get((m[2] or "").lower())
         return float(m[1].replace(",", ".")), unit
@@ -1651,6 +1689,7 @@ def _stated(text: str) -> tuple[float, float | None] | None:
 
 def _numbers(text: str) -> list[tuple[float, float | None]]:
     """Every length that may be written in a text with other words: CLEAR 9000, L=9000, 9000 (3 BAYS), 3 x 1200."""
+    text = _joined(text)
     out = [n for m in _NUMBER.finditer(text) if (n := _stated(m[0]))]
     out += [(int(m[1]) * n[0], n[1]) for m in _TIMES.finditer(text) if (n := _stated(m[2]))]
     big = any(v >= 100 for v, _ in out)
