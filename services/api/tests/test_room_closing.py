@@ -57,3 +57,35 @@ def test_glazing_drawn_from_a_corner_to_a_wall_end_closes_a_wide_gap(tmp_path):
     panes = [((x, 300), (x, 3000)) for x in (7800, 7850, 7900)]
     assert len(_plan(tmp_path, *boxes, glazing=panes).rooms) == 1
     assert not _plan(tmp_path, *boxes).rooms
+
+
+def _half_open(tmp_path, *labels):
+    """A closed room on the left with a nib wall 0.8 m short of its far side, and one on the right whose corner is open."""
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for x0, y0, x1, y1 in (*SHELL[:3], (7700, 1300, 8000, 5700), (4000, 300, 4100, 5700), (300, 2000, 3200, 2100)):
+        msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "A-WALL"})
+    for text, at in labels:
+        msp.add_text(text, height=100, dxfattribs={"layer": "TEXT"}).set_placement(at)
+    doc.saveas(tmp_path / "h.dxf")
+    p = read_dxf(tmp_path / "h.dxf", 3000, ceiling_height=3000)
+    return sorted((r.name, r.area.value) for r in p.buildings[0].floors[0].rooms), {i.code for i in p.issues}
+
+
+def test_closing_an_open_room_leaves_the_closed_ones_as_they_were(tmp_path):
+    living = ("Living", 3700 * 5400 - 2900 * 100)
+    rooms, codes = _half_open(tmp_path, ("Living", (1000, 4000)), ("Bedroom", (5000, 3000)))
+    assert living in rooms and [n for n, _ in rooms] == ["Bedroom", "Living"] and "room_closed_over_gaps" in codes
+
+
+def test_a_closed_room_is_split_only_where_it_holds_a_name_for_each_part(tmp_path):
+    rooms, _ = _half_open(tmp_path, ("Living", (1000, 4000)), ("Dining", (1000, 1000)), ("Bedroom", (5000, 3000)))
+    assert [n for n, _ in rooms] == ["Bedroom", "Dining", "Living"]
+    rooms, _ = _half_open(tmp_path, ("Living", (1000, 4000)), ("12 m2", (1000, 1000)), ("Bedroom", (5000, 3000)))
+    assert [n for n, _ in rooms] == ["Bedroom", "Living"]
+
+
+def test_an_open_space_that_nothing_names_is_not_closed_beside_closed_rooms(tmp_path):
+    rooms, codes = _half_open(tmp_path, ("Living", (1000, 4000)))
+    assert [n for n, _ in rooms] == ["Living"] and "room_closed_over_gaps" not in codes

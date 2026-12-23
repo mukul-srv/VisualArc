@@ -263,6 +263,7 @@ def test_defaults_match_document_08():
         "block_rel_tolerance": 0.10,
         "role_face_tolerance_mm": 1.0,
         "tolerance_mm": 1e-6,
+        "coordinate_noise_mm": 0.0025,
         "ifc_snap_mm": 0.5,
         "ifc_rect_fill": 0.98,
         "ifc_circle_fill": 0.97,
@@ -362,6 +363,7 @@ def test_defaults_match_document_08():
         "symbol_arc_min_points": 6,
         "symbol_panel_mm": (10.0, 60.0),
         "symbol_slider_door_mm": 1700.0,
+        "symbol_dashes": (3, 0.8),
         "symbol_panel_share": (0.35, 1.1, 0.2, 0.75),
     }
     with pytest.raises(dataclasses.FrozenInstanceError):

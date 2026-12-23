@@ -600,6 +600,7 @@ class Settings:
     symbol_arc_min_points: int = 6  # a polyline with fewer corners is no drawn curve
     symbol_panel_mm: tuple[float, float] = (10.0, 60.0)
     symbol_slider_door_mm: float = 1700.0  # two sliding sashes at least this wide are a door, narrower ones a window
+    symbol_dashes: tuple[int, float] = (3, 0.8)  # an edge drawn on in dashes: at least so many, over at most this share
     symbol_panel_share: tuple[float, float, float, float] = (0.35, 1.1, 0.2, 0.75)
 
     # Plausible size of a building plan (its longest side). A plan outside this is more likely
@@ -613,6 +614,11 @@ class Settings:
     # paired). Also reused as the "positive area" threshold (in mm2) for floor
     # polygons and junction/leftover regions.
     tolerance_mm: float = 1e-6
+
+    # Coordinate noise of the file (a plan turned in CAD, or saved with few digits): the x (or y) values of the plan's
+    # upright and level lines that lie within this of each other are one value, up to 0.001 mm either way. Far
+    # below the 0.01 mm drafting error that is still reported.
+    coordinate_noise_mm: float = 0.0025
 
     # IFC import (tessellated geometry from IfcOpenShell, so float noise is ~1e-3 mm): corners and levels closer
     # than this are the same; a footprint filling at least `ifc_rect_fill` of its bounding rectangle is read

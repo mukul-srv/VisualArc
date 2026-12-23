@@ -491,6 +491,7 @@ def test_drawing_without_plan_layers_says_so(tmp_path: Path):
     doc.saveas(path)
     p = read_dxf(path, 3000, ceiling_height=3000)  # no units either
     assert [(i.code, i.severity) for i in p.issues] == [("no_plan_geometry", "blocking"), ("units_missing", "blocking")]
+    assert "it holds 1 LWPOLYLINE on layer 0, nothing on a wall or floor layer" in p.issues[0].message
     p = read_dxf(path, 3000, ceiling_height=3000, user_units="m")
     assert "no_plan_geometry" in [i.code for i in p.issues] and "no_walls" in [i.code for i in p.issues]
 
