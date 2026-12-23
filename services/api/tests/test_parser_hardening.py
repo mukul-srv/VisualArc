@@ -129,6 +129,15 @@ def test_a_read_waits_for_the_users_own_earlier_one_but_only_a_few_may_wait(cap,
     assert done == ["ok"] and not limits._users
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="no memory cap on macOS")
+def test_converter_memory_is_limited():
+    code = "b = bytearray(400 * 2**20); print('allocated')"
+    run = lambda memory: convert._run([sys.executable, "-c", code], timeout=60, max_file=10**6, memory=memory)
+    capped, roomy = run(200 * 2**20), run(2 * 2**30)
+    assert capped.returncode != 0 and "allocated" not in capped.stdout
+    assert roomy.returncode == 0 and "allocated" in roomy.stdout
+
+
 def test_child_output_is_read_as_a_bounded_tail():
     r = convert._run([sys.executable, "-c", "import sys;sys.stderr.write('x'*500000);sys.stdout.write('ok')"], timeout=60)
     assert r.stdout == "ok" and len(r.stderr) == convert._OUT_TAIL
