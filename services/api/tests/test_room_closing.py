@@ -5,7 +5,7 @@ import ezdxf
 from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.geometry2d.rooms import RoomPiece, corridor_edges
 from api.engine.geometry2d.walls import JunctionPiece, Segment, pair_walls
-from api.engine.perceive.complete import complete
+from api.engine.perceive.complete import complete, open_passages
 from api.engine.settings import DEFAULTS
 
 
@@ -133,3 +133,31 @@ def test_a_corridor_is_found_when_its_wall_leans_and_one_edge_closes_two_gaps():
     assert [c.bounds for c in corridor_edges([hall, lobby, porch], [edge], [], DEFAULTS)] == [(3001, 1, 3199, 1051)]
     line = Segment("1", "DOORS", (3100, 0), (3100, 1050))
     assert corridor_edges([hall, lobby, porch], [edge], [line], DEFAULTS) == []  # a drawn leaf or sill keeps them parted
+
+
+def test_a_doorway_beside_a_corner_is_an_open_passage_between_its_two_rooms(tmp_path):
+    wall = (300, 3000, 6800, 3100)  # ends 900 mm before the right wall
+    floor = _plan(tmp_path, *SHELL, wall)
+    (o,) = floor.openings
+    assert (o.kind, o.width.value, len(floor.rooms)) == ("opening", 900, 2)
+    assert sorted((o.span.start, o.span.end)) == [(6800, 3050), (7700, 3050)]
+    one = [((6800, 3000), (7700, 3000))]  # the edge of a floor finish, or a closet front
+    assert [o.kind for o in _plan(tmp_path, *SHELL, wall, glazing=one).openings] == ["opening"]
+    closet = _closet(tmp_path, (300, 4200, 1200, 4300))
+    assert [(o.kind, o.width.value) for o in closet.openings] == [("opening", 1100)]
+
+
+    niche = _plan(tmp_path, *SHELL, (300, 2400, 2100, 2500), (2000, 300, 2100, 1500))  # two walls end at one gap
+    assert [(o.kind, o.width.value) for o in niche.openings] == [("opening", 900)]
+
+
+def test_an_open_edge_with_two_lines_or_one_room_at_it_is_no_passage(tmp_path):
+    (wall,), _ = pair_walls([Segment(f"H{y}", "WALLS", (0, y), (2000, y)) for y in (0, 100)])
+    edge = JunctionPiece("e", [(2000, 0), (2900, 0), (2900, 100), (2000, 100)], [wall.id])
+    over, under = (RoomPiece(n, n, False, [(0, a), (2900, a), (2900, b), (0, b)], [], 8.7e6, [])
+                   for n, a, b in (("a", 100, 3100), ("b", -3000, 0)))
+    lines = [Segment(f"D{y}", "ANY", (2000, y), (2900, y)) for y in (0, 100)]
+    assert len(open_passages([edge], [over, under], [wall], lines[:1], DEFAULTS)) == 1
+    assert not open_passages([edge], [over, under], [wall], lines, DEFAULTS)  # a wall or glass, not an empty gap
+    assert not open_passages([edge], [over], [wall], [], DEFAULTS)
+    assert not _plan(tmp_path, *SHELL, (300, 2000, 8000, 2100), (1100, 300, 1200, 1200)).openings  # a shower

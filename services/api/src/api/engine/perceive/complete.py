@@ -14,7 +14,7 @@ from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue
 from api.engine.conventions import known_roles, layer_hint_role
 from api.engine.geometry2d.openings import Marker
-from api.engine.geometry2d.rooms import free_ends
+from api.engine.geometry2d.rooms import RoomPiece, free_ends
 from api.engine.geometry2d.walls import (
     JunctionPiece,
     PairedWall,
@@ -395,3 +395,34 @@ def complete(
                 code=code, severity="warning", message=f"{len(found)} {what}",
                 sources=list(dict.fromkeys(s.ref for pair in found for x in pair for s in x.sources))[:cap]))
     return fills, virtual, issues
+
+
+def open_passages(edges: Sequence[JunctionPiece], rooms: Sequence[RoomPiece], walls: Sequence[PairedWall],
+                  drawn: Sequence[Segment], settings: Settings) -> list[tuple[Marker, list[Segment], bool]]:
+    """The virtual edges with a room on each side: (the open passage, the wall faces to add through it, whether they run
+    across the wall that ends there, so that their thickness is assumed). At most one line may be drawn along the gap (the
+    edge of the floor, a closet front): two are a wall or glass. A line drawn there is the passage's source, else the wall."""
+    slack, out = settings.role_face_tolerance_mm, []
+    lo, hi = settings.bridged_opening_width_mm
+    spaces, by_id = [(r.id, Polygon(r.polygon, r.holes)) for r in rooms], {w.id: w for w in walls}
+    for v in edges:
+        shape, w = Polygon(v.polygon), by_id[v.wall_ids[0]]
+        x0, y0, x1, y1 = shape.bounds
+        # the gap runs along the axis on which the edge is not as thick as its wall
+        i = 0 if abs((y1 - y0) - w.thickness) <= abs((x1 - x0) - w.thickness) else 1
+        (a, b), (c0, c1) = ((x0, x1), (y0, y1)) if i == 0 else ((y0, y1), (x0, x1))
+        if shape.symmetric_difference(box(x0, y0, x1, y1)).area > slack * shape.length or not lo <= b - a <= hi:
+            continue
+        beside = [{n for n, g in spaces if g.intersects(Point(*((a + b) / 2, c)[:: 1 - 2 * i]))}
+                  for c in (c0 - 2 * slack, c1 + 2 * slack)]
+        along = [s for s in drawn if all(c0 - slack <= p[1 - i] <= c1 + slack for p in (s.start, s.end))
+                 and min(b, max(s.start[i], s.end[i])) - max(a, min(s.start[i], s.end[i])) > slack]
+        at = [s.start[1 - i] for s in along]
+        if not all(beside) or beside[0] == beside[1] or at and max(at) - min(at) > slack:
+            continue
+        if any(shape.intersection(box(*m.rect)).area > slack * shape.length for m, _, _ in out):  # two walls end at one gap
+            continue
+        ref = along[0].ref if along else w.sources[0].ref
+        faces = [Segment(ref.entity_handle, ref.layer, *((s, c)[:: 1 - 2 * i] for s in (a, b))) for c in (c0, c1)]
+        out.append((Marker("opening", ref, (x0, y0, x1, y1), inferred=True, placed=True), faces, bool(along) or _span(w)[0] != i))
+    return out

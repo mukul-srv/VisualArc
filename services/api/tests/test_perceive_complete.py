@@ -49,10 +49,11 @@ def test_an_end_that_almost_meets_a_wall_is_joined_and_marked(tmp_path):
     assert min(partition.centreline.start[1], partition.centreline.end[1]) == 350  # the measured end stays
 
 
-def test_a_doorway_beside_a_corner_closes_the_room_without_building_anything(tmp_path):
+def test_a_doorway_beside_a_corner_is_an_open_passage_with_nothing_solid_in_it(tmp_path):
     floor, issues = _read(tmp_path, _two_rooms(900))
     assert len(floor.rooms) == 2
-    assert "room_closed_virtually" in issues and "wall_ends_joined" not in issues
+    assert [(o.kind, o.width.value) for o in floor.openings] == [("opening", 900)]
+    assert "unmarked_gap_bridged" in issues and "wall_ends_joined" not in issues
     assert not [j for j in floor.junctions if any(2900 < x < 3200 and 250 < y < 1000 for x, y in j.polygon)]
 
 
