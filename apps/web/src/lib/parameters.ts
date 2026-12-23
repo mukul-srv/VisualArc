@@ -4,6 +4,7 @@ export const PARAM_LABEL: Record<string, string> = {
   wall_height: "Wall height (mm): the room height you see",
   ceiling_height: "Ceiling height (mm): drawn only in walk mode",
   slab_thickness: "Slab thickness (mm)",
+  house_style: "House style",
   roof_type: "Roof type",
   roof_pitch: "Roof pitch (degrees)",
   stair_rise: "Stair rise (mm)",
@@ -12,6 +13,19 @@ export const PARAM_LABEL: Record<string, string> = {
   lintel_height: "Lintel (opening head) height (mm)",
   railing_height: "Railing height (mm)",
 };
+/** The house styles the engine knows; the empty value leaves the parameter unset. */
+export const HOUSE_STYLES = [
+  { value: "", name: "Automatic" },
+  { value: "classic", name: "Classic" },
+  { value: "kerala", name: "Kerala" },
+  { value: "indian", name: "Modern Indian" },
+  { value: "gulf", name: "Gulf" },
+  { value: "european", name: "European" },
+  { value: "american", name: "American" },
+  { value: "mediterranean", name: "Mediterranean" },
+  { value: "hill", name: "Hill" },
+] as const;
+
 /** The five roof styles of the control: value, name (tooltip and accessible name) and its Icon glyph. */
 export const ROOF_STYLES = [
   { value: "gable", name: "Gable", icon: "roof-gable" },
@@ -40,7 +54,7 @@ export function diffParameters(
       if (p.source === "user_provided") values[k] = null;
       continue;
     }
-    if (k === "roof_type") {
+    if (k === "roof_type" || k === "house_style") {
       values[k] = t;
       continue;
     }

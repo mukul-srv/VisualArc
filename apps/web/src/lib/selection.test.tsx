@@ -264,3 +264,14 @@ test("refs names each source entity once", () => {
   const face = { layer: "A-WALL", entity_handle: "e2" };
   expect(entityRefs([face, face])).toEqual(["A-WALL:e2"]);
 });
+
+test("outdoor areas, roof stair room, shades and canopies get their own titles", () => {
+  const title = (ud: Partial<ElementData>) => describeElement({ id: "x-001", ...ud } as ElementData).title;
+  expect(title({ type: "balcony", name: "Veranda" })).toBe("Veranda");
+  expect(title({ type: "balcony", name: null })).toBe("Balcony / terrace");
+  expect(title({ type: "roof_part", part: "cabin_door" })).toBe("Roof door");
+  expect(title({ type: "roof_part", part: "fascia" })).toBe("Roof detail");
+  expect(title({ type: "facade_part", part: "sunshade", host_id: "opening-001" })).toBe("Window shade");
+  expect(title({ type: "facade_part", part: "veranda_roof", host_id: "balcony-001" })).toBe("Veranda roof");
+  expect(title({ type: "facade_part", part: "veranda_post", host_id: "balcony-001" })).toBe("Veranda post");
+});

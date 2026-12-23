@@ -106,3 +106,11 @@ test("the roof control offers gable, hip, shed, flat and terrace with their glyp
   expect(ROOF_STYLES.find((s) => s.value === "flat")!.name).toBe("Flat with parapet");
   expect(new Set(ROOF_STYLES.map((s) => s.icon)).size).toBe(5);
 });
+
+test("diffParameters treats house style as text; Automatic resets only a chosen one", () => {
+  const auto = { house_style: { value: "kerala", unit: "none", source: "inferred" } } as const;
+  expect(diffParameters({ ...auto }, { house_style: "" })).toEqual({ ok: true, values: {} });
+  expect(diffParameters({ ...auto }, { house_style: "kerala" }, ["house_style"])).toEqual({ ok: true, values: { house_style: "kerala" } });
+  const mine = { house_style: { value: "gulf", unit: "none", source: "user_provided" } } as const;
+  expect(diffParameters({ ...mine }, { house_style: "" })).toEqual({ ok: true, values: { house_style: null } });
+});

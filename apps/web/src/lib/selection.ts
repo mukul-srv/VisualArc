@@ -28,7 +28,7 @@ export type RoomData = { id: string; name: string; name_source: Provenance; area
 
 export type ElementData = {
   id: string;
-  type: "wall" | "junction" | "floor_boundary" | "slab" | "column" | "balcony" | "balcony_railing" | "stair" | "ramp" | "roof" | "ceiling" | "opening_part" | "facade_part";
+  type: "wall" | "junction" | "floor_boundary" | "slab" | "column" | "balcony" | "balcony_railing" | "stair" | "ramp" | "roof" | "ceiling" | "roof_part" | "opening_part" | "facade_part";
   floor_id?: string;
   thickness?: Measured;
   height?: Measured | null; // wall height; for a ceiling, the ceiling-height parameter
@@ -37,6 +37,7 @@ export type ElementData = {
   wall_ids?: string[];
   source?: Provenance; // junction: always "inferred"
   elevation?: Measured; // ceiling: floor elevation + ceiling height
+  name?: string | null; // balcony: the outdoor area's own name
   boundary_id?: string | null; // slab: the floor boundary it sits under
   floor_offset_mm?: number; // wall: its base to the finished floor (the slab thickness); openings count from there
   shape?: "rect" | "polygon" | "circle"; // column
@@ -161,12 +162,13 @@ export function describeRoom(r: RoomData, floorId?: string): Panel {
   };
 }
 
-const FACADE_LABEL: Record<string, string> = { skin: "Wall finish", plinth: "Plinth", sill: "Window sill", lintel: "Lintel", reveal: "Window reveal", step: "Door step", canopy: "Entrance canopy", post: "Canopy post" };
+const FACADE_LABEL: Record<string, string> = { skin: "Wall finish", plinth: "Plinth", sill: "Window sill", lintel: "Lintel", reveal: "Window reveal", step: "Door step", canopy: "Entrance canopy", post: "Canopy post", veranda_roof: "Veranda roof", veranda_post: "Veranda post", sunshade: "Window shade" };
+const ROOF_PART_LABEL: Record<string, string> = { cabin: "Roof stair room", cabin_roof: "Stair room roof", cabin_door: "Roof door" };
 
 /** "wall-003" -> "Wall 3": the host's name in plain words; an opening is a Door or Window when its part says which. */
 const hostName = (id: string, part?: string) => {
   const m = /^([a-z]+)-0*(\d+)/.exec(id);
-  const opening = part === "sill" ? "Window" : part && ["step", "canopy", "post"].includes(part) ? "Door" : "Opening";
+  const opening = part === "sill" || part === "sunshade" ? "Window" : part && ["step", "canopy", "post"].includes(part) ? "Door" : "Opening";
   const kind = ({ wall: "Wall", junction: "Corner", opening } as Record<string, string>)[m?.[1] ?? ""];
   return kind && m ? `${kind} ${m[2]}` : id;
 };
@@ -201,7 +203,7 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
   }
   if (ud.type === "balcony") {
     return {
-      title: "Balcony / terrace",
+      title: ud.name || "Balcony / terrace",
       id: ud.id,
       rows: [
         ...where,
@@ -279,6 +281,16 @@ export function describeElement(ud: ElementData, size?: { height: number; projec
     };
   }
   if (ud.type === "opening_part" && ud.opening) return describeOpening(ud.opening);
+  if (ud.type === "roof_part") {
+    return {
+      title: ROOF_PART_LABEL[ud.part ?? ""] ?? "Roof detail",
+      id: ud.id,
+      quietId: true,
+      rows: ud.floor_id ? [{ label: "Floor", value: floorLabel(ud.floor_id, floorName) }] : [],
+      sourcesLabel: "Source entities (roof-plan outline)",
+      sources: refs(ud.sources),
+    };
+  }
   if (ud.type === "facade_part") {
     return {
       title: FACADE_LABEL[ud.part ?? ""] ?? "Facade detail",
