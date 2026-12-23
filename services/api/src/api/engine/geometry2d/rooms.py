@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from itertools import combinations, pairwise
+from itertools import combinations, count, pairwise
 
 from shapely import STRtree, union_all
 from shapely.geometry import LineString, Point, Polygon, box
@@ -54,6 +54,25 @@ class RoomPiece:
     area: float  # mm2, to the inner wall faces
     labels: list[Label]  # every label inside, in reading order
     name_inferred: bool = False
+
+
+def name_passages(rooms: list[RoomPiece], ways: Sequence[tuple[str, Point2, float]], settings: Settings) -> dict[str, str]:
+    """New names, by the numbered name they replace, of small spaces that are only the way through between two others: every
+    opening is a passage with no door, and two of them face each other. `ways`: kind, middle and wall thickness of each opening."""
+    out: dict[str, str] = {}
+    taken = {r.name.upper() for r in rooms}
+    free = (name for n in count(1) if (name := "Passage" if n == 1 else f"Passage {n}").upper() not in taken)
+    for r in rooms:
+        shape = Polygon(r.polygon)
+        if r.name_from_label or r.labels or r.area >= settings.room_seed_area_m2[0] * 1e6:
+            continue
+        near = [(kind, at) for kind, at, t in ways if shape.distance(Point(at)) <= t / 2 + settings.tolerance_mm]
+        c = shape.centroid
+        if all(kind == "opening" for kind, _ in near) and any(
+                (a[0] - c.x) * (b[0] - c.x) + (a[1] - c.y) * (b[1] - c.y) < -0.9 * c.distance(Point(a)) * c.distance(Point(b))
+                for (_, a), (_, b) in combinations(near, 2)):
+            out[r.name] = next(free)
+    return out
 
 
 def _reading(lab: Label) -> tuple[float, float]:

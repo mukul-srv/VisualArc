@@ -805,6 +805,13 @@
         ]
       },
       {
+        "code": "rooms_without_door",
+        "message": "No door is drawn in this plan, so no way leads into its rooms.",
+        "floor_id": "floor-0",
+        "position": null,
+        "sources": []
+      },
+      {
         "code": "scale_not_proven",
         "message": "Nothing in the drawing proves its real size. Confirm one length.",
         "floor_id": "floor-0",

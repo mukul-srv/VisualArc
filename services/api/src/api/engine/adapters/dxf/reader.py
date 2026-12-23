@@ -104,6 +104,7 @@ from api.engine.geometry2d.rooms import (
     Label,
     corridor_edges,
     find_rooms,
+    name_passages,
     wrongly_closed,
 )
 from api.engine.geometry2d.singles import single_line_walls
@@ -1974,10 +1975,14 @@ def read_dxf(
             message=f"no walls, so no rooms were built; {len(labels)} text label(s) not used",
             sources=[x.ref for x in labels[: settings.unmapped_ref_cap]],
         ))
-    issues += room_issues
+    thick = {w.id: w.thickness.value for w in walls}
+    passages = name_passages(found, [
+        (o.kind, tuple((a + b) / 2 for a, b in zip(o.span.start, o.span.end, strict=True)), thick.get(o.wall_id, 0.0)) for o in openings], settings)
+    issues += [i if i.code != "room_name_defaulted" else i.model_copy(update={
+        "message": re.sub(r"\bRoom \d+\b", lambda m: passages.get(m[0], m[0]), i.message)}) for i in room_issues]
     rooms = [
         Room(
-            id=p.id, name=p.name,
+            id=p.id, name=passages.get(p.name, p.name),
             name_source="inferred" if p.name_inferred else "source_extracted" if p.name_from_label else "defaulted",
             polygon=p.polygon, holes=p.holes, area=Area(value=p.area, source="inferred"),
             label_sources=[x.ref for x in p.labels],

@@ -24,12 +24,17 @@ def _poly(e) -> tuple[list[tuple[float, float]], list[float], bool]:
 
 def _flatten(insert, depth: int) -> list:
     """The virtual entities of an INSERT with nested INSERTs expanded too (depth bounded by `_check_blocks`)."""
+    return [v for v, _ in _nested(insert, depth)]
+
+
+def _nested(insert, depth: int, path: tuple[int, ...] = ()) -> list:
+    """As `_flatten`, each with the way down to it: which INSERT of the block, which one in that, and so on."""
     out = []
-    for v in insert.virtual_entities():
+    for i, v in enumerate(insert.virtual_entities()):
         if v.dxftype() == "INSERT" and depth > 1:
-            out += _flatten(v, depth - 1)
+            out += _nested(v, depth - 1, (*path, i))
         else:
-            out.append(v)
+            out.append((v, path))
     return out
 
 

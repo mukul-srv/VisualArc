@@ -232,8 +232,8 @@ def _partition(layer):
 def test_a_layer_name_that_says_more_than_wall_is_asked_about(tmp_path, other, sure):
     p = read_dxf(_house(tmp_path, _partition(other)), **H)
     assert len(p.buildings[0].floors[0].rooms) == 2
-    assert ("walls_read_by_shape" not in {f.code for f in p.check.findings}) == sure
-    assert (p.check.status == "checked") == sure
+    # the plan has no door
+    assert {f.code for f in p.check.findings} == {"rooms_without_door"} | (set() if sure else {"walls_read_by_shape"})
 
 
 def test_a_cupboard_on_a_layer_named_like_a_wall_does_not_replace_the_walls(tmp_path):
@@ -254,7 +254,8 @@ def test_a_loose_line_far_from_a_thick_corner_does_not_leave_it_open(tmp_path, t
         msp.add_line((3000, 0), (3000, tick), dxfattribs={"layer": "WALLS"})
     doc.saveas(tmp_path / "corner.dxf")
     p = read_dxf(tmp_path / "corner.dxf", **H)
-    assert len(p.buildings[0].floors[0].rooms) == 1 and p.check.status == "checked"
+    assert len(p.buildings[0].floors[0].rooms) == 1
+    assert [f.code for f in p.check.findings] == ["rooms_without_door"]  # the plan has no door
 
 
 def test_a_ring_around_the_plot_does_not_join_walls_that_do_not_close(tmp_path):

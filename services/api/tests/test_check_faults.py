@@ -54,7 +54,9 @@ def _plan(turn=0, **change):
     if p["added"]:
         lines("A-WALL", *(((face, 200), (face, 6800)) for face in (p["added"], p["added"] + 100)))
     if p["study"]:
-        lines("A-WALL", ((200, 4200), (3100, 4200)), ((200, 4300), (3000, 4300)), ((3100, 4200), (3100, 6800)), ((3000, 4300), (3000, 6800)))
+        lines("A-WALL", ((200, 4200), (1200, 4200)), ((2100, 4200), (3100, 4200)), ((200, 4300), (1200, 4300)), ((2100, 4300), (3000, 4300)),
+              ((1200, 4200), (1200, 4300)), ((2100, 4200), (2100, 4300)), ((3100, 4200), (3100, 6800)), ((3000, 4300), (3000, 6800)))
+        rect("A-DOOR", 1200, 4200, 2100, 4300)
     if p["stair"]:
         rect("A-FLOR-STRS", 600, 500, 1600, 3580)
         lines("A-FLOR-STRS", *(((600, 500 + n * 280), (1600, 500 + n * 280)) for n in range(1, 11)))
@@ -97,7 +99,7 @@ FAULTS = {  # what is wrong in the model: (how it was read, what the check must 
 def test_the_right_model_is_checked(check, turn):
     plan = _plan(turn)
     floor, found = check(plan, plan)
-    assert (len(floor.openings), len(floor.rooms), len(floor.stairs), len(floor.columns)) == (2, 3, 1, 1)
+    assert (len(floor.openings), len(floor.rooms), len(floor.stairs), len(floor.columns)) == (3, 3, 1, 1)
     assert found.findings == [] and found.status == "checked"
 
 
