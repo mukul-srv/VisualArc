@@ -744,13 +744,16 @@ def _no_plan_geometry(doc, settings: Settings) -> list[Issue]:
         return [why]
     if _on_plan_layer(doc.modelspace(), settings):
         return []
+    held = Counter((e.dxf.layer, e.dxftype()) for e in doc.modelspace()).most_common()
+    what = ", ".join(f"{n} {kind} on layer {layer}" for (layer, kind), n in held[:3]) + (", ..." if len(held) > 3 else "")
     return [
         Issue(
             code="no_plan_geometry",
             severity="blocking",
-            message="the drawing has no geometry on a wall or floor layer "
-            f"(expected layers: {settings.wall_label}), and no lines, outlines or hatches on its other layers read as "
-            "walls, so it does not look like a floor plan; if it is one, map its layers under Layer conventions",
+            message=f"this file does not look like a floor plan: it holds {what or 'nothing'}, nothing on a wall or floor layer "
+            f"(expected layers: {settings.wall_label}), and no two lines that run side by side as the faces of a wall do. It may be "
+            "a title sheet, a border or text drawn as lines. Upload the file that holds the plan; if this is the plan, map its "
+            "layers under Layer conventions",
         )
     ]
 
