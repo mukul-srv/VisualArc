@@ -91,7 +91,7 @@ export const ROOF_FINISH: Partial<Record<RoofMaterial, string>> = {
 export type Covering = "tile" | "shingle" | "metal" | "slate" | "membrane" | "mosaic";
 export const COVERINGS: Record<Covering, { set: string; colour: Record<StyleId, string> }> = {
   tile: { set: "roof-tile", colour: { warm: "#a2573b", light: "#a66b50", dark: "#45474a" } },
-  shingle: { set: "roof-shingle", colour: { warm: "#6a6259", light: "#85888b", dark: "#46484c" } },
+  shingle: { set: "roof-shingle", colour: { warm: "#574f47", light: "#6f7276", dark: "#46484c" } },
   metal: { set: "roof-metal", colour: { warm: "#8c4a38", light: "#a9b0b6", dark: "#43494f" } },
   slate: { set: "roof-slate", colour: { warm: "#6d6f73", light: "#858a90", dark: "#42464c" } },
   membrane: { set: "roof-membrane", colour: { warm: "#b8b2a7", light: "#c3c2bf", dark: "#86827c" } },

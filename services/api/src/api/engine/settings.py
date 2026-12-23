@@ -425,7 +425,7 @@ class Settings:
     facade_step_side_mm: float = 100.0  # the step is wider than the door by this each side
     facade_canopy_depth_mm: float = 1200.0
     facade_canopy_side_mm: float = 400.0  # the canopy is wider than the door by this each side
-    facade_canopy_thickness_mm: float = 100.0
+    facade_canopy_thickness_mm: float = 150.0
     facade_canopy_gap_mm: float = 100.0  # canopy underside above the door lintel
     facade_canopy_posts: bool = False  # off = cantilever
     facade_post_mm: float = 120.0
@@ -957,13 +957,13 @@ class Settings:
     outdoor_post_max_mm: float = 450.0
     # the light roof over a covered one (geometry2d/canopy.py): assumed, typical trade values
     canopy_pitch_deg: float = 12.0  # at most; less where the eaves or the head room need it
-    canopy_sheet_mm: float = 90.0  # a sloped one, with its rafters
+    canopy_sheet_mm: float = 120.0  # a sloped one, with its rafters
     canopy_slab_mm: float = 120.0  # a flat one
     canopy_eave_mm: float = 150.0
     canopy_gap_mm: float = 20.0  # under the eaves of the building
     canopy_clear_mm: float = 2050.0  # head room under its lowest edge
     canopy_cantilever_mm: float = 1200.0  # one this shallow needs no posts
-    canopy_post_mm: float = 150.0
+    canopy_post_mm: float = 200.0
     canopy_flashing_mm: float = 100.0  # metal strip up the wall over its high edge
     canopy_flashing_t_mm: float = 12.0
     canopy_beam_mm: float = 180.0  # between posts, under the sheet; shallower where the head room needs it
