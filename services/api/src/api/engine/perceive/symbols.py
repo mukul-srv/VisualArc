@@ -248,6 +248,21 @@ class _Lines:
         return out
 
 
+class _Spots:
+    """Lines in a wall's frame, found by where they start."""
+
+    def __init__(self, slack: float):
+        self.slack, self.cells = slack, {}
+
+    def add(self, p: Point2, q: Point2) -> None:
+        self.cells.setdefault((math.floor(p[0] / self.slack), math.floor(p[1] / self.slack)), []).append((p, q))
+
+    def at(self, spot: Point2) -> Iterable[tuple[Point2, Point2]]:
+        i, j = (math.floor(x / self.slack) for x in spot)
+        return ((p, q) for m in (-1, 0, 1) for n in (-1, 0, 1) for p, q in self.cells.get((i + m, j + n), ())
+                if abs(p[0] - spot[0]) <= self.slack and abs(p[1] - spot[1]) <= self.slack)
+
+
 def _parallel(p: Point2, q: Point2, slack: float) -> bool:
     return abs(p[1] - q[1]) <= slack < q[0] - p[0]
 
@@ -342,20 +357,23 @@ def _panels(h: Host, lo: float, hi: float, near, settings: Settings) -> list[tup
     slack, (thin, thick), width = settings.role_face_tolerance_mm, settings.symbol_panel_mm, hi - lo
     flat = [(p, q, s.ref) for s, p, q in near if _parallel(p, q, slack) and settings.symbol_panel_share[0] * width <= q[0] - p[0]
             <= settings.symbol_panel_share[1] * width and min(q[0], hi) - max(p[0], lo) >= settings.symbol_panel_share[2] * width]
-    ends = [(p, q) for _, p, q in near if abs(p[0] - q[0]) <= slack]
-    out = []
-    for i, (p, q, ref) in enumerate(flat):
-        for p2, q2, _ in flat[i + 1:]:
-            low, high = sorted((p[1], p2[1]))
-            if (abs(p[0] - p2[0]) > slack or abs(q[0] - q2[0]) > slack or not thin <= high - low <= thick
-                    or not all(any(abs(a[0] - at) <= slack and abs(a[1] - low) <= slack and abs(b[1] - high) <= slack
-                                   for a, b in ends) for at in (p[0], q[0]))):
-                continue
-            within = high <= h.half + slack and low >= -h.half - slack
-            if within and q[0] - p[0] > settings.symbol_panel_share[3] * width:
-                continue  # as long as the gap and in it: the frame of a window
-            out.append((p[0], q[0], within, ref))
-    return out
+    sides, ends = _Spots(slack), _Spots(slack)  # by the lower end: along the wall, and across it, whichever way it is turned
+    for p, q, _ in flat:
+        sides.add(p, q)
+    for low, high in (sorted((p, q), key=lambda x: x[1]) for _, p, q in near if abs(p[0] - q[0]) <= slack):
+        ends.add(low, high)
+
+    def panel(p: Point2, q: Point2) -> bool | None:  # whether the panel over this line is in the gap; None: no panel
+        for _, top in ends.at(p):
+            for p2, q2 in sides.at((p[0], top[1])):
+                within = p2[1] <= h.half + slack and p[1] >= -h.half - slack
+                if (thin <= p2[1] - p[1] <= thick and abs(q[0] - q2[0]) <= slack
+                        and not (within and q[0] - p[0] > settings.symbol_panel_share[3] * width)  # a window's frame
+                        and any(abs(b[1] - p2[1]) <= slack for _, b in ends.at((q[0], p[1])))):
+                    return within
+        return None
+
+    return [(p[0], q[0], within, ref) for p, q, ref in flat if (within := panel(p, q)) is not None]
 
 
 def _leaf(h: Host, lo: float, hi: float, near, settings: Settings) -> list[SourceRef]:
@@ -427,9 +445,12 @@ def _slider(h: Host, lo: float, hi: float, near, settings: Settings) -> list[Sou
     runs = [(p[1], p[0], q[0], s.ref) for s, p, q in near if _parallel(p, q, slack) and abs(p[1]) < h.half - slack
             and lo - slack <= p[0] and q[0] <= hi + slack and q[0] - p[0] >= least * (hi - lo)]
 
+    runs = [*{tuple(round(x / slack) for x in a[:3]): a for a in reversed(runs)}.values()][::-1]  # a copy says nothing new
+    rows = {a[0]: [b for b in runs if abs(a[0] - b[0]) <= slack] for a in runs}
+
     def alone(a, b) -> bool:
         mid = (b[1] + b[2]) / 2
-        return not any(abs(v - a[0]) <= slack and x <= mid <= y for v, x, y, _ in runs)
+        return not any(x <= mid <= y for _, x, y, _ in rows[a[0]])
 
     return next(([a[3], b[3]] for a in runs for b in runs if abs(a[0] - b[0]) > slack and a[1] + a[2] < b[1] + b[2]
                  and alone(a, b) and alone(b, a)), [])
@@ -529,7 +550,7 @@ def read_symbols(
     index, slack = _Lines(lines), settings.role_face_tolerance_mm
     every = hosts(read.walls, read.openings, read.junctions, settings)
     placed: list[tuple[Host, Found, str]] = []  # (host, symbol, where: a key of _WHERE)
-    ways: dict[Swing, list[tuple[float, int, Found]]] = {}  # a swing on walls that run through: every wall it could be on
+    ways: dict[Swing, list[tuple[tuple[float, bool], int, Found]]] = {}  # a swing on walls that run through: every wall it could be on
     used: set[Swing] = set()
     walls = {s.handle for s in read.segments}
     spans = [_paired(_swing_spans(h, swings, settings), h, settings) for h in every]
@@ -556,8 +577,9 @@ def read_symbols(
                 continue
             off = max(abs(h.local(a.centre)[1]) for a in arcs) - h.half
             found = Found("door", lo, hi, tuple(x.ref for x in arcs), "swing arc", arcs)
+            along = _shuts_elsewhere(h, arcs, lo, hi, index, settings)  # in a corner the door is in the other wall
             for a in arcs:
-                ways.setdefault(a, []).append((round(max(off, 0.0), 3) - len(arcs) * 1e6, n, found))
+                ways.setdefault(a, []).append(((round(max(off, 0.0), 3) - len(arcs) * 1e6, along), n, found))
     unsure = []
     for a, on in sorted(ways.items(), key=lambda x: (x[0].centre, x[0].ends)):
         if a in used:
@@ -574,10 +596,11 @@ def read_symbols(
                 placed.append((h, Found("window", lo, hi, refs, "lines between the wall faces"), "wall"))
     kept: list[tuple[Host, Found, str]] = []
     unlike: list[SourceRef] = []
+    alike: list[SourceRef] = []
     for h, f, how in sorted(placed, key=lambda x: (list(_WHERE).index(x[2]), x[1].kind != "door", x[1].lo - x[1].hi)):
         at = h.world((f.lo + f.hi) / 2, 0)
-        rival = next((g for k, g, _ in kept if (k is h and min(f.hi, g.hi) - max(f.lo, g.lo) > slack)
-                   or (how != "gap" and math.dist(at, k.world((g.lo + g.hi) / 2, 0)) <= (g.hi - g.lo) / 4)), None)
+        on, rival = next(((k, g) for k, g, _ in kept if (k is h and min(f.hi, g.hi) - max(f.lo, g.lo) > slack)
+                   or (how != "gap" and math.dist(at, k.world((g.lo + g.hi) / 2, 0)) <= (g.hi - g.lo) / 4)), (h, None))
         if rival is None:
             for a, b in [(g.lo, g.hi) for k, g, _ in kept if k is h] + (h.drawn if how != "gap" else []):
                 # within the drawing slip of the one before it: it starts where that one ends
@@ -586,14 +609,17 @@ def read_symbols(
             unlike += f.over[:1]
         elif rival.kind != f.kind:
             unlike.append(f.refs[0])
-    return [_marker(*k, settings) for k in kept], _notes(kept, unsure, unlike, [a for a in swings if a not in used], index, settings)
+        elif on is h and max(rival.lo - f.lo, f.hi - rival.hi) > settings.symbol_reach_mm:
+            alike.append(f.refs[0])
+    return [_marker(*k, settings) for k in kept], _notes(kept, unsure, unlike, alike, [a for a in swings if a not in used], index, settings)
 
 
 _WHERE = {"gap": "in a wall gap", "corner": "between the end of a wall and the wall across it, up to which it was run on",
           "wall": "on a wall that runs through"}
 
 
-def _notes(kept, unsure: list[SourceRef], unlike: list[SourceRef], loose: list[Swing], index: _Lines, settings: Settings) -> list[Issue]:
+def _notes(kept, unsure: list[SourceRef], unlike: list[SourceRef], alike: list[SourceRef], loose: list[Swing], index: _Lines,
+           settings: Settings) -> list[Issue]:
     cap, out = settings.unmapped_ref_cap, []
     for how, where in _WHERE.items():
         for kind, why in sorted({(f.kind, f.why) for _, f, g in kept if g == how}):
@@ -607,6 +633,10 @@ def _notes(kept, unsure: list[SourceRef], unlike: list[SourceRef], loose: list[S
         out.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=unlike[:cap],
                          message=f"{len(unlike)} door or window symbol(s) lie where one of the other kind is drawn too; "
                          "that one was built, check them"))
+    if alike:
+        out.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=alike[:cap],
+                         message=f"{len(alike)} door or window symbol(s) run into another of the same kind; "
+                         "only that one was built, check them"))
     left = [a.ref for a in loose if len(index.spokes(a, settings.block_rel_tolerance / 2 * a.radius)) == 1]
     if left:
         out.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=left[:cap],

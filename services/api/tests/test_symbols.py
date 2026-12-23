@@ -3,6 +3,7 @@ a gap of the bottom wall, on the wall drawn through, and between a wall's end an
 read as drawn, turned 30 degrees, and with its entities doubled and in the opposite order."""
 
 import math
+import time
 from itertools import combinations
 
 import ezdxf
@@ -372,3 +373,35 @@ def test_an_edit_keeps_the_width_of_a_door_beside_a_crossing_wall(tmp_path, chan
     bars = [LineString([w.centreline.start, w.centreline.end]) for w in _floor(q).walls]
     assert all(x.buffer(10).intersection(y).length < 50 for x, y in combinations(bars, 2))  # no wall lies on another
     assert not _codes(q, "blocking")
+
+
+@pytest.mark.parametrize("turn", [0, 37, 90, 143, 180, 270])
+def test_a_panel_beside_a_gap_reads_the_same_however_the_plan_is_turned(tmp_path, turn):
+    p = _read(_house(tmp_path, lambda pen: pen.rect(2050, 210, 2850, 250), [GAP], turn))
+    assert _plan(p, turn) == _low("door", *GAP) and _codes(p, "warning")["opening_from_symbol"] == 1
+
+
+def test_many_panels_in_one_gap_are_read_in_time(tmp_path):
+    path = _house(tmp_path, lambda pen: [pen.rect(2050, 20 + k * 0.1, 2500 + k % 7 * 50, 50 + k * 0.1) for k in range(1000)], [GAP])
+    start = time.perf_counter()
+    assert _plan(_read(path)) == _low("door", *GAP)
+    assert time.perf_counter() - start < 15  # looking at every pair took 38 s
+
+
+@pytest.mark.parametrize("turn", [0, 37, 90, 180, 270])
+@pytest.mark.parametrize("x, y, across, up, flat", [
+    (200, 200, 1, 1, True), (5800, 200, -1, 1, True), (200, 4800, 1, -1, True), (5800, 4800, -1, -1, True),
+    (200, 200, 1, 1, False), (5800, 4800, -1, -1, False)])
+def test_a_door_in_the_corner_is_in_the_wall_its_leaf_stands_away_from(tmp_path, x, y, across, up, flat, turn):
+    start = {(1, 1): 0, (-1, 1): 90, (-1, -1): 180, (1, -1): 270}[across, up]
+    leaf = (x, y, x, y + 900 * up) if flat else (x, y, x + 900 * across, y)  # flat: it shuts along the wall below or above
+    p = _read(_house(tmp_path, lambda pen: (pen.arc(x, y, 900, start, start + 90), pen.line(leaf)), turn=turn))
+    (x0, x1), (y0, y1) = sorted((x, x + 900 * across)), sorted((y, y + 900 * up))
+    want = ("door", x0, y - 100 * up, x1, y - 100 * up) if flat else ("door", x - 100 * across, y0, x - 100 * across, y1)
+    assert _plan(p, turn) == [want] and not _codes(p, "warning")["opening_symbol_unplaced"]
+
+
+@turned
+def test_two_doors_that_run_into_each_other_make_one_and_the_other_is_named(tmp_path, turn):
+    p = _read(_house(tmp_path, _both(_swing(2000, 900), _swing(2400, 900)), turn=turn))
+    assert len(_plan(p, turn)) == 1 and _codes(p, "warning")["opening_symbol_unplaced"] == 1
