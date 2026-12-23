@@ -43,7 +43,6 @@ from api.engine.canonical.model import (
     Issue,
     SourceRef,
 )
-from api.engine.conventions import layer_hint_role
 from api.engine.geometry2d.union import unary_union
 from api.engine.perceive.text import text_place
 from api.engine.settings import CHECK, DEFAULTS, CheckThresholds, Settings
@@ -408,8 +407,10 @@ class _Run:
         if layer not in self.layers:
             kind = "wall" if layer in self.wall_layers else self.opening_layers.get(layer)
             if kind is None and not self.annotation(layer):
-                hint = next((r for word, r in self.s.layer_name_hints if word in layer), None)
-                kind = {"door": "door", "window": "window", "door or window": "either"}.get(hint or "")
+                hints = [r for word, r in self.s.layer_name_hints if word in layer]
+                kind = {"door": "door", "window": "window", "door or window": "either"}.get(next(iter(hints), ""))
+                if kind and {"door", "window"} <= {*hints}:
+                    kind = "either"
             self.layers[layer] = kind
         return self.layers[layer]
 
@@ -664,9 +665,16 @@ class _Run:
         """Whether the user drew wall `i` at `s`, or took away what stood there."""
         return any(a <= s <= b for a, b in self.own.get(i, [])) or self.gone.intersects(Point(self.walls[i].at(s)))
 
+    def says_wall(self, layer: str) -> bool:
+        """Whether every word of a layer's name says wall, or nothing against it: WALLS-DEMO and WANDSCHRANK do not."""
+        hints = [w for w, r in self.s.layer_name_hints if r == "wall"]
+        words = re.findall(r"[^\W\d_]+", strip_floor_prefix(layer, self.s).upper())
+        said = [any(w.startswith(h) and len(w) <= len(h) + self.c.word_ending for h in hints) for w in words]
+        return any(said) and all(s or len(w) == 1 or w in self.c.wall_layer_words for w, s in zip(words, said))
+
     def trust_notes(self) -> None:
         names = sorted({s.ref.layer for s in self.wall_segs})
-        if self.read_by_shape and any(layer_hint_role(n, self.s) != "wall" for n in names or [""]):
+        if self.read_by_shape and not all(map(self.says_wall, names or [""])):
             self.add("walls_read_by_shape", "No layer name says which lines are walls, so they were recognised by their shape, "
                      f"on: {', '.join(names)}. Compare the walls with your drawing.", None, [s.ref for s in self.wall_segs])
         for kind, group in sorted(_grouped(self.d.unread, lambda u: u[0]).items()):

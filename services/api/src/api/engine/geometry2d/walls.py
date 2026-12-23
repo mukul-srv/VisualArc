@@ -15,7 +15,7 @@ from itertools import combinations, pairwise
 from shapely import set_precision, union_all
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.geometry.polygon import orient
-from shapely.ops import polygonize, unary_union
+from shapely.ops import polygonize, polygonize_full, snap, unary_union
 from shapely.strtree import STRtree
 
 from api.engine.canonical.model import Issue, Point2, SourceRef, Suggestion
@@ -1098,7 +1098,12 @@ def find_junctions(
     net = [LineString([s.start, s.end]) for s in lines]
     if diagonal:  # turned lines meet to float noise only: put the nodes on a thousandth-of-a-mm grid
         net = [set_precision(g, tol * 1000) for g in net]
-    faces = polygonize(union_all(net, grid_size=tol * 1000 if diagonal else None))  # also nodes a T on a turned face
+        # both rounded, a line that ends on a turned one can miss it by a step of the grid: it is a node of that line
+        ends = [Point(c) for g in net for c in g.coords]
+        by = STRtree(ends)
+        net = [snap(g, MultiPoint([ends[i] for i in by.query(g, predicate="dwithin", distance=2 * tol * 1000)]), 2 * tol * 1000)
+               for g in net]
+    faces, _, loose, _ = polygonize_full(union_all(net, grid_size=tol * 1000 if diagonal else None))  # also nodes a T on a turned face
     # on the thousandth-mm grid a face next to turned walls overlaps them by strips of that width: not material
     touch = tol * 1000 * sum(math.dist(w.start, w.end) for w in walls) if diagonal else tol
     # A room can hold a piece of a wall too: a sliver as long as the wall where that was read straight between slightly
@@ -1106,7 +1111,7 @@ def find_junctions(
     # the corner pieces it touches into one region and none of them would be filled.
     small, big, wide = [], [], []
     sliver = settings.wall_thickness_min_mm / 4
-    for f in faces:
+    for f in faces.geoms:
         over = f.intersection(covered)
         if over.area <= touch or diagonal and over.buffer(-sliver).is_empty:  # a space that walls which lean only graze
             continue
@@ -1119,7 +1124,8 @@ def find_junctions(
             for part in _polygons(g.buffer(-sliver, join_style="mitre").buffer(sliver, join_style="mitre").intersection(g)):
                 if _min_side(part) <= thk_max + tol and not part.interiors:
                     small.append(part)
-                elif solid and _min_side(part) <= 2 * thk_max:
+                # a line that ends loose in it may be the broken outline of a closet: no outline of walls alone then
+                elif solid and _min_side(part) <= 2 * thk_max and not loose.intersects(f.buffer(-tol * 1000)):
                     big += _without_holes(part)
                 elif not over.buffer(-sliver).is_empty:
                     wide.append(part)

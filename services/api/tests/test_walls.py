@@ -1,3 +1,4 @@
+import itertools
 from dataclasses import replace
 
 import pytest
@@ -426,3 +427,12 @@ def test_a_wall_that_drifts_further_piece_by_piece_stays_as_drawn():
     lines = segs(((0, 0), (0.005, 3000)), ((3000, 0), (3000, 900)), ((500, 5000), (4000, 5000.9)), ((4000, 5000.9), (8000, 5001.8)), ((8000, 5001.8), (12000, 5002.7)))
     got = level_lines(lines, DEFAULTS)
     assert got[0].start[0] == got[0].end[0] and got[1:] == lines[1:]
+
+
+def test_a_closet_whose_outline_is_broken_at_a_corner_is_not_filled():
+    room = [(1000, 200), (8800, 200), (8800, 5800), (200, 5800), (200, 1900), (1000, 1900)]
+    closet = [(900, 200), (900, 1800), (200, 1800), (200, 200)]
+    drawn = [*_ring_lines((0, 0), (9000, 0), (9000, 6000), (0, 6000)), *_ring_lines(*room), *itertools.pairwise(closet)]
+    for short in (5, 40):
+        lines = segs(*drawn, ((200 + short, 200), (900, 200)))
+        assert not _filled(find_junctions(lines, pair_walls(lines)[0])[0], 550, 1000)

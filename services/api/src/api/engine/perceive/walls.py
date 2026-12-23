@@ -206,6 +206,12 @@ def find_walls(entities, mm, settings: Settings) -> Found:
         longest = max(wall_length(h.built[0]) for h in found)
         return max(score(*h.built, longest, settings) for h in found)
 
+    def closed_by(h):
+        return closed_outer_perimeter(h.built[0], h.built[1], settings)
+
+    def reach(h):
+        return unary_union([w.rect() for w in h.built[0]]).convex_hull.area
+
     # layers named as walls are used alone when they do hold walls; layers of different states of the drawing
     # (before / after) are alternative plans, so each state is read alone and the most plausible is kept
     named = {n for n, hint in layers.items() if hint}
@@ -232,6 +238,13 @@ def find_walls(entities, mm, settings: Settings) -> Found:
                 return r
             if r:
                 used, found, tiny = r
+                # a layer named WANDSCHRANK holds a cupboard: its walls close no building and stand in a small part of
+                # the one all layers close. Walls across most of it are the walls, though an end of them is open.
+                if chosen != set(layers) and not any(map(closed_by, found)):
+                    every = attempt(set(layers))
+                    whole = [c.area for h in every[1] if (c := closed_by(h))] if isinstance(every, tuple) else []
+                    if whole and max(map(reach, found)) < max(whole) / 2:
+                        used, found, tiny = every
                 break
         else:
             # the reader's single-line fallback decides whether they are walls (only if they close rooms);
@@ -241,7 +254,7 @@ def find_walls(entities, mm, settings: Settings) -> Found:
     cap = settings.unmapped_ref_cap
     longest = max(wall_length(h.built[0]) for h in found)
     scores = [score(*h.built, longest, settings) for h in found]
-    closed = [closed_outer_perimeter(h.built[0], h.built[1], settings) is not None for h in found]
+    closed = [closed_by(h) is not None for h in found]
     # hatching is the drafter's own wall mark: a hatched reading that closes the building wins, whatever the score
     # (which favours length, and so a noisy reading)
     plain = [i for i, h in enumerate(found) if not h.strips]
