@@ -1037,7 +1037,7 @@ def test_a_linetype_excuses_open_lines_only(read, linetype, close, status):
 
 
 @pytest.mark.parametrize(("text", "status"), [
-    ("LEVEL 2 LOUNGE", "to_check"), ("STREET SHOP", "to_check"), ("EQUIPMENT ROOM", "to_check"), ("DINING", "checked"), ("KITCHEN", "to_check"),
+    ("LEVEL 2 LOUNGE", "to_check"), ("STREET SHOP", "to_check"), ("EQUIPMENT ROOM", "to_check"), ("EQUIPMENT", "to_check"), ("DINING", "checked"), ("KITCHEN", "to_check"),
     ("STREET LEVEL", "checked"), ("FLOOR DRAIN", "checked"), ("COFFEE TABLE", "checked")])
 def test_a_second_name_in_a_room(read, text, status):
     doc = _draw()
@@ -1179,3 +1179,20 @@ def test_a_removed_door_does_not_excuse_the_next_one(read):
     assert p.check.status == "checked"
     p = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.kind != "door"]})
     assert _near(p, "symbol_without_opening", 4050, 3600, 300)
+
+
+@pytest.mark.parametrize("layer", ["0", "A-ANNO-TEXT"])
+@pytest.mark.parametrize(("texts", "line", "wrong"), [
+    ([("9000", 4000)], (0, W), True),
+    ([("8000", 4000)], (0, W), False),
+    ([("8.0", 4000)], (0, W), False),
+    ([("3000", 1500), ("2000", 4000), ("3000", 6500)], (0, W), False),  # a chain of dimensions on one line
+    ([("9000", 11000)], (10000, 12000), False),  # a cell of a schedule
+])
+def test_a_length_written_by_hand_may_speak_against_the_scale(read, layer, texts, line, wrong):
+    doc = _draw()
+    _line(doc, (line[0], -1000), (line[1], -1000), layer)
+    for text, x in texts:
+        doc.modelspace().add_text(text, height=150, dxfattribs={"layer": layer}).set_placement((x - 200, -900))
+    p = read(doc)
+    assert (_codes(p), p.check.status) == (({"dimension_differs"}, "to_check") if wrong else (set(), "checked"))

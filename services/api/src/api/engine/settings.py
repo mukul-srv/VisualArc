@@ -177,12 +177,14 @@ class CheckThresholds:
     )
     letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
     machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
+    service_words: tuple[str, ...] = ("EQUIPMENT", "MECHANICAL", "ELECTRICAL")  # harmless as a layer; alone in a label they name a room
     note_reach_mm: float = 1200.0  # a note such as SLIDING DOOR stands this close to what it names
     # Scale
     scale_min_dimensions: int = 2  # one written length may be a slip; two that agree prove the scale
     scale_tol_ratio: float = 0.01  # rounding of a written length
     # A number with other words (9000 TYP) contradicts what it measures only between these: 3 STEPS is no length.
     loose_number_ratio: tuple[float, float] = (0.2, 5.0)
+    hand_middle_ratio: float = 0.1  # of a line drawn by hand as a dimension: its number stands this near the middle
     building_mm: tuple[float, float] = (2000.0, 100_000.0)  # the longest side of one floor
     # Left over: double lines as far apart as the faces of a wall, on a layer nobody read as walls
     pair_min_mm: float = 1500.0

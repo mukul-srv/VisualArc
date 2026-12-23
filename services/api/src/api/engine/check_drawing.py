@@ -1317,6 +1317,8 @@ class _Run:
     def named_so(self, t: _Text) -> bool:
         """Whether a text without a known room word may still be the name of a room (ATELIER): a few plain words."""
         words = _words(t.text.upper())
+        if len(words) == 1 and words[0] in self.c.service_words:
+            return True
         said = set(words[-1:]) | set(words) - set(self.c.place_words)  # LEVEL 2 LOUNGE is a lounge
         return (0 < len(words) <= self.c.name_max_words and max(map(len, words)) >= 3 and not re.search('[=:"]', t.text)
                 and not said & {*self.c.title_words, *self.c.harmless_blocks} and not any(
@@ -1435,6 +1437,7 @@ class _Run:
                 good.append((text, at, ref, length))
             elif not any(self.agrees(value * u, length) for u in (10.0, 1000.0)):  # 8.0 among millimetres is metres
                 bad.append((text, at, ref, length))
+        loose += self.hand_dims()
         lo, hi = self.c.loose_number_ratio
         for length, numbers, text, at, ref in loose:  # no proof of the scale, but it may speak against it
             sizes = [value * u for value, unit in numbers for u in (
@@ -1454,6 +1457,24 @@ class _Run:
         for length in sorted(d[3] for d in dims):
             if length > last * (1 + self.c.scale_tol_ratio):
                 out, last = out + 1, length
+        return out
+
+    def hand_dims(self) -> list[tuple[float, list, str, Pt, SourceRef]]:
+        """Dimensions drawn by hand: one length written alone at the middle of a line beside the plan that is as long as a part of it."""
+        lines: dict[int, list[_Text]] = {}
+        for t in self.d.texts:
+            if _stated(t.text):
+                for n in self.all_tree.query(Point(t.mid), predicate="dwithin", distance=self.c.group_mm):
+                    lines.setdefault(int(n), []).append(t)
+        plan, corners, out = self.plan(), [p for w in self.walls for p in w.body().exterior.coords[:-1]], []
+        for n, texts in sorted(lines.items()):
+            s, t = self.d.segs[n], texts[0]
+            if len(texts) > 1 or s.curved or s.closed or s.length < self.c.opening_min_mm or plan.intersects(LineString([s.a, s.b])) or (
+                    abs(_rel(s.a, s.b, t.mid)[0] - s.length / 2) > self.c.hand_middle_ratio * s.length):
+                continue
+            level = [_rel(s.a, s.b, p)[0] for p in corners]
+            if all(any(abs(x - end) <= self.c.symbol_gap_mm for x in level) for end in (0.0, s.length)):
+                out.append((s.length / self.k, _numbers(t.text), t.text, t.at, t.ref))
         return out
 
     def read_dims(self):

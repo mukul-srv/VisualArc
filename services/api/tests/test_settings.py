@@ -6,7 +6,7 @@ import pytest
 
 from api.engine.adapters.dxf.reader import InputError, read_dxf
 from api.engine.geometry2d.walls import Segment, pair_walls
-from api.engine.settings import DEFAULTS, Settings
+from api.engine.settings import CHECK, DEFAULTS, Settings
 
 
 def dict_preset(wall, ceiling, door, window, sill, f2f, slab, roof, pitch, railing):
@@ -384,6 +384,11 @@ def test_defaults_match_document_08():
 def test_invalid_opening_defaults_rejected(bad):
     with pytest.raises(ValueError):
         Settings(**bad)
+
+
+def test_check_thresholds_for_quiet_layers():
+    assert CHECK.service_words == ("EQUIPMENT", "MECHANICAL", "ELECTRICAL")
+    assert CHECK.hand_middle_ratio == 0.1
 
 
 def _wall(thickness, dy=0.0):
