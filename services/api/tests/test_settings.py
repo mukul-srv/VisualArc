@@ -323,6 +323,7 @@ def test_defaults_match_document_08():
         "terrace_max_cells": 40_000,
         "unmapped_ref_cap": 20,
         "floor_prefix_pattern": r"^(L\d+)\|",
+        "glass_wall_pattern": r"(?<![A-Z])CURT(?![A-Z])|CURTAIN[\W_]*WALL",
         "floor_gap_mm": 5000.0,
         "non_floor_layer_patterns": ("A-ROOF*", "*TTLB*", "*TITLE*"),
         "material_palette": (

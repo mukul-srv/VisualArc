@@ -687,6 +687,8 @@ class Settings:
     symbol_arc_min_deg: float = 20.0
     symbol_arc_min_points: int = 6  # a polyline with fewer corners is no drawn curve
     symbol_panel_mm: tuple[float, float] = (10.0, 60.0)
+    # a layer with such a name (AIA: A-WALL-CURT) holds walls of glass from floor to ceiling
+    glass_wall_pattern: str = r"(?<![A-Z])CURT(?![A-Z])|CURTAIN[\W_]*WALL"
     symbol_slider_door_mm: float = 1700.0  # two sliding sashes at least this wide are a door, narrower ones a window
     symbol_dashes: tuple[int, float] = (3, 0.8)  # an edge drawn on in dashes: at least so many, over at most this share
     symbol_panel_share: tuple[float, float, float, float] = (0.35, 1.1, 0.2, 0.75)

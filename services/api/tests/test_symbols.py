@@ -651,7 +651,7 @@ def test_an_outline_as_narrow_as_a_post_makes_no_opening(tmp_path, turn):
 
 @turned
 @pytest.mark.parametrize("gaps", [True, False], ids=["gap", "through"])
-@pytest.mark.parametrize("layer, wide, kind", [("X-1", 1800, "door"), ("A-DOOR", 2400, "door"), ("A-GLAZ", 2400, "window"), ("X-1", 1200, "window")])
+@pytest.mark.parametrize("layer, wide, kind", [("X-1", 1800, "door"), ("X-1", 1700, "door"), ("A-DOOR", 1500, "door"), ("A-DOOR", 2400, "door"), ("A-GLAZ", 2400, "window"), ("X-1", 1200, "window")])
 def test_two_sashes_with_no_jambs_are_a_slider(tmp_path, layer, wide, kind, gaps, turn):
     span = (2000, 2000 + wide)
     p = _read(_house(tmp_path, _on(layer, _sashes(*span)), [span] if gaps else [], turn))
@@ -668,6 +668,29 @@ def test_a_slider_in_a_block_drawn_in_metres_is_a_door(tmp_path, turn):
             msp.add_blockref("SL", at(2000, 0), dxfattribs=a | {"xscale": 1000, "yscale": 1000, "rotation": turn})
         pen._add(how)
     assert _plan(_read(_house(tmp_path, draw, [(2000, 4400)], turn)), turn) == _low("door", 2000, 4400)
+
+
+@turned
+@pytest.mark.parametrize("cut", [3800, 3400])
+def test_sliding_doors_side_by_side_in_one_gap_are_a_door_each(tmp_path, cut, turn):
+    def draw(pen):
+        def how(msp, at, turn, a):
+            for lo, hi in ((2000, cut), (cut, 5600)):
+                b, mid = msp.doc.blocks.new(f"SL{lo}"), (hi - lo) / 2
+                for x0, y0, x1, y1 in ((0, 60, mid + 25, 100), (mid - 25, 100, hi - lo, 140)):
+                    b.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True)
+                msp.add_blockref(b.name, at(lo, 0), dxfattribs=a | {"rotation": turn})
+        pen._add(how)
+    want = [("door" if hi - lo >= 1700 else "window", lo, 100, hi, 100) for lo, hi in ((2000, cut), (cut, 5600))]
+    assert _plan(_read(_house(tmp_path, draw, [(2000, 5600)], turn)), turn) == sorted(want)
+
+
+@turned
+@pytest.mark.parametrize("wide, kind, gaps", [(2400, "door", []), (2400, "door", [(2000, 4400)]), (1200, "window", [])])
+def test_a_glass_wall_is_built_and_asked_about(tmp_path, wide, kind, gaps, turn):
+    p = _read(_house(tmp_path, _on("A-CURT-WALL", lambda pen: pen.rect(2000, 0, 2000 + wide, 200)), gaps, turn))
+    assert _plan(p, turn) == _low(kind, 2000, 2000 + wide)
+    assert "opening_type_differs" in {f.code for f in p.check.findings}
 
 
 def _shutter(pen):

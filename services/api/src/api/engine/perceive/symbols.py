@@ -5,6 +5,7 @@ through says where an opening is in it. Everything read here is `inferred`, and 
 A layer or block name is not needed; it only decides between a sliding door and a sliding window."""
 
 import math
+import re
 from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
@@ -623,6 +624,11 @@ def _named_door(refs: Sequence[SourceRef], settings: Settings) -> bool:
     return any(r.layer.upper() in settings.door_layers or layer_hint_role(r.layer, settings) == "door" for r in refs)
 
 
+def _door_wide(width: float, settings: Settings) -> bool:
+    """Too wide for a sliding window; a width drawn at the limit counts, however the plan is turned."""
+    return width >= settings.symbol_slider_door_mm - settings.role_face_tolerance_mm
+
+
 def _slider(h: Host, lo: float, hi: float, near, settings: Settings) -> list[SourceRef]:
     """Two sashes side by side at different depths: neither depth has a line where the other sash is."""
     slack, least = settings.role_face_tolerance_mm, settings.symbol_panel_share[2]
@@ -638,6 +644,17 @@ def _slider(h: Host, lo: float, hi: float, near, settings: Settings) -> list[Sou
 
     return next(([a[3], b[3]] for a in runs for b in runs if abs(a[0] - b[0]) > slack and a[1] + a[2] < b[1] + b[2]
                  and alone(a, b) and alone(b, a)), [])
+
+
+def _sliding_sets(h: Host, lo: float, hi: float, lines: _Lines, settings: Settings) -> list[tuple[float, float]]:
+    """Where in a gap whole sliding doors or windows lie side by side, each inserted as a block of its own."""
+    slack, own = settings.role_face_tolerance_mm, {}
+    for x in lines.near(h, lo - slack, hi + slack, 0.0):
+        if _parallel(x[1], x[2], slack) and abs(x[1][1]) < h.half - slack:
+            own.setdefault(x[0].handle, []).append(x)
+    sets = sorted(((min(p[0] for _, p, _ in on), max(q[0] for *_, q in on), on) for on in own.values() if len(on) > 1), key=lambda x: x[:2])
+    out = [(a, b) for a, b, on in sets if b - a >= settings.symbol_width_mm[0] and _slider(h, a, b, on, settings)]
+    return out if all(a[1] <= b[0] + slack for a, b in pairwise(out)) else []
 
 
 def _sashes(h: Host, near, settings: Settings) -> list[tuple[float, float, tuple[SourceRef, ...]]]:
@@ -660,7 +677,7 @@ def _shutters(h: Host, near, settings: Settings) -> list[tuple[float, float, tup
     ends, too wide for a window with no frame, and no other line in the wall there."""
     slack, (thin, thick) = settings.role_face_tolerance_mm, settings.symbol_panel_mm
     inner = [(p, q, s.ref) for s, p, q in near if min(max(abs(p[1]), abs(q[1])), h.half) < h.half - slack or p[1] * q[1] < 0]
-    rows = sorted((x for x in inner if _parallel(*x[:2], slack) and settings.symbol_slider_door_mm <= x[1][0] - x[0][0] <= settings.symbol_width_mm[1]),
+    rows = sorted((x for x in inner if _parallel(*x[:2], slack) and _door_wide(x[1][0] - x[0][0], settings) and x[1][0] - x[0][0] <= settings.symbol_width_mm[1]),
                   key=lambda x: (x[0], x[1]))
     out = []
     for i, (p, q, ref) in enumerate(rows):
@@ -679,12 +696,15 @@ def _outlines(h: Host, near, names: dict[str, str], settings: Settings) -> list[
     named: dict[str, list] = {}
     for x in near:
         ref = (x[0].ref,)
-        if kind := names.get(x[0].handle) or ("window" if _named_window(ref, settings) else "door" if _named_door(ref, settings) else None):
+        if re.search(settings.glass_wall_pattern, x[0].layer.upper()):
+            named.setdefault("glass", []).append(x)
+        elif kind := names.get(x[0].handle) or ("window" if _named_window(ref, settings) else "door" if _named_door(ref, settings) else None):
             named.setdefault(kind, []).append(x)
     out = []
     for kind, own in sorted(named.items()):
         refs = {(round(p[0]), round(p[1])): s.ref for s, p, _ in own}
-        out += [Found(kind, r[0], r[1], (refs[round(r[0]), round(r[2])],), "outline on a layer or in a block with a name")
+        as_built = lambda wide, kind=kind: kind if kind != "glass" else "door" if _door_wide(wide, settings) else "window"
+        out += [Found(as_built(r[1] - r[0]), r[0], r[1], (refs[round(r[0]), round(r[2])],), "outline on a layer or in a block with a name")
                 for r in sorted(set(_rects(h, own, slack)))
                 if max(abs(r[2] + h.half), abs(r[3] - h.half)) <= slack and least <= r[1] - r[0] <= most]
     return out
@@ -720,6 +740,8 @@ def _parts(h: Host, lo: float, hi: float, spans, panes, lines: _Lines, walls: se
             a, b = (y, b) if x < a < y <= a + thick else (a, x) if a < x < b <= x + thick else (a, b)
         if not clash(a, b, doors):
             doors.append((max(a, lo), min(b, hi)))
+    sets = _sliding_sets(h, lo, hi, lines, settings)
+    doors += [(max(a, lo), min(b, hi)) for a, b in sets if len(sets) > 1 and not clash(a, b, doors)]
     glass = [x[:2] for x in glass if not clash(*x[:2], doors)]
     if not doors and len(glass) < 2:
         return []
@@ -821,7 +843,7 @@ def _in_gap(h: Host, lo: float, hi: float, lines: _Lines, arcs: tuple[Swing, ...
         refs = tuple(x[3] for x in panels)
         return Found("window" if _named_window(refs, settings) else "door", lo, hi, refs, "sliding panel")
     if (sashes := _slider(h, lo, hi, near, settings)) and not _named_window(sashes, settings) and (
-            not glass or width >= settings.symbol_slider_door_mm):  # open in the middle, or too wide for a sliding window
+            not glass or _door_wide(width, settings) or _named_door(sashes, settings)):  # open in the middle, or too wide for a sliding window
         return Found("door", lo, hi, tuple(sashes), "sliding sashes")
     if glass:
         # with no name two such lines are as often a wide window
@@ -975,7 +997,7 @@ def read_symbols(
             if not _inside(lo, hi, h.solid, slack):
                 continue
             # as in a gap: too wide for a sliding window
-            sashes = _slider(h, lo, hi, index.near(h, lo, hi, 0.0), settings) if hi - lo >= settings.symbol_slider_door_mm else []
+            sashes = _slider(h, lo, hi, index.near(h, lo, hi, 0.0), settings) if _door_wide(hi - lo, settings) else []
             if sashes and not _named_window([*sashes, *refs], settings):
                 placed.append((h, Found("door", *_with_frame(h, lo, hi, index, settings), tuple(sashes), "sliding sashes"), "wall"))
             else:
@@ -984,7 +1006,7 @@ def read_symbols(
         is_door = lambda refs: names.get(refs[0].entity_handle) == "door" or _named_door(refs, settings)
         for lo, hi, refs in _sashes(h, about[n], settings):
             if free(lo, hi):
-                wide = hi - lo >= settings.symbol_slider_door_mm or is_door(refs)
+                wide = _door_wide(hi - lo, settings) or is_door(refs)
                 placed.append((h, Found("door" if wide and not _named_window(refs, settings) else "window", lo, hi, refs, "sliding sashes"), "wall"))
         # with no name such lines are as often the cavity of the wall
         placed += [(h, Found("door", lo, hi, refs, "one leaf in the wall"), "wall") for lo, hi, refs in _shutters(h, about[n], settings)
