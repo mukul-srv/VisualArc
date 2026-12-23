@@ -771,7 +771,8 @@ def pair_walls(
             sources=[s.ref for r in fragments[:cap] for s in r]))
     cavity = [(*r, True) for r in stacks]
     raw = sorted([*raw, *leaves, *corners, *cavity], key=lambda r: wall_order(r[0], r[1]))
-    issues += _flush_outlines(raw, outline, settings, tol)
+    raw, overlaps = _overlapping_outlines(raw, outline, settings)
+    issues += overlaps + _flush_outlines(raw, outline, settings, tol)
     if stubs := [r for r in raw if math.dist(r[0], r[1]) < settings.wall_min_size_mm]:
         raw = [r for r in raw if math.dist(r[0], r[1]) >= settings.wall_min_size_mm]
         issues.append(Issue(
@@ -826,6 +827,42 @@ def pair_walls(
     return walls, issues
 
 
+def _with_layers(wall: tuple, twin: tuple) -> tuple:
+    """The wall, with the lines of one drawn in its place on other layers: their roles count too."""
+    own = {s.layer for s in wall[3]}
+    return (*wall[:3], (*wall[3], *(s for s in twin[3] if s.layer not in own)), *wall[4:])
+
+
+def _overlapping_outlines(raw: list, outline: dict, settings: Settings) -> tuple[list, list[Issue]]:
+    """A finished outline over another wall that runs the same way is the same material drawn twice. One that lies
+    whole inside the other is built once, as the larger; where neither holds the other both stay. Both are reported."""
+    slack, level = settings.role_face_tolerance_mm, lambda r: r[0][1] == r[1][1]
+    raw = list(raw)
+    rects = [PairedWall("-", *r).rect() for r in raw]
+    tree, drop, once, both = STRtree(rects), set(), [], []
+    for i in sorted(range(len(raw)), key=lambda i: (rects[i].area, -i)):  # small ones first
+        for j in sorted((int(k) for k in tree.query(rects[i])), key=lambda j: (-rects[j].area, j)):
+            if (j == i or j in drop or (rects[j].area, -j) < (rects[i].area, -i) or level(raw[i]) != level(raw[j])
+                    or outline.get(raw[i][3][0].handle) == outline.get(raw[j][3][0].handle)):
+                continue
+            x0, y0, x1, y1 = rects[i].intersection(rects[j]).bounds or (0, 0, 0, 0)
+            if min(x1 - x0, y1 - y0) <= slack:
+                continue
+            if rects[j].buffer(slack, join_style="mitre").covers(rects[i]):
+                raw[j] = _with_layers(raw[j], raw[i])
+                drop.add(i)
+                once.append((i, j))
+                break
+            both.append((i, j))
+    both = [p for p in both if not drop & {*p}]
+    issues = [Issue(
+        code="overlapping_walls", severity="warning", message=f"{len(found)} closed wall outline(s) lie over another wall; {how}",
+        sources=list(dict.fromkeys(s.ref for p in found for k in p for s in raw[k][3]))[:settings.unmapped_ref_cap])
+        for found, how in ((once, "the larger one was built and the one inside it was not (inferred)"),
+                           (both, "neither lies inside the other, so both were built: check which one is right")) if found]
+    return [r for i, r in enumerate(raw) if i not in drop], issues
+
+
 def _flush_outlines(raw: list, outline: dict, settings: Settings, tol: float) -> list[Issue]:
     """Walls drawn as an outline that lie flat against another wall: a lining, or a cupboard on the wall layer."""
     level = lambda r: r[0][1] == r[1][1]
@@ -855,6 +892,7 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
     walls already cover is dropped and reported (its lines are their end caps). One that covers material
     nothing else does stays a wall (a pier drawn only by its two short sides) with a warning. Identical
     footprints are kept once."""
+    raw = list(raw)
     rects = [PairedWall("-", *r).rect() for r in raw]
     cross = [math.dist(r[0], r[1]) < r[2] - tol for r in raw]
     drop, issues = set(), []
@@ -879,7 +917,9 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
 
     for i in range(len(raw)):  # equal footprints of real walls (a square box): the first stays
         before = [j for j in near(i) if j < i]
-        if not cross[i] and any(not cross[j] and j not in drop and same(i, j) for j in before):
+        twin = next((j for j in before if not cross[j] and j not in drop and same(i, j)), None)
+        if not cross[i] and twin is not None:
+            raw[twin] = _with_layers(raw[twin], raw[i])
             drop.add(i)
             twin = next(j for j in before if not cross[j] and j not in drop and same(i, j))
             issues.append(note("short_cross_pair_ignored", i, [twin], "the same footprint as another pair, kept once"))

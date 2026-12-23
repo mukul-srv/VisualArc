@@ -141,6 +141,37 @@ def test_a_wall_between_walls_is_no_void():
     assert len(walls) == 5 and not [i for i in issues if i.code == "outline_read_as_void"]
 
 
+def _role_box(handle, layer, x0, y0, x1, y1):
+    return _outline(handle, (x0, y0), (x1, y0), (x1, y1), (x0, y1), layer=layer)
+
+
+@pytest.mark.parametrize("degrees", [0, 37])
+def test_two_outlines_in_one_place_are_built_once_and_reported(degrees):
+    def read(*segments):
+        segments = _turned(segments, degrees)
+        walls, issues = pair_walls(segments, replace(DEFAULTS, drawn_outlines=drawn_outlines(segments)))
+        return walls, {i.code for i in issues}
+
+    thin = _role_box("A", "A-WALL-EXTR", 0, 0, 7000, 100)
+    for segments in ([*thin, *_role_box("B", "A-WALL-INTR", 0, 0, 7000, 200)], [*_role_box("B", "A-WALL-INTR", 0, 0, 7000, 200), *thin]):
+        (w,), codes = read(*segments)
+        assert round(w.thickness, 3) == 200 and "overlapping_walls" in codes
+        assert {s.layer for s in w.sources} == {"A-WALL-EXTR", "A-WALL-INTR"}  # both roles are known: a conflict
+    walls, codes = read(*thin, *_role_box("B", "A-WALL-INTR", 3000, 50, 9000, 150))  # neither holds the other
+    assert len(walls) == 2 and "overlapping_walls" in codes
+    for clear in (_role_box("B", "A-WALL-INTR", 3000, 100, 3100, 4000), _role_box("B", "A-WALL-INTR", 3000, 0, 3100, 4000),
+                  _role_box("B", "A-WALL-INTR", 0, 100, 7000, 200)):  # a tee, a crossing, a second leaf
+        walls, codes = read(*thin, *clear)
+        assert len(walls) == 2 and "overlapping_walls" not in codes
+
+
+def test_an_outline_over_a_pair_of_lines_keeps_both_layers():
+    pair = [Segment(f"P{y}", "A-WALL-INTR", (0, y), (7000, y)) for y in (0, 200)]
+    segments = [*_role_box("A", "A-WALL-EXTR", 0, 0, 7000, 200), *pair]
+    (w,), _ = pair_walls(segments, replace(DEFAULTS, drawn_outlines=drawn_outlines(segments)))
+    assert {s.layer for s in w.sources} == {"A-WALL-EXTR", "A-WALL-INTR"}
+
+
 def test_an_outline_flat_against_a_wall_is_reported():
     wall = _box("A", 0, 0, 300, 6000)
     for beside, said in ((_box("B", 300, 1000, 900, 3000), ["B"]), (_box("B", 300, 1000, 3000, 1200), []),
