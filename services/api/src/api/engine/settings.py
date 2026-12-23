@@ -181,6 +181,10 @@ class CheckThresholds:
         "KITCHEN", "DINING", "DINING ROOM", "LIVING", "LIVING ROOM", "KÜCHE", "ESSEN", "WOHNEN", "COZINHA", "SALA", "COCINA", "COMEDOR", "ESTAR",
         "CUISINE", "SALON", "SÉJOUR",
     )
+    # Words that may stand beside the word for wall in the name of a layer that holds walls, and how many letters may follow it.
+    wall_layer_words: tuple[str, ...] = (
+        "AR", "ARCH", "ARQ", "EXT", "INT", "EXTR", "INTR", "EXTERIOR", "INTERIOR", "OUTER", "INNER", "NEW", "FULL", "MAIN")
+    word_ending: int = 2
     letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
     machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
     # iWALL4=iWALL1, one name set to another: a rule of a parametric drawing, not a length. d1=1500 does state one.

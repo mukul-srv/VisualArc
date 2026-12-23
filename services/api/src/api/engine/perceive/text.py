@@ -6,6 +6,7 @@ Also the parsers for what the text says: scale notes, dimensions and floor title
 import math
 import re
 import statistics
+import textwrap
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -26,7 +27,10 @@ def text_place(e, text: str, raw: str):
     rows = raw.strip().split("\n")
     if e.dxftype() == "MTEXT":
         at, high, across, up = e.dxf.insert, e.dxf.char_height, (e.dxf.attachment_point - 1) % 3, (e.dxf.attachment_point - 1) // 3
-        wide = CHECK.letter_ratio * high * max(map(len, rows))
+        letter, column = CHECK.letter_ratio * high, e.dxf.get("width", 0)
+        if column > 0 and letter > 0:  # the text breaks between words where its column ends
+            rows = [line for row in rows for line in textwrap.wrap(row, max(1, int(column / letter)), break_long_words=False) or [""]]
+        wide = letter * max(map(len, rows))
         turn = math.radians(e.get_rotation())
         x, y = (1 - across) * wide / 2, (up - 1) * high * len(rows) / 2
     else:
