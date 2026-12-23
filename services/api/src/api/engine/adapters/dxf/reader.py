@@ -1384,6 +1384,7 @@ def read_dxf(
         segs, healed = heal_gaps(segs, mks, settings)
         return segs, resolve_openings(segs, mks, settings, tuple(arc_centres)), [*iss, *turned, *healed]
 
+    added: set[str] = set()  # the handles behind wall lines that were added for a symbol, not drawn
     if settings.read_symbols:  # read once without them: the walls and gaps the symbols are put on
         lost_symbols: list[SourceRef] = []
         lines, arcs_drawn = collect(entities, mm, settings)
@@ -1402,6 +1403,7 @@ def read_dxf(
             lost_symbols += [m.ref for m, _ in found if id(m) not in made]
             found = [f for f in found if id(f[0]) in made]
         issues += symbol_issues
+        added = {s.handle for _, own in found for s in own}
         if lost_symbols:
             issues.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=lost_symbols[:ref_cap],
                                 message=f"{len(lost_symbols)} door or window symbol(s) lie on a wall or gap where no opening "
@@ -1665,7 +1667,8 @@ def read_dxf(
                 source="user_modified" if any(s.handle in thickness_edits for s in w.sources)
                 else "user_provided" if any(s.handle in confirmed for s in w.sources)
                 else "defaulted" if w.single
-                else "inferred" if inferred_walls or scaled or w.cavity else "user_provided" if from_user else "source_extracted",
+                else "inferred" if inferred_walls or scaled or w.cavity or (added and added.issuperset(s.handle for s in w.sources))
+                else "user_provided" if from_user else "source_extracted",
             ),
             height=height,
             sources=[edit_ref(s.ref, edit_ids) for s in w.sources],

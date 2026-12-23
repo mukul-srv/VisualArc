@@ -1482,7 +1482,7 @@ def build_openings(
             kind=o.kind,
             wall_id=o.wall_id,
             span=LineGeometry(start=ends[0], end=ends[1]),
-            offset=Measured(value=o.offset, source=_span_source(o, measured_default, edited, 3)),
+            offset=Measured(value=0.0 if abs(o.offset) <= s.tolerance_mm else o.offset, source=_span_source(o, measured_default, edited, 3)),
             width=Measured(value=o.hi - o.lo, source=_span_source(o, measured_default, edited, 2)),
             height=Measured(value=h, source=h_src),
             sill_height=Measured(value=sill, source=sill_src),

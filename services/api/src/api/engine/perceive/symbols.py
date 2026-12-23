@@ -189,6 +189,27 @@ def _beyond(h: Host, sign: int, end: float, solids: list[Polygon], tree: STRtree
     return None
 
 
+def _facing(a: Swing, every: Sequence[Host], index: "_Lines", settings: Settings) -> tuple[Host, float] | None:
+    """A door with no wall in its line: two walls run across it and face each other over exactly the thickness of one of
+    them, and the leaf closes from one to the other. (the wall that is missing there, its length); None if none or two."""
+    slack, found = settings.role_face_tolerance_mm, []
+    near = [(h, lo, hi) for h in every for lo, hi in _merged([(x, y) for x, y, _ in h.pieces], slack)
+            if LineString([h.world(lo, 0), h.world(hi, 0)]).distance(Point(a.centre))
+            <= a.radius + h.half + 2 * settings.symbol_reach_mm]
+    for h, lo, hi in near:
+        for k, lo2, hi2 in near:
+            p, q = sorted((h.local(k.world(lo2, 0)), h.local(k.world(hi2, 0))))
+            wide, across = min(hi, q[0]) - max(lo, p[0]), p[1] - k.half - h.half
+            if (abs(p[1] - q[1]) > slack or across < settings.symbol_width_mm[0]
+                    or min(abs(wide - 2 * x.half) for x in (h, k)) > slack):
+                continue
+            v = Host(h.world((max(lo, p[0]) + min(hi, q[0])) / 2, h.half), (-h.along[1], h.along[0]), wide / 2)
+            if any(_fills(x, y, 0.0, across, settings) and _leaf_fits(v, a, x, y, index, settings)
+                   for x, y, _ in _paired(_swing_spans(v, [a], settings), v, settings)):
+                found.append((v, across))
+    return found[0] if len(found) == 1 else None
+
+
 def _ends(h: Host, o: FoundOpening) -> tuple[float, float]:
     ends = o.ends or (((o.lo, o.c), (o.hi, o.c)) if o.axis == "h" else ((o.c, o.lo), (o.c, o.hi)))
     return tuple(sorted(h.local(p)[0] for p in ends))
@@ -361,7 +382,8 @@ def _marker(h: Host, f: Found, how: str, settings: Settings) -> tuple[Marker, li
     ref = f.refs[0]
     return (Marker(f.kind, ref, (min(xs), min(ys), max(xs), max(ys)), inferred=True, quad=tuple(pts) if turned else None,
                    placed=how != "gap"),
-            [Segment(ref.entity_handle, ref.layer, a, b) for a, b in ((pts[0], pts[1]), (pts[3], pts[2]))] if how == "corner" else [])
+            [Segment(ref.entity_handle, ref.layer, *(h.world(s, v) for s in (lo, hi))) for v in (-h.half, h.half)]
+            if how in ("corner", "facing") else [])
 
 
 def _named_window(refs: Sequence[SourceRef], settings: Settings) -> bool:
@@ -482,6 +504,10 @@ def read_symbols(
             unsure.append(a.ref)
         placed.append((every[n], found, "wall"))
         used |= {b for b in swings if b.ref in found.refs}
+    for a in swings:
+        if a not in used and (got := _facing(a, every, index, settings)):
+            placed.append((got[0], Found("door", 0.0, got[1], (a.ref,), "swing arc"), "facing"))
+            used.add(a)
     for h in every:
         for lo, hi, refs in _glass(h, index.near(h, h.solid[0][0], h.solid[-1][1], 0.0), settings):
             if _inside(lo, hi, h.solid, slack):
@@ -500,6 +526,7 @@ def read_symbols(
 
 
 _WHERE = {"gap": "in a wall gap", "corner": "between the end of a wall and the wall across it, up to which it was run on",
+          "facing": "between two walls that face each other over one wall's thickness; the wall between them was added",
           "wall": "on a wall that runs through"}
 
 

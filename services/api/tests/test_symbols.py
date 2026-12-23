@@ -124,6 +124,24 @@ def _beside_stub(*spans):
     return _both(_stub, lambda pen: pen.line(*spans))
 
 
+def _on(layer, draw):
+    """`draw` on another layer than the symbols."""
+    def on(pen):
+        pen.layer, was = layer, pen.layer
+        draw(pen)
+        pen.layer = was
+    return on
+
+
+def _facing(overlap):
+    """Two inner walls 900 mm apart, one from the left and one from the right, that pass each other by `overlap`, and a
+    door swing that closes from one to the other."""
+    lo = 3100 - overlap
+    walls = lambda q: q.line((200, 2200, 3100, 2200), (200, 2300, 3100, 2300), (3100, 2200, 3100, 2300),
+                             (lo, 1200, 5800, 1200), (lo, 1300, 5800, 1300), (lo, 1200, lo, 1300))
+    return _both(_on("A-WALL", walls), lambda pen: (pen.arc(3100, 2200, 900, 270, 360), pen.line((3100, 2200, 4000, 2200))))
+
+
 CASES = {
     "swing in a gap": ([GAP], _swing(2000, 900), _low("door", *GAP)),
     "swing as a polyline": ([GAP], _swing(2000, 900, how="polyline"), _low("door", *GAP)),
@@ -142,6 +160,7 @@ CASES = {
     "passage with its edges dashed": (
         [(2000, 3200)], lambda pen: pen.line(*((x, y, x + 100, y) for y in (0, 200) for x in range(2000, 3200, 150))),
         _low("door", 2000, 3200)),
+    "swing between two walls that face each other": ([], _facing(100), [("door", 3050, 1300, 3050, 2200)]),
     "door between a wall's end and the wall across": (
         [], _both(_stub, lambda pen: (pen.arc(3000, 200, 1000, 90, 180), pen.line((3000, 200, 2000, 200)))),
         [("door", 3050, 200, 3050, 1200)]),
@@ -190,6 +209,7 @@ NOTHING = {
     "dimension line": _dimension,
     "text on the wall": lambda pen: pen.text(2000, 20, "WALL 200"),
     "one line along the wall": lambda pen: pen.line((2000, 100, 3200, 100)),
+    "swing between walls that pass each other": _facing(900),
     "a wall's end with nothing beside it": _stub,
     "a wall's end with one edge drawn on": _beside_stub((3000, 200, 3000, 1200)),
 }
@@ -206,6 +226,15 @@ def test_what_is_no_symbol_makes_no_opening(tmp_path, name, turn):
 def test_an_empty_gap_is_no_symbol(tmp_path, turn):
     p = _read(_house(tmp_path, lambda pen: None, [GAP], turn))
     assert [x[1:] for x in _plan(p, turn)] == [(2000, 100, 2900, 100)] and not _codes(p)["opening_from_symbol"]
+
+
+@turned
+def test_a_wall_added_for_a_door_is_inferred_and_named(tmp_path, turn):
+    p, bare = (_read(_house(tmp_path, d, turn=turn)) for d in (_facing(100), _facing(900)))
+    (door,) = _floor(p).openings
+    wall = next(w for w in _floor(p).walls if w.id == door.wall_id)
+    assert wall.thickness.source == "inferred" and len(_floor(p).walls) == len(_floor(bare).walls) + 1
+    assert any(i.severity == "warning" and "the wall between them was added" in i.message for i in p.issues)
 
 
 @turned
