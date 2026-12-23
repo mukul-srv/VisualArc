@@ -14,6 +14,7 @@ import struct
 import numpy as np
 import shapely
 import trimesh
+from shapely.affinity import rotate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
 
@@ -153,7 +154,7 @@ class _Floor:
                                             for r in bal.railings), z0, z0 + bal.railing_height.value)
         for col in fl.columns:
             if col.height is not None and (m := self.mesh(col.id)) is not None:
-                shape = (Polygon(col.polygon) if col.shape == "rect"
+                shape = (Polygon(col.polygon) if col.polygon
                          else Point(col.centre).buffer(col.radius.value, quad_segs=16))
                 self.solid(col.id, m)
                 self.flat_shape(col.id, shape, z0, z0 + col.height.value)
@@ -164,13 +165,14 @@ class _Floor:
             if st.riser_count is None or (m := self.mesh(st.id)) is None:
                 continue
             axis, sign = 0 if st.direction[1] == "x" else 1, 1 if st.direction[0] == "+" else -1
-            bx = Polygon(st.polygon).bounds
+            bx = rotate(Polygon(st.polygon), -st.turn, origin=(0, 0)).bounds  # the flight's own frame
             bottom = bx[axis] if sign > 0 else bx[axis + 2]
             g, r, n = st.tread_depth.value, st.riser_height.value, st.riser_count
 
-            def strip(a, b, axis=axis, sign=sign, bottom=bottom, bx=bx):
+            def strip(a, b, axis=axis, sign=sign, bottom=bottom, bx=bx, turn=st.turn):
                 lo, hi = sorted((bottom + sign * a, bottom + sign * b))
-                return box(lo, bx[1], hi, bx[3]) if axis == 0 else box(bx[0], lo, bx[2], hi)
+                own = box(lo, bx[1], hi, bx[3]) if axis == 0 else box(bx[0], lo, bx[2], hi)
+                return rotate(own, turn, origin=(0, 0))
 
             self.solid(st.id, m)
             self.flat_shape(st.id, strip(0, (n - 1) * g), z0, z0 + (n - 1) * r)
@@ -180,12 +182,13 @@ class _Floor:
             if rp.rise is None or rp.thickness is None or rp.direction is None or (m := self.mesh(rp.id)) is None:
                 continue
             axis, sign = 0 if rp.direction[1] == "x" else 1, 1 if rp.direction[0] == "+" else -1
-            bx = Polygon(rp.polygon).bounds
+            bx = rotate(Polygon(rp.polygon), -rp.turn, origin=(0, 0)).bounds
             bottom, length = bx[axis] if sign > 0 else bx[axis + 2], bx[axis + 2] - bx[axis]
             self.solid(rp.id, m)
-            self.same(rp.id, box(*bx), self.footprint(m), "outline")
-            v = m.vertices
-            above = v[:, 2] - (z0 + rp.rise.value * sign * (v[:, axis] - bottom) / length)  # 0 top, -t underside
+            self.same(rp.id, rotate(box(*bx), rp.turn, origin=(0, 0)), self.footprint(m), "outline")
+            v, turn = m.vertices, math.radians(rp.turn)
+            along = v[:, axis] * math.cos(turn) + v[:, 1 - axis] * math.sin(turn) * (1 if axis == 0 else -1)
+            above = v[:, 2] - (z0 + rp.rise.value * sign * (along - bottom) / length)  # 0 top, -t underside
             if np.minimum(np.abs(above), np.abs(above + rp.thickness.value)).max() > self.tol:
                 self.fail(rp.id, "slope differs from the model")
             self.span(rp.id, m.bounds[:, 2], (z0 - rp.thickness.value, z0 + rp.rise.value), "level")

@@ -32,6 +32,7 @@ from api.engine.geometry2d.roofs import (
     skeleton_ring,
 )
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
+from api.engine.geometry2d.stairs import turned
 from api.engine.geometry3d.railing import railing
 from api.engine.settings import DEFAULTS, Settings
 
@@ -261,7 +262,7 @@ def _edges(line) -> list:
 def _guard(st: Stair, top: float, rh: float, s: Settings) -> list:
     """Both sides of an outside stair as (edges, base, top) runs: the handrail follows the nosings and
     ends level with the deck railing, half a kerb past the head so it meets the doorway posts."""
-    xs, ys = [p[0] for p in st.polygon], [p[1] for p in st.polygon]
+    xs, ys = zip(*turned(st.polygon, -st.turn), strict=True)  # the flight's own frame
     horizontal, sign = st.direction[1] == "x", 1 if st.direction[0] == "+" else -1
     lo, hi = (min(xs), max(xs)) if horizontal else (min(ys), max(ys))
     sides = (min(ys), max(ys)) if horizontal else (min(xs), max(xs))
@@ -274,7 +275,7 @@ def _guard(st: Stair, top: float, rh: float, s: Settings) -> list:
     for c in sides:
         a, b = (start, c), (start + sign * (run + ext), c)
         e = (a, b) if horizontal else ((a[1], a[0]), (b[1], b[0]))
-        runs.append(([e], base, high))
+        runs.append(([tuple(turned(e, st.turn))], base, high))
     return runs
 
 

@@ -13,6 +13,7 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 from api.engine.canonical.model import Balcony, Floor, Opening, Roof, Wall, _axis
+from api.engine.geometry2d.stairs import turned
 from api.engine.geometry3d.roof_parts import build_roof_parts
 
 
@@ -140,8 +141,9 @@ def build_balcony_railings(floor: Floor) -> dict[str, tuple[Balcony, trimesh.Tri
     return out
 
 
-def _flight_frame(polygon, direction):
-    """(axis, bottom coordinate, sign, n0, n1, length): the flight along its direction."""
+def _flight_frame(polygon, direction, turn=0.0):
+    """(axis, bottom coordinate, sign, n0, n1, length): the flight along its direction, in its own frame."""
+    polygon = turned(polygon, -turn)
     xs, ys = [p[0] for p in polygon], [p[1] for p in polygon]
     axis, sign = (0 if direction[1] == "x" else 1), (1 if direction[0] == "+" else -1)
     lo, hi = (min(xs), max(xs)) if axis == 0 else (min(ys), max(ys))
@@ -149,24 +151,31 @@ def _flight_frame(polygon, direction):
     return axis, (lo if sign > 0 else hi), sign, n0, n1, hi - lo
 
 
+def _turn_mesh(mesh: trimesh.Trimesh, turn: float) -> trimesh.Trimesh:
+    """From the flight's own frame into the plan."""
+    if turn:
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(math.radians(turn), (0, 0, 1)))
+    return mesh
+
+
 def build_stair(s, z0: float) -> trimesh.Trimesh | None:
     """Solid steps: block k (1..n-1) spans its tread and rises k risers above the floor."""
     if s.riser_count is None:
         return None
-    axis, bottom, sign, n0, n1, _ = _flight_frame(s.polygon, s.direction)
+    axis, bottom, sign, n0, n1, _ = _flight_frame(s.polygon, s.direction, s.turn)
     g, r = s.tread_depth.value, s.riser_height.value
     blocks = []
     for k in range(1, s.riser_count):
         a, b = sorted((bottom + sign * (k - 1) * g, bottom + sign * k * g))
         blocks.append(_slab_box(axis, a, b, n0, n1, z0, z0 + k * r))
-    return trimesh.util.concatenate(blocks)
+    return _turn_mesh(trimesh.util.concatenate(blocks), s.turn)
 
 
 def build_ramp(r, z0: float) -> trimesh.Trimesh | None:
     """Inclined slab: top from the floor (bottom end) up by `rise`, `thickness` thick vertically."""
     if r.rise is None or r.thickness is None or r.direction is None:
         return None
-    axis, bottom, sign, n0, n1, length = _flight_frame(r.polygon, r.direction)
+    axis, bottom, sign, n0, n1, length = _flight_frame(r.polygon, r.direction, r.turn)
     t = r.thickness.value
     a0, a1 = sorted((bottom, bottom + sign * length))
     mesh = _slab_box(axis, a0, a1, n0, n1, z0 - t, z0)  # flat slab, then shear z by the slope
@@ -174,7 +183,7 @@ def build_ramp(r, z0: float) -> trimesh.Trimesh | None:
     row = [0.0, 0.0, 1.0, -k * bottom]
     row[axis] = k
     mesh.apply_transform([[1, 0, 0, 0], [0, 1, 0, 0], row, [0, 0, 0, 1]])
-    return mesh
+    return _turn_mesh(mesh, r.turn)
 
 
 def build_roof_extras(floor: Floor) -> dict[str, tuple[str, Roof, trimesh.Trimesh]]:
@@ -224,7 +233,7 @@ def build_meshes(floor: Floor) -> dict[str, trimesh.Trimesh]:
     for col in floor.columns:
         if col.height is None:  # ceiling height missing: blocking, nothing is exported
             continue
-        foot = (Polygon(col.polygon) if col.shape == "rect"
+        foot = (Polygon(col.polygon) if col.polygon
                 else Point(col.centre).buffer(col.radius.value, quad_segs=16))
         meshes[col.id] = _prism(foot, z0, col.height.value)
     for bal in floor.balconies:

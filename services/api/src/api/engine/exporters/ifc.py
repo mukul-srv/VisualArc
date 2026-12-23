@@ -22,6 +22,7 @@ import trimesh
 from shapely.geometry import LineString, Point, Polygon
 
 from api.engine.canonical.model import FLAT_ROOFS, Floor, Project
+from api.engine.geometry2d.stairs import turned
 from api.engine.geometry3d.extrude import _flight_frame, build_ramp
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
@@ -206,7 +207,7 @@ class _Builder:
             if c.height is None:
                 self.proxy(storey, c.id, c.id, c.polygon or [], dump(c), "ifc_no_height", "column has no height")
                 continue
-            foot = Polygon(c.polygon) if c.shape == "rect" else Point(c.centre).buffer(c.radius.value, quad_segs=16)
+            foot = Polygon(c.polygon) if c.polygon else Point(c.centre).buffer(c.radius.value, quad_segs=16)
             self.new(storey, "IfcColumn", c.id, [self.extrude(foot, z0, c.height.value)], dump(c), "COLUMN")
         for b in floor.balconies:
             if b.thickness is None:
@@ -231,13 +232,13 @@ class _Builder:
                 self.proxy(storey, s.id, s.id, s.polygon, dump(s), "ifc_stair_no_steps",
                            "stair has no steps (direction or heights missing); kept as a footprint")
                 continue
-            axis, bottom, sign, n0, n1, _ = _flight_frame(s.polygon, s.direction)
+            axis, bottom, sign, n0, n1, _ = _flight_frame(s.polygon, s.direction, s.turn)
             g, rh = s.tread_depth.value, s.riser_height.value
             solids = []
             for k in range(1, s.riser_count):  # same blocks as extrude.build_stair
                 a, b = sorted((bottom + sign * (k - 1) * g, bottom + sign * k * g))
                 ring = [(a, n0), (b, n0), (b, n1), (a, n1)] if axis == 0 else [(n0, a), (n1, a), (n1, b), (n0, b)]
-                solids.append(self.extrude(Polygon(ring), z0, k * rh))
+                solids.append(self.extrude(Polygon(turned(ring, s.turn)), z0, k * rh))
             self.new(storey, "IfcStair", s.id, solids, dump(s), "STRAIGHT_RUN_STAIR")
         for r in floor.ramps:
             mesh = build_ramp(r, z0)

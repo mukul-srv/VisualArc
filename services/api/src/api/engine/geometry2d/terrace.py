@@ -32,6 +32,7 @@ from api.engine.canonical.model import (
     Suggestion,
     Wall,
 )
+from api.engine.geometry2d.stairs import turn_of, turned
 from api.engine.settings import DEFAULTS, Settings
 
 
@@ -89,13 +90,14 @@ def _drawn(roof: Roof, stairs: list[Stair], deck: Polygon, top: float, z_floor: 
         poly = Polygon(st.polygon)
         if not poly.within(deck.buffer(s.tolerance_mm)):
             continue  # a flight outside the building's outline does not climb to this deck
-        xs, ys = [p[0] for p in st.polygon], [p[1] for p in st.polygon]
+        xs, ys = zip(*turned(st.polygon, -st.turn), strict=True)  # the flight's own frame
         x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
         horizontal = st.direction[1] == "x"
         sign = 1 if st.direction[0] == "+" else -1
         head = (x1 if sign > 0 else x0, (y0 + y1) / 2) if horizontal else ((x0 + x1) / 2, y1 if sign > 0 else y0)
         width = (y1 - y0) if horizontal else (x1 - x0)
         d = (sign, 0.0) if horizontal else (0.0, float(sign))
+        head, d = turned((head, d), st.turn)
         # landing: the deck beyond the head, as wide as the flight
         landing = Polygon(_door((head[0] + d[0] * s.terrace_landing_mm / 2, head[1] + d[1] * s.terrace_landing_mm / 2),
                                 (-d[1], d[0]), width, s.terrace_landing_mm / 2, s.terrace_landing_mm / 2))
@@ -127,19 +129,19 @@ def _inferred(roof: Roof, deck: Polygon, top: float, z_floor: float, obstacles: 
     for a, b in zip(ring, ring[1:] + ring[:1], strict=True):
         dx, dy = b[0] - a[0], b[1] - a[1]
         ln = math.hypot(dx, dy)
-        if ln >= width + 2 * s.terrace_stair_margin_mm and (abs(dx) <= s.tolerance_mm or abs(dy) <= s.tolerance_mm):
-            edges.append((ln, a, (dx / ln, dy / ln)))
+        if ln >= width + 2 * s.terrace_stair_margin_mm:
+            edges.append((ln, a, (dx / ln, dy / ln), min(abs(dx), abs(dy)) > s.tolerance_mm))
     spans = [LineString([o.span.start, o.span.end]) for o in openings]
 
     def pierced(e) -> int:  # doors and windows in this wall: a quiet wall first
         line = LineString([e[1], (e[1][0] + e[2][0] * e[0], e[1][1] + e[2][1] * e[0])])
         return sum(1 for sp in spans if sp.distance(line) <= s.terrace_stair_clearance_mm)
 
-    edges.sort(key=lambda e: (pierced(e), -e[0], min(e[1][1], e[1][1] + e[2][1] * e[0]), min(e[1][0], e[1][0] + e[2][0] * e[0])))
+    edges.sort(key=lambda e: (e[3], pierced(e), -e[0], min(e[1][1], e[1][1] + e[2][1] * e[0]), min(e[1][0], e[1][0] + e[2][0] * e[0])))
     hard = unary_union(obstacles) if obstacles else Polygon()
     soft = unary_union([LineString([o.span.start, o.span.end]).buffer(s.terrace_opening_clearance_mm) for o in openings]) \
         if openings else Polygon()
-    for ln, a, u in edges:
+    for ln, a, u, skewed in edges:
         nrm = (u[1], -u[0])  # outward for a CCW ring
         span = ln - 2 * s.terrace_stair_margin_mm - width
         steps = int(span // s.terrace_stair_step_mm)
@@ -155,8 +157,9 @@ def _inferred(roof: Roof, deck: Polygon, top: float, z_floor: float, obstacles: 
             centre = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
             host = min(walls, key=lambda w: LineString([w.centreline.start, w.centreline.end]).distance(Polygon(rect)), default=None)
             rect = [tuple(round(c, 3) for c in p) for p in rect]
+            direction, turn = turn_of(-nrm[0], -nrm[1]) if skewed else (_axis_dir((-nrm[0], -nrm[1])), 0.0)
             st = Stair(
-                id=f"stair-{roof.id}", polygon=rect, direction=_axis_dir((-nrm[0], -nrm[1])),
+                id=f"stair-{roof.id}", polygon=rect, direction=direction, turn=turn,
                 total_rise=Measured(value=top - z_floor, source="inferred"), rise_param=rise_p, run_param=run_p,
                 riser_count=n, riser_height=Measured(value=(top - z_floor) / n, source="inferred"),
                 tread_depth=Measured(value=run_p.value, source="inferred"),

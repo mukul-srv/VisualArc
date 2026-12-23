@@ -17,6 +17,7 @@ import functools
 import logging
 import math
 from collections import defaultdict
+from itertools import pairwise
 from pathlib import Path
 
 import ifcopenshell
@@ -50,6 +51,8 @@ from api.engine.canonical.model import (
     Wall,
     _axis,
 )
+from api.engine.geom import axis_of
+from api.engine.geometry2d.stairs import turn_of, turned
 from api.engine.limits import parser_slot
 from api.engine.settings import DEFAULTS, Settings
 
@@ -506,12 +509,17 @@ def _stair(ctx: _Ctx, e) -> Stair | None:
         return None
     v = mv[0]
     tol = ctx.s.ifc_snap_mm
-    x0, y0, x1, y1 = fp[0].bounds
-    poly = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    c = _rect_axes(fp[0], tol)
+    a, b = max(pairwise(c[:3]), key=lambda e: math.dist(*e))
+    turn = 0.0
+    if axis_of(a, b, tol) is None and fp[0].area >= ctx.s.ifc_rect_fill * math.dist(c[0], c[1]) * math.dist(c[1], c[2]):
+        turn = turn_of(b[0] - a[0], b[1] - a[1])[1]
+    x0, y0, x1, y1 = Polygon(turned(fp[0].exterior.coords, -turn)).bounds  # in the flight's own frame
+    poly = turned([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], turn)
     if fp[0].area < ctx.s.ifc_rect_fill * (x1 - x0) * (y1 - y0):
         ctx.issue("ifc_stair_approximated", f"IfcStair {e.GlobalId} is not a rectangle in plan; imported as its "
                   "bounding rectangle", [e])
-    base = Stair(id="stair-0", polygon=poly, sources=[_ref(e)])
+    base = Stair(id="stair-0", polygon=poly, turn=turn, sources=[_ref(e)])
     axis = 0 if x1 - x0 >= y1 - y0 else 1
     z0 = float(v[:, 2].min())
     levels = sorted({round(float(z) / tol) * tol for z in v[:, 2] if z > z0 + tol})
@@ -528,11 +536,11 @@ def _stair(ctx: _Ctx, e) -> Stair | None:
         ctx.issue("ifc_stair_steps_unreadable", f"IfcStair {e.GlobalId} has uneven steps (not a straight "
                   "block stair); imported as its footprint only", [e])
         return base
-    top = v[v[:, 2] >= levels[-1] - tol][:, axis]
+    top = np.array(turned(v[v[:, 2] >= levels[-1] - tol][:, :2], -turn))[:, axis]
     lo, hi = (x0, x1) if axis == 0 else (y0, y1)
     sign = 1 if float(top.mean()) > (lo + hi) / 2 else -1
     n = len(levels) + 1
-    return Stair(id="stair-0", polygon=poly, direction=("+" if sign > 0 else "-") + "xy"[axis],
+    return Stair(id="stair-0", polygon=poly, direction=("+" if sign > 0 else "-") + "xy"[axis], turn=turn,
                  total_rise=_m(n * rise, "inferred"), riser_count=n, riser_height=_m(rise, "inferred"),
                  tread_depth=_m((hi - lo) / len(levels), "inferred"), sources=[_ref(e)])
 

@@ -19,7 +19,9 @@ from pathlib import Path
 import ezdxf
 from ezdxf import bbox as ezbbox
 from ezdxf import units
+from ezdxf.math import Matrix44
 from shapely.geometry import Point, Polygon
+from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.arcs import (
@@ -105,7 +107,7 @@ from api.engine.geometry2d.rooms import (
     wrongly_closed,
 )
 from api.engine.geometry2d.singles import single_line_walls
-from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
+from api.engine.geometry2d.stairs import Arrow, Outline, find_flights, outline_of
 from api.engine.geometry2d.stairwell import stairwell_holes
 from api.engine.geometry2d.terrace import infer_inside, plan_terrace
 from api.engine.geometry2d.walls import (
@@ -114,6 +116,7 @@ from api.engine.geometry2d.walls import (
     find_junctions,
     heal_gaps,
     pair_walls,
+    rotate,
 )
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
@@ -225,6 +228,42 @@ def _block_rect(e, mm, settings: Settings):
     (x0, y0), (x1, y1) = mm(box.extmin), mm(box.extmax)
     tol = settings.tolerance_mm
     return (x0, y0, x1, y1) if x1 - x0 > tol and y1 - y0 > tol else None
+
+
+def _block_corners(e, mm, settings: Settings) -> list[tuple[float, float]] | None:
+    """The corners of that footprint in the plan, for an INSERT at any angle."""
+    if rect := _block_rect(e, mm, settings):
+        x0, y0, x1, y1 = rect
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if _extrusion_issue(e, settings):
+        return None
+    turn = math.radians(e.dxf.get("rotation", 0.0) % 90) * (1 if e.dxf.extrusion[2] > 0 else -1)
+    try:
+        own = [v for v in e.virtual_entities() if not _is_swing(v)]
+        for v in own:
+            v.transform(Matrix44.z_rotate(-turn))
+        box = ezbbox.extents(own)
+    except (ValueError, TypeError, AttributeError, ZeroDivisionError, NotImplementedError, ezdxf.DXFError):
+        return None
+    if not box.has_data:
+        return None
+    (x0, y0, _), (x1, y1, _) = box.extmin, box.extmax
+    return [mm(rotate(p, turn)) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+
+
+def _column_outline(e, pts, settings: Settings) -> tuple[str, list[tuple[float, float]]] | None:
+    """(shape, corners) of a closed straight-sided column outline at any angle; None when it is no valid polygon."""
+    if rect := marker_rect(pts, settings.tolerance_mm):
+        x0, y0, x1, y1 = rect
+        return "rect", [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if len(pts) < 3 or any(b for *_, b in e.get_points("xyb")) or _extrusion_issue(e, settings):
+        return None
+    poly = Polygon(pts)
+    if not poly.is_valid or poly.area <= settings.tolerance_mm:
+        return None
+    ring = [(x, y) for x, y in orient(poly.simplify(settings.tolerance_mm), 1.0).exterior.coords[:-1]]
+    square = marker_rect(ring, settings.tolerance_mm) or marker_quad(ring, settings.diagonal_tol_mm)
+    return "rect" if square else "polygon", ring
 
 
 def _recognise(doc, e, k: float, cache: dict, settings: Settings):
@@ -1020,7 +1059,7 @@ def read_dxf(
     labels += [Label(word, mm(at), ref, inferred=True) for word, at, ref in reading.labels
                if only is None or ref.entity_handle in only]
     column_layers, balcony_layers = settings.column_layers, settings.balcony_layers
-    cols: list[tuple] = []  # (ref, "rect", Rect) | (ref, "circle", centre, radius mm)
+    cols: list[tuple] = []  # (ref, "rect" | "polygon", lowest y and x, corners) | (ref, "circle", centre, radius mm)
     balc: list[tuple] = []  # (ref, ring)
     stair_layers, ramp_layers = settings.stair_layers, settings.ramp_layers
     outlines: list[Outline] = []
@@ -1182,20 +1221,22 @@ def read_dxf(
             closed = _is_closed(e, settings.tolerance_mm)
             if len(pts) > 1 and math.dist(pts[0], pts[-1]) <= settings.tolerance_mm:
                 pts.pop()
-            rect = marker_rect(pts, settings.tolerance_mm) if closed else None
             what = "stair" if layer in stair_layers else "ramp"
-            if rect is None:
+            straight = closed and not _extrusion_issue(e, settings) and not any(b for *_, b in e.get_points("xyb"))
+            rect = marker_rect(pts, settings.tolerance_mm) if closed else None
+            outline = outline_of(what, _ref(e), pts, settings) if rect or straight else None
+            if outline is None:
                 issues.append(
                     Issue(
                         code=f"invalid_{what}",
                         severity="warning",
-                        message=f"{what} polyline {e.dxf.handle} is not a closed axis-aligned "
+                        message=f"{what} polyline {e.dxf.handle} is not a closed "
                         f"rectangle (4 vertices); no {what} built from it",
                         sources=[_ref(e)],
                     )
                 )
             else:
-                outlines.append(Outline(what, _ref(e), rect))
+                outlines.append(outline)
         elif layer in settings.roof_layers and kind == "LWPOLYLINE":
             pts = [mm(p) for p in _wcs_xy(e)]
             if len(pts) > 3 and pts[0] == pts[-1]:
@@ -1240,19 +1281,20 @@ def read_dxf(
             closed = _is_closed(e, settings.tolerance_mm)
             if len(pts) > 1 and math.dist(pts[0], pts[-1]) <= settings.tolerance_mm:
                 pts.pop()
-            rect = marker_rect(pts, settings.tolerance_mm) if closed else None
-            if rect is None:
+            made = _column_outline(e, pts, settings) if closed else None
+            if made is None:
                 issues.append(
                     Issue(
                         code="invalid_column",
                         severity="warning",
-                        message=f"column polyline {e.dxf.handle} is not a closed axis-aligned "
-                        "rectangle (4 vertices); no column built from it. Circles are also read",
+                        message=f"column polyline {e.dxf.handle} is not a closed, valid "
+                        "outline with straight sides; no column built from it. Circles are also read",
                         sources=[_ref(e)],
                     )
                 )
             else:
-                cols.append((_ref(e), "rect", rect))
+                shape, ring = made
+                cols.append((_ref(e), shape, (min(x for x, _ in ring), min(y for _, y in ring)), ring))
         else:
             if kind == "CIRCLE" and layer in column_layers:
                 issues.append(bad)  # tilted circle: reported, not placed
@@ -1282,11 +1324,14 @@ def read_dxf(
         if rec.confident:
             placed_refs: list[SourceRef] = []
             for e in ents:
+                if rec.kind == "stair":
+                    corners = _block_corners(e, mm, settings)
+                    if corners and (outline := outline_of("stair", _ref(e), corners, settings)):
+                        outlines.append(outline)
+                        placed_refs.append(_ref(e))
+                    continue
                 rect = _block_rect(e, mm, settings)
-                if rec.kind == "stair" and rect:
-                    outlines.append(Outline("stair", _ref(e), rect))
-                    placed_refs.append(_ref(e))
-                elif rec.kind in ("door", "window") and rect:
+                if rec.kind in ("door", "window") and rect:
                     markers.append(Marker(rec.kind, _ref(e), rect))
                     block_markers.setdefault(e.dxf.name, []).append(_ref(e))
                     placed_refs.append(_ref(e))
@@ -1851,10 +1896,9 @@ def read_dxf(
     columns = []
     for n, c in enumerate(sorted(cols, key=lambda c: (c[2][1], c[2][0])), 1):  # y, then x
         ref = c[0]
-        if c[1] == "rect":
-            x0, y0, x1, y1 = c[2]
+        if c[1] != "circle":
             columns.append(Column(
-                id=f"col-{n:03d}", shape="rect", polygon=[(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+                id=f"col-{n:03d}", shape=c[1], polygon=c[3],
                 height=ceil_h, sources=[ref]))
         else:
             columns.append(Column(
@@ -1888,8 +1932,6 @@ def read_dxf(
                 f"({'no ceiling height' if ceil_h is None else 'no slab thickness'}); no steps or "
                 "ramp slope built", sources=[f.ref for f in flights[: settings.unmapped_ref_cap]]))
         for f in flights:
-            poly = [(f.rect[0], f.rect[1]), (f.rect[2], f.rect[1]), (f.rect[2], f.rect[3]),
-                    (f.rect[0], f.rect[3])]
             srcs = [f.ref, *([f.arrow] if f.arrow else [])]
             if f.kind == "ramp":
                 ok = total is not None and f.direction is not None
@@ -1902,7 +1944,7 @@ def read_dxf(
                         f"{1 / settings.ramp_max_slope:g} limit; built as drawn",
                         sources=srcs))
                 ramps.append(Ramp(
-                    id=f.id, polygon=poly, direction=f.direction,
+                    id=f.id, polygon=f.polygon, direction=f.direction, turn=f.turn,
                     rise=total if ok else None,
                     thickness=Measured(value=slab_t, source=slab_p) if ok and slab_t else None,
                     slope=slope, sources=srcs))
@@ -1939,7 +1981,7 @@ def read_dxf(
                             f"gives {going:g} mm treads, not the {run_p:g} mm stair run parameter "
                             "(more than the tolerance); built as drawn", sources=srcs))
             stairs.append(Stair(
-                id=f.id, polygon=poly, direction=f.direction, total_rise=total,
+                id=f.id, polygon=f.polygon, direction=f.direction, turn=f.turn, total_rise=total,
                 rise_param=None if rise_p is None else Measured(
                     value=rise_p, source="user_provided" if "stair_rise" in given else "defaulted"),
                 run_param=None if run_p is None else Measured(
@@ -2072,7 +2114,7 @@ def read_dxf(
     floor_polys = [Polygon(b.polygon) for b in boundaries]
     hard_solids = ([w.rect() for w in paired] + [Polygon(j.polygon) for j in pieces]
                    + [Polygon(b.polygon) for b in balconies] + [Polygon(r.polygon) for r in ramps]
-                   + [Polygon(c.polygon) if c.shape == "rect" else Point(c.centre).buffer(c.radius.value) for c in columns])
+                   + [Polygon(c.polygon) if c.polygon else Point(c.centre).buffer(c.radius.value) for c in columns])
     if not roof and given.get("roof_type") == "terrace" and not any(not s.roof_id for s in stairs) \
             and not (boundaries and ceil_h is not None and slab_param):
         issues.append(Issue(
