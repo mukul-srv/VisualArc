@@ -73,6 +73,7 @@ class ScaleThresholds:
     min_dimensions: int = 3
     min_unanimous_dimensions: int = 2  # enough to correct a header when every typed dimension agrees and the walls do too
     dim_agree_tol: float = 0.05
+    object_slack: float = 2.0  # doors, walls or stairs this many times outside their usual sizes: the stated unit is wrong
     dim_near_share: float = 0.15  # a dimension text is at most this share of the line's length away from it
     max_dim_texts: int = 500  # bounds the matching and pairing work
     max_lines: int = 4000

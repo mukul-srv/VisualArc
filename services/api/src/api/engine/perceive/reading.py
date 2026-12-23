@@ -164,8 +164,8 @@ def _dimension_entities(entities, unit_mm: float, unanimous: bool = False) -> li
     return [Cue(median(run), "dimensions", run[0], run[-1], len(run), f"{len(run)} dimensions agree")]
 
 
-def _allows(cue: Cue, ratio: float) -> bool:
-    return cue.low * (1 - SCALE.dim_agree_tol) <= ratio <= cue.high * (1 + SCALE.dim_agree_tol)
+def _allows(cue: Cue, ratio: float, slack: float = 1 + SCALE.dim_agree_tol) -> bool:
+    return cue.low / slack <= ratio <= cue.high * slack
 
 
 @dataclass(frozen=True)
@@ -176,10 +176,17 @@ class UnitGuess:
     walls: bool = False  # the drawing has pairs of lines that look like walls
     against: str | None = None  # the one unit all the typed dimensions and every other cue allow: may correct a header...
     thickness: Cue | None = None  # ...whose own unit gives walls of an impossible thickness
+    sized: str | None = None  # the one unit that gives doors, and walls or stairs too, a possible size: may correct a header...
+    sizes: tuple[Cue, ...] = ()  # ...in whose own unit none of them is anywhere near one
 
-    def corrects(self, k: float) -> bool:
-        """A typed text or a dimension factor may be wrong in a right drawing, so the walls must rule out `k` too."""
-        return bool(self.against and self.thickness and UNIT_MM[self.against] != k and not _allows(self.thickness, k))
+    def corrects(self, k: float) -> str | None:
+        """The unit to read a drawing in whose stated unit is `k`, if that is wrong. A typed text or a dimension factor
+        may be wrong in a right drawing, so the walls must rule out `k` too."""
+        if self.against and self.thickness and UNIT_MM[self.against] != k and not _allows(self.thickness, k):
+            return self.against
+        if self.sized and UNIT_MM[self.sized] != k and not any(_allows(c, k, SCALE.object_slack) for c in self.sizes):
+            return self.sized
+        return None
 
 
 def guess_units(doc) -> UnitGuess:
@@ -217,11 +224,18 @@ def guess_units(doc) -> UnitGuess:
             guess = UnitGuess(fits[0], proven, ", ".join(dict.fromkeys(c.detail for c in cues)), walls)
         else:
             guess = UnitGuess(walls=walls)
-        if typed := _dimension_entities(entities, 1.0, unanimous=True):
+        typed = _dimension_entities(entities, 1.0, unanimous=True)
+        if typed:
             fits = [n for n in fits if _allows(typed[0], UNIT_MM[n])]
             if len(fits) == 1:
                 why = ", ".join(dict.fromkeys(c.detail for c in [*typed, *cues]))
                 guess = replace(guess, why=guess.why or why, against=fits[0], thickness=thickness)
+        sizes = tuple(c for c in cues if c.source in ("door", "wall", "stair"))
+        if {"door"} < {c.source for c in sizes}:  # arcs alone may be furniture, line pairs alone may be anything
+            fits = [n for n, mm in UNIT_MM.items() if lo <= span * mm <= hi and all(_allows(c, mm) for c in typed) and all(
+                _allows(c, mm, SCALE.object_slack) if c.source in ("wall", "stair") else _allows(c, mm) for c in cues)]
+            if len(fits) == 1:
+                guess = replace(guess, why=guess.why or ", ".join(dict.fromkeys(c.detail for c in cues)), sized=fits[0], sizes=sizes)
     doc.unit_guess = guess
     return guess
 
@@ -293,10 +307,12 @@ def read_drawing(doc, k: float, settings: Settings, user_ratio: float | None = N
     odd = bool(span) and (not lo <= span <= hi if mapped else
                           settings.auto_walls and not conventional and (span <= SCALE.paper_max_mm or span > hi))
     told = guess_units(doc) if user_ratio is None and not (paper or units_from_user or units_given) else UnitGuess()
-    fixed = Reading(UNIT_MM[told.against] / k, "inferred", told.against, issues=(_warn(
-        "units_corrected", f"in its stated units the walls have an impossible thickness, and the typed dimensions agree "
-        f"on {told.against}, so it was read in {told.against} (inferred from {told.why}). Change the scale if a known "
-        "length is different"),)) if told.corrects(k) else None
+    unit = told.corrects(k)
+    why = (f"the walls have an impossible thickness, and the typed dimensions agree on {unit}" if unit == told.against
+           else "the doors and the walls or stairs have impossible sizes")
+    fixed = Reading(UNIT_MM[unit] / k, "inferred", unit, issues=(_warn(
+        "units_corrected", f"in its stated units {why}, so it was read in {unit} (inferred from {told.why}). Change the "
+        "scale if a known length is different"),)) if unit else None
     if fixed and not odd:
         return fixed
     if not (odd or paper):
