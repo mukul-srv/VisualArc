@@ -186,12 +186,27 @@ const flat = (g: THREE.BufferGeometry) => { // bare triangles, so unlike shapes 
   return n;
 };
 
+/** Where the light of a room comes from while you stand in it: the middle of its downlights, under the ceiling. */
+export type Lamp = { ring: Pt[]; at: [number, number, number] };
+export const LAMP_DROP = 0.9; // m below the ceiling: any closer burns a white spot into it
+const lampsOf = (rooms: RoomIn[], plans: RoomCeiling[], y: number): Lamp[] =>
+  plans.flatMap((c) => {
+    const ring = rooms.find((r) => r.id === c.room)?.polygon, from = c.lights.length ? c.lights : c.fans;
+    if (!ring || !from.length) return [];
+    const mid: Pt = [from.reduce((s, p) => s + p[0], 0) / from.length, from.reduce((s, p) => s + p[1], 0) / from.length];
+    return [{ ring, at: [...P(inside(mid, ring) ? mid : from[0], y - LAMP_DROP)] }]; // the middle of an L can lie outside it
+  });
+
+/** The lamp of the room at (x, z), metres in the floor root's frame; null outside every ceiled room. */
+export const lampAt = (ceiling: THREE.Object3D, x: number, z: number): Lamp["at"] | null =>
+  (ceiling.userData.lamps as Lamp[] | undefined)?.find((l) => inside([x * 1000, -z * 1000], l.ring))?.at ?? null;
+
 /** The staged ceiling of one floor, in the floor root's frame. `y`: the underside of its ceiling, metres. */
 export function buildCeiling(floor: CeilingFloor, y: number, colour: string, pieces: Piece[]): THREE.Group {
   const group = new THREE.Group();
   group.name = "staged-ceiling";
-  group.userData = { decor: true, noAO: true };
   const plans = ceilingPlan(floor, pieces.filter((p) => p.kind === "pendant").map((p): Pt => [p.x, p.y]));
+  group.userData = { decor: true, noAO: true, lamps: lampsOf(floor.rooms, plans, y) };
   const white = new Faces(), warm = new Faces(), halo = new Faces();
   const whites: THREE.BufferGeometry[] = [], lit: THREE.BufferGeometry[] = [], fans: THREE.BufferGeometry[] = [], baffles: THREE.BufferGeometry[] = [];
   const mix = (a: Pt, b: Pt, t: number): Pt => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { buildCeiling, ceilingPlan, type CeilingFloor, CORNICE, FAN, TRAY } from "./ceiling";
+import { buildCeiling, ceilingPlan, type CeilingFloor, CORNICE, FAN, LAMP_DROP, lampAt, TRAY } from "./ceiling";
 import { inside, type Pt } from "./furnish";
 import { CEILING_LAYER } from "./walk";
 
@@ -65,6 +65,16 @@ test("recessed lights are even, clear of walls, pendants and fans, and few", () 
   for (const p of bed.lights) for (const q of bed.fans) expect(Math.hypot(p[0] - q[0], p[1] - q[1])).toBeGreaterThan(FAN.radius);
   expect(ceilingPlan(in_("indian", floor("Store")), [])[0].lights).toEqual([]);
   expect(ceilingPlan(in_("european", floor("Room 4")), [])[0].lights.length).toBeGreaterThan(0); // an unknown name is lit
+});
+
+test("the room lamp hangs under the ceiling inside its own room, also in an L, and nowhere outside", () => {
+  const ring: Pt[] = [[0, 0], [9000, 0], [9000, 2000], [2000, 2000], [2000, 9000], [0, 9000]];
+  const f = floor("Bedroom", 9000, 9000);
+  const g = buildCeiling({ ...f, rooms: [{ ...f.rooms[0], polygon: ring }] }, 3, "#fff", []);
+  const at = lampAt(g, 1, -8)!;
+  expect(at[1]).toBeCloseTo(3 - LAMP_DROP);
+  expect(inside([at[0] * 1000, -at[2] * 1000], ring)).toBe(true);
+  expect(lampAt(g, 5, -5)).toBeNull();
 });
 
 test("the built ceiling stays between the drop and the ceiling, is drawn only while walking and cannot be picked", () => {

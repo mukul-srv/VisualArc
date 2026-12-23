@@ -23,6 +23,9 @@ export const BASE_LIGHTS: Light[] = [SKY_LIGHT, SUN_LIGHT];
 // Daylight bounces off the floor, so the ceiling is the brightest: white from below, half that from above.
 export const WALK_FILL: HemisphereLight = { kind: "hemisphere", sky: 0x808080, ground: 0xffffff, intensity: 2 };
 
+/** Strength of the room lamp of the walk (three PointLight, decay 1): it leaves the corners darker than the middle. */
+export const LAMP = 3.4;
+
 /** Put the walk fill into the scene (once) or take it out; safe to call in any order. */
 export function setWalkFill(scene: { add(o: never): unknown; remove(o: never): unknown; children: unknown[] }, fill: unknown, on: boolean): void {
   const present = scene.children.includes(fill);

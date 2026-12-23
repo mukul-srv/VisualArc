@@ -3,14 +3,14 @@
 // nothing per frame. `detail` 1 is the full shape; 0 (Low, touch) uses fewer segments. Pure three.js: no DOM.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { PropKind, Species } from "./site";
+import { rngOf, type PropKind, type Species } from "./site";
 
 export type Detail = 0 | 1;
 
 /** One flat-coloured part, moved by `at` (x, y, z) and optionally squashed; unindexed so parts merge. */
 function part(g: THREE.BufferGeometry, hex: string, at: [number, number, number] = [0, 0, 0], scale: [number, number, number] = [1, 1, 1], tilt = 0): THREE.BufferGeometry {
   const out = g.index ? g.toNonIndexed() : g.clone();
-  out.deleteAttribute("uv");
+  if (!out.userData.leafy) out.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(out.attributes.position.count * 2).fill(0.03), 2)); // the solid corner of the leaf picture
   out.scale(...scale);
   if (tilt) out.rotateZ(tilt);
   out.translate(...at);
@@ -43,6 +43,65 @@ const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const cyl = (rt: number, rb: number, h: number, seg: number) => new THREE.CylinderGeometry(rt, rb, h, seg);
 const ball = (r: number, detail: Detail) => new THREE.IcosahedronGeometry(r, detail);
 
+/** A spray of small leaves, white on nothing (the vertex colours tint it); its first corner is solid, for the trunks. */
+export function leafTexture(): THREE.DataTexture {
+  const N = 128, data = new Uint8Array(N * N * 4).fill(255);
+  for (let i = 0; i < N * N; i++) data[i * 4 + 3] = 0;
+  const rnd = rngOf(11);
+  for (let k = 0; k < 46; k++) {
+    const a = k * 2.39996, d = 52 * Math.sqrt((k + 0.5) / 46), cx = 64 + d * Math.cos(a), cy = 64 + d * Math.sin(a);
+    const turn = a + (rnd() - 0.5) * 1.6, long = 9 + 4 * rnd(), wide = 4 + 1.5 * rnd(), tone = 165 + 90 * rnd();
+    for (let y = Math.max(0, Math.floor(cy - long)); y < Math.min(N, cy + long); y++) for (let x = Math.max(0, Math.floor(cx - long)); x < Math.min(N, cx + long); x++) {
+      const u = ((x - cx) * Math.cos(turn) + (y - cy) * Math.sin(turn)) / long, v = ((y - cy) * Math.cos(turn) - (x - cx) * Math.sin(turn)) / wide;
+      if (Math.abs(v) < 1 - u * u) data.set([tone * (Math.abs(v) < 0.14 ? 1.12 : 1), tone, tone, 255].map((c) => Math.min(255, c)), (y * N + x) * 4);
+    }
+  }
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) data.fill(255, (y * N + x) * 4, (y * N + x) * 4 + 4);
+  const t = new THREE.DataTexture(data, N, N);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** `n` sprays of leaves lying loosely on a ball of radius `r`, or on a cone of that foot and `tall` (spread evenly,
+ *  tilted by a fixed pattern): the body under them gives the mass, they break its outline and its smooth shading. */
+function leaves(r: number, n: number, size: number, tall = 0): THREE.BufferGeometry {
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [];
+  const out = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), c = new THREE.Vector3(), p = new THREE.Vector3();
+  const rnd = (i: number, k: number) => { const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return s - Math.floor(s); };
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (2 * (i + 0.5)) / n, a = i * 2.39996, q = Math.sqrt(1 - y * y);
+    out.set(q * Math.cos(a), y, q * Math.sin(a));
+    const up = 1 - Math.sqrt((i + 0.5) / n); // even over a cone's side: most of it is at the foot
+    if (tall) out.set(tall * Math.cos(a), r, tall * Math.sin(a)).normalize();
+    u.set(rnd(i, 1) - 0.5, rnd(i, 2) - 0.5, rnd(i, 3) - 0.5).cross(out).normalize();
+    v.crossVectors(out, u).addScaledVector(out, 0.9 * (rnd(i, 4) - 0.3)).normalize(); // the tip lifts off the ball
+    const s = size * (0.7 + 0.6 * rnd(i, 5));
+    if (tall) c.set(r * (1 - up) * Math.cos(a), tall * (up - 0.5), r * (1 - up) * Math.sin(a));
+    else c.copy(out).multiplyScalar(r * (0.95 + 0.12 * rnd(i, 6)));
+    const at = (x: number, y: number) => { uv.push(x + 0.5, y + 0.5); p.copy(c).addScaledVector(u, x * s).addScaledVector(v, y * s); pos.push(p.x, p.y, p.z); nor.push(out.x, out.y, out.z); };
+    at(-0.5, -0.5); at(0.5, -0.5); at(0.5, 0.5);
+    at(-0.5, -0.5); at(0.5, 0.5); at(-0.5, 0.5);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.userData.leafy = true;
+  return g;
+}
+
+/** One clump of foliage: a darker ball under leaves of two tones. */
+const clump = (r: number, detail: Detail, hex: string, at: [number, number, number], scale: [number, number, number], count: number, size = 0.6): THREE.BufferGeometry[] => {
+  const tone = (l: number) => `#${new THREE.Color(hex).offsetHSL(0, 0, l).getHexString()}`;
+  const n = detail ? count : Math.round(count / 3);
+  const s = detail ? size : size * 1.6;
+  return [part(ball(r * 0.88, detail), tone(-0.1), at, scale), part(leaves(r, n, s), hex, at, scale), part(leaves(r * 1.02, Math.round(n * 0.6), s).rotateZ(0.7), tone(0.05), at, scale)];
+};
+
 /** A tree of `species`, roots at the origin, about 4 to 5.5 m tall: trunk plus a layered foliage cluster. */
 export function treeGeometry(species: Species, detail: Detail): THREE.BufferGeometry {
   const seg = detail ? 7 : 5;
@@ -50,7 +109,10 @@ export function treeGeometry(species: Species, detail: Detail): THREE.BufferGeom
     const cones = [[1.45, 1.5, 1.2, "#2f5a3a"], [1.15, 1.45, 2.3, "#356440"], [0.85, 1.35, 3.3, "#3b6e46"], [0.5, 1.2, 4.2, "#41784c"]] as const;
     return merge([
       part(cyl(0.1, 0.17, 1.6, seg), "#5b4533", [0, 0.8, 0]),
-      ...cones.map(([r, h, y, c]) => shade(part(new THREE.ConeGeometry(r, h, seg + 1), c, [0, y + h / 2, 0]), 0.7, 1.15)),
+      ...cones.map(([r, h, y, c]) => shade(merge([
+        part(new THREE.ConeGeometry(r * 0.88, h, seg + 1), c, [0, y + h / 2, 0], [1, 1, 1]),
+        part(leaves(r, detail ? 110 : 30, detail ? 0.5 : 0.8, h), c, [0, y + h / 2, 0]),
+      ]), 0.7, 1.15)),
     ]);
   }
   if (species === "birch") {
@@ -58,19 +120,19 @@ export function treeGeometry(species: Species, detail: Detail): THREE.BufferGeom
     return merge([
       part(cyl(0.06, 0.1, 3.4, seg), "#ddd8cc", [0, 1.7, 0]),
       part(cyl(0.035, 0.05, 1, seg), "#cfc9bb", [0.18, 2.5, 0], [1, 1, 1], -0.7),
-      ...blobs.map(([r, x, y, z, c]) => shade(part(ball(r, detail), c, [x, y, z], [1, 1.3, 1]), 0.8, 1.12)),
+      ...blobs.map(([r, x, y, z, c]) => shade(merge(clump(r, detail, c, [x, y, z], [1, 1.3, 1], 70, 0.4)), 0.8, 1.12)),
     ]);
   }
   const blobs = [[1.15, 0, 2.55, 0, "#4f7a46"], [0.95, 0.75, 3.05, 0.3, "#5a8750"], [0.95, -0.7, 3.0, -0.3, "#477241"], [0.85, 0.1, 3.7, -0.5, "#628f56"], [0.8, -0.1, 3.5, 0.65, "#56834c"]] as const;
   return merge([
     part(cyl(0.12, 0.2, 2.1, seg), "#6a523c", [0, 1.05, 0]),
     part(cyl(0.05, 0.08, 0.9, seg), "#6a523c", [0.25, 1.9, 0.05], [1, 1, 1], -0.8),
-    ...blobs.map(([r, x, y, z, c]) => shade(part(ball(r, detail), c, [x, y, z], [1, 0.9, 1]), 0.72, 1.15)),
+    ...blobs.map(([r, x, y, z, c]) => shade(merge(clump(r, detail, c, [x, y, z], [1, 0.9, 1], 110, 0.62)), 0.72, 1.15)),
   ]);
 }
 
-/** A hedge or garden bush: a squashed rounded blob. */
-export const bushGeometry = (detail: Detail, w = 0.6, h = 0.5) => shade(part(ball(1, detail), "#5f8a52", [0, h * 0.62, 0], [w, h, w]), 0.75, 1.1);
+/** A hedge or garden bush: a squashed leafy clump. */
+export const bushGeometry = (detail: Detail, w = 0.6, h = 0.5) => shade(merge(clump(1, detail, "#5f8a52", [0, h * 0.62, 0], [w, h, w], 60, 0.75)), 0.75, 1.1);
 
 /** A flower's leaf clump and stem (plain) and its head (white: the instance colour tints it). */
 export const flowerLeafGeometry = (detail: Detail) => merge([part(ball(0.13, detail), "#5d8a4a", [0, 0.09, 0], [1, 0.8, 1]), part(cyl(0.012, 0.012, 0.2, 4), "#4f7a3f", [0, 0.17, 0])]);

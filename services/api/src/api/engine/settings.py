@@ -980,7 +980,7 @@ class Settings:
     cabin_door_h_mm: float = 2050.0
     cabin_leaf_mm: float = 40.0
     cabin_edge_mm: float = 300.0  # a cabin wall this close to the roof edge moves out to it
-    facade_sunshade_mm: float = 75.0  # thickness of a window shade
+    facade_sunshade_mm: float = 100.0  # thickness of a window shade
 
     def house_style(self, name: str) -> HouseStyle:
         return dict(self.house_styles)[name]

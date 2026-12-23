@@ -95,7 +95,7 @@ export const COVERINGS: Record<Covering, { set: string; colour: Record<StyleId, 
   metal: { set: "roof-metal", colour: { warm: "#8c4a38", light: "#a9b0b6", dark: "#43494f" } },
   slate: { set: "roof-slate", colour: { warm: "#6d6f73", light: "#858a90", dark: "#42464c" } },
   membrane: { set: "roof-membrane", colour: { warm: "#b8b2a7", light: "#c3c2bf", dark: "#86827c" } },
-  mosaic: { set: "roof-mosaic", colour: { warm: "#d9d4ca", light: "#dad8d5", dark: "#bdb9b2" } },
+  mosaic: { set: "roof-mosaic", colour: { warm: "#c2bbac", light: "#c4c2bd", dark: "#bdb9b2" } },
 };
 const RIDGE_SHADE = 0.82; // ridge and hip caps: the roof's own colour, a little darker
 

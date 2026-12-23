@@ -175,6 +175,10 @@ export function buildRoofDecor(levels: Level[], id: string | null, colour: strin
       metal.push(g.translate(c.x, c.y, c.z).toNonIndexed());
       if (i + 2 < path.length) metal.push(new THREE.SphereGeometry(PIPE.r / 1000, 16, 10).translate(q.x, q.y, q.z).toNonIndexed());
     });
+    if (p.inlet === "hopper") { // the outlet it drains: a grating on the deck, just inside the parapet
+      const c = P(along(p.at, p.out, -OFF.flat - 300), p.z1 + 60);
+      lid.push(new THREE.CylinderGeometry(0.1, 0.11, 0.024, 20).translate(c.x, c.y + 0.012, c.z).toNonIndexed());
+    }
     if (p.inlet === "hopper") box(metal, along(p.at, p.out, -38), p.out, [220, 225, 200], p.z1 - 20); // its back is on the wall
     const span = p.z1 - p.z0 - 500, n = Math.max(1, Math.round(span / 1500));
     for (let k = 0; k <= n; k++) { // brackets: a collar and a foot on the wall

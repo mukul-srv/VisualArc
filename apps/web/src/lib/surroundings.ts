@@ -10,7 +10,7 @@ import { LIBRARY, type MaterialDef } from "./material-library";
 import { textureCache } from "./materials";
 import { circlesOf, layoutOf, rngOf, seedOf, type Door, type Layout, type PropKind, type Rect, type Species } from "./site";
 import { SITE_STYLE, SKY, TONE } from "./site-look";
-import { bushGeometry, farTreeGeometry, flowerHeadGeometry, flowerLeafGeometry, gateGeometry, lampHeadGeometry, propGeometry, treeGeometry, type Detail } from "./site-meshes";
+import { bushGeometry, farTreeGeometry, flowerHeadGeometry, flowerLeafGeometry, gateGeometry, lampHeadGeometry, leafTexture, propGeometry, treeGeometry, type Detail } from "./site-meshes";
 
 export const WALL_HEIGHT = 1.1; // m: a garden wall a walker cannot step over, low enough to see the garden over
 const PILASTER = { w: 0.42, rise: 0.22, cap: 0.09, gateRise: 0.45 };
@@ -281,6 +281,7 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
     }
 
     // trees: one instanced mesh per species, a merged trunk and foliage cluster with vertex colours
+    const leafyMat = () => std(() => "#ffffff", undefined, { vertexColors: true, map: leafTexture(), alphaTest: 0.45 });
     const vertexMat = () => std(() => "#ffffff", undefined, { vertexColors: true });
     const tint = new THREE.Color();
     const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number, place: (i: number, d: THREE.Object3D) => void, shadow = true) => {
@@ -302,7 +303,7 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
       for (let i = 0; i < n; i++) im.setColorAt(i, tint.setScalar(lo + (hi - lo) * rnd()));
     };
     const trees = plants.filter((p) => p.kind === "tree");
-    const treeMat = vertexMat();
+    const treeMat = leafyMat();
     for (const sp of ["oak", "pine", "birch"] as Species[]) {
       const list = trees.filter((p) => p.species === sp);
       if (!list.length) continue;
@@ -317,7 +318,7 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
     }
 
     // shrubs and a hedge along the boundary (every second bush on Low)
-    const bushMat = vertexMat();
+    const bushMat = treeMat;
     const shrubs = plants.filter((p) => p.kind === "shrub");
     if (shrubs.length) {
       const im = inst(bushGeometry(detail, 0.62, 0.55), bushMat, shrubs.length, (i, d) => {

@@ -17,7 +17,7 @@ import { buildFloorFinishes, defaultMaterials, paintRoof, paintStaged, STYLES, u
 import { dressDoors, setDoorLook } from "../lib/door-decor";
 import { buildRoofDecor, type Level } from "../lib/roof-decor";
 import { buildTrim } from "@/lib/trim";
-import { buildCeiling, ceilingY } from "@/lib/ceiling";
+import { buildCeiling, ceilingY, LAMP_DROP, lampAt } from "@/lib/ceiling";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
 import { buildFurniture, disposeFurniture, floorTop, furnished, updateFurniture } from "@/lib/furniture";
@@ -65,7 +65,7 @@ import type { TourFloor } from "@/lib/tour";
 import { SavedViews } from "@/components/SavedViews";
 import { addViewpoint, createViews, deleteViewpoint, type Viewpoint } from "@/lib/viewpoints";
 import { WALK } from "@/lib/walk";
-import { setWalkFill, WALK_FILL } from "@/lib/lighting";
+import { LAMP, setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
 import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabMissing, useTabTitle } from "@/components/shell/slots";
@@ -178,8 +178,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const restyle = useRef<() => void>(() => {});
   const [cutOn, setCutOn] = useState(false); // walls cut at door height so rooms read from above (on once staged furniture arrives; walking shows full height)
   const setCut = useRef<(on: boolean) => void>(() => {});
-  const [surroundOn, setSurroundOn] = useState(false); // lawn, path, wall and trees around the building; off = the clean grid
-  const surroundRef = useRef(false); // survives a reload of the scene
+  const [surroundOn, setSurroundOn] = useState(true); // lawn, path, wall and trees around the building; off = the clean grid
+  const surroundRef = useRef(true); // survives a reload of the scene
   const setSurround = useRef<(on: boolean) => void>(() => {});
   const [facadePresent, setFacadePresent] = useState(false);
   const [facadeOn, setFacadeOn] = useState(true); // plinth, wall finish, sills, lintels, reveals, step and canopy; off = plain walls
@@ -440,6 +440,24 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const rig = createRig(scene, renderer); // sky, sun + shadows, reflections, ambient occlusion, user lights
     rig.resize(el.clientWidth, el.clientHeight);
     const fill = new THREE.HemisphereLight(WALK_FILL.sky, WALK_FILL.ground, WALK_FILL.intensity);
+    const lamp = new THREE.PointLight(0xffe9cc, 0, 9, 1); // walking: the light of the room you stand in; linear falloff stands in for the bounce of the walls
+    let lamplit: number | null = null; // 0..1: how far it is on; null before the first step of a walk
+    /** Walking: the lamp glides to the room's ceiling lights, and takes over from the flat fill as it comes on. */
+    const lightRoom = (dt: number) => {
+      const pose = walker.pose;
+      if (!pose) return void (lamplit = null);
+      let to: THREE.Vector3 | null = null;
+      for (const [root, overhead] of ceilings) {
+        if (!root.visible || !overhead.visible) continue;
+        const eye = root.worldToLocal(pose.eye.clone()), at = lampAt(overhead, eye.x, eye.z);
+        if (at && at[1] + LAMP_DROP > eye.y && at[1] - eye.y < 4) to = root.localToWorld(new THREE.Vector3(...at));
+      }
+      const on = to ? 1 : 0, ease = Math.min(1, dt * 4);
+      if (to) lamp.position.lerp(to, !lamplit || lamplit < 0.02 ? 1 : ease);
+      lamplit = lamplit === null ? on : lamplit + (on - lamplit) * ease;
+      lamp.intensity = LAMP * lamplit;
+      fill.intensity = WALK_FILL.intensity * (1 - 0.6 * lamplit);
+    };
     let grid = new THREE.GridHelper(20, 20); // 1 cell = 1 m; resized to the model once loaded
     scene.add(grid);
     // the grid follows the theme (the stage behind the canvas is CSS)
@@ -1035,7 +1053,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       lastSky = day.sky;
       around.light(day.sky, bk.on(), ql);
       setSurround.current(true); // Accuracy hides the surroundings
-      setWalkFill(scene, fill, !!walker.pos && !bk.on()); // inside, down-facing surfaces get no sun or sky
+      for (const l of [fill, lamp]) setWalkFill(scene, l, !!walker.pos && !bk.on()); // inside, down-facing surfaces get no sun or sky
       const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
       roots.forEach((r) => {
         applyWarmPalette(r, q.textures, wood && cache.get(wood).map);
@@ -1384,6 +1402,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       lastFrame = t;
       animateDoors(doors, dt);
       walker.step(dt);
+      lightRoom(dt);
       rig.render(scene, camera, persp);
       placePin();
     };
