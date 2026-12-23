@@ -26,6 +26,7 @@ PLAN = {
     "extra": False,  # a wall over the room line
     "door": (2000, 2900),  # y span in the inner wall
     "window": (1000, 2500),  # x span in the south wall
+    "front": (6700, 7600),  # x span of the door that leads outside, in the south wall
     "door_layer": "A-DOOR",
     "window_layer": "A-GLAZ",
     "labels": ("KITCHEN", "BEDROOM"),
@@ -48,17 +49,19 @@ def _draw(**change):
         msp.add_lwpolyline([(x * k, y * k) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))], close=True,
                            dxfattribs={"layer": layer})
 
-    def split(lo, hi, gap):
-        return [(lo, gap[0]), (gap[1], hi)] if gap else [(lo, hi)]
+    def split(lo, hi, *gaps):
+        ends = [lo, *sorted(v for g in gaps if g for v in g), hi]
+        return zip(ends[::2], ends[1::2], strict=True)
 
-    window, door = p["window"], p["door"]
+    window, door, front = p["window"], p["door"], p["front"]
     for y, lo, hi in ((0, 0, W), (T, T, W - T)):
-        for a, b in split(lo, hi, window):
+        for a, b in split(lo, hi, window, front):
             line((a, y), (b, y))
-    if window:
-        for x in window:
-            line((x, 0), (x, T))
-        rect(window[0], 0, window[1], T, p["window_layer"])
+    for gap, layer in ((window, p["window_layer"]), (front, "A-DOOR-FRNT")):
+        if gap:
+            for x in gap:
+                line((x, 0), (x, T))
+            rect(gap[0], 0, gap[1], T, layer)
     line((0, 0), (0, H))
     line((T, T), (T, H - T))
     line((W, 0), (W, H))
@@ -102,6 +105,10 @@ def _floor(p):
     return p.buildings[0].floors[0]
 
 
+def _inner_door(f):
+    return max((o for o in f.openings if o.kind == "door"), key=lambda o: o.span.start[1] + o.span.end[1], default=None)
+
+
 def _codes(p):
     return {f.code for f in p.check.findings}
 
@@ -112,7 +119,7 @@ def _near(p, code, x, y, reach=1500):
 
 def test_clean_drawing_with_proven_scale_is_checked(read):
     p = read(_draw())
-    assert (len(_floor(p).walls), len(_floor(p).openings), len(_floor(p).rooms)) == (5, 2, 2)
+    assert (len(_floor(p).walls), len(_floor(p).openings), len(_floor(p).rooms)) == (5, 3, 2)
     assert p.check.findings == [] and p.check.status == "checked"
     (floor,) = p.check.floors
     assert floor.floor_id == _floor(p).id and floor.scale == 1
@@ -147,7 +154,7 @@ def test_no_dimensions_leaves_the_scale_unproven(read):
     assert _codes(p) == {"scale_not_proven"} and p.check.status == "to_check"
 
 
-@pytest.mark.parametrize("step", ["read", "not_built", "not_drawn", "symbols", "rooms", "floors", "scale", "left_over", "not_used"])
+@pytest.mark.parametrize("step", ["read", "not_built", "not_drawn", "symbols", "rooms", "ways", "floors", "scale", "left_over", "not_used"])
 def test_crash_in_any_step_is_not_checked_and_keeps_the_model(read, monkeypatch, step):
     def crash(*_):
         raise RuntimeError("planted")
@@ -471,7 +478,9 @@ def _hung(doc, turn=90, layer="A-DOOR", leaf=900, y0=2000, x=4100, ellipse=False
 
 
 def _with(change, kind="door"):
-    return lambda f: {"openings": [o.model_copy(update=change(o)) if o.kind == kind else o for o in f.openings]}
+    """The floor with every opening of a kind changed; the door that leads outside stays."""
+    front = lambda o: "A-DOOR-FRNT" in {s.layer for s in o.sources}
+    return lambda f: {"openings": [o.model_copy(update=change(o)) if o.kind == kind and not front(o) else o for o in f.openings]}
 
 
 def _swing(**change):
@@ -496,7 +505,7 @@ def _span(lo, hi):
 def test_a_door_that_opens_another_way_is_found(read, alter, code):
     doc = _hung(_draw())
     p = read(doc)
-    door = next(o for o in _floor(p).openings if o.kind == "door")
+    door = _inner_door(_floor(p))
     assert (door.swing.hinge, door.swing.opens_toward) == ("start", "+x")
     assert p.check.findings == [] and p.check.status == "checked"
     assert _near(read(doc, alter=alter), code, 4050, 2450)
@@ -512,7 +521,7 @@ def test_a_door_that_stands_open_past_a_right_angle_is_read(read, turn, layer, m
         for e in doc.modelspace().query("LINE LWPOLYLINE ARC TEXT"):
             e.transform(Matrix44.scale(-1, 1, 1))
     p = read(doc)
-    door = next(o for o in _floor(p).openings if o.kind == "door")
+    door = _inner_door(_floor(p))
     assert door.swing and p.check.findings == [] and p.check.status == "checked"
     way = "-x" if door.swing.opens_toward == "+x" else "+x"
     assert "door_swing_differs" in _codes(read(doc, alter=_swing(opens_toward=way)))
@@ -526,7 +535,7 @@ def test_the_hinge_of_a_double_door_is_at_its_wider_leaf(read, wide, checks):
     doc.modelspace().add_line((4100, 3200), (4100 + less, 3200), dxfattribs=at)
     doc.modelspace().add_arc((4100, 3200), less, 270, 0, dxfattribs=at)
     p = read(doc)
-    door = next(o for o in _floor(p).openings if o.kind == "door")
+    door = _inner_door(_floor(p))
     assert door.swing.hinge == "start" and p.check.findings == [] and p.check.status == "checked"
     assert ("door_swing_differs" in _codes(read(doc, alter=_swing(hinge="end")))) == checks  # equal leaves: either end is right
     assert read(doc, alter=_with(lambda o: {"swing": None})).check.findings == []
@@ -588,7 +597,7 @@ def _ops(p, op, **more):
     if op == "rename_room":
         return EditsRequest.model_validate({"edits": [{"op": op, "id": "e1", "point": [2000, 2500], "name": "Study"}]}).edits
     wall = next(w for w in f.walls if w.centreline.start[0] == w.centreline.end[0] == 4050)
-    door = next((o for o in f.openings if o.kind == "door"), None)
+    door = _inner_door(f)
     x = {"start": wall.centreline.start, "end": wall.centreline.end, "thickness": wall.thickness.value,
          "handles": [s.entity_handle for s in wall.sources]} if "wall" in op else {
         "kind": "door", "start": door.span.start, "end": door.span.end, "handles": [s.entity_handle for s in door.sources]}
@@ -645,7 +654,7 @@ def test_another_built_floor_of_the_file_is_not_left_out(read):
 def test_a_door_moved_by_the_user_is_no_finding_and_must_be_built(read):
     doc = _draw()
     f = _floor(read(doc))
-    door = next(o for o in f.openings if o.kind == "door").span
+    door = _inner_door(f).span
     ops = _ops(read(doc), "set_opening", start=(door.start[0], door.start[1] + 100), end=(door.end[0], door.end[1] + 100))
     assert read(doc, edits=ops).check.findings == []
     assert _near(read(doc, edits=ops, alter=_span(-400, -400)), "edit_not_built", 4050, 2550)
@@ -655,7 +664,7 @@ def test_a_door_the_user_made_a_window_must_be_one_in_the_model(read):
     doc = _draw()
     ops = _ops(read(doc), "set_opening", kind="window")
     ok = read(doc, edits=ops)
-    assert {o.kind for o in _floor(ok).openings} == {"window"} and ok.check.findings == []
+    assert _inner_door(_floor(ok)).span.start[1] < T and ok.check.findings == []
     back = _openings(lambda x: [o.model_copy(update={"kind": "door"}) if o.span.start[0] == o.span.end[0] else o for o in x])
     assert _near(read(doc, edits=ops, alter=back), "edit_not_built", 4050, 2450)
 
@@ -1022,7 +1031,7 @@ def test_an_ordinary_drawing_is_checked(read, name, turn):
     doc = _draw(**change)
     add(doc)
     p = read(_turned(doc, turn))
-    assert len(_floor(p).openings) == 2
+    assert len(_floor(p).openings) == 3
     assert p.check.findings == [] and p.check.status == "checked"
 
 
@@ -1183,7 +1192,7 @@ def test_the_sweep_of_a_removed_door_does_not_excuse_a_column(read):
 @pytest.mark.parametrize(("wider", "found"), [(50, True), (30, True), (5, False)])
 def test_an_opening_is_as_wide_as_the_gap_between_exact_jambs(read, wider, found):
     def alter(f):
-        door = next(o for o in f.openings if o.kind == "door")
+        door = _inner_door(f)
         y0, (x1, y1) = door.span.start[1], door.span.end
         new = door.model_copy(update={"span": door.span.model_copy(update={"end": (x1, y1 + math.copysign(wider, y1 - y0))})})
         return {"openings": [new if o is door else o for o in f.openings]}
@@ -1206,7 +1215,7 @@ def test_a_door_drawn_in_a_wall_the_user_added_is_not_excused(read):
     doc = _draw()
     _pline(doc, _box(6450, 1000, 6550, 1900), "A-DOOR", close=True)
     p = read(doc, edits=ops)
-    assert len(_floor(p).openings) == 3 and p.check.status == "checked"  # the reader builds it in that wall
+    assert len(_floor(p).openings) == 4 and p.check.status == "checked"  # the reader builds it in that wall
     shut = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.span.start[0] != 6500]})
     assert _near(shut, "symbol_without_opening", 6500, 1450, 300)
 
@@ -1216,7 +1225,7 @@ def test_a_removed_door_does_not_excuse_the_next_one(read):
     ops = _ops(read(doc), "remove_opening")
     _pline(doc, _box(4000, 3200, 4100, 4000), "A-DOOR", close=True)
     p = read(doc, edits=ops)
-    assert [o.span.start[1] >= 3200 for o in _floor(p).openings if o.kind == "door"] == [True]  # the second is built
+    assert [o.span.start[1] >= 3200 for o in _floor(p).openings if o.kind == "door" and o.span.start[1] > T] == [True]  # the second is built
     assert p.check.status == "checked"
     p = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.kind != "door"]})
     assert _near(p, "symbol_without_opening", 4050, 3600, 300)
@@ -1297,8 +1306,8 @@ def test_finishes_and_furniture_stay_excused(read, layer, add, turn):
 @pytest.mark.parametrize("layer", ["SITE", "GRID", "FLOR", "TABLE", "NOTES", "CASE"])
 def test_one_line_along_the_middle_of_a_wall_is_reported(read, layer):
     def check(x0, x1, on=layer, **more):
-        doc = _draw(window=None)
-        _line(doc, (x0, 100), (x1, 100), on, **more)
+        doc = _draw()
+        _line(doc, (x0, 4900), (x1, 4900), on, **more)
         return read(doc).check
     assert [f.code for f in check(200, 7800).findings] == ["drawn_not_used"]
     assert check(-1000, 9000).status == "checked"  # an axis runs on
@@ -1374,7 +1383,7 @@ def test_something_drawn_in_an_open_passage_is_doubted_there(read, name, span):
 def test_an_empty_passage_or_a_floor_edge_in_it_is_checked(read, span, capped):
     for drawn in ((), ("A-FLOR-PATT", [(4000, 0), (4000, 1)]), ("THRESHOLD", [(4000, 0), (4000, 1)])):
         p = read(_open_gap(span, *drawn, capped=capped))
-        assert (p.check.status, len(_floor(p).openings), len(_floor(p).rooms)) == ("checked", 2, 2), _codes(p)
+        assert (p.check.status, len(_floor(p).openings), len(_floor(p).rooms)) == ("checked", 3, 2), _codes(p)
 
 
 def test_a_closed_stretch_beside_a_corner_passage_is_still_reported(read):
@@ -1873,3 +1882,81 @@ def test_a_stair_has_the_drawn_steps_and_climbs_the_drawn_way(read, change, code
 def test_a_stair_stands_where_it_is_drawn(read, box):
     p = read(_stair(), alter=lambda f: {"stairs": [f.stairs[0].model_copy(update={"polygon": _box(*box)})]})
     assert "stair_not_drawn" in _codes(p)
+
+
+# ---- the ways in and out ---------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize(("change", "code", "words"), [
+    ({"front": None}, "no_door_outside", "entrance"),
+    ({"door": None}, "rooms_without_door", "between Kitchen and"),
+    ({"door": None, "front": None}, "rooms_without_door", "No door is drawn in this plan"),
+])
+def test_a_door_the_drawing_leaves_out_is_asked_about(read, change, code, words, turn):
+    p = read(_turned(_draw(**change), turn))
+    assert [f.code for f in p.check.findings] == [code] and words.lower() in p.check.findings[0].message.lower()
+    assert len(_floor(p).openings) == 3 - len(change)  # and none is made up
+
+
+def test_a_door_that_leads_nowhere_is_not_called_missing(read):
+    doc = _draw(inner=False, front=None)
+    msp = doc.modelspace()
+    for lo, hi in ((1000, 1700), (2600, 2900)):  # a screen that stands free in the room, with a door in it
+        msp.add_lwpolyline(_box(2000, lo, 2100, hi), close=True, dxfattribs={"layer": "A-WALL"})
+    msp.add_lwpolyline(_box(2000, 1700, 2100, 2600), close=True, dxfattribs={"layer": "A-DOOR"})
+    p = read(doc)
+    assert sorted(o.kind for o in _floor(p).openings) == ["door", "window"]
+    assert [f.message for f in p.check.findings if f.code == "rooms_without_door"] == ["No door in this plan leads into a room."]
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize(("front", "found"), [((6700, 7600), True), ((5600, 7600), False)])
+def test_a_gap_that_leads_outside_is_asked_about_unless_it_is_too_wide_for_a_door(read, front, found, turn):
+    doc = _draw(front=front)
+    doc.modelspace().delete_entity(doc.modelspace().query('LWPOLYLINE[layer=="A-DOOR-FRNT"]').first)
+    p = read(_turned(doc, turn))
+    assert sorted(o.kind for o in _floor(p).openings) == ["door", "opening", "window"]
+    asked = [f for f in p.check.findings if f.code == "gap_to_outside"]
+    assert len(asked) == found and all(f.sources for f in asked)
+
+
+def test_a_door_the_user_took_away_is_not_a_door_left_out(read):
+    doc = _draw()
+    p = read(doc, edits=_ops(read(doc), "remove_opening"))
+    assert _inner_door(_floor(p)).span.start[1] < T and p.check.findings == []
+
+
+@pytest.mark.parametrize("kind", ["door", "window"])
+def test_a_note_beside_the_end_of_a_wide_opening_belongs_to_it(read, kind):
+    doc = _draw(door=(1000, 4000), door_layer="A-GLAZ" if kind == "window" else "A-DOOR")
+    doc.modelspace().add_text("SLIDING DOOR", height=100, dxfattribs={"layer": "A-ANNO-TEXT"}).set_placement((4200, 3800))
+    assert ("opening_note_differs" in _codes(read(doc))) is (kind == "window")
+
+
+def _slides(msp, *spans):
+    """A sliding door in each stretch of the front wall, every one a block of its own."""
+    for lo, hi in spans:
+        b = msp.doc.blocks.new(f"SL{lo}")
+        for x0, y0, x1, y1 in ((lo, 60, (lo + hi) / 2 + 25, 100), ((lo + hi) / 2 - 25, 100, hi, 140)):
+            b.add_lwpolyline(_box(x0, y0, x1, y1), close=True)
+        msp.add_blockref(b.name, (0, 0), dxfattribs={"layer": "A-DOOR-FRNT"})
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("turn", [0, 30])
+def test_two_sliding_doors_in_one_gap_built_as_one_are_reported(read, turn, nested):
+    doc = _draw(front=(4400, 7200))
+    doc.modelspace().delete_entity(doc.modelspace().query('LWPOLYLINE[layer=="A-DOOR-FRNT"]').first)
+    pair = doc.blocks.new("PAIR") if nested else doc.modelspace()
+    _slides(pair, (4400, 5800), (5800, 7200))
+    if nested:
+        doc.modelspace().add_blockref("PAIR", (0, 0), dxfattribs={"layer": "A-DOOR-FRNT"})
+    doc = _turned(doc, turn)
+    p = read(doc)
+    assert [o.kind for o in _floor(p).openings].count("door") == 3 and p.check.findings == []
+
+    def one(f):
+        a, b = [o for o in f.openings if "A-DOOR-FRNT" in {s.layer for s in o.sources}]
+        ends = max(((p, q) for p in (a.span.start, a.span.end) for q in (b.span.start, b.span.end)), key=lambda x: math.dist(*x))
+        return {"openings": [a.model_copy(update={"span": a.span.model_copy(update={"start": ends[0], "end": ends[1]})}),
+                             *(o for o in f.openings if o not in (a, b))]}
+    assert read(doc, alter=one).check.status == "to_check"

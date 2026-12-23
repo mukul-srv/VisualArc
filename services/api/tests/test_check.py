@@ -44,8 +44,9 @@ def test_every_fixture_model_passes(name):
 @pytest.mark.parametrize("name", ["a", "b", "c", "d", "diagonal", "g", "openings", "roofs"])
 def test_a_right_fixture_only_lacks_the_proof_of_its_scale(name):
     path = INPUT / f"fixture_{name}.dxf"
-    assert [f.code for f in _read(path.name).check.findings] == ["scale_not_proven"]
-    assert read_dxf(path, 3000, ceiling_height=2700, scale_ratio=1.0).check.status == "checked"
+    doors = [] if name in ("d", "openings") else ["rooms_without_door"]  # the others are drawn without a door
+    assert sorted(f.code for f in _read(path.name).check.findings) == [*doors, "scale_not_proven"]
+    assert [f.code for f in read_dxf(path, 3000, ceiling_height=2700, scale_ratio=1.0).check.findings] == doors
 
 
 def test_status_is_derived():

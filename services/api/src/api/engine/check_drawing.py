@@ -62,7 +62,8 @@ _NO_GEOMETRY = {"DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION", "LEADER"
 
 # What may be wrong with one opening, the clearest first.
 _OPENING_CODES = ("symbol_without_opening", "opening_type_differs", "opening_size_differs", "opening_without_symbol", "door_swing_differs",
-                  "opening_place_unsure", "drawn_in_passage", "opening_edge_differs", "closed_stretch_in_wall", "opening_note_differs")
+                  "opening_place_unsure", "drawn_in_passage", "opening_edge_differs", "closed_stretch_in_wall", "opening_note_differs",
+                  "gap_to_outside")
 
 
 def _a(kind: str) -> str:
@@ -87,6 +88,7 @@ class _Seg:
     fill: bool = False  # the edge of a hatch
     closed: int = 0  # the closed line it is a piece of
     filled: bool = False  # the edge of something filled: a hatch or a solid
+    inserts: tuple[int, ...] = ()  # the INSERTs it is drawn in, the innermost last
 
     @property
     def length(self) -> float:
@@ -315,6 +317,8 @@ class _Run:
         self.findings: list[CheckFinding] = []
         self.layers: dict[str, str | None] = {}
         self.blocks: tuple[str, ...] = ()  # the blocks around the entity that is being read
+        self.inserts: tuple[int, ...] = ()  # and their INSERTs, numbered as they are read
+        self.inserted = 0
         self.quiet: dict[str, str] = {}
         self.ignored = {strip_floor_prefix(r.layer, settings).upper() for i in issues if i.code == "layer_ignored_by_user"
                         for r in i.sources if r.layer}
@@ -369,8 +373,8 @@ class _Run:
         self.place_openings()
         self.edit_zones()
         self.trust_notes()
-        for step in (self.not_built, self.not_drawn, self.flights, self.symbols, self.closed_stretches, self.asked, self.rooms, self.floors, self.scale,
-                     self.left_over, self.not_used, self.notes):
+        for step in (self.not_built, self.not_drawn, self.flights, self.symbols, self.closed_stretches, self.asked, self.rooms, self.ways, self.floors,
+                     self.scale, self.left_over, self.not_used, self.notes):
             self.tick()
             step()
         self.findings = self.grouped()
@@ -458,7 +462,7 @@ class _Run:
                 self.tick()
             try:
                 if wanted(e.dxf.handle):
-                    self.blocks = ()
+                    self.blocks = self.inserts = ()
                     self.entity(d, e, n, e.dxf.layer, None, 0)
             except _OutOfTime:
                 raise
@@ -498,8 +502,10 @@ class _Run:
                 name = e.dxf.name.upper()
                 d.group_kind[group] = next((k for w, k in self.s.block_name_hints if w in name), None)
             parts = e.multi_insert() if e.mcount > 1 else [e]
-            around, self.blocks = self.blocks, (*self.blocks[:depth], e.dxf.name.upper())
+            around, self.blocks, outer = self.blocks, (*self.blocks[:depth], e.dxf.name.upper()), self.inserts[:depth]
             for part in parts:
+                self.inserted += 1
+                self.inserts = (*outer, self.inserted)
                 for a in part.attribs:
                     self.entity(d, a, group, raw, top or e, depth + 1)
                 failed: list = []
@@ -511,7 +517,7 @@ class _Run:
                     except Exception:  # noqa: BLE001 - as in read()
                         d.unread.append((v.dxftype(), self.mm(e.dxf.insert), ref))
                 d.unread += [(x.dxftype(), self.mm(e.dxf.insert), ref) for x in failed if x.dxftype() not in _NO_GEOMETRY]
-            self.blocks = around
+            self.blocks, self.inserts = around, outer
         elif kind in _TEXTS:
             raw = e.plain_text() if kind != "ATTRIB" else e.dxf.text
             text = " ".join(raw.split())
@@ -571,7 +577,7 @@ class _Run:
                     runs.append([(a, b)])
             for run in runs:
                 d.runs += 1
-                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring, filled) for a, b in run]
+                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring, filled, self.inserts) for a, b in run]
 
     def axis(self, e) -> bool:
         name = e.dxf.get("linetype", "BYLAYER").upper()
@@ -658,6 +664,12 @@ class _Run:
             if old and e.op == op.op and (e.start, e.end) == (old.start, old.end):
                 out.append(e)
         return out
+
+    def undone(self) -> list[tuple[_Wall, Span, str]]:
+        """The openings that the user moved, changed or took away, as they were: a piece of wall, the stretch on it, the kind."""
+        return [(_Wall("", e.start, ((e.end[0] - e.start[0]) / n, (e.end[1] - e.start[1]) / n), n, self.t, True, ()), (0.0, n), e.kind)
+                for op in self.edits.values() if op.op in ("remove_opening", "set_opening")
+                for e in (op.target,) if (n := math.dist(e.start, e.end)) > 0]
 
     def excuse(self, p: Pt) -> bool:
         return self.gone.intersects(Point(p)) or self.made.intersects(Point(p))
@@ -1271,6 +1283,8 @@ class _Run:
                 continue  # it may lie along the wall beside its door, and is no opening there
             role = self.role(s.layer)
             kind = role if role in ("door", "window", "either") else self.d.group_kind.get(s.group)
+            if s.layer not in self.opening_layers and s.layer not in self.s.wall_layers and re.search(self.s.glass_wall_pattern, s.layer):
+                kind = "either"
             if kind in ("door", "window", "either"):
                 by_kind.setdefault(kind, []).append(s)
             elif not self.harmless(s):
@@ -1342,7 +1356,7 @@ class _Run:
                 across = [self.walls[w].to(q)[1] for *_, s in mine for q in (s.a, s.b)]
                 out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2), tuple(dict.fromkeys(r for _, r, *_ in mine)),
                                    panel=p[1] - p[0] >= self.c.garage_min_mm and self.tol < max(across) - min(across) <= self.c.leaf_max_mm))
-        out = [replace(s, places=((w, q),), at=self.walls[w].at(sum(q) / 2)) if q != p else s
+        out = [replace(s, places=((w, q),), at=self.walls[w].at(sum(q) / 2), panel=False) if q != p else s
                for s in out for w, p in s.places for q in self.parts(w, p)] + [s for s in out if not s.places]
         for s in self.d.segs:  # the middle line of a whole wall, on a layer for something else; an axis runs on
             if s.length < self.c.opening_min_mm or s.axis or s.fill or s.closed or self.overhead(s.layer) or self.kind(s) in ("", "own"):
@@ -1357,8 +1371,10 @@ class _Run:
 
     def parts(self, i: int, p: Span) -> list[Span]:
         """The windows or doors in one stretch of wall. Two that touch each have an end of their own, a line from face to face;
-        of two ends in one place the file may keep one line, and then their glass ends there too. A bar has glass on both sides."""
+        of two ends in one place the file may keep one line, and then their glass ends there too. A bar has glass on both sides. A block that holds a whole
+        sliding door, its panels side by side at different depths, is one too."""
         w, across, along = self.walls[i], [], []
+        blocks: dict[tuple[int, ...], list[tuple[float, float, float]]] = {}
         for n in self.all_tree.query(LineString([w.at(p[0]), w.at(p[1])]).buffer(w.t / 2, cap_style="flat"), predicate="intersects"):
             s = self.d.segs[int(n)]
             if self.role(s.layer) == "wall" or self.harmless(s):
@@ -1368,6 +1384,9 @@ class _Run:
                 across.append(((a + b) / 2, s.ref))
             elif abs(va - vb) <= self.tol and max(abs(va), abs(vb)) < w.t / 2 - self.tol:
                 along.append((min(a, b), max(a, b), s.ref))
+                if s.block:
+                    for depth in range(len(s.inserts)):
+                        blocks.setdefault(s.inserts[:depth + 1], []).append((min(a, b), max(a, b), va))
         cuts = [p[0]]
         for a, b in _merge(((a, a) for a, _ in across), self.tol):
             x = (a + b) / 2
@@ -1378,6 +1397,20 @@ class _Run:
             if len({r for y, r in across if a <= y <= b}) > 1 or before and after and not before & after and not any(
                     lo < x - self.tol and x + self.tol < hi for lo, hi, _ in along):
                 cuts.append(x)
+
+        def whole(key: tuple[int, ...]) -> list[Span]:
+            """The sliding doors in a block: those of the blocks in it if they are more than one, else the block itself."""
+            on = blocks[key]
+            inner = [x for k in blocks if k[:-1] == key for x in whole(k)]
+            return inner if len(inner) > 1 or not any(c - a >= self.c.half_ratio * (b - a) and d > b and abs(u - v) > self.tol
+                                                      for a, b, u in on for c, d, v in on) else [(min(a for a, *_ in on), max(b for _, b, _ in on))]
+
+        slides = sorted(x for k in blocks if len(k) == 1 for x in whole(k))
+        if len(slides) > 1 and all(a[1] <= b[0] + self.tol for a, b in pairwise(slides)):
+            for x in (x for s in slides for x in s):
+                if all(abs(x - y) >= self.c.opening_min_mm for y in (*cuts, p[1])):
+                    cuts.append(x)
+            cuts.sort()
         return list(zip(cuts, [*cuts[1:], p[1]], strict=True))
 
     def wall_face(self, s: _Seg) -> bool:
@@ -1615,7 +1648,7 @@ class _Run:
 
     def named_openings(self) -> None:
         """A note such as SLIDING DOOR next to a wall names what is there."""
-        spots = [(self.walls[w].at(sum(p) / 2), o, self.edited(o, w, sum(p) / 2)) for w, p, o in self.openings]
+        spots = [(self.walls[w].at(sum(p) / 2), o, self.edited(o, w, sum(p) / 2), LineString([self.walls[w].at(s) for s in p])) for w, p, o in self.openings]
         for t in self.d.texts:
             words = set(re.findall(r"[^\W\d_]+", t.text.upper()))
             kinds = {k for w, k in (*self.s.block_name_hints, *self.s.layer_name_hints) if w in words and k in ("door", "window")}
@@ -1624,7 +1657,7 @@ class _Run:
                     self.wall_tree.query(at, predicate="dwithin", distance=self.c.note_reach_mm)):
                 continue
             kind = kinds.pop()
-            near = sorted((d, n) for n, (q, *_) in enumerate(spots) if (d := math.dist(q, t.at)) <= self.c.note_reach_mm)
+            near = sorted((d, n) for n, (*_, q) in enumerate(spots) if (d := q.distance(at)) <= self.c.note_reach_mm)
             if not any(spots[n][1].kind == kind or "kind" in spots[n][2] for _, n in near):
                 self.add("opening_note_differs", f"\"{t.text}\" is written here, but the model has no {kind} nearby.",
                          spots[near[0][1]][0] if near else t.at, [t.ref])
@@ -1729,6 +1762,54 @@ class _Run:
                          [x for w in across for x in w.refs])
 
         self.outlined(rooms)
+
+    def ways(self) -> None:
+        """Whether doors and passages lead into every room, and out of the building. What the drawing leaves out is asked
+        about, never made up."""
+        if not self.floor.rooms:
+            return
+        solid, open_air = self.body, unary_union([Polygon(b.polygon) for b in self.floor.balconies])
+        spaces = [s for s in self.spaces if not open_air.contains(s.representative_point())]
+        ways: dict[int, set[int]] = {}  # the spaces that an opening joins; -1 is outside
+        # a door that the user took away was drawn: that is their decision, not a door left out
+        built = [(self.walls[w], span, o.kind, o.sources if i in self.right else None) for i, (w, span, o) in enumerate(self.openings)]
+        for x, span, kind, drawn in (*built, *((*u, None) for u in self.undone())):
+            if kind == "window":
+                continue
+            ends = []
+            for side in (1, -1):
+                # the first free spot on this side of the wall: a wall or a lining may stand right behind it
+                q = next((q for d in (0.5, 1, 2) if not solid.covers(q := Point(x.at(sum(span) / 2, side * (x.t / 2 + d * self.c.space_min_mm / 2))))), None)
+                if q is not None:
+                    ends.append(next((n for n, s in enumerate(spaces) if s.covers(q)), -1))
+            if len(ends) < 2 or ends[0] == ends[1]:
+                continue
+            for a, b in (ends, ends[::-1]):
+                ways.setdefault(a, set()).add(b)
+            if kind == "opening" and -1 in ends and drawn is not None and span[1] - span[0] <= self.s.door_leaf_mm[1]:
+                self.add("gap_to_outside", "This gap leads outside, and no door is drawn in it. It may be a door.", x.at(sum(span) / 2), drawn)
+        rooms = [(r, n) for r in self.floor.rooms if (p := Polygon(r.polygon, r.holes)).area >= self.s.room_seed_area_m2[0] * 1e6
+                 for n, s in enumerate(spaces) if s.covers(p.representative_point())]
+        if not rooms:
+            return
+        if not ways:
+            self.add("rooms_without_door", "No door in this plan leads into a room." if any(kind != "window" for *_, kind, _ in built)
+                     else "No door is drawn in this plan, so no way leads into its rooms.")
+            return
+        groups: list[set[int]] = []
+        for start in (-1, *range(len(spaces))):
+            if not any(start in g for g in groups):
+                group, todo = {start}, [start]
+                while todo:
+                    new = ways.get(todo.pop(), set()) - group
+                    group |= new
+                    todo += new
+                groups.append(group)
+        if len(groups[0]) == 1 and not self.floor.stairs and self.floor.elevation.value <= 0:  # else the stairs are the way out
+            self.add("no_door_outside", "No door leads outside in this drawing. The entrance may be missing.")
+        main = groups[0] if len(groups[0]) > 1 else max(groups, key=lambda g: sum(n in g for _, n in rooms))
+        if cut := [r.name for r, n in rooms if n not in main]:
+            self.add("rooms_without_door", f"No door is drawn between {', '.join(cut[:8])}{', ...' if len(cut) > 8 else ''} and the rest of the plan.")
 
     def outlined(self, rooms) -> None:
         """Outlines of one layer that lie side by side and together fill one room of the model: they may be rooms of their own."""
@@ -1907,9 +1988,7 @@ class _Run:
     def not_used(self) -> None:
         """Whatever is left of the drawing after all that: lines in or at the plan, and closed or wall-like shapes beside it,
         that the model does not show, no finding names, and that do not say themselves that they are something else."""
-        old = [(_Wall("", e.start, ((e.end[0] - e.start[0]) / n, (e.end[1] - e.start[1]) / n), n, self.t, True, ()), (0.0, n)) for op in self.edits.values() if op.op in ("remove_opening", "set_opening")
-                  for e in (op.target,) if (n := math.dist(e.start, e.end)) > 0]
-        zones = [(self.opening_zone(w, span, "door"), w, span) for w, span in old]
+        zones = [(self.opening_zone(w, span, "door"), w, span) for w, span, _ in self.undone()]
         known = unary_union([self.built, self.steps, self.made, self.fitted, *(z for z, _, _ in zones)])
         zones += [(self.opening_zone(self.walls[i], span, o.kind), self.walls[i], span) for i, span, o in self.openings]
         doors = {s.ref for s in self.rest.swings if s.kind in ("door", "either")}
