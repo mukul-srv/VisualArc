@@ -383,12 +383,17 @@ def _covers(spans: Iterable[tuple[float, float]], lo: float, hi: float, slack: f
 
 
 def _gap_glass(h: Host, lo: float, hi: float, near, settings: Settings) -> list[SourceRef]:
-    """The lines that run from jamb to jamb of a gap between the wall faces, at least one of them inside."""
+    """The lines that run from jamb to jamb of a gap between the wall faces, at least one of them inside. Across a gap
+    wider than a plain opening one line alone is a threshold, unless its layer is a window's."""
     slack, end = settings.role_face_tolerance_mm, settings.opening_frame_width_mm
     lines = [(p, q, s.ref) for s, p, q in near if _parallel(p, q, slack) and abs(p[1]) <= h.half + slack
              and lo - end <= p[0] and q[0] <= hi + end and q[0] - p[0] >= (hi - lo) / 4]
     inside = [x for x in lines if abs(x[0][1]) < h.half - slack]
-    return [r for *_, r in inside] if _covers(((p[0], q[0]) for p, q, _ in inside), lo, hi, end) else []
+    refs = [r for *_, r in inside]
+    at = [p[1] for p, *_ in lines]
+    if hi - lo > settings.bridged_opening_width_mm[1] and max(at, default=0) - min(at, default=0) <= slack and not _named_window(refs, settings):
+        return []
+    return refs if _covers(((p[0], q[0]) for p, q, _ in inside), lo, hi, end) else []
 
 
 def _panels(h: Host, lo: float, hi: float, near, settings: Settings) -> list[tuple[float, float, bool, SourceRef]]:
