@@ -30,6 +30,8 @@ from api.engine.settings import CHECK, DEFAULTS, Settings
 _OPENING_WORDS = re.compile(r"\b(door|doors|window|windows|sliding|dr|wd)\b", re.IGNORECASE)
 _WORD = re.compile(r"[^\W\d_]{3}")  # a name, not a size or an area
 _ROOM_WORD = re.compile(r"\b(" + "|".join(map(re.escape, {*DEFAULTS.room_words, *CHECK.room_words})) + r")\b", re.IGNORECASE)
+_TIMES = re.compile(r"\d[\s\"'′″a-z.]*[x×*][\s.]*\d", re.IGNORECASE)  # two lengths
+_UNITS = {"X", "Х", "M", "М", "MM", "CM", "FT", "IN", "SQ", "SQM", "SQFT", "QM"}  # and their Cyrillic twins
 _AREA = re.compile(r"\d\s*(?:[mм][2²]|qm\b|sq\.?\s*(?:m|ft)\b)", re.IGNORECASE)
 
 
@@ -39,6 +41,7 @@ class Label:
     point: Point2  # plan mm
     ref: SourceRef
     inferred: bool = False  # read from traced strokes (OCR): names a closed room only where no drawn text does
+    mid: Point2 | None = None  # the middle of the text as written; its point can lie past the wall of a narrow room
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,11 @@ class RoomPiece:
 
 def _reading(lab: Label) -> tuple[float, float]:
     return (-lab.point[1], lab.point[0])  # top to bottom, then left to right (plan y is up)
+
+
+def _is_size(text: str) -> bool:
+    """A room's size or area and nothing else (8'2" x 8'1", 12.5 m²): no name."""
+    return bool(_AREA.search(text) or _TIMES.search(text)) and {w.upper() for w in re.findall(r"[^\W\d_²]+", text)} <= _UNITS
 
 
 def _where(lab: Label) -> str:
@@ -163,8 +171,8 @@ def _split_by_outlines(region: Polygon, layers: Mapping[str, tuple[Sequence[Poly
     Floor finishes, ceilings and rugs lie side by side too, so something must say that these are rooms: a room name or an
     area in each, the other rooms (`others`) traced on the same layer, or a layer of areas where nothing in the region is named."""
     slack, share = settings.role_face_tolerance_mm, settings.room_outline_share
-    inside = [x for x in labels if region.covers(Point(x.point))]
-    said = [Point(x.point) for x in inside if _ROOM_WORD.search(x.text) or _AREA.search(x.text)]
+    inside = [x for x in labels if region.covers(Point(x.mid or x.point))]
+    said = [Point(x.mid or x.point) for x in inside if _ROOM_WORD.search(x.text) or _AREA.search(x.text)]
     for layer, (outlines, tree) in layers.items():
         own = _own_outlines(region, outlines, tree, settings)
         if len(own) < 2 or not (all(any(o.contains(p) for p in said) for o in own)
@@ -260,6 +268,15 @@ def find_rooms(
                     f"{len(islands)} free-standing wall piece(s); their area is excluded from the room",
                 ))
             regions.append(region)
+    voids = [g for g in regions if g.area <= settings.room_void_area_m2 * 1e6
+             and not any(g.covers(Point(x.mid or x.point)) for x in labels)]
+    if voids:
+        regions = [g for g in regions if g not in voids]
+        issues.append(Issue(
+            code="room_region_unusable", severity="warning",
+            message=f"{len(voids)} closed space(s) of up to {settings.room_void_area_m2:g} m2 were left as voids in the walls, not rooms: "
+            + "; ".join(f"{g.bounds[0]:.0f},{g.bounds[1]:.0f}..{g.bounds[2]:.0f},{g.bounds[3]:.0f}" for g in voids),
+        ))
     layers = {k: (v, STRtree(v)) for k, v in (outlines or {}).items()}
     for region in regions[:] if layers else ():
         cut = _split_by_outlines(region, layers, [g for g in regions if g is not region], labels, settings)
@@ -300,7 +317,7 @@ def find_rooms(
     inside: dict[int, list[Label]] = {i: [] for i in range(len(regions))}
     lost = []
     for lab in labels:
-        hit = next((i for i, g in enumerate(regions) if g.covers(Point(lab.point))), None)
+        hit = next((i for p in (lab.mid or lab.point, lab.point) for i, g in enumerate(regions) if g.covers(Point(p))), None)
         if hit is not None:
             inside[hit].append(lab)
         elif not lab.inferred:
@@ -320,7 +337,7 @@ def find_rooms(
     for i, g in enumerate(regions):
         rid, labs = f"room-{i + 1:03d}", sorted(inside[i], key=_reading)
         labs = [x for x in labs if not x.inferred] or labs
-        say = [x for x in labs if not set(re.findall(r"[^\W\d_]+", x.text.upper()) or [""]) <= no_name]
+        say = [x for x in labs if not _is_size(x.text) and not set(re.findall(r"[^\W\d_]+", x.text.upper()) or [""]) <= no_name]
         if say:
             # an open plan holds several rooms in one space: every one of them names it
             names: dict[str, str] = {}
@@ -328,7 +345,7 @@ def find_rooms(
                 if word.search(x.text):
                     names.setdefault(x.text.casefold(), x.text)
             name = " / ".join(names.values()) or say[0].text
-            if len(labs) > 1:
+            if sum(not _is_size(x.text) for x in labs) > 1:
                 issues.append(Issue(
                     code="room_name_ambiguous", severity="warning",
                     message=f"{rid} holds {len(labs)} labels ({'; '.join(_where(x) for x in labs)}); "
@@ -337,7 +354,7 @@ def find_rooms(
                 ))
         else:
             name = f"Room {i + 1}"
-            unnamed.append(name + (f" (only furniture is named there: {'; '.join(_where(x) for x in labs)})" if labs else ""))
+            unnamed.append(name + (f" (only furniture or a size is written there: {'; '.join(_where(x) for x in labs)})" if labs else ""))
         holes = [_ring(Polygon(h)) for h in g.interiors]
         rooms.append(RoomPiece(rid, name, bool(say), _ring(Polygon(g.exterior)), holes, g.area, labs,
                                bool(labs) and labs[0].inferred))

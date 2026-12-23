@@ -7,7 +7,9 @@ from pathlib import Path
 import ezdxf
 
 from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.geometry2d.walls import JunctionPiece, PairedWall
 from api.engine.perceive import walls as perceive_walls
+from api.engine.perceive.complete import complete
 from api.engine.settings import DEFAULTS
 
 H = {"wall_height": 2700, "ceiling_height": 2700}
@@ -128,3 +130,22 @@ def test_a_doorway_in_a_corner_closes_virtually(tmp_path):
 def test_a_corner_open_both_ways_stays_open(tmp_path):
     floor, _ = _read(tmp_path, _corner_doorway(200 + DEFAULTS.complete_snap_mm + 100))
     assert not floor.rooms
+
+
+def test_float_noise_beside_a_filled_corner_is_no_fill():
+    # the corner is filled already, and the wall's outer face lies 3e-8 mm past the fill: a strip of 6e-6 mm2, no ring
+    noise = 3e-8
+    wall = PairedWall("wall-001", (0, 100), (900, 100), 200, ())
+    side = PairedWall("wall-002", (1100 + noise, 200), (1100 + noise, 3000), 200, ())
+    fills, _, _ = complete([wall, side], [JunctionPiece("junction-001", [(950, 0), (1200, 0), (1200, 200), (950, 200)], [])], DEFAULTS)
+    assert [f.polygon for f in fills] == [[(900, 0), (950, 0), (950, 200), (900, 200)]]
+    # a real gap far under a millimetre is still closed, or the rooms beside the wall become one
+    side = replace(side, start=(1100, 200), end=(1100, 3000))
+    fills, _, _ = complete([wall, side], [JunctionPiece("junction-001", [(900.01, 0), (1200, 0), (1200, 200), (900.01, 200)], [])],
+                           DEFAULTS)
+    assert len(fills) == 1
+
+
+def test_a_wall_that_stops_a_hair_short_still_parts_two_rooms(tmp_path):
+    for gap in (0.003, 0.3):
+        assert len(_read(tmp_path, _two_rooms(gap))[0].rooms) == 2

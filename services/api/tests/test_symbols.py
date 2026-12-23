@@ -2,6 +2,7 @@
 a gap of the bottom wall, on the wall drawn through, and between a wall's end and the wall across it. Each case is
 read as drawn, turned 30 degrees, and with its entities doubled and in the opposite order."""
 
+import itertools
 import math
 import time
 from itertools import combinations
@@ -704,3 +705,128 @@ def test_a_door_on_a_window_layer_stays_a_door_at_the_edge_of_the_floor(tmp_path
     floor = _on("FLOOR", lambda pen: pen.line((2000, 0, 2900, 0), (2000, 200, 2900, 200)))
     p = _read(_house(tmp_path, _both(floor, _on("A-GLAZ", _swing(2000, 900))), [GAP], turn))
     assert _plan(p, turn) == _low("door", *GAP)
+
+
+def _loop(pen, *q):
+    pen.line(*((*a, *b) for a, b in itertools.pairwise(q)))
+
+
+def _rooms(p):
+    return sum(len(f.rooms) for b in p.buildings for f in b.floors)
+
+
+def _near(got, want, by):
+    """The same openings, each end within `by` mm; which end comes first does not count."""
+    assert [o[0] for o in got] == [o[0] for o in want]
+    for g, w in zip(got, want, strict=True):
+        assert min(max(math.dist(g[1:3], w[i:i + 2]), math.dist(g[3:], w[4 - i:6 - i])) for i in (1, 3)) <= by, (g, w)
+
+
+def _two_corner_doors(stub, step, lean):
+    """Two doors at a corner post, one in each of the walls that meet there; the upright wall leans by `lean` and stops
+    `step` below the face of the other, which ends `stub` past the corner."""
+    def draw(pen):
+        x, t, top = 3000, 240, 2240
+        end, foot, k = x + t + stub, top - step, lambda y: lean * (y - top)
+        up = foot + 900
+        walls = Pen("A-WALL")
+        _loop(walls, (x + k(200), 200), (x + k(foot), foot))
+        _loop(walls, (x + t + k(200), 200), (x + t + k(2000), 2000), (end, 2000), (end, top),
+              *([(end - 60, top), (end - 60, foot)] if step else []), (x + k(foot), foot))
+        _loop(walls, (5800, 2000), (end + 900, 2000), (end + 900, top), (5800, top))
+        _loop(walls, (x + k(4800), 4800), (x + k(up), up), (x + t + k(up), up), (x + t + k(4800), 4800))
+        pen.todo += walls.todo
+        pen.arc(end + 900, top, 900, 90, 180)
+        pen.line((end + 900, top, end + 900, top + 900))
+        pen.arc(x + k(up) + t / 2, up, 900, 270, 360)
+        pen.line((x + k(up) + t / 2, up, x + k(up) + t / 2 + 900, up))
+    return draw
+
+
+@turned
+@pytest.mark.parametrize("stub, step, lean", [(0, 0, 0), (60, 0, 0), (200, 35, 0), (0, 0, 0.03), (60, 0, 0.03), (200, 35, 0.03)])
+def test_the_two_doors_of_a_corner_post_are_both_read(tmp_path, stub, step, lean, turn):
+    doors = _plan(_read(_house(tmp_path, _two_corner_doors(stub, step, lean), turn=turn)), turn)
+    foot = 2240 - step
+    # a door in a wall that leans stands square to it, so its ends slide along the drawn gap
+    _near(doors, [("door", 3120, foot, 3120 + 900 * lean, foot + 900), ("door", 3240 + stub, 2120, 4140 + stub, 2120)], 1 + 300 * lean)
+
+
+@turned
+@pytest.mark.parametrize("lean", [-0.02, -0.003, -0.0008, -0.0004, 0.0004, 0.0008, 0.003, 0.02])
+def test_a_door_near_a_corner_in_a_wall_that_leans_is_read(tmp_path, lean, turn):
+    def draw(pen):
+        walls = Pen("A-WALL")
+        _loop(walls, (3000, 200), (3000, 224), (3240, 224), (3240, 200))
+        _loop(walls, (3000 + lean * 3700, 4800), (3000, 1088), (3240, 1088), (3240 + lean * 3700, 4800))
+        pen.todo += walls.todo
+        pen.arc(3120, 224, 864, 90, 180)
+        pen.line((3120, 224, 2256, 224))
+    doors = _plan(_read(_house(tmp_path, draw, turn=turn, joint=(3000, 3240))), turn)
+    _near(doors, [("door", 3120, 224, 3120, 1088)], 2 + 864 * abs(lean))
+
+
+@turned
+@pytest.mark.parametrize("stub", [40, 75, 150])
+@pytest.mark.parametrize("on", [False, True])
+def test_a_door_under_a_stub_too_short_to_be_a_wall_is_read(tmp_path, stub, on, turn):
+    # the stub hangs from the cross wall, which has a door of its own right of it; `on`: the upright wall goes on above
+    def draw(pen):
+        x, y, up = 3000, 2240, 3140
+        low, high = up + stub, up + stub + 240
+        walls = Pen("A-WALL")
+        _loop(walls, (x, 200), (x, y), (x + 240, y), (x + 240, 200))
+        bottom = [(200, low - 30), (x - 60, low - 30), (x - 60, low), (x, low), (x, up), (x + 240, up), (x + 240, low), (3840, low), (3840, high)]
+        if on:
+            _loop(walls, *bottom, (x - 60, high), (x - 60, 4800))
+            _loop(walls, (200, high + 30), (x - 360, high + 30), (x - 360, 4800))
+        else:
+            _loop(walls, *bottom, (x - 60, high), (x - 60, high + 30), (200, high + 30))
+        _loop(walls, (5800, low), (4740, low), (4740, high), (5800, high))
+        pen.todo += walls.todo
+        pen.arc(x + 120, up, 900, 270, 360)
+        pen.line((x + 120, up, x + 1020, up))
+        pen.arc(3840, high, 900, 0, 90)
+        pen.line((3840, high, 3840, high + 900))
+    c = 3260 + stub
+    assert _plan(_read(_house(tmp_path, draw, turn=turn)), turn) == [("door", 3120, 2240, 3120, 3140), ("door", 3840, c, 4740, c)]
+
+
+def _bathroom(nib, right, left, step=0):
+    """A closed room with its door `nib` from its corner, all one outline; the faces of the wall above the door run off
+    by `right` and `left`, and the right one starts `step` beside the face below the door."""
+    def draw(pen):
+        x, t, y = 3000, 240, 1000
+        a = y + t + nib
+        b = a + 864
+        walls = Pen("A-WALL")
+        _loop(walls, (5240, y), (x, y), (x, a), (x + t, a), (x + t, y + t), (5000, y + t), (5000, 3200), (x + t + step + right, 3200),
+              (x + t + step, b), (x, b), (x + left, 3200), (2100, 3200), (2100, 3440), (5240, 3440), (5240, y))
+        pen.todo += walls.todo
+        pen.arc(x + t / 2, a, 864, 90, 180)
+        pen.line((x + t / 2, a, x + t / 2 - 864, a))
+    return draw
+
+
+@pytest.mark.parametrize("nib", [0, 24, 60])
+@pytest.mark.parametrize("right, left", [(0.4, 0.4), (-0.4, -0.4), (0.4, 0), (0, 0.4), (-0.4, 0.4), (0.01, 0.01)])
+def test_a_wall_drawn_a_hair_off_its_axis_keeps_its_door_and_room(tmp_path, nib, right, left):
+    p = _read(_house(tmp_path, _bathroom(nib, right, left)))
+    assert _plan(p) == [("door", 3120, 1240 + nib, 3120, 2104 + nib)] and _rooms(p) == 2
+
+
+@turned
+@pytest.mark.parametrize("nib", [24, 72])
+def test_a_swing_that_fits_no_wall_still_names_the_gap_it_fills(tmp_path, nib, turn):
+    p = _read(_house(tmp_path, _bathroom(nib, 0, 0, step=-0.4), turn=turn))
+    assert _plan(p, turn) == [("door", 3120, 1240 + nib, 3120, 2104 + nib)]
+    assert "opening_from_symbol" in _codes(p) and not {"opening_symbol_unplaced", "unmarked_gap_bridged"} & {*_codes(p)}
+
+
+def test_a_gap_without_a_swing_is_no_door(tmp_path):
+    def draw(pen):  # the swing is far smaller than the gap it stands in
+        _bathroom(24, 0, 0, step=-0.4)(pen)
+        pen.todo = pen.todo[:-2]
+        pen.arc(3120, 1264, 450, 90, 180)
+        pen.line((3120, 1264, 2670, 1264))
+    assert not [o for o in _plan(_read(_house(tmp_path, draw))) if o[0] == "door" and o[4] - o[2] > 500]

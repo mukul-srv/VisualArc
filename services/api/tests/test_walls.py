@@ -1,10 +1,10 @@
 from dataclasses import replace
 
 import pytest
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
 from api.engine.geometry2d.roofs import wall_outlines
-from api.engine.geometry2d.walls import Segment, find_junctions, pair_walls
+from api.engine.geometry2d.walls import Segment, find_junctions, level_lines, pair_walls
 from api.engine.settings import DEFAULTS
 
 
@@ -377,3 +377,52 @@ def test_thickness_mode_tolerates_drawing_rounding():
              ((0, 10000), (3000, 10000)), ((0, 10152.6), (3000, 10152.6)), ((0, 10400), (3000, 10400))]
     walls, _, _ = run(lines)
     assert sorted(round(w.thickness, 1) for w in walls if w.start[1] > 9000) == [152.6]
+
+
+def _ring_lines(*points):
+    return [(a, points[(i + 1) % len(points)]) for i, a in enumerate(points)]
+
+
+OUTSIDE = [(0, 0), (6000, 0), (6000, 5000), (0, 5000)]
+INSIDE = [(300, 300), (5700, 300), (5700, 4700), (300, 4700)]
+
+
+def _filled(junctions, x, y):
+    return any(Polygon(j.polygon).covers(Point(x, y)) for j in junctions)
+
+
+def test_corners_strung_together_by_leaning_walls_are_filled_one_by_one():
+    walls, _ = pair_walls(segs(*_ring_lines(*OUTSIDE), *_ring_lines(*INSIDE)))
+    # the walls are read straight, the outside faces lean by 6 mm: a sliver runs along each wall from corner to corner
+    leaning = segs(*_ring_lines((0, 0), (6000, -6), (6006, 5000), (-6, 5006)), *_ring_lines(*INSIDE))
+    junctions, issues = find_junctions(leaning, walls)
+    assert len(junctions) == 4 and not issues
+    assert all(_filled(junctions, x, y) for x in (150, 5850) for y in (150, 4850))
+
+
+def test_a_thick_corner_of_a_closed_wall_outline_is_filled_but_not_the_void_in_it():
+    inside = [(1000, 300), *INSIDE[1:], (300, 1000), (1000, 1000)]
+    walls, _ = pair_walls(segs(*_ring_lines(*OUTSIDE), *_ring_lines(*inside)))
+    outline = [*_ring_lines(*OUTSIDE), *_ring_lines(*inside)]
+    junctions, issues = find_junctions(segs(*outline), walls)
+    assert len(junctions) == 4 and not issues and _filled(junctions, 900, 900)
+    void = _ring_lines((400, 400), (600, 400), (600, 600), (400, 600))
+    junctions, _ = find_junctions(segs(*outline, *void), walls)
+    assert _filled(junctions, 900, 900) and not _filled(junctions, 500, 500)
+
+
+def test_lines_a_hair_off_their_axis_are_read_on_that_of_the_straight_line_they_go_on_from():
+    got = level_lines(segs(((0, 0), (0, 3000)), ((0, 3900), (0.4, 5000)), ((200, 0), (200.4, 5000)), ((0, 0), (900, 0))), DEFAULTS)
+    assert [(s.start, s.end) for s in got] == [
+        ((0, 0), (0, 3000)), ((0, 3900), (0, 5000)), ((200.2, 0), (200.2, 5000)), ((0, 0), (900, 0))]
+
+
+def test_a_wall_that_drifts_further_piece_by_piece_stays_as_drawn():
+    # moved one by one the pieces would come apart, and with one face moved the wall would be read wrong
+    drift = [((x + 0.9 * i, 2000 * i), (x + 0.9 * (i + 1), 2000 * (i + 1))) for x in (0, 200) for i in range(3)]
+    lines = segs(*drift, ((500, 0), (500.4, 5000)))
+    assert level_lines(lines, DEFAULTS) == lines
+    # but round-off is still taken away
+    lines = segs(((0, 0), (0.005, 3000)), ((3000, 0), (3000, 900)), ((500, 5000), (4000, 5000.9)), ((4000, 5000.9), (8000, 5001.8)), ((8000, 5001.8), (12000, 5002.7)))
+    got = level_lines(lines, DEFAULTS)
+    assert got[0].start[0] == got[0].end[0] and got[1:] == lines[1:]

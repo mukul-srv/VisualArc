@@ -14,10 +14,29 @@ from functools import lru_cache
 from PIL import Image, ImageDraw
 
 from api.engine.canonical.model import Issue
+from api.engine.settings import CHECK, TextSettings
 from api.engine.settings import TEXT as DEFAULTS
-from api.engine.settings import TextSettings
 
 Point = tuple[float, float]
+
+
+def text_place(e, text: str, raw: str):
+    """(insertion point, middle of the box it fills) of a TEXT or MTEXT in world drawing units. The middle is worked out
+    from its height, letters and alignment; `raw` holds the line breaks."""
+    rows = raw.strip().split("\n")
+    if e.dxftype() == "MTEXT":
+        at, high, across, up = e.dxf.insert, e.dxf.char_height, (e.dxf.attachment_point - 1) % 3, (e.dxf.attachment_point - 1) // 3
+        wide = CHECK.letter_ratio * high * max(map(len, rows))
+        turn = math.radians(e.get_rotation())
+        x, y = (1 - across) * wide / 2, (up - 1) * high * len(rows) / 2
+    else:
+        align, at, _ = e.get_placement()
+        high, turn = e.dxf.height, math.radians(e.dxf.rotation)
+        wide = CHECK.letter_ratio * high * e.dxf.width * len(text)
+        x = 0.0 if "CENTER" in align.name or align.name == "MIDDLE" else -wide / 2 if "RIGHT" in align.name else wide / 2
+        y = 0.0 if "MIDDLE" in align.name else -high / 2 if "TOP" in align.name else high / 2
+    mid = (at[0] + x * math.cos(turn) - y * math.sin(turn), at[1] + x * math.sin(turn) + y * math.cos(turn), at[2] if len(at) > 2 else 0.0)
+    return (at, mid) if e.dxftype() == "MTEXT" else (e.ocs().to_wcs(at), e.ocs().to_wcs(mid))
 
 
 @dataclass(frozen=True)

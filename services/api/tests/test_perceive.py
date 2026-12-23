@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import ezdxf
+import pytest
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.conventions import resolve
@@ -183,3 +184,17 @@ def test_a_hatched_plan_is_read_by_its_hatching_when_other_lines_hide_its_walls(
     assert len(floor.rooms) == 1 and len(floor.walls) == 4
     assert _issue(p, "walls_from_hatching")
     assert "lone hatched strip" in _issue(p, "noise_segments_skipped").message
+
+
+@pytest.mark.parametrize("layer, says_wall", [("A-DUVAR", True), ("WAENDE", True), ("A-WALL-E-N", True), ("СТЕНЫ", True), (LAYER, False)])
+def test_a_layer_named_wall_in_any_language_is_read_alone_and_not_asked_about(tmp_path, layer, says_wall):
+    path = _plan(tmp_path, layer=layer)
+    doc = ezdxf.readfile(path)
+    for y in (6000, 6150):  # a double line of the grid, on a layer whose name says nothing
+        doc.modelspace().add_line((-1000, y), (7000, y), dxfattribs={"layer": "PRJ_7"})
+    doc.saveas(path)
+    p = read_dxf(path, **H)
+    codes = {f.code for f in p.check.findings}
+    assert (len(p.buildings[0].floors[0].walls) == 4) == says_wall
+    assert ("walls_read_by_shape" not in codes) == says_wall
+    assert "wall_like_lines_unread" in codes or not says_wall  # what was left out is still named

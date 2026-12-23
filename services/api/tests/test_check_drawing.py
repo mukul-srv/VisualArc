@@ -1592,6 +1592,29 @@ def test_a_sliding_door_drawn_open_is_at_the_gap_it_fills(read):
     assert _codes(read(built, drawn=draw(1400))) & found  # a panel that does not fill the gap
 
 
+def test_overlapping_panels_are_one_sliding_door(read):
+    built, doc = _draw(door=(1000, 2900), door_layer="A-AREA"), _draw(door=(1000, 2900), door_layer="A-AREA")
+    for x, end, a, b in ((4000, 1000, 1000, 2000), (4100, 2900, 1900, 2900)):  # each panel on its own side, with its own jamb
+        _line(doc, (x, a), (x, b), "A-DOOR")
+        _line(doc, (x, end), (4050 + (x - 4050) * 0.8, end), "A-DOOR")
+    found = {"symbol_without_opening", "opening_without_symbol", "opening_size_differs"}
+    door = _with(lambda o: {"kind": "door"}, "opening")
+    assert not _codes(read(built, drawn=doc, alter=door)) & found
+    assert _codes(read(built, drawn=doc, alter=_unopened)) & found
+    assert _codes(read(_draw(door=(1000, 2000)), drawn=doc)) & found  # a door over one panel only
+
+
+@pytest.mark.parametrize("tag", [True, False])
+def test_a_room_named_on_a_window_symbol_is_no_room_name(read, tag):
+    built, doc = _draw(), _draw()
+    if tag:
+        doc.blocks.new("WIN-1500").add_line((0, 0), (1500, 0))
+        doc.modelspace().add_blockref("WIN-1500", (1000, 100), dxfattribs={"layer": "A-GLAZ"}).add_attrib("ROOM", "BATH", (1500, -900))
+    else:
+        doc.modelspace().add_text("BATH", height=150, dxfattribs={"layer": "A-ANNO-TEXT"}).set_placement((1500, -900))
+    assert ("room_missing" in _codes(read(built, drawn=doc))) != tag
+
+
 def test_a_leaf_in_a_frame_is_narrower_than_its_gap(read):
     doc = _hung(_draw(door_layer="A-AREA"), leaf=790, y0=2060)
     assert "opening_size_differs" not in _codes(read(_draw(), drawn=doc))

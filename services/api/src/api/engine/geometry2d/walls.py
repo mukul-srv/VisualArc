@@ -84,6 +84,39 @@ def rotate(p: Point2, angle: float) -> Point2:
     return (p[0] * c - p[1] * s, p[0] * s + p[1] * c)
 
 
+def level_lines(segments: list[Segment], settings: Settings) -> list[Segment]:
+    """Wall lines off their axis by no more than the drawing slack, read on it: a hair off, they would be a direction
+    apart from the walls in line with them. All the lines such ones run through go onto one coordinate: that of the
+    longest straight one, else the middle. Nothing moves by more than the slack, and when lines of one axis drift
+    further all of them stay (a wall with one face moved is read wrong), but for what is only round-off."""
+    tol, near = settings.tolerance_mm, math.radians(settings.diagonal_angle_tol_deg)
+    for i in (0, 1):  # the coordinate which should not change: x of an upright line, y of a level one
+        for slack in (settings.diagonal_tol_mm, settings.round_off_mm):
+            runs: list[list[tuple[float, float, Segment]]] = []
+            top = -math.inf
+            for lo, hi, s in sorted(((*sorted((s.start[i], s.end[i])), s) for s in segments), key=lambda r: r[:2]):
+                if hi - lo > max(tol, near * abs(s.start[1 - i] - s.end[1 - i])) or slack == settings.round_off_mm < hi - lo:
+                    continue
+                if lo > top + tol:
+                    runs.append([])
+                    top = hi
+                runs[-1].append((lo, hi, s))
+                top = max(top, hi)
+            to: dict[float, float] = {}
+            for run in runs:
+                if any(b - a > tol for a, b, _ in run):
+                    c = max(((math.dist(s.start, s.end), a) for a, b, s in run if b - a <= tol),
+                            default=(0, (run[0][0] + max(b for _, b, _ in run)) / 2))[1]
+                    to |= {p[i]: c for _, _, s in run for p in (s.start, s.end)}
+            if all(abs(a - b) <= slack for a, b in to.items()):
+                break
+        else:
+            continue
+        ends = [[(to.get(p[0], p[0]), p[1]) if i == 0 else (p[0], to.get(p[1], p[1])) for p in (s.start, s.end)] for s in segments]
+        segments = [s if (a, b) == (s.start, s.end) else replace(s, start=a, end=b) for s, (a, b) in zip(segments, ends, strict=True)]
+    return segments
+
+
 def skewed_groups(segments: list[Segment], settings: Settings) -> tuple[list[Segment], list[tuple[float, list[Segment]]]]:
     """Split off the wall lines that are neither horizontal nor vertical (within tolerance_mm) and group them
     by direction: [(angle in radians, [segments])]. Lines a few mm off their axis are a direction too: they keep
@@ -111,7 +144,15 @@ def skewed_groups(segments: list[Segment], settings: Settings) -> tuple[list[Seg
     alone = [g[0] for g in groups if len(g) == 1 and abs(math.remainder(theta(g[0]), math.pi / 2)) <= near]
     ortho += alone
     groups = [g for g in groups if g[0] not in alone]
-    return ortho, [(theta(max(g, key=lambda s: math.dist(s.start, s.end))), g) for g in groups]
+    out = []
+    while groups:  # a long line that runs off its group's direction by more than the drawing slack is one of its own
+        g = groups.pop(0)
+        angle = theta(max(g, key=lambda s: math.dist(s.start, s.end)))
+        off = [s for s in g if math.dist(s.start, s.end) * abs(math.sin(theta(s) - angle)) > settings.diagonal_tol_mm]
+        out.append((angle, [s for s in g if s not in off]))
+        if off:
+            groups.insert(0, off)
+    return ortho, out
 
 
 def wall_order(start: Point2, end: Point2) -> tuple[float, float, float, float]:
@@ -243,6 +284,15 @@ def drawn_outlines(segments: list[Segment], settings: Settings = DEFAULTS) -> fr
             # one straight run: the two together are still a rectangle of the same width
             if ring.intersection(other).area > tol and abs(joint.minimum_rotated_rectangle.area - joint.area) <= tol * joint.length and max(
                     abs(_outline_width(g) - _outline_width(joint)) for g in (ring, other)) <= tol:
+                first[max(root(i), root(j))] = min(root(i), root(j))
+    for i, (_, ring) in enumerate(found):
+        # a closet drawn as an outline inside the outline of the walls round it is a hole in them, and shares their faces
+        inner = [j for j in (int(j) for j in tree.query(ring, predicate="contains_properly")) if root(j) != root(i)]
+        left = ring.difference(unary_union([found[j][1] for j in inner])) if inner else ring
+        width = 2 * left.area / left.length
+        for j in inner if width >= settings.wall_thickness_min_mm - tol else ():
+            # narrower, it may be the core drawn inside one thick wall
+            if _outline_width(found[j][1]) + 2 * width > settings.wall_thickness_max_mm + tol:
                 first[max(root(i), root(j))] = min(root(i), root(j))
     names: dict[int, str] = {}
     for i, (handles, _) in enumerate(found):
@@ -899,6 +949,11 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
     def same(i: int, j: int) -> bool:
         return rects[i].buffer(tol).covers(rects[j]) and rects[j].buffer(tol).covers(rects[i])
 
+    def corner(i: int, left: Polygon) -> bool:
+        """What is left of pair i is no more than the corner another wall ends in."""
+        x0, y0, x1, y1 = left.bounds
+        return max(x1 - x0, y1 - y0) <= math.dist(raw[i][0], raw[i][1]) + tol
+
     def note(code: str, i: int, others: list[int], why: str) -> Issue:
         r = raw[i]
         return Issue(
@@ -931,9 +986,11 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
         close = near(i)
         under = [j for j in close if j in real_set and rects[j].intersection(rects[i]).area > tol]
         twin = next((j for j in close if j < i and cross[j] and j not in drop and same(i, j)), None)
+        stub = next((j for j in close if cross[j] and j not in drop and rects[i].buffer(tol).covers(rects[j]) and not same(i, j)
+                     and corner(i, rects[i].difference(rects[j]))), None)
         left = rects[i].difference(covered)  # what no wall covers: nothing, or at most one corner square of
         # the walls' own thickness (the cross pair's length), which junction detection fills
-        gap = left.is_empty or max(left.bounds[2] - left.bounds[0], left.bounds[3] - left.bounds[1]) <= math.dist(raw[i][0], raw[i][1]) + tol
+        gap = left.is_empty or corner(i, left)
         if gap and rects[i].area - left.area > tol:
             drop.add(i)
             issues.append(note("short_cross_pair_ignored", i, under, "its material is covered by walls "
@@ -941,6 +998,9 @@ def _one_wall_per_box(raw: list, tol: float) -> tuple[list, list[Issue]]:
         elif twin is not None:
             drop.add(i)
             issues.append(note("short_cross_pair_ignored", i, [twin], "the same footprint as another pair, kept once"))
+        elif stub is not None:
+            drop.add(i)
+            issues.append(note("short_cross_pair_ignored", i, [stub], "it is a short wall and the corner that wall ends in; not a second wall"))
         else:
             issues.append(note("short_cross_pair_unexplained", i, under, "no wall covers this material, so "
                                "it is built as a wall (a pier drawn by its two short sides?); check it"))
@@ -1006,6 +1066,20 @@ def _mitres(walls: list[PairedWall], settings: Settings) -> list[Polygon]:
     return out
 
 
+def _polygons(g) -> list[Polygon]:
+    return [p for p in getattr(g, "geoms", [g]) if isinstance(p, Polygon) and not p.is_empty]
+
+
+def _without_holes(p: Polygon) -> list[Polygon]:
+    """The polygon cut through its holes: a junction piece is one ring, and a void in a corner is not filled."""
+    if not p.interiors:
+        return [p]
+    x0, y0, x1, y1 = p.bounds
+    x = p.interiors[0].centroid.x
+    return [q for side in (box(x0, y0, x, y1), box(x, y0, x1, y1)) for part in _polygons(p.intersection(side))
+            for q in _without_holes(part)]
+
+
 def find_junctions(
     segments: list[Segment], walls: list[PairedWall], settings: Settings = DEFAULTS
 ) -> tuple[list[JunctionPiece], list[Issue]]:
@@ -1027,8 +1101,31 @@ def find_junctions(
     faces = polygonize(union_all(net, grid_size=tol * 1000 if diagonal else None))  # also nodes a T on a turned face
     # on the thousandth-mm grid a face next to turned walls overlaps them by strips of that width: not material
     touch = tol * 1000 * sum(math.dist(w.start, w.end) for w in walls) if diagonal else tol
-    material = unary_union([f for f in faces if f.intersection(covered).area > touch])
-    leftover = material.difference(covered)
+    # A room can hold a piece of a wall too: a sliver as long as the wall where that was read straight between slightly
+    # leaning lines, or a wall whose ends are drawn open. What is too wide for a wall is kept apart, or it would join
+    # the corner pieces it touches into one region and none of them would be filled.
+    small, big, wide = [], [], []
+    sliver = settings.wall_thickness_min_mm / 4
+    for f in faces:
+        over = f.intersection(covered)
+        if over.area <= touch or diagonal and over.buffer(-sliver).is_empty:  # a space that walls which lean only graze
+            continue
+        solid = over.area > f.area / 2  # the outline of the walls themselves: all it encloses is wall
+        for g in _polygons(f.difference(covered)):
+            if _min_side(g) <= thk_max + tol:
+                small.append(g)
+                continue
+            # corners strung together by the slivers beside walls that lean
+            for part in _polygons(g.buffer(-sliver, join_style="mitre").buffer(sliver, join_style="mitre").intersection(g)):
+                if _min_side(part) <= thk_max + tol and not part.interiors:
+                    small.append(part)
+                elif solid and _min_side(part) <= 2 * thk_max:
+                    big += _without_holes(part)
+                elif not over.buffer(-sliver).is_empty:
+                    wide.append(part)
+    leftover = unary_union(small)
+    if big:
+        leftover = leftover.difference(unary_union(big))
     # an L joint whose face lines stop at the centre point leaves its outer square open: no enclosed region,
     # so the lines alone never fill it. The square is inferred from the two thicknesses (a junction piece).
     horiz = lambda w: w.start[1] == w.end[1] and w.start[0] != w.end[0]
@@ -1061,6 +1158,8 @@ def find_junctions(
         for g in getattr(leftover, "geoms", [leftover])
         if isinstance(g, Polygon) and g.area > tol and _min_side(g) >= settings.wall_min_size_mm
     ]
+    parts += [*big, *wide]
+    fills = {id(g) for g in big}
     parts.sort(key=lambda g: (g.bounds[1], g.bounds[0]))
 
     wall_ids = list(rects)
@@ -1069,7 +1168,7 @@ def find_junctions(
     for p in parts:
         x0, y0, x1, y1 = p.bounds
         touching = [wall_ids[i] for i in sorted(int(k) for k in rect_tree.query(p, predicate="dwithin", distance=tol))]
-        if _min_side(p) <= thk_max + tol and touching and not p.interiors:
+        if id(p) in fills or _min_side(p) <= thk_max + tol and touching and not p.interiors:
             junctions.append(
                 JunctionPiece(f"junction-{len(junctions) + 1:03d}", _ring(p), touching)
             )

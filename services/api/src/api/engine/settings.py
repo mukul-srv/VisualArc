@@ -73,6 +73,7 @@ class ScaleThresholds:
     min_dimensions: int = 3
     min_unanimous_dimensions: int = 2  # enough to correct a header when every typed dimension agrees and the walls do too
     dim_agree_tol: float = 0.05
+    object_slack: float = 2.0  # doors, walls or stairs this many times outside their usual sizes: the stated unit is wrong
     dim_near_share: float = 0.15  # a dimension text is at most this share of the line's length away from it
     max_dim_texts: int = 500  # bounds the matching and pairing work
     max_lines: int = 4000
@@ -160,6 +161,7 @@ class CheckThresholds:
         "ZIMMER", "WOHNEN", "WOHNZIMMER", "SCHLAFEN", "SCHLAFZIMMER", "KINDERZIMMER", "KIND", "KÜCHE", "BAD", "FLUR", "DIELE",
         "ESSEN", "ABSTELLRAUM", "HWR", "GARDEROBE", "BÜRO", "EINGANG", "TERRASSE", "BALKON", "WINDFANG", "KELLER",
         "SALA", "QUARTO", "SUITE", "SUÍTE", "COZINHA", "BANHEIRO", "BANHO", "LAVABO", "VARANDA", "GARAGEM", "ESCRITÓRIO",
+        "YATAK", "ODASI", "MUTFAK", "BANYO", "HOL", "GİRİŞ", "GIRIS",
         "DORMITORIO", "COCINA", "BAÑO", "COMEDOR", "ESTAR", "PASILLO", "TERRAZA", "LAVANDERIA",
         "CHAMBRE", "CUISINE", "SALON", "SÉJOUR", "COULOIR", "TOILETTES",
         "КУХНЯ", "СПАЛЬНЯ", "ГОСТИНАЯ", "КОРИДОР", "ВАННАЯ", "САНУЗЕЛ", "ВЕРАНДА", "ТЕРРАСА", "БАЛКОН", "ПРИХОЖАЯ", "ТУАЛЕТ",
@@ -209,7 +211,7 @@ class CheckThresholds:
     # whole word: CASE is a cupboard, CASEMENT a window. Lines that look like a building are reported on these layers too.
     harmless_words: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
         ("thing", (  # as large as a column, or larger
-            "FURN", "MOEB", "MÖB", "MOBEL", "MOBILI", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "CARPET", "FIXT", "SANI", "SANR",
+            "FURN", "MOEB", "MÖB", "MOBEL", "MOBILI", "MOBILYA", "MUEB", "MEUB", "ARRED", "МЕБЕЛ", "SOFA", "CHAIR", "CARPET", "FIXT", "SANI", "SANR",
             "PLUMB", "PFIX", "LOUCA", "LOUÇA", "САНТЕХ", "TOILET", "BATHTUB", "EQPM", "EQUIP", "APPL", "KITCHEN", "KÜCHE", "ELEC", "POWR",
             "HVAC", "SYMB", "CLNG", "CEILING", "PLANTING", "LANDSC", "VEGET"),
          ("MOB", "TABLE", "DESK", "RUG", "SINK", "SHOWER", "BASIN", "CASE", "CASEWORK", "COUNTER", "LITE", "LIGHT", "LIGHTING", "MECH", "MECHANICAL",
@@ -218,7 +220,7 @@ class CheckThresholds:
             "FINISH", "PAVE", "THRESH"),
          ("AREA", "FLOR", "FLOORING", "TILE", "TILING", "PISO", "OVHD", "OVERHEAD")),
         ("note", ("ANNO", "BEMASS", "LEGEND", "TITLE", "TTLB", "SCHRIFTFELD", "CARIMBO", "MARGEN", "MARGEM", "VIEWPORT", "VPORT"),
-         ("AXIS", "AXES", "ACHSE", "ACHSEN", "EIXO", "EJE", "ОСИ", "GRID", "GRIDLINE", "NOTE", "TEXT", "TAG", "COTA", "SECTION",
+         ("AKS", "METIN", "OLCU", "ÖLÇÜ", "ANTET", "AXIS", "AXES", "ACHSE", "ACHSEN", "EIXO", "EJE", "ОСИ", "GRID", "GRIDLINE", "NOTE", "TEXT", "TAG", "COTA", "SECTION",
           "BORDER", "SHEET", "LOGO", "NORTH", "SITE", "KERB", "CURB", "ROAD", "PLOT", "PROPERTY")),
     )
     # Whole words of a label on a piece of furniture; as a layer name some mean something else (ARM: reinforcement)
@@ -508,7 +510,10 @@ class Settings:
         ("PUERYVENTA", "door or window"), ("PUERTA", "door"), ("VENTANA", "window"), ("MURO", "wall"),
         ("DOOR", "door"), ("WINDOW", "window"), ("FENSTER", "window"), ("DØR", "door"),
         ("VINDUE", "window"), ("TÜR", "door"), ("ESQUADRIA", "door or window"), ("JANELA", "window"),
-        ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"),
+        ("PORTA", "door"), ("PAREDE", "wall"), ("WALL", "wall"), ("A-WIND", "window"),
+        ("DUVAR", "wall"), ("KAPI", "door"), ("PENCERE", "window"), ("WAND", "wall"), ("WÄNDE", "wall"), ("WAENDE", "wall"),
+        ("MAUER", "wall"), ("CLOISON", "wall"), ("FENETRE", "window"), ("FENÊTRE", "window"), ("PARETE", "wall"), ("PARETI", "wall"),
+        ("FINESTR", "window"), ("СТЕН", "wall"), ("ДВЕР", "door"), ("ОКН", "window"),
     )
 
     # Layer-agnostic walls (engine/perceive/): used only when nothing lies on a mapped wall or floor layer.
@@ -583,6 +588,7 @@ class Settings:
     # close doorways and broken wall lines; the smallest that encloses the name makes the room, if its area (m2)
     # is plausible. PROVISIONAL: round values.
     room_seed_closing_mm: tuple[float, ...] = (100.0, 200.0, 350.0, 450.0)
+    room_void_area_m2: float = 0.1  # a closed space this small with no text in it is a void in a wall, not a room
     room_seed_area_m2: tuple[float, float] = (2.0, 60.0)
     # A space as wide as the undrawn gap into it is the rest of a corridor when it is at least this many times longer than wide.
     room_corridor_ratio: float = 2.0
@@ -620,6 +626,7 @@ class Settings:
     diagonal_walls: bool = True
     diagonal_angle_tol_deg: float = 0.05
     diagonal_tol_mm: float = 1.0
+    round_off_mm: float = 0.01  # a line this little off its axis is straight: the drawing program rounded its ends
 
     # Curved walls: a wall-layer ARC, CIRCLE or bulged LWPOLYLINE segment is cut into straight chords (each a
     # normal wall line, so every diagonal-wall rule applies). Chord count per arc = fewest chords whose sagitta
@@ -667,6 +674,7 @@ class Settings:
     symbol_second_leaf_mm: float = 250.0
     symbol_wide_swing_deg: float = 185.0  # a leaf that opens past a quarter turn, at most folded back onto the wall
     symbol_oval_ratio: float = 0.5  # a door block scaled unequally: its short way over its long way is at least this
+    symbol_fill_ratio: float = 0.8  # of the two together: a door symbol and an unmarked gap that share this much are one opening
     symbol_reach_mm: float = 100.0
     symbol_width_mm: tuple[float, float] = (400.0, 6000.0)
     symbol_arc_min_deg: float = 20.0

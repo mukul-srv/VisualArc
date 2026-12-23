@@ -115,6 +115,7 @@ from api.engine.geometry2d.walls import (
     drawn_outlines,
     find_junctions,
     heal_gaps,
+    level_lines,
     pair_walls,
     rotate,
 )
@@ -137,7 +138,15 @@ from api.engine.perceive.reading import (
     guess_units,
     read_drawing,
 )
-from api.engine.perceive.symbols import Hung, collect, door_pieces, hang, read_symbols
+from api.engine.perceive.symbols import (
+    Hung,
+    collect,
+    door_pieces,
+    hang,
+    read_symbols,
+    swings_left,
+)
+from api.engine.perceive.text import text_place
 from api.engine.perceive.walls import find_walls
 from api.engine.settings import DEFAULTS, Settings
 
@@ -1147,7 +1156,7 @@ def read_dxf(
                 tags.append(_ref(e))
             if text:
                 at = e.ocs().to_wcs(e.dxf.insert) if kind == "TEXT" else e.dxf.insert
-                labels.append(Label(text, mm(at), _ref(e)))
+                labels.append(Label(text, mm(at), _ref(e), mid=mm(text_place(e, text, drawn)[1])))
         floor_layer_seen |= layer in floor_layers
         if inferred_walls:
             if e.dxf.handle in auto.handles:  # taken as walls, or reported as noise
@@ -1420,6 +1429,7 @@ def read_dxf(
         issues = [i.model_copy(update={"message": i.message.replace("nothing is on a mapped wall or floor layer, so", why)})
                   if i.code == "layers_auto_mapped" else i for i in issues]
     if not inferred_walls:
+        segments = level_lines(segments, settings)
         settings = replace(settings, drawn_outlines=drawn_outlines(segments, settings))
     edit_ids = {e.id for e in edits}
     thickness_edits = modified_thickness(edits, settings)
@@ -1458,10 +1468,16 @@ def read_dxf(
                 return fills_, virt_, iss_, closed_, notes_
             avoid += wrong
 
+    def drawn_as(gap: Marker) -> Marker:
+        """An unmarked gap as what the symbol that fills it says: a symbol that made no opening by itself still names it."""
+        b = box(*gap.rect)
+        s = next((s for s in lost_symbols if (a := box(*s.rect)).intersection(b).area >= settings.symbol_fill_ratio * a.union(b).area), None)
+        return replace(gap, kind=s.kind, ref=s.ref) if s else gap
+
     added: set[str] = set()  # the handles behind wall lines that were added for a symbol, not drawn
     lines, arcs_drawn, block_names = collect(entities, mm, settings)
     if settings.read_symbols:  # read once without them: the walls and gaps the symbols are put on
-        lost_symbols: list[SourceRef] = []
+        lost_symbols: list[Marker] = []
         with_swing = {a.ref.entity_handle for a in arcs_drawn
                       if settings.door_leaf_mm[0] <= a.radius <= settings.door_leaf_mm[1]}
         pieces = {id(m) for m in door_pieces(markers, arcs_drawn, settings)}
@@ -1470,22 +1486,37 @@ def read_dxf(
         _, first, _ = resolve(segments, firm)
         found, symbol_issues = read_symbols(first, lines, arcs_drawn, settings, block_names)
         drawn_markers, drawn_segments = markers, segments
+        settled, beside = None, []
         while True:  # a symbol that makes no opening must leave the walls and the other markers as they were
             read = {m.ref.entity_handle for m, _ in found}
             markers = [m for m in drawn_markers if m.ref.entity_handle not in read] + [m for m, _ in found]
             segments = drawn_segments + [s for _, own in found for s in own]
             read_once = resolve(segments, markers)[1] if found or len(firm) < len(markers) else first
             made = {id(o.marker) for o in read_once.openings}
+            if settled and any(id(m) not in made for m, _ in settled):  # a door of the second look took the place of one that fits
+                found, beside = settled, []
+                continue
             if all(id(m) in made for m, _ in found):
-                break
-            lost_symbols += [m.ref for m, _ in found if id(m) not in made]
+                if settled is not None:
+                    break
+                # the openings close wall outlines, whose corners show where a door beside one of them is
+                settled, left = found, swings_left(arcs_drawn, read_once, settings) if found else []
+                beside = read_symbols(read_once, lines, left, settings, block_names)[0] if left else []
+                beside = [f for f in beside if f[0].ref.entity_handle in {a.ref.entity_handle for a in left}]
+                if not beside:
+                    break
+                found = [*found, *beside]
+                continue
+            lost_symbols += [m for m, _ in found if id(m) not in made]
             found = [f for f in found if id(f[0]) in made]
-        issues += symbol_issues
-        added = {s.handle for _, own in found for s in own}
-        if lost_symbols:
-            issues.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=lost_symbols[:ref_cap],
-                                message=f"{len(lost_symbols)} door or window symbol(s) lie on a wall or gap where no opening "
-                                "fits (another wall or opening is there); none made from them"))
+        added, placed = {s.handle for _, own in found for s in own}, made
+        named = [m for o in read_once.openings if o.marker.inferred and o.kind == "opening" and (m := drawn_as(o.marker)).kind != "opening"]
+        if named:
+            trial = resolve(segments, [*markers, *named])[1]
+            if {id(o.marker) for o in trial.openings} >= {id(m) for m in named} | made & {id(m) for m in markers}:
+                markers, read_once = [*markers, *named], trial
+            else:
+                named = []
         # a doorway beside a corner has one wall end, so it is no gap in a wall: it shows as two rooms with an open edge
         # between them, once the rooms are closed
         gaps, ps, juncs = [], read_once.walls, read_once.junctions
@@ -1493,7 +1524,7 @@ def read_dxf(
             was = None if inferred_walls else find_rooms(ps, juncs, labels, settings, outlines=room_outlines)[0]
             _, edges_, _, closed_, _ = close_rooms(ps, juncs, segments, was)
             if was is None or len(closed_) > len(was):
-                gaps = open_passages(edges_, closed_, ps, lines, settings)
+                gaps = [(drawn_as(m), *rest) for m, *rest in open_passages(edges_, closed_, ps, lines, settings)]
         while gaps:  # one that does not fit stays an open edge
             trial_ = [*segments, *(s for _, own, _ in gaps for s in own)], [*markers, *(m for m, _, _ in gaps)]
             got_ = [o.marker for o in resolve(*trial_)[1].openings]
@@ -1506,8 +1537,24 @@ def read_dxf(
                 segments, markers = trial_
                 break
             gaps = fits
+        by_symbol = {m.ref.entity_handle for m in (*named, *(g[0] for g in gaps)) if m.kind != "opening"}
+        lost_symbols = [m for m in lost_symbols if m.ref.entity_handle not in by_symbol]
+        if late := [m.ref for m, _ in beside if id(m) in placed or m.ref.entity_handle in by_symbol]:
+            symbol_issues = [i for i in symbol_issues if i.code != "opening_symbol_unplaced" or any(r not in late for r in i.sources)]
+            symbol_issues.append(Issue(
+                code="opening_from_symbol", severity="warning", sources=late[:ref_cap],
+                message=f"{len(late)} door(s) read from the swing arc beside a corner that the other openings close; "
+                "inferred, check them"))
+        issues += symbol_issues
+        if lost_symbols:
+            lost_refs = list(dict.fromkeys(m.ref for m in lost_symbols))
+            issues.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=lost_refs[:ref_cap],
+                                message=f"{len(lost_refs)} door or window symbol(s) lie on a wall or gap where no opening "
+                                "fits (another wall or opening is there); none made from them"))
         for m, own, across in gaps:
             added |= {s.handle for s in own if across}
+            if m.kind != "opening":
+                continue  # named with the symbols
             x0, y0, x1, y1 = m.rect
             issues.append(Issue(
                 code="unmarked_gap_bridged", severity="warning", sources=[m.ref],

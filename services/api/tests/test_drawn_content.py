@@ -571,6 +571,35 @@ def test_a_wrong_header_is_corrected_when_all_dimensions_and_the_walls_say_so(tm
     assert _spots(p) == _spots(right) and len(_walls(p)) == 5
 
 
+def _swings(d, unit_mm, radius=850):
+    for x, y in ((1000, 300), (5000, 300), (4100, 2000)):
+        d.modelspace().add_arc((x / unit_mm, y / unit_mm), radius / unit_mm, 0, 90, dxfattribs={"layer": "A-DOOR"})
+    return d
+
+
+@pytest.mark.parametrize("code, unit_mm", [(1, 1), (5, 1), (4, 25.4), (4, 10), (1, 1000)])
+def test_a_wrong_header_is_corrected_when_doors_and_walls_are_impossible_in_it(tmp_path, code, unit_mm):
+    p, path = _read(_swings(_header_says(code, unit_mm, texts=()), unit_mm), tmp_path)
+    (why,) = _issues(p, "units_corrected")
+    assert "doors" in why.message and read_scale(load_doc(path))[0] == pytest.approx(unit_mm)
+    assert {w.thickness.source for w in _walls(p)} == {"inferred"}
+    right, _ = _read(_swings(_header_says({1: 4, 10: 5, 25.4: 1, 1000: 6}[unit_mm], unit_mm, texts=()), unit_mm), tmp_path)
+    assert not _issues(right, "units_corrected") and _spots(p) == _spots(right)
+
+
+@pytest.mark.parametrize("code, unit_mm, radius, texts", [
+    (4, 1, 85, ()),  # small arcs in a right drawing: the walls are possible as they are
+    (4, 1, 40, ()),
+    (5, 10, 340, ()),
+    (1, 25.4, 300, ()),
+    (1, 25.4, 2400, ()),
+    (6, 1, 850, (8000, 6000)),  # the typed lengths fit no unit: two against one is no proof
+])
+def test_a_header_is_kept_when_the_objects_do_not_all_rule_it_out(tmp_path, code, unit_mm, radius, texts):
+    p, _ = _read(_swings(_header_says(code, unit_mm, texts=texts), unit_mm, radius), tmp_path)
+    assert not _issues(p, "units_corrected")
+
+
 def _spots(p):
     return sorted(tuple(round(v) for v in (*w.centreline.start, *w.centreline.end, w.thickness.value)) for w in _walls(p))
 
