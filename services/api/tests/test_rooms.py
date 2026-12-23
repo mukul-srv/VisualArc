@@ -77,6 +77,18 @@ def test_every_room_name_in_an_open_plan_names_the_space(tmp_path):
     assert p.buildings[0].floors[0].rooms[0].name == "Kitchen / Dining" and "room_name_ambiguous" in _codes(p)
 
 
+def test_a_word_for_furniture_never_names_a_room(tmp_path):
+    p = _box(tmp_path, [("TEXT", "ESTANTE 2", (500, 2500))])
+    (room,) = p.buildings[0].floors[0].rooms
+    assert (room.name, room.name_source) == ("Room 1", "defaulted")
+    (issue,) = [i for i in p.issues if i.code == "room_name_defaulted"]
+    assert "ESTANTE 2" in issue.message  # still told
+    p = _box(tmp_path, [("TEXT", "ESTANTE", (500, 2500)), ("TEXT", "Atelier", (500, 600))])
+    assert p.buildings[0].floors[0].rooms[0].name == "Atelier"
+    p = _box(tmp_path, [("TEXT", "Bench Room", (500, 600))])
+    assert p.buildings[0].floors[0].rooms[0].name == "Bench Room"
+
+
 def test_label_outside_and_unclosed_walls_are_reported(tmp_path):
     p = _box(tmp_path, [("TEXT", "Garden", (9000, 9000))])
     assert "room_label_unplaced" in _codes(p)
