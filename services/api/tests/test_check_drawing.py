@@ -7,6 +7,7 @@ from dataclasses import replace
 import ezdxf
 import pytest
 from ezdxf.math import Matrix44
+from shapely import GEOSException
 from shapely.geometry import Polygon, box
 
 from api.engine import check_drawing as cd
@@ -1037,7 +1038,7 @@ def test_a_linetype_excuses_open_lines_only(read, linetype, close, status):
 
 
 @pytest.mark.parametrize(("text", "status"), [
-    ("LEVEL 2 LOUNGE", "to_check"), ("STREET SHOP", "to_check"), ("EQUIPMENT ROOM", "to_check"), ("DINING", "checked"), ("KITCHEN", "to_check"),
+    ("LEVEL 2 LOUNGE", "to_check"), ("STREET SHOP", "to_check"), ("EQUIPMENT ROOM", "to_check"), ("EQUIPMENT", "to_check"), ("DINING", "checked"), ("KITCHEN", "to_check"),
     ("STREET LEVEL", "checked"), ("FLOOR DRAIN", "checked"), ("COFFEE TABLE", "checked")])
 def test_a_second_name_in_a_room(read, text, status):
     doc = _draw()
@@ -1067,7 +1068,7 @@ _BUILDING = {  # each looks like a building, whatever its layer says
         _pline(d, [(10200, 1000), (10200, 200), (12800, 200), (12800, 2800), (10200, 2800), (10200, 1900)], l)],
     "ring": lambda d, l: [_pline(d, _box(-r, -r, W + r, H + r), l, close=True) for r in (1000, 1200)],
 }
-_LIKE_FURNITURE = ("column", "short wall", "single wall")  # a table, a shelf and the edge of a cupboard look the same
+_LIKE_FURNITURE = ("column", "short wall")  # a table and a shelf look the same
 
 
 @pytest.mark.parametrize(("shape", "layer"), [
@@ -1157,3 +1158,128 @@ def test_the_steps_of_a_built_stair_are_no_arrows(read):
     p = read(doc)
     assert _floor(p).stairs
     assert "reader_note" not in _codes(p)
+
+
+def test_a_door_drawn_in_a_wall_the_user_added_is_not_excused(read):
+    ops = EditsRequest.model_validate({"edits": [
+        {"op": "add_wall", "id": "e1", "start": [6500, 200], "end": [6500, 4800], "thickness": 100}]}).edits
+    doc = _draw()
+    _pline(doc, _box(6450, 1000, 6550, 1900), "A-DOOR", close=True)
+    p = read(doc, edits=ops)
+    assert len(_floor(p).openings) == 3 and p.check.status == "checked"  # the reader builds it in that wall
+    shut = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.span.start[0] != 6500]})
+    assert _near(shut, "symbol_without_opening", 6500, 1450, 300)
+
+
+def test_a_removed_door_does_not_excuse_the_next_one(read):
+    doc = _draw()
+    ops = _ops(read(doc), "remove_opening")
+    _pline(doc, _box(4000, 3200, 4100, 4000), "A-DOOR", close=True)
+    p = read(doc, edits=ops)
+    assert [o.span.start[1] >= 3200 for o in _floor(p).openings if o.kind == "door"] == [True]  # the second is built
+    assert p.check.status == "checked"
+    p = read(doc, edits=ops, alter=lambda f: {"openings": [o for o in f.openings if o.kind != "door"]})
+    assert _near(p, "symbol_without_opening", 4050, 3600, 300)
+
+
+@pytest.mark.parametrize("layer", ["0", "A-ANNO-TEXT"])
+@pytest.mark.parametrize(("texts", "line", "wrong"), [
+    ([("9000", 4000)], (0, W), True),
+    ([("8000", 4000)], (0, W), False),
+    ([("8.0", 4000)], (0, W), False),
+    ([("3000", 1500), ("2000", 4000), ("3000", 6500)], (0, W), False),  # a chain of dimensions on one line
+    ([("9000", 11000)], (10000, 12000), False),  # a cell of a schedule
+])
+def test_a_length_written_by_hand_may_speak_against_the_scale(read, layer, texts, line, wrong):
+    doc = _draw()
+    _line(doc, (line[0], -1000), (line[1], -1000), layer)
+    for text, x in texts:
+        doc.modelspace().add_text(text, height=150, dxfattribs={"layer": layer}).set_placement((x - 200, -900))
+    p = read(doc)
+    assert (_codes(p), p.check.status) == (({"dimension_differs"}, "to_check") if wrong else (set(), "checked"))
+
+
+def _fill(doc, pts, layer):
+    doc.modelspace().add_hatch(dxfattribs={"layer": layer}).paths.add_polyline_path(pts, is_closed=True)
+
+
+def _steps(doc, layer):
+    for n in range(12):
+        _line(doc, (6000, 300 + n * 280), (7000, 300 + n * 280), layer)
+
+
+_ON_THE_FLOOR = {
+    "line that parts the room": (lambda d, l: _line(d, (6500, 200), (6500, 4800), l), (6500, 2500)),
+    "stair": (_steps, (6500, 300)),
+    "filled column": (lambda d, l: (_pline(d, _box(6000, 2000, 6400, 2400), l, close=True), _fill(d, _box(6000, 2000, 6400, 2400), l)), (6200, 2200)),
+    "hatch of a column": (lambda d, l: _fill(d, _box(6000, 2000, 6400, 2400), l), (6200, 2200)),
+    "solid column": (lambda d, l: d.modelspace().add_solid([(6000, 2000), (6400, 2000), (6000, 2400), (6400, 2400)], dxfattribs={"layer": l}), (6200, 2200)),
+}
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize("layer", ["FLOR", "PISO-1", "TABLE", "MOB", "CASE", "EQUIPMENT"])
+@pytest.mark.parametrize("shape", _ON_THE_FLOOR)
+def test_a_finish_or_furniture_layer_does_not_excuse_a_building(read, shape, layer, turn):
+    add, (x, y) = _ON_THE_FLOOR[shape]
+    doc = _draw()
+    add(doc, layer)
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    p = read(_turned(doc, turn))
+    assert p.check.status == "to_check" and _near(p, "wall_like_lines_unread", x * c - y * s, x * s + y * c), p.check.findings
+
+
+def _grid(doc, layer, x1, step=300):
+    for n in range(1, (x1 - 4100) // step):
+        _line(doc, (4100 + n * step, 200), (4100 + n * step, 4800), layer)
+    for n in range(1, 4600 // step):
+        _line(doc, (4100, 200 + n * step), (x1, 200 + n * step), layer)
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize(("layer", "add"), [
+    ("FLOR", lambda d, l: _grid(d, l, 7800)),
+    ("FLOR", lambda d, l: _grid(d, l, 5500)),  # rows as wide as a stair
+    ("PISO", lambda d, l: [_line(d, (4100, 200 + n * 600), (7800, 200 + n * 600), l) for n in range(1, 8)]),
+    ("CASE", lambda d, l: _line(d, (4100, 800), (7800, 800), l)),  # the front of a worktop from wall to wall
+    ("MOB", lambda d, l: [_line(d, (x, 200), (x, 4800), l) for x in (7200, 7220)]),  # a wardrobe with its doors
+    ("TABLE", lambda d, l: _pline(d, _box(5000, 1500, 6800, 2400), l, close=True)),
+    ("TABLE", lambda d, l: _fill(d, _box(5000, 1500, 6800, 2400), l)),
+    ("A-CLNG", lambda d, l: _line(d, (6500, 200), (6500, 4800), l)),
+], ids=["tiles", "narrow tiles", "large tiles", "worktop", "wardrobe", "table", "filled table", "ceiling"])
+def test_finishes_and_furniture_stay_excused(read, layer, add, turn):
+    doc = _draw()
+    add(doc, layer)
+    p = read(_turned(doc, turn))
+    assert p.check.findings == [] and p.check.status == "checked"
+
+
+@pytest.mark.parametrize("layer", ["SITE", "GRID", "FLOR", "TABLE", "NOTES", "CASE"])
+def test_one_line_along_the_middle_of_a_wall_is_reported(read, layer):
+    def check(x0, x1, on=layer, **more):
+        doc = _draw(window=None)
+        _line(doc, (x0, 100), (x1, 100), on, **more)
+        return read(doc).check
+    assert [f.code for f in check(200, 7800).findings] == ["drawn_not_used"]
+    assert check(-1000, 9000).status == "checked"  # an axis runs on
+    assert check(200, 7800, linetype="CENTER").status == "checked"
+    assert check(200, 7800, on="A-AREA").status == "checked"  # areas are measured to the middle of the walls
+
+
+@pytest.mark.parametrize(("apart", "status"), [(100, "to_check"), (200, "to_check"), (400, "checked")])
+def test_two_axes_are_no_wall_unless_as_near_as_its_faces(read, apart, status):
+    doc = _draw()
+    for x in (6000, 6000 + apart):
+        _line(doc, (x, 200), (x, 4800), "0", linetype="CENTER")
+    assert read(doc).check.status == status
+
+
+def test_a_union_that_rounding_defeats_is_made_on_a_fine_grid(monkeypatch):
+    exact = cd.union_all
+
+    def fails(shapes, grid_size=None):
+        if grid_size is None:
+            raise GEOSException("TopologyException: side location conflict")
+        return exact(shapes, grid_size=grid_size)
+    monkeypatch.setattr(cd, "union_all", fails)
+    assert cd.unary_union(Polygon([(x, 0), (x + 2, 0), (x + 2, 2), (x, 2)]) for x in (0, 1)).area == pytest.approx(6)

@@ -22,9 +22,9 @@ from statistics import median
 import numpy as np
 from ezdxf import path as ezpath
 from ezdxf.tools.text import fast_plain_mtext
-from shapely import STRtree
+from shapely import GEOSException, STRtree, union_all
 from shapely.geometry import LineString, MultiPoint, Point, Polygon
-from shapely.ops import polygonize, unary_union
+from shapely.ops import polygonize
 from shapely.prepared import prep
 
 from api.engine.adapters.dxf.split import strip_floor_prefix
@@ -63,6 +63,15 @@ class _OutOfTime(Exception):
     pass
 
 
+def unary_union(shapes):
+    """The union; edges of a turned plan that miss each other by rounding can defeat the exact one, so then on a 1 um grid."""
+    shapes = list(shapes)
+    try:
+        return union_all(shapes)
+    except GEOSException:
+        return union_all(shapes, grid_size=DEFAULTS.role_face_tolerance_mm / 1000)
+
+
 @dataclass(frozen=True)
 class _Seg:
     a: Pt
@@ -76,6 +85,7 @@ class _Seg:
     axis: bool = False  # drawn in the linetype of an axis
     fill: bool = False  # the edge of a hatch
     closed: int = 0  # the closed line it is a piece of
+    filled: bool = False  # the edge of something filled: a hatch or a solid
 
     @property
     def length(self) -> float:
@@ -536,6 +546,7 @@ class _Run:
         if width:  # its two edges, as if they were drawn
             areas = [LineString(pts).buffer(width / 2, cap_style="flat", join_style="mitre") for pts in lines if len(pts) > 1]
             lines = [list(r.coords) for a in areas for g in getattr(a, "geoms", [a]) for r in (g.exterior, *g.interiors)]
+        filled = e.dxftype() in ("HATCH", "MPOLYGON", "SOLID", "TRACE")
         fill, blocks, axis = e.dxftype() in ("HATCH", "MPOLYGON"), "|".join(self.blocks), self.axis(e)
         for pts in lines:
             closed = len(pts) > 3 and math.dist(pts[0], pts[-1]) <= self.c.outline_tol_mm
@@ -549,7 +560,7 @@ class _Run:
                     runs.append([(a, b)])
             for run in runs:
                 d.runs += 1
-                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring) for a, b in run]
+                to += [_Seg(a, b, layer, ref, group, d.runs, len(run) > 1, blocks, axis and not closed, fill, ring, filled) for a, b in run]
 
     def axis(self, e) -> bool:
         name = e.dxf.get("linetype", "BYLAYER").upper()
@@ -1146,6 +1157,15 @@ class _Run:
                     continue
                 out.append(_Symbol("window", ((w, p),), self.walls[w].at(sum(p) / 2),
                                    tuple(dict.fromkeys(r for _, r, *_ in mine))))
+        for s in self.d.segs:  # the middle line of a whole wall, on a layer for something else; an axis runs on
+            if s.length < self.c.opening_min_mm or s.axis or s.fill or s.closed or self.overhead(s.layer) or self.kind(s) in ("", "own"):
+                continue
+            for w, p, _ in self.on_walls(s.a, s.b, 0.0, inside=True)[:1]:
+                x, half = self.walls[w], self.c.half_ratio * self.walls[w].t
+                if (x not in self.guessed and -half <= p[0] and p[1] <= x.length + half and p[1] - p[0] >= self.c.single_line_ratio * x.length
+                        and max(abs(x.to(q)[1]) for q in (s.a, s.b)) <= self.tol and not self.users(w, sum(p) / 2)
+                        and not any(v == w and _overlap(p, span) > 0 for v, span, _ in self.openings)):
+                    self.left.append(s)
         return out
 
     def crossed_at(self, w: int, s: float) -> bool:
@@ -1223,8 +1243,9 @@ class _Run:
             self.add("door_swing_missing", f"The drawing shows which way {len(unhung)} door{'s open' if len(unhung) > 1 else ' opens'}, "
                      "but the model does not.", unhung[0][0], [r for _, refs in unhung for r in refs])
         for j, s in enumerate(found):
+            # in a wall that the user drew, a drawn door is still a door: only what they took away is excused there
             if j not in taken and (self.left_behind(s.at) or not (
-                    any(self.users(w, sum(p) / 2) for w, p in s.places) if s.places else self.excuse(s.at))):
+                    any(self.gone.intersects(Point(self.walls[w].at(sum(p) / 2))) for w, p in s.places) if s.places else self.excuse(s.at))):
                 what = {"door": "a door", "window": "a window"}.get(s.kind or "", "a door or window")
                 self.add("symbol_without_opening", f"The drawing shows {what} here, but the model has none.", s.at, s.refs)
 
@@ -1316,6 +1337,8 @@ class _Run:
     def named_so(self, t: _Text) -> bool:
         """Whether a text without a known room word may still be the name of a room (ATELIER): a few plain words."""
         words = _words(t.text.upper())
+        if len(words) == 1 and words[0] in self.c.service_words:
+            return True
         said = set(words[-1:]) | set(words) - set(self.c.place_words)  # LEVEL 2 LOUNGE is a lounge
         return (0 < len(words) <= self.c.name_max_words and max(map(len, words)) >= 3 and not re.search('[=:"]', t.text)
                 and not said & {*self.c.title_words, *self.c.harmless_blocks} and not any(
@@ -1434,6 +1457,7 @@ class _Run:
                 good.append((text, at, ref, length))
             elif not any(self.agrees(value * u, length) for u in (10.0, 1000.0)):  # 8.0 among millimetres is metres
                 bad.append((text, at, ref, length))
+        loose += self.hand_dims()
         lo, hi = self.c.loose_number_ratio
         for length, numbers, text, at, ref in loose:  # no proof of the scale, but it may speak against it
             sizes = [value * u for value, unit in numbers for u in (
@@ -1453,6 +1477,24 @@ class _Run:
         for length in sorted(d[3] for d in dims):
             if length > last * (1 + self.c.scale_tol_ratio):
                 out, last = out + 1, length
+        return out
+
+    def hand_dims(self) -> list[tuple[float, list, str, Pt, SourceRef]]:
+        """Dimensions drawn by hand: one length written alone at the middle of a line beside the plan that is as long as a part of it."""
+        lines: dict[int, list[_Text]] = {}
+        for t in self.d.texts:
+            if _stated(t.text):
+                for n in self.all_tree.query(Point(t.mid), predicate="dwithin", distance=self.c.group_mm):
+                    lines.setdefault(int(n), []).append(t)
+        plan, corners, out = self.plan(), [p for w in self.walls for p in w.body().exterior.coords[:-1]], []
+        for n, texts in sorted(lines.items()):
+            s, t = self.d.segs[n], texts[0]
+            if len(texts) > 1 or s.curved or s.closed or s.length < self.c.opening_min_mm or plan.intersects(LineString([s.a, s.b])) or (
+                    abs(_rel(s.a, s.b, t.mid)[0] - s.length / 2) > self.c.hand_middle_ratio * s.length):
+                continue
+            level = [_rel(s.a, s.b, p)[0] for p in corners]
+            if all(any(abs(x - end) <= self.c.symbol_gap_mm for x in level) for end in (0.0, s.length)):
+                out.append((s.length / self.k, _numbers(t.text), t.text, t.at, t.ref))
         return out
 
     def read_dims(self):
@@ -1611,8 +1653,9 @@ class _Run:
         """What looks like a building among the lines that say they are something else: a column, a stretch of wall, a stair,
         a space beside the plan, a second ring of walls around it."""
         groups: dict[tuple[str, str], list[_Seg]] = {}
+        squares = self.filled_squares(d.segs)
         for s in d.segs:
-            if self.role(s.layer) != "wall" and not s.fill and (kind := self.kind(s)) not in ("", "own"):
+            if self.role(s.layer) != "wall" and (not s.fill or s.closed in squares) and (kind := self.kind(s)) not in ("", "own"):
                 groups.setdefault((s.layer, kind), []).append(s)
         plan, out = self.plan(), []
         for (layer, kind), segs in sorted(groups.items()):
@@ -1622,15 +1665,33 @@ class _Run:
                 continue
             shapes = [LineString([s.a, s.b]) for s in free]
             tree, ink = STRtree(shapes), unary_union(shapes)
-            found = [p for p in self.closed_shapes(segs, free) if self.solid_shape(p, kind, tree) and p.intersects(plan)]
+            found = [p for p in self.closed_shapes(segs, free) if self.solid_shape(p, "note" if any(
+                p.symmetric_difference(q).area <= (1 - self.c.solid_fill) * p.area for q in squares.values()) else kind, tree) and p.intersects(plan)]
             found += self.yard_spaces(ink, plan) + self.rings(ink, plan)
             ground = prep(unary_union([p.exterior.buffer(self.c.outline_tol_mm) for p in found]))
             lost = [s for s, shape in zip(free, shapes, strict=True) if ground.covers(shape)]
             if kind == "note":
                 lost += [s for s in self.treads(free) if plan.covers(LineString([s.a, s.b])) and s.length <= self.c.stair_max_mm]
                 lost += self.between_walls(segs)
+            elif not self.overhead(layer):
+                lost += [s for s in self.treads(free) if plan.covers(LineString([s.a, s.b])) and s.length <= self.c.stair_max_mm and sum(
+                    shapes[n].crosses(LineString([s.a, s.b])) for n in tree.query(LineString([s.a, s.b]), predicate="intersects")) < 2]  # tiles
+                lost += self.parting(self.between_walls(segs), segs)
             if lost:
                 out.append((layer, list({id(s): s for s in lost}.values())))
+        return out
+
+    def overhead(self, layer: str) -> bool:
+        return any(w.startswith(self.c.overhead_words) for w in _words(layer))
+
+    def filled_squares(self, segs: Sequence[_Seg]) -> dict[int, Polygon]:
+        """The filled squares and circles as large as a column, by their closed line."""
+        out, (lo, hi) = {}, self.c.column_mm
+        for k, g in _grouped((s for s in segs if s.filled and s.closed), lambda s: s.closed).items():
+            if len(g) > 2 and (p := Polygon([s.a for s in g])).is_valid and p.area and self.full(p):
+                a, b = _sides(p)
+                if lo <= a and b <= min(hi, self.c.square_ratio * a):
+                    out[k] = p
         return out
 
     def closed_shapes(self, segs: Sequence[_Seg], free: Sequence[_Seg]) -> list[Polygon]:
@@ -1714,6 +1775,24 @@ class _Run:
                 out.append(s)
         return out
 
+    def parting(self, lines: Sequence[_Seg], segs: Sequence[_Seg]) -> list[_Seg]:
+        """Those `lines` from wall to wall that part a room in two, and are none of a row or a grid of `segs`."""
+        rooms, wide, out = [Polygon(r.polygon, r.holes) for r in self.floor.rooms], self.c.part_min_mm, []
+        for s in lines:
+            line = LineString([s.a, s.b])
+            cut = LineString([_on(s.a, s.b, -self.t), _on(s.a, s.b, s.length + self.t)]).buffer(self.c.outline_tol_mm)
+            if not any(sum(not g.buffer(-wide / 2).is_empty for g in _polygons(r.difference(cut))) > 1
+                       for r in rooms if r.intersection(line).length >= self.c.half_ratio * s.length):
+                continue
+            for o in segs:
+                (a, va), (b, vb) = _rel(s.a, s.b, o.a), _rel(s.a, s.b, o.b)
+                if (self.tol < abs(va + vb) / 2 <= wide and abs(va - vb) <= self.c.parallel_ratio * abs(a - b)
+                        and _overlap((0.0, s.length), (min(a, b), max(a, b))) >= self.c.half_ratio * s.length) or line.crosses(LineString([o.a, o.b])):
+                    break
+            else:
+                out.append(s)
+        return out
+
     def in_the_way(self, segs: Sequence[_Seg], zones: Sequence[tuple[Polygon, _Wall, Span]]) -> list[_Seg]:
         """What stands in the sweep of a door or at a window and is no part of it: a column, a pier, a stretch of wall."""
         out = []
@@ -1780,7 +1859,8 @@ class _Run:
         for i, s in enumerate(segs):
             if i % self.c.tick_every == 0:
                 self.tick()
-            pairs = [(v, p) for v, p in beside(i, hi) if lo <= abs(v) <= hi]
+            most = min(hi, self.widest() + self.c.face_tol_mm) if s.axis else hi  # further apart, they are two axes
+            pairs = [(v, p) for v, p in beside(i, hi) if lo <= abs(v) <= most]
             if pairs:
                 n = self.s.block_min_treads
                 offsets = sorted([v for v, _ in beside(i, n * max(abs(v) for v, _ in pairs))] + [0.0])
