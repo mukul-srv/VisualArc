@@ -632,11 +632,14 @@ class Settings:
     block_rel_tolerance: float = 0.10  # leaf vs radius, tread spacing, line lengths
 
     # Door and window symbols read by shape (perceive/symbols.py). A leaf is 350 mm (half of a small double door) to
-    # 1300 mm; a symbol lies on the wall or off its face by a frame's depth; a door drawn part open has a short arc.
+    # 1450 mm; the small leaf of an unequal double door may be 250 mm, but only beside the other one; a symbol lies on the wall or off its face by a frame's depth; a door drawn part open has a short arc.
     # A sliding panel is 10-60 mm thick; its length and its overlap are shares of the gap: (shortest, longest,
     # overlap with the gap, longest inside the wall before it is a window frame). PROVISIONAL: round values.
     read_symbols: bool = True
-    door_leaf_mm: tuple[float, float] = (350.0, 1300.0)
+    door_leaf_mm: tuple[float, float] = (350.0, 1450.0)
+    symbol_second_leaf_mm: float = 250.0
+    symbol_wide_swing_deg: float = 185.0  # a leaf that opens past a quarter turn, at most folded back onto the wall
+    symbol_oval_ratio: float = 0.5  # a door block scaled unequally: its short way over its long way is at least this
     symbol_reach_mm: float = 100.0
     symbol_width_mm: tuple[float, float] = (400.0, 6000.0)
     symbol_arc_min_deg: float = 20.0

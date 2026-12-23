@@ -802,6 +802,21 @@ def _repair(
         return (outline[k] == markers[k].rect and wlo < lo - tol and hi < whi - tol
                 and all(abs(p - q) <= tol for p, q in zip(sides, _sides(w.rect().bounds, ax)[2:], strict=True)))
 
+    def sashes(k: int, j: int, axis: str) -> bool:
+        """Two outlines side by side at different depths of one wall, each its own half: the sashes of one slider."""
+        (a, b, c, d), (e, f, g, h) = (_sides(markers[i].rect, axis) for i in (k, j))
+        return (markers[k].kind == markers[j].kind and outline[k] == markers[k].rect and outline[j] == markers[j].rect
+                and min(b, f) - max(a, e) >= -tol and min(d, h) - max(c, g) <= tol
+                and not e <= (a + b) / 2 <= f and not a <= (e + f) / 2 <= b)
+
+    mates = {k: [j for j, v in on_wall if j != k and v is w and sashes(k, j, _geom(w)[0])] for k, w in on_wall}
+    # sash -> the other sash of its slider; three in a row say no such thing
+    pair = {k: js[0] for k, js in mates.items() if len(js) == 1 and k < js[0] and mates[js[0]] == [k]}
+    for k, j in pair.items():
+        outline[k] = box(*outline[k]).union(box(*outline[j])).bounds
+    out |= {*pair.values()}
+    on_wall = [(k, w) for k, w in on_wall if k not in out]
+
     for k, w in sorted(on_wall, key=lambda i: (not drawn_across(i), -round(reach(i), 6), markers[i[0]].kind != "door", i[0])):
         ax, c, wlo, whi = _geom(w)
         a, b = _sides(outline[k], ax)[:2]
@@ -823,7 +838,12 @@ def _repair(
         built = [place(k, ax, lo, hi, *_faces_of(w))]
         taken.append((ax, c, lo, hi, k))
         at = f"at {lo:g}..{hi:g} ({hi - lo:g} mm)"
-        if outline[k] != markers[k].rect:
+        if k in pair:
+            note("opening_marker_without_gap",
+                 f"{_name(markers[k])} and {_name(markers[pair[k]])} lie side by side at different depths on a wall that runs "
+                 f"through, read as the two sashes of one {markers[k].kind}; the opening was cut into that wall {at}",
+                 built, [k, pair[k]], [w])
+        elif outline[k] != markers[k].rect:
             note("opening_marker_outside_wall", f"{beside(k)}, {at}", built, [k], [w])
         else:
             note("opening_marker_without_gap",

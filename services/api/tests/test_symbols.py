@@ -109,6 +109,25 @@ def _glazing(lo, hi):
     return lambda pen: pen.line((lo, 0, lo, 200), (hi, 0, hi, 200), (lo, 70, hi, 70), (lo, 130, hi, 130))
 
 
+def _wide(x, r, turn):
+    """A door that opens past a quarter turn, with its leaf where it stands."""
+    t = math.radians(turn)
+    return lambda pen: (pen.arc(x, 200, r, 0, turn), pen.line((x, 200, x + r * math.cos(t), 200 + r * math.sin(t))))
+
+
+def _oval(x, wide, deep):
+    """A door swing in a block scaled `wide` along the wall and `deep` into the room."""
+    def draw(pen):
+        def how(msp, at, turn, a):
+            b = msp.doc.blocks.new("LEAF")
+            b.add_arc((0, 0), 1, 0, 90)
+            b.add_line((0, 0), (0, 1))
+            msp.add_blockref("LEAF", at(x, 200), dxfattribs=a | {"xscale": wide, "yscale": deep, "rotation": turn})
+        pen._add(lambda msp, at, turn, a: how(msp, at, turn, a) if "LEAF" not in msp.doc.blocks else msp.add_blockref(
+            "LEAF", at(x, 200), dxfattribs=a | {"xscale": wide, "yscale": deep, "rotation": turn}))
+    return draw
+
+
 def _both(*draws):
     return lambda pen: [d(pen) for d in draws]
 
@@ -187,6 +206,26 @@ CASES = {
     "edges drawn on a window layer": (
         [(2000, 3200)], _on("WINDOW FRAME", lambda pen: pen.line((2000, 0, 3200, 0), (2000, 200, 3200, 200))),
         _low("window", 2000, 3200)),
+    "door folded back on the wall, in a gap": ([GAP], _wide(2000, 900, 180), _low("door", *GAP)),
+    "door folded back on a wall drawn through": ([], _wide(2000, 900, 180), _low("door", *GAP)),
+    "door open 120 degrees, in a gap": ([GAP], _wide(2000, 900, 120), _low("door", *GAP)),
+    "door open 120 degrees on a wall drawn through": ([], _wide(2000, 900, 120), _low("door", *GAP)),
+    "leaf of 1400 on a wall drawn through": ([], _swing(2000, 1400), _low("door", 2000, 3400)),
+    "small second leaf in a gap": ([(2000, 3200)], _both(_swing(2000, 900), _swing(3200, 300, -1)), _low("door", 2000, 3200)),
+    "small second leaf on a wall drawn through": ([], _both(_swing(2000, 900), _swing(3200, 300, -1)), _low("door", 2000, 3200)),
+    "door beside the small door of a cupboard": ([GAP], _both(_swing(2000, 900), _swing(3200, 300, -1)), _low("door", *GAP)),
+    "window with jambs that run past the wall": (
+        [], lambda pen: pen.line((2000, -100, 2000, 300), (3200, -100, 3200, 300), (2000, 70, 3200, 70), (2000, 130, 3200, 130)),
+        _low("window", 2000, 3200)),
+    "wide sliding door on a wall drawn through": (
+        [], _both(_sashes(2000, 4400), lambda pen: pen.line((2000, 0, 2000, 200), (4400, 0, 4400, 200))), _low("door", 2000, 4400)),
+    "door in its frame on a wall drawn through": (
+        [], _both(_swing(2050, 800), lambda pen: (pen.rect(2000, 0, 2050, 200), pen.rect(2850, 0, 2900, 200))), _low("door", *GAP)),
+    "door in a frame thinner than the wall drawn through": (
+        [], _both(_swing(2050, 800), lambda pen: (pen.rect(2000, 50, 2050, 150), pen.rect(2850, 50, 2900, 150))), _low("door", 2050, 2850)),
+    "door with its opening drawn as a rectangle": ([], _both(_swing(2000, 900), lambda pen: pen.rect(2000, 0, 2900, 200)), _low("door", *GAP)),
+    "door block scaled unequally": ([], _oval(2000, 900, 800), _low("door", *GAP)),
+    "narrow door block scaled unequally": ([], _oval(2000, 600, 900), _low("door", 2000, 2600)),
     "garage door in a gap": ([(2000, 4500)], _swing(2000, 2500), _low("door", 2000, 4500)),
     "swing in a gap with a wall against it": ([GAP], _both(_wall_on_the_gap, _swing(2000, 900)), _low("door", *GAP)),
     "swing up to a wall line across the gap": (
@@ -248,6 +287,18 @@ NOTHING = {
     "dimension in the wall": lambda pen: pen.line((3000, 100, 4200, 100), (3000, 60, 3000, 140), (4200, 60, 4200, 140)),
     "brickwork in the wall": lambda pen: pen.line((2000, 100, 4150, 100), *((x, 0, x, 200) for x in range(2000, 4151, 215))),
     "large swing on a wall drawn through": _swing(2000, 2500),
+    "small swing alone": _swing(2000, 300),
+    "half round table at the wall": lambda pen: (pen.arc(3000, 200, 600, 0, 180), pen.line((2400, 200, 3600, 200))),
+    "half round table with its middle drawn": lambda pen: (pen.arc(3000, 200, 600, 0, 180), pen.line((3000, 200, 3000, 800))),
+    "half round table of two halves": lambda pen: (
+        pen.arc(3000, 200, 600, 0, 180), pen.line((3000, 200, 2400, 200), (3000, 200, 3600, 200))),
+    "round table of three quarters": lambda pen: (pen.arc(3000, 200, 600, 90, 360), pen.line((3000, 200, 3000, 800))),
+    "desk with a wide arc": lambda pen: (pen.arc(3000, 200, 700, 0, 120), pen.line((3000, 200, 3700, 200), (3000, 200, 2650, 806))),
+    "shower tray away from the corner": lambda pen: (
+        pen.arc(3000, 200, 900, 0, 90), pen.line((3000, 200, 3900, 200), (3000, 200, 3000, 1100))),
+    "wardrobe with sliding doors": lambda pen: (pen.rect(2000, 200, 4400, 800), pen.rect(2000, 700, 3225, 740), pen.rect(3175, 740, 4400, 780)),
+    "radiator at the wall": lambda pen: (pen.rect(2000, 210, 4000, 250), pen.rect(2000, 250, 4000, 290)),
+    "lines across the wall that end unlike": lambda pen: pen.line((2000, -100, 2000, 300), (3200, -60, 3200, 260), (2000, 100, 3200, 100)),
     "swing between walls that pass each other": _facing(900),
     "a wall's end with nothing beside it": _stub,
     "a wall's end with one edge drawn on": _beside_stub((3000, 200, 3000, 1200)),
@@ -259,6 +310,26 @@ NOTHING = {
 def test_what_is_no_symbol_makes_no_opening(tmp_path, name, turn):
     p = _read(_house(tmp_path, NOTHING[name], turn=turn))
     assert _plan(p, turn) == [] and not _codes(p)["opening_from_symbol"]
+
+
+@turned
+def test_a_window_on_a_wall_drawn_through_stays_a_window(tmp_path, turn):
+    ends = lambda pen: pen.line((2000, 0, 2000, 200), (4400, 0, 4400, 200))
+    level = _both(ends, lambda pen: (pen.rect(2000, 80, 3200, 120), pen.rect(3200, 80, 4400, 120)))  # sashes at one depth
+    shower = _both(_glazing(3000, 3900), lambda pen: (pen.rect(3000, 0, 3900, 200), pen.arc(3000, 200, 900, 0, 90), pen.line((3000, 200, 3000, 1100))))
+    for draw, want in ((_on("A-GLAZ", _both(ends, _sashes(2000, 4400))), (2000, 4400)), (level, (2000, 4400)), (shower, (3000, 3900))):
+        assert _plan(_read(_house(tmp_path, draw, turn=turn)), turn) == _low("window", *want)
+
+
+@turned
+def test_two_sashes_on_an_opening_layer_make_one_opening_in_a_wall_drawn_through(tmp_path, turn):
+    for layer, kind in (("A-GLAZ", "window"), ("A-DOOR", "door")):
+        p = _read(_house(tmp_path, _on(layer, _sashes(2000, 4400)), turn=turn))
+        assert _plan(p, turn) == _low(kind, 2000, 4400) and _codes(p)["opening_marker_without_gap"]
+    # one outline over the other is no slider: only one of them can be, and the other is reported
+    over = _on("A-GLAZ", lambda pen: (pen.rect(2000, 50, 3200, 100), pen.rect(2300, 100, 3500, 150)))
+    p = _read(_house(tmp_path, over, turn=turn))
+    assert len(_plan(p, turn)) == 1 and _codes(p)["multiple_opening_markers"]
 
 
 @turned

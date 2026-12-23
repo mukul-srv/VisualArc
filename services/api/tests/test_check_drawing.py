@@ -1283,3 +1283,10 @@ def test_a_union_that_rounding_defeats_is_made_on_a_fine_grid(monkeypatch):
         return exact(shapes, grid_size=grid_size)
     monkeypatch.setattr(cd, "union_all", fails)
     assert cd.unary_union(Polygon([(x, 0), (x + 2, 0), (x + 2, 2), (x, 2)]) for x in (0, 1)).area == pytest.approx(6)
+
+
+def test_many_lines_on_one_spot_are_checked_in_time(read):
+    doc = _draw()
+    for k in range(600):  # thin boxes over each other, beside a wall
+        _pline(doc, _box(2050, 300 + k * .6, 2900, 330 + k * .6), "0", close=True)
+    assert read(doc).check.status != "not_checked"

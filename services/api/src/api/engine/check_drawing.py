@@ -12,7 +12,6 @@ import logging
 import math
 import re
 import time
-from bisect import bisect_left
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
@@ -22,8 +21,18 @@ from statistics import median
 import numpy as np
 from ezdxf import path as ezpath
 from ezdxf.tools.text import fast_plain_mtext
-from shapely import GEOSException, STRtree, union_all
-from shapely.geometry import LineString, MultiPoint, Point, Polygon
+from shapely import (
+    GEOSException,
+    STRtree,
+    box,
+    contains,
+    dwithin,
+    line_interpolate_point,
+    linestrings,
+    prepare,
+    union_all,
+)
+from shapely.geometry import LineString, MultiLineString, MultiPoint, Point, Polygon
 from shapely.ops import polygonize
 from shapely.prepared import prep
 
@@ -241,21 +250,39 @@ def _clusters(points: Sequence, reach: float) -> list[list[int]]:
     """Indexes of the geometries within `reach` of each other, chained; in input order."""
     if not points:
         return []
-    tree, seen, out = STRtree(points), set(), []
+    tree, seen, out = STRtree(points), np.zeros(len(points), dtype=bool), []
     for i in range(len(points)):
-        if i in seen:
+        if seen[i]:
             continue
-        seen.add(i)
+        seen[i] = True
         todo, group = [i], []
         while todo:
             j = todo.pop()
             group.append(j)
-            for n in tree.query(points[j], predicate="dwithin", distance=reach):
-                if int(n) not in seen:
-                    seen.add(int(n))
-                    todo.append(int(n))
+            near = _beside(tree, points[j], reach)
+            near = near[~seen[near]]  # before the distances: thousands of lines may lie on one spot
+            near = near[dwithin(tree.geometries[near], points[j], reach)]
+            seen[near] = True
+            todo += near.tolist()
         out.append(sorted(group))
     return out
+
+
+def _beside(tree: STRtree, g, reach: float) -> np.ndarray:
+    """Indexes of what may lie within `reach` of a geometry: the boxes around them do."""
+    x0, y0, x1, y1 = g.bounds
+    return tree.query(box(x0 - reach, y0 - reach, x1 + reach, y1 + reach))
+
+
+def _across(a: Pt, b: Pt, ends: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """`_rel` for both ends of many lines at once: (along, sideways), a row for each line."""
+    n = math.dist(a, b)
+    u, (x, y) = ((b[0] - a[0]) / n, (b[1] - a[1]) / n), np.moveaxis(ends - np.array(a), 2, 0)
+    return x * u[0] + y * u[1], y * u[0] - x * u[1]
+
+
+def _ends(segs: Sequence[_Seg]) -> np.ndarray:
+    return np.array([(s.a, s.b) for s in segs], dtype=float).reshape(-1, 2, 2)
 
 
 def _near(boxes: Sequence[tuple[float, float, float, float]], reach: float, size: float) -> list[list[int]]:
@@ -753,7 +780,7 @@ class _Run:
             return []
         lo, hi = self.s.tread_spacing_mm
         steps: set[int] = set()
-        tree = STRtree([LineString([s.a, s.b]) for s in segs])
+        tree, ends = STRtree([LineString([s.a, s.b]) for s in segs]), _ends(segs)
         for i, s in enumerate(segs):
             if i % self.c.tick_every == 0:
                 self.tick()
@@ -761,16 +788,23 @@ class _Run:
                 continue
             tol = self.s.block_rel_tolerance * lo
             row = {0.0: i}  # how far sideways: line
-            for n in tree.query(LineString([s.a, s.b]), predicate="dwithin", distance=self.c.treads_min * hi):
-                a, b = sorted((_rel(s.a, s.b, segs[n].a), _rel(s.a, s.b, segs[n].b)))
-                if n != i and abs(a[0]) <= tol and abs(b[0] - s.length) <= tol and abs(a[1] - b[1]) <= tol:
-                    row[(a[1] + b[1]) / 2] = int(n)
-            for step in (v for v in row if lo <= v <= hi):
-                found = [i]
-                while next_one := [n for v, n in row.items() if abs(v - len(found) * step) <= tol]:
-                    found.append(next_one[0])
-                if len(found) >= self.c.treads_min:
-                    steps.update(found)
+            near = _beside(tree, line := tree.geometries[i], self.c.treads_min * hi)
+            along, side = _across(s.a, s.b, ends[near])
+            ok = (near != i) & (abs(along.min(axis=1)) <= tol) & (abs(along.max(axis=1) - s.length) <= tol) & (abs(side[:, 0] - side[:, 1]) <= tol)
+            ok[ok] = dwithin(tree.geometries[near[ok]], line, self.c.treads_min * hi)
+            row.update(zip((side[ok].sum(axis=1) / 2).tolist(), near[ok].tolist(), strict=True))
+            lines, order = np.array(list(row.values())), np.argsort(at := np.array(list(row)))
+            step, at, found = at[(at >= lo) & (at <= hi)], at[order], []
+            while len(step):  # all steps at once: of the lines one step further, the first of the row
+                want = (len(found) + 1) * step
+                p, q = np.searchsorted(at, want - tol), np.searchsorted(at, want + tol, "right")
+                p += want - at[np.minimum(p, len(at) - 1)] > tol  # the sums above are rounded, the difference is not
+                q -= at[q - 1] - want > tol
+                step, p, q = step[go := q > p], p[go], q[go]
+                first = np.minimum.reduceat(np.append(order, len(at)), np.column_stack([p, q]).ravel())[::2] if len(p) else p
+                found = [*(f[go] for f in found), lines[first]]
+                if len(found) >= self.c.treads_min - 1:
+                    steps.update([i] * len(step), *(f.tolist() for f in found))
         return [segs[i] for i in sorted(steps)]
 
     # ---- 2. built but not drawn --------------------------------------------------------------------------------------
@@ -1616,6 +1650,9 @@ class _Run:
     def frame(self, lines: list[LineString], plan) -> bool:
         """Whether lines are the frame of the sheet: one closed rectangle, perhaps with a title table
         in it, well away from the plan on every side."""
+        (x0, y0, x1, y1), (a0, b0, a1, b1) = MultiLineString(lines).bounds, plan.bounds
+        if min(a0 - x0, b0 - y0, x1 - a1, y1 - b1) < self.c.lone_space_mm:
+            return False  # not well away on every side, whatever they close
         parts = list(polygonize(unary_union(lines)))
         around = next((p for p in parts if p.contains(plan)), None)
         if around is None or around.exterior.distance(plan) < self.c.lone_space_mm:
@@ -1664,7 +1701,7 @@ class _Run:
             if not free:
                 continue
             shapes = [LineString([s.a, s.b]) for s in free]
-            tree, ink = STRtree(shapes), unary_union(shapes)
+            tree, ink = STRtree(shapes), MultiLineString(shapes)
             found = [p for p in self.closed_shapes(segs, free) if self.solid_shape(p, "note" if any(
                 p.symmetric_difference(q).area <= (1 - self.c.solid_fill) * p.area for q in squares.values()) else kind, tree) and p.intersects(plan)]
             found += self.yard_spaces(ink, plan) + self.rings(ink, plan)
@@ -1704,7 +1741,7 @@ class _Run:
         out = [Polygon([s.a for s in g]) for g in whole.values() if len(g) > 2]
         out = [p for p in out if p.is_valid and p.area and large(p) and p.difference(self.built).area >= p.area / 2]
         thin = self.c.outline_tol_mm
-        lines = _thick(unary_union([LineString([s.a, s.b]) for s in free]), thin)
+        lines = _thick(MultiLineString([(s.a, s.b) for s in free]), thin)
         holes = [p for g in _polygons(unary_union([lines, self.built])) for r in g.interiors for p in _polygons(Polygon(r).buffer(thin, join_style="mitre"))]
         # the rest are rooms of the model
         ink, tree = lines.buffer(thin), STRtree(out)
@@ -1815,21 +1852,29 @@ class _Run:
 
             shapes = [p for p in self.closed_shapes(near, free) if zone.buffer(self.tol).intersection(p).area >= p.area / 2]
             for p in shapes:
-                a, b = _sides(p)
+                a, _ = _sides(p)
                 if a >= self.c.column_mm[0] and not sill(p.exterior.coords):
                     edge = p.exterior.buffer(self.c.outline_tol_mm)
                     out += [s for s in free if edge.covers(LineString([s.a, s.b]))]
             long = [s for s in free if s.length >= self.c.stub_wall_mm and not s.curved]
+            ends, layers = _ends(long), np.array([s.layer for s in long])
+            mids = np.array([_on(s.a, s.b, s.length / 2) for s in long]).reshape(-1, 2)
+            at = np.array([(w.to(s.a), w.to(s.b)) for s in long]).reshape(-1, 2, 2)
+            first, last, off = at[:, :, 0].min(axis=1), at[:, :, 0].max(axis=1), abs(at[:, :, 1]).min(axis=1)
+            prepare([zone, self.built])
             for i, s in enumerate(long):
-                for r in long[:i]:
-                    (a, va), (b, vb) = _rel(s.a, s.b, r.a), _rel(s.a, s.b, r.b)
-                    v, both = (va + vb) / 2, _overlap((0.0, s.length), (min(a, b), max(a, b)))
-                    if (r.layer == s.layer and abs(va - vb) <= self.c.parallel_ratio * abs(a - b) and self.c.leaf_max_mm <= abs(v) <= self.widest()
-                            and both >= self.c.stub_wall_mm and not sill([s.a, s.b, r.a, r.b])):
-                        middle = LineString([_on(s.a, s.b, s.length / 2), _on(r.a, r.b, r.length / 2)]).interpolate(0.5, normalized=True)
-                        if zone.contains(middle) and not self.built.contains(middle):
-                            out += [s, r]
-        return out
+                self.tick()
+                along, side = _across(s.a, s.b, ends[:i])
+                away, both = abs(side.sum(axis=1)) / 2, np.minimum(along.max(axis=1), s.length) - np.maximum(along.min(axis=1), 0.0)
+                pairs = (abs(side[:, 0] - side[:, 1]) <= self.c.parallel_ratio * abs(along[:, 0] - along[:, 1])) & (
+                    self.c.leaf_max_mm <= away) & (away <= self.widest()) & (both >= self.c.stub_wall_mm)
+                sills = (np.minimum(np.maximum(last[:i], last[i]), span[1]) - np.maximum(np.minimum(first[:i], first[i]), span[0])
+                         >= self.c.sill_share * (span[1] - span[0])) & (np.minimum(off[:i], off[i]) <= w.t / 2 + self.tol + self.c.leaf_max_mm)
+                pairs = np.flatnonzero(pairs & ~sills & (layers[:i] == s.layer))
+                middle = line_interpolate_point(linestrings(np.stack([np.broadcast_to(mids[i], (len(pairs), 2)), mids[pairs]], axis=1)), 0.5, normalized=True)
+                pairs = pairs[contains(zone, middle) & ~contains(self.built, middle)]
+                out += [long[n] for n in (i, *pairs)] if len(pairs) else []
+        return list({id(s): s for s in out}.values())
 
     def wall_like(self, segs: list[_Seg], kind: str) -> list[_Seg]:
         """Double lines as far apart as the faces of a wall. `kind`: on a layer for notes or furniture, where only a pair
@@ -1839,40 +1884,47 @@ class _Run:
         tree = STRtree(shapes)
         lo, hi = self.s.wall_thickness_min_mm - self.c.face_tol_mm, (self.widest() if drawn_on else self.s.wall_thickness_max_mm) + self.c.face_tol_mm
         double: dict[int, float] = {}
+        length: dict[int, float] = {}
         joined: set[int] = set()
         near_wall = prep(self.built.buffer(self.tol))
 
-        ends = np.array([(s.a, s.b) for s in segs], dtype=float).reshape(-1, 2, 2)
+        ends = _ends(segs)
         runs, curved = np.array([s.run for s in segs]), np.array([s.curved for s in segs])
 
-        def beside(i: int, reach: float) -> list[tuple[float, Span]]:
+        def beside(i: int, reach: float) -> tuple[np.ndarray, np.ndarray]:
             """The lines parallel to line i, some of them further than `reach`: (how far sideways, stretch of line i)."""
             s, near = segs[i], np.sort(tree.query(shapes[i].envelope.buffer(reach)))
-            u = (ends[i, 1] - ends[i, 0]) / s.length
-            x, y = np.moveaxis(ends[near] - ends[i, 0], 2, 0)
-            along, side = x * u[0] + y * u[1], y * u[0] - x * u[1]
+            along, side = _across(s.a, s.b, ends[near])
             lo, hi = np.maximum(along.min(axis=1), 0.0), np.minimum(along.max(axis=1), s.length)
             ratio = np.where(s.curved & curved[near], self.c.turned_ratio, self.c.parallel_ratio)
             ok = (runs[near] != s.run) & (hi > lo) & (abs(side[:, 0] - side[:, 1]) <= ratio * abs(along[:, 0] - along[:, 1]))
-            return [(v, (a, b)) for v, a, b in zip(side[ok].mean(axis=1).tolist(), lo[ok].tolist(), hi[ok].tolist(), strict=True)]
+            return side[ok].mean(axis=1), np.column_stack((lo[ok], hi[ok]))
 
+        for s in segs:
+            length[s.run] = length.get(s.run, 0.0) + s.length
+            if any(near_wall.intersects(Point(p)) for p in (s.a, s.b)):
+                joined.add(s.run)
+        least = {run: self.c.pair_min_mm if kind in ("thing", "own") or run not in joined else self.c.pair_joined_min_mm for run in length}
         for i, s in enumerate(segs):
             if i % self.c.tick_every == 0:
                 self.tick()
+            if length[s.run] < least[s.run] - self.tol:
+                continue  # too short, whatever runs beside it
             most = min(hi, self.widest() + self.c.face_tol_mm) if s.axis else hi  # further apart, they are two axes
-            pairs = [(v, p) for v, p in beside(i, hi) if lo <= abs(v) <= most]
-            if pairs:
+            far, spans = beside(i, hi)
+            ok = (lo <= abs(far)) & (abs(far) <= most)
+            far, spans = far[ok], spans[ok]
+            if len(far):
                 n = self.s.block_min_treads
-                offsets = sorted([v for v, _ in beside(i, n * max(abs(v) for v, _ in pairs))] + [0.0])
-                steps = [v for v, _ in pairs if self.evenly(offsets, v, n)]  # and every second or third of such lines
-                far, step = np.array([v for v, _ in pairs])[:, None], np.array(steps)
-                row = (abs(far - np.round(far / step) * step) <= self.c.face_tol_mm).any(axis=1)
-                pairs = [p for p, r in zip(pairs, row, strict=True) if not r]
-            double[s.run] = double.get(s.run, 0.0) + sum(b - a for a, b in _merge(p for _, p in pairs))
-            if any(near_wall.intersects(Point(p)) for p in (s.a, s.b)):
-                joined.add(s.run)
-        least = {run: self.c.pair_min_mm if kind in ("thing", "own") or run not in joined else self.c.pair_joined_min_mm for run in double}
-        long = [s for s in segs if double[s.run] >= least[s.run]]
+                offsets = np.sort(np.append(beside(i, n * abs(far).max())[0], 0.0))
+                on = self.evenly(offsets, far, n)
+                steps, rest = far[on], np.flatnonzero(~on)
+                for k in range(0, len(steps), 32):  # and every second or third of such lines; a few steps at a time settle most
+                    v, step = far[rest][:, None], steps[k:k + 32]
+                    rest = rest[~(abs(v - np.round(v / step) * step) <= self.c.face_tol_mm).any(axis=1)]
+                spans = spans[rest]
+            double[s.run] = double.get(s.run, 0.0) + sum(b - a for a, b in _merge(map(tuple, spans.tolist())))
+        long = [s for s in segs if double.get(s.run, 0.0) >= least[s.run]]
         if not drawn_on:
             return long
         lone = self.lone_spaces([s for s in long if s.run not in joined], hi)
@@ -1889,14 +1941,15 @@ class _Run:
         return [p for g in _polygons(lines) for h in g.interiors if not (p := Polygon(h)).intersects(plan)
                 and not p.buffer(half - self.c.lone_space_mm / 2).is_empty]
 
-    def evenly(self, offsets: list[float], step: float, count: int) -> bool:
-        """Whether lines this far apart (`offsets` in order) go on and on: treads, tiles or a hatch, not the two faces of a wall."""
-        total = 1
+    def evenly(self, offsets: np.ndarray, steps: np.ndarray, count: int) -> np.ndarray:
+        """Which of `steps` go on and on in `offsets` (in order): treads, tiles or a hatch, not the two faces of a wall."""
+        total, ends = np.ones(len(steps), dtype=int), np.append(offsets, np.inf)
         for way in (1, -1):
-            k = way
-            while total < count and (n := bisect_left(offsets, k * step - self.c.face_tol_mm)) < len(offsets) and (
-                    offsets[n] <= k * step + self.c.face_tol_mm):
-                total, k = total + 1, k + way
+            on = np.ones(len(steps), dtype=bool)
+            for k in range(1, count):
+                at = way * k * steps
+                on &= ends[np.searchsorted(offsets, at - self.c.face_tol_mm)] <= at + self.c.face_tol_mm
+                total += on
         return total >= count
 
 
