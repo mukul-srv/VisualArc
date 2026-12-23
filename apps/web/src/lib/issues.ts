@@ -224,6 +224,7 @@ const CATALOG: Record<string, Entry> = {
   roof_shape_fallback: { title: "Roof built flat", help: "The roof type was assumed (gable) but the outline is not a plain rectangle, or is square, so the roof is flat. Choose a roof type under Parameters to change it.", info: true },
   roof_type_unknown: { title: "No roof type", help: "Choose a building type or set the roof type under Parameters to get a roof.", info: true },
   roof_without_walls: { title: "Roof outline without walls", help: "There are no walls, so no roof was built (its height comes from the walls)." },
+  room_split_by_outlines: { title: "Open space split into rooms", help: "No wall parts these rooms, but the drawing outlines each of them, so the space was split along the edge they share. Draw a wall there if there is one." },
   room_has_obstruction: { title: "Free-standing wall inside a room", help: "A wall piece not joined to the room's walls stands inside it; its area is excluded from the room." },
   room_label_unplaced: { title: "Text outside any closed room", help: "These text labels lie in no closed room: the room outline may be open, or the text is outside the walls. The text is not used as a name." },
   room_name_ambiguous: { title: "Several labels in one room", help: "Every label that is a room's name was used, or else the first one (top to bottom, left to right). Remove the extras or map their layer to ignore." },

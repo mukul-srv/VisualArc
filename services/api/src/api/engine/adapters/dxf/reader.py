@@ -118,7 +118,7 @@ from api.engine.geometry2d.walls import (
 from api.engine.geometry3d.facade import build_facade
 from api.engine.geometry3d.roof_parts import build_roof_parts
 from api.engine.parameters import PARAMS
-from api.engine.perceive.complete import complete
+from api.engine.perceive.complete import complete, open_passages
 from api.engine.perceive.primitives import (
     _flatten,
     _poly,
@@ -1387,6 +1387,32 @@ def read_dxf(
         segs, healed = heal_gaps(segs, mks, settings)
         return segs, resolve_openings(segs, mks, settings, tuple(arc_centres)), [*iss, *turned, *healed]
 
+    on_walls, by_layer = {s.layer for s in segments}, {}
+    for e in entities:  # rooms may be outlined on a layer of their own
+        if e.dxftype() == "LWPOLYLINE" and not {e.dxf.layer, e.dxf.layer.upper()} & {*on_walls, *settings.ignore_layers} and _is_closed(e, settings.tolerance_mm):
+            pts = [mm(p) for p in _wcs_xy(e)]
+            if len(pts) > 3 and (shape := Polygon(pts)).is_valid:
+                by_layer.setdefault(e.dxf.layer, []).append(shape)
+    room_outlines = [v for v in by_layer.values() if len(v) > 1]
+
+    def close_rooms(ps, juncs, segs, found=None):
+        """(fills, virtual edges, their issues, the rooms with them, the rooms' issues): the gaps between wall ends closed,
+        but for those that cut a corridor. With `found` (the rooms the drawn walls close) none of those is changed; no
+        rooms = nothing to close."""
+        drawn, avoid, last = _drawn_lines(entities, mm, settings), [], math.inf
+        traced_, steps_ = [(s.start, s.end) for s in segs] if inferred_walls else (), [(s.start, s.end) for s in segs if s.step]
+        while True:
+            fills_, virt_, iss_ = complete(ps, juncs, settings, drawn, avoid)
+            if found is not None and not 0 < len(fills_) + len(virt_) < last:
+                return fills_, virt_, iss_, [], []
+            last = len(fills_) + len(virt_)
+            closed_, notes_ = find_rooms(ps, [*juncs, *fills_, *virt_], labels, settings, traced_, steps_, room_outlines)
+            wrong = [c for c in corridor_edges(closed_, virt_, drawn, settings) if c not in avoid]
+            wrong += wrongly_closed(found, closed_, settings) if found else []
+            if not wrong:
+                return fills_, virt_, iss_, closed_, notes_
+            avoid += wrong
+
     added: set[str] = set()  # the handles behind wall lines that were added for a symbol, not drawn
     if settings.read_symbols:  # read once without them: the walls and gaps the symbols are put on
         lost_symbols: list[SourceRef] = []
@@ -1400,7 +1426,8 @@ def read_dxf(
             read = {m.ref.entity_handle for m, _ in found}
             markers = [m for m in drawn_markers if m.ref.entity_handle not in read] + [m for m, _ in found]
             segments = drawn_segments + [s for _, own in found for s in own]
-            made = {id(o.marker) for o in resolve(segments, markers)[1].openings} if found else set()
+            read_once = resolve(segments, markers)[1] if found or len(firm) < len(markers) else first
+            made = {id(o.marker) for o in read_once.openings}
             if all(id(m) in made for m, _ in found):
                 break
             lost_symbols += [m.ref for m, _ in found if id(m) not in made]
@@ -1411,6 +1438,29 @@ def read_dxf(
             issues.append(Issue(code="opening_symbol_unplaced", severity="warning", sources=lost_symbols[:ref_cap],
                                 message=f"{len(lost_symbols)} door or window symbol(s) lie on a wall or gap where no opening "
                                 "fits (another wall or opening is there); none made from them"))
+        # a doorway beside a corner has one wall end, so it is no gap in a wall: it shows as two rooms with an open edge
+        # between them, once the rooms are closed
+        gaps, ps, juncs = [], read_once.walls, read_once.junctions
+        if ps and (inferred_walls or settings.close_rooms_when_none):
+            was = None if inferred_walls else find_rooms(ps, juncs, labels, settings, outlines=room_outlines)[0]
+            _, edges_, _, closed_, _ = close_rooms(ps, juncs, segments, was)
+            if was is None or len(closed_) > len(was):
+                gaps = open_passages(edges_, closed_, ps, lines, settings)
+        while gaps:  # one that does not fit stays an open edge
+            trial_ = [*segments, *(s for _, own, _ in gaps for s in own)], [*markers, *(m for m, _, _ in gaps)]
+            made = {id(o.marker) for o in resolve(*trial_)[1].openings}
+            if all(id(m) in made for m, _, _ in gaps):
+                segments, markers = trial_
+                break
+            gaps = [g for g in gaps if id(g[0]) in made]
+        for m, own, across in gaps:
+            added |= {s.handle for s in own if across}
+            x0, y0, x1, y1 = m.rect
+            issues.append(Issue(
+                code="unmarked_gap_bridged", severity="warning", sources=[m.ref],
+                message=f"unmarked gap {x0:g},{y0:g}..{x1:g},{y1:g} ({max(x1 - x0, y1 - y0):g} mm) between a wall end and a wall "
+                "bridged as an open passage (inferred, not drawn): two rooms meet there and no swing, leaf or glass is drawn in "
+                "it. Mark it on the door or window layer to say otherwise"))
 
     word = re.compile(r"\b(" + "|".join(map(re.escape, settings.room_words)) + r")\b", re.IGNORECASE)
     wanted = [x for x in labels if word.search(x.text)]
@@ -1502,13 +1552,7 @@ def read_dxf(
                                        "read as single-line walls (single_line_walls_used)"})
                   if i.code == "unmapped_layer" and i.sources and on[i.sources[0].layer] else i for i in issues]
     if inferred_walls:
-        drawn, avoid = _drawn_lines(entities, mm, settings), []
-        while True:
-            fills, virtual, completion_issues = complete(paired, pieces, settings, drawn, avoid)
-            closed, _ = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, [(s.start, s.end) for s in segments])
-            if not (cut := [c for c in corridor_edges(closed, virtual, drawn, settings) if c not in avoid]):
-                break
-            avoid += cut
+        fills, virtual, completion_issues, _, _ = close_rooms(paired, pieces, segments)
         pieces = [*pieces, *fills]
         issues += completion_issues
     for e in swings:
@@ -1713,22 +1757,11 @@ def read_dxf(
     outline = [*pieces, *virtual]
     steps = [(s.start, s.end) for s in segments if s.step]
     traced_lines = [(s.start, s.end) for s in segments] if inferred_walls else ()
-    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines, steps) if paired else ([], [])
+    found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines, steps, room_outlines) if paired else ([], [])
     if paired and not inferred_walls and settings.close_rooms_when_none:
         # drawn walls that leave rooms open: as for traced walls, join the open ends that nearly meet and close
         # the room outline over doorways (inferred, reported); kept only when it makes more rooms and leaves the others
-        drawn, avoid, last = _drawn_lines(entities, mm, settings), [], math.inf
-        while True:
-            fills, virtual, completion_issues = complete(paired, pieces, settings, drawn, avoid)
-            closed = []
-            if not 0 < len(fills) + len(virtual) < last:
-                break
-            last = len(fills) + len(virtual)
-            closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines, steps)
-            wrong = corridor_edges(closed, virtual, drawn, settings) + (wrongly_closed(found, closed, settings) if found else [])
-            if not wrong:
-                break
-            avoid += wrong
+        fills, virtual, completion_issues, closed, closed_issues = close_rooms(paired, pieces, segments, found)
         if len(closed) > len(found):
             before = f"only {len(found)} room(s)" if found else "no room"
             found, room_issues, outline = closed, closed_issues, [*pieces, *fills, *virtual]

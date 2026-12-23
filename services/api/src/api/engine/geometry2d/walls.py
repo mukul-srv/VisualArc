@@ -86,18 +86,13 @@ def rotate(p: Point2, angle: float) -> Point2:
 
 def skewed_groups(segments: list[Segment], settings: Settings) -> tuple[list[Segment], list[tuple[float, list[Segment]]]]:
     """Split off the wall lines that are neither horizontal nor vertical (within tolerance_mm) and group them
-    by direction: [(angle in radians, [segments])]. Angles are taken mod 180 deg; a group's angle is that of
+    by direction: [(angle in radians, [segments])]. Lines a few mm off their axis are a direction too: they keep
+    their measured ends, where the axis frame can only report them (as it does a single one, which has no partner). Angles are taken mod 180 deg; a group's angle is that of
     its longest line. Zero-length lines stay with the rest (pair_walls reports them)."""
-    tol, near = settings.tolerance_mm, math.radians(settings.diagonal_angle_tol_deg)
+    tol = settings.tolerance_mm
     ortho, skew = [], []
-
-    def off_axis(s: Segment) -> float:  # angle to the nearest axis: a drafting slip, not a diagonal, when tiny
-        a = abs(math.atan2(s.end[1] - s.start[1], s.end[0] - s.start[0])) % (math.pi / 2)
-        return min(a, math.pi / 2 - a)
-
     for s in segments:
-        if (math.dist(s.start, s.end) <= tol or _axial(s, tol) is not None or not settings.diagonal_walls
-                or off_axis(s) <= near):
+        if math.dist(s.start, s.end) <= tol or _axial(s, tol) is not None or not settings.diagonal_walls:
             ortho.append(s)
         else:
             skew.append(s)
@@ -112,6 +107,10 @@ def skewed_groups(segments: list[Segment], settings: Settings) -> tuple[list[Seg
             groups[-1].append(s)
         else:
             groups.append([s])
+    near = math.radians(settings.diagonal_angle_tol_deg)
+    alone = [g[0] for g in groups if len(g) == 1 and abs(math.remainder(theta(g[0]), math.pi / 2)) <= near]
+    ortho += alone
+    groups = [g for g in groups if g[0] not in alone]
     return ortho, [(theta(max(g, key=lambda s: math.dist(s.start, s.end))), g) for g in groups]
 
 

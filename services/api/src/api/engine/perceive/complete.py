@@ -6,7 +6,7 @@ import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 
-from shapely import STRtree
+from shapely import STRtree, set_precision
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
@@ -14,7 +14,7 @@ from api.engine.adapters.dxf.split import strip_floor_prefix
 from api.engine.canonical.model import Issue
 from api.engine.conventions import known_roles, layer_hint_role
 from api.engine.geometry2d.openings import Marker
-from api.engine.geometry2d.rooms import free_ends
+from api.engine.geometry2d.rooms import RoomPiece, free_ends
 from api.engine.geometry2d.walls import (
     JunctionPiece,
     PairedWall,
@@ -181,10 +181,13 @@ def windows(segments: list[Segment], settings: Settings, skip=(), only=None) -> 
                  for axis, lo, hi, c0, c1, s in found]
 
 
-def _span(w: PairedWall) -> tuple[int, float, float, float]:
-    """(axis index along the wall, centreline coordinate, lo, hi)."""
-    i = 0 if w.start[1] == w.end[1] else 1
-    return (i, w.start[1 - i], *sorted((w.start[i], w.end[i])))
+def _span(w: PairedWall, at: float | None = None) -> tuple[int, float, float, float]:
+    """(axis index along the wall, centreline coordinate, lo, hi); of a wall that leans, the coordinate at `at`."""
+    i = 0 if abs(w.end[1] - w.start[1]) <= abs(w.end[0] - w.start[0]) else 1
+    c = w.start[1 - i]
+    if at is not None and w.end[1 - i] != c:
+        c += (at - w.start[i]) * (w.end[1 - i] - c) / (w.end[i] - w.start[i])
+    return (i, c, *sorted((w.start[i], w.end[i])))
 
 
 def _strip(i: int, a: float, b: float, c: float, t: float) -> Polygon:
@@ -313,9 +316,12 @@ def complete(
 ) -> tuple[list[JunctionPiece], list[JunctionPiece], list[Issue]]:
     """(solid fills, virtual room edges, issues) for the open wall ends. The walls keep their measured lengths.
     Nothing is put where it reaches into `avoid`.
-    shortcut: axis-aligned walls only, add rotated frames when traced diagonal plans need it."""
+    A wall within diagonal_angle_tol_deg of an axis counts as on it, its place taken where the other wall meets it.
+    shortcut: other turned walls are left open, add rotated frames when traced diagonal plans need it."""
     tol, snap = settings.tolerance_mm, settings.complete_snap_mm
-    straight = [w for w in walls if w.start[0] == w.end[0] or w.start[1] == w.end[1]]
+    slope = math.tan(math.radians(settings.diagonal_angle_tol_deg))
+    lean = lambda w: min(d := (abs(w.end[0] - w.start[0]), abs(w.end[1] - w.start[1]))) / max(d)
+    straight = [w for w in walls if lean(w) <= slope]
     shapes = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
     tree, added = STRtree(shapes), []
     fills, virtual, joined, closed = [], [], [], []
@@ -324,13 +330,14 @@ def complete(
     for w, p in free:
         if w not in straight:
             continue
-        i, c, _, hi = _span(w)
-        end, out = p[i], 1 if p[i] == hi else -1
+        i, _, _, hi = _span(w)
+        c, end, out = p[1 - i], p[i], 1 if p[i] == hi else -1
         hits = []  # (gap to the near face, negative inside the target; how far the target falls short sideways, target)
         for t in straight:
             if t is w:
                 continue
-            j, tc, tlo, thi = _span(t)
+            j = _span(t)[0]
+            _, tc, tlo, thi = _span(t, c if j != i else end)
             if j != i:
                 gap, short = (tc - end) * out - t.thickness / 2, max(tlo - c, c - thi, 0.0) - w.thickness / 2
                 if gap + t.thickness > tol and short <= snap:
@@ -342,8 +349,9 @@ def complete(
         if not hits:
             continue
         gap, short, t = min(hits, key=lambda h: (max(h[0], 0.0), h[1]))
-        j, tc, tlo, thi = _span(t)
+        j = _span(t)[0]
         straight_on = j == i
+        _, tc, tlo, thi = _span(t, end if straight_on else c)
         ids = [w.id, t.id]
         if gap <= snap:
             far = end + out * (gap + (t.thickness if j != i else 0))
@@ -353,6 +361,8 @@ def complete(
                 shape = unary_union([shape, _strip(j, tip, c + (w.thickness / 2 if c < tip else -w.thickness / 2), tc, t.thickness)])
             near = [shapes[i] for i in tree.query(shape)] + [a for a in added if a.intersects(shape)]
             left = shape.difference(unary_union(near))
+            if lean(w) or lean(t):  # a corner float noise beside a turned wall's own makes later unions fail
+                left = set_precision(left, tol * 1000)
             for part in getattr(left, "geoms", [left]):
                 if isinstance(part, Polygon) and part.area > tol and not part.interiors and not barred(part):
                     # "gap": its own id says the fill bridges what was not drawn, unlike a measured corner
@@ -368,6 +378,10 @@ def complete(
                 shape = unary_union([_strip(i, end, end + out * (gap + t.thickness), c, w.thickness),
                                      _strip(j, tip, c + (w.thickness / 2 if c < tip else -w.thickness / 2), tc,
                                             t.thickness)])
+            elif lean(t) or lean(w):  # up to the leaning face itself: a level end would leave a sliver open there
+                shape = _strip(i, end - out * w.thickness * lean(w), end + out * (gap + t.thickness / 2), c, w.thickness).difference(
+                    unary_union([w.rect(), t.rect()]))
+                shape = max(getattr(shape, "geoms", [shape]), key=lambda g: g.area)
             virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}", _ring(shape), ids))
             closed.append((w, t))
     kept = _without_alcoves([*shapes, *added], virtual, settings) if virtual else []
@@ -395,3 +409,34 @@ def complete(
                 code=code, severity="warning", message=f"{len(found)} {what}",
                 sources=list(dict.fromkeys(s.ref for pair in found for x in pair for s in x.sources))[:cap]))
     return fills, virtual, issues
+
+
+def open_passages(edges: Sequence[JunctionPiece], rooms: Sequence[RoomPiece], walls: Sequence[PairedWall],
+                  drawn: Sequence[Segment], settings: Settings) -> list[tuple[Marker, list[Segment], bool]]:
+    """The virtual edges with a room on each side: (the open passage, the wall faces to add through it, whether they run
+    across the wall that ends there, so that their thickness is assumed). At most one line may be drawn along the gap (the
+    edge of the floor, a closet front): two are a wall or glass. A line drawn there is the passage's source, else the wall."""
+    slack, out = settings.role_face_tolerance_mm, []
+    lo, hi = settings.bridged_opening_width_mm
+    spaces, by_id = [(r.id, Polygon(r.polygon, r.holes)) for r in rooms], {w.id: w for w in walls}
+    for v in edges:
+        shape, w = Polygon(v.polygon), by_id[v.wall_ids[0]]
+        x0, y0, x1, y1 = shape.bounds
+        # the gap runs along the axis on which the edge is not as thick as its wall
+        i = 0 if abs((y1 - y0) - w.thickness) <= abs((x1 - x0) - w.thickness) else 1
+        (a, b), (c0, c1) = ((x0, x1), (y0, y1)) if i == 0 else ((y0, y1), (x0, x1))
+        if shape.symmetric_difference(box(x0, y0, x1, y1)).area > slack * shape.length or not lo <= b - a <= hi:
+            continue
+        beside = [{n for n, g in spaces if g.intersects(Point(*((a + b) / 2, c)[:: 1 - 2 * i]))}
+                  for c in (c0 - 2 * slack, c1 + 2 * slack)]
+        along = [s for s in drawn if all(c0 - slack <= p[1 - i] <= c1 + slack for p in (s.start, s.end))
+                 and min(b, max(s.start[i], s.end[i])) - max(a, min(s.start[i], s.end[i])) > slack]
+        at = [s.start[1 - i] for s in along]
+        if not all(beside) or beside[0] == beside[1] or at and max(at) - min(at) > slack:
+            continue
+        if any(shape.intersection(box(*m.rect)).area > slack * shape.length for m, _, _ in out):  # two walls end at one gap
+            continue
+        ref = along[0].ref if along else w.sources[0].ref
+        faces = [Segment(ref.entity_handle, ref.layer, *((s, c)[:: 1 - 2 * i] for s in (a, b))) for c in (c0, c1)]
+        out.append((Marker("opening", ref, (x0, y0, x1, y1), inferred=True, placed=True), faces, bool(along) or _span(w)[0] != i))
+    return out
