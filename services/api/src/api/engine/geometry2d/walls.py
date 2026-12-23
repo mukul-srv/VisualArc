@@ -1125,7 +1125,7 @@ def find_junctions(
                 if _min_side(part) <= thk_max + tol and not part.interiors:
                     small.append(part)
                 # a line that ends loose in it may be the broken outline of a closet: no outline of walls alone then
-                elif solid and _min_side(part) <= 2 * thk_max and not loose.intersects(f.buffer(-tol * 1000)):
+                elif solid and _min_side(part) <= 2 * thk_max and not loose.dwithin(part, tol * 1000):
                     big += _without_holes(part)
                 elif not over.buffer(-sliver).is_empty:
                     wide.append(part)

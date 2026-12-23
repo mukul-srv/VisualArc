@@ -225,7 +225,9 @@ def _partition(layer):
     return draw
 
 
-@pytest.mark.parametrize("other, sure", [("WALLS", True), ("WALLS-INT", True), ("WALLS-DEMO", False), ("WANDSCHRANK", False),
+@pytest.mark.parametrize("other, sure", [("WALLS", True), ("WALLS-INT", True), ("EXTERNAL WALLS", True),
+                                         ("INNENWÄNDE", True), ("HOUSE$0$WALLS", True), ("PAREDES EXTERNAS", True), ("WALL 200MM", True),
+                                         ("СТЕНЫ НАРУЖНЫЕ", True), ("HOUSE$0$WALLS-DEMO", False), ("WALLS-DEMO", False), ("WANDSCHRANK", False),
                                          ("НАСТЕННЫЕ СВЕТИЛЬНИКИ", False)])
 def test_a_layer_name_that_says_more_than_wall_is_asked_about(tmp_path, other, sure):
     p = read_dxf(_house(tmp_path, _partition(other)), **H)
@@ -239,6 +241,33 @@ def test_a_cupboard_on_a_layer_named_like_a_wall_does_not_replace_the_walls(tmp_
         msp.add_lwpolyline([(1000, 200), (3800, 200), (3800, 650), (1000, 650)], close=True, dxfattribs={"layer": "WANDSCHRANK"})
     p = read_dxf(_house(tmp_path, cupboard, layer="PLAN"), **H)
     assert len(p.buildings[0].floors[0].rooms) == 1 and p.check.status == "to_check"
+
+
+@pytest.mark.parametrize("tick", [0, 40, 120])
+def test_a_loose_line_far_from_a_thick_corner_does_not_leave_it_open(tmp_path, tick):
+    doc = ezdxf.readfile(_house(tmp_path, lambda msp: None))
+    msp = doc.modelspace()
+    msp.delete_entity([e for e in msp.query("LWPOLYLINE")][1])
+    msp.add_lwpolyline([(1000, 300), (7700, 300), (7700, 4700), (300, 4700), (300, 1000), (1000, 1000)], close=True,
+                       dxfattribs={"layer": "WALLS"})
+    if tick:
+        msp.add_line((3000, 0), (3000, tick), dxfattribs={"layer": "WALLS"})
+    doc.saveas(tmp_path / "corner.dxf")
+    p = read_dxf(tmp_path / "corner.dxf", **H)
+    assert len(p.buildings[0].floors[0].rooms) == 1 and p.check.status == "checked"
+
+
+def test_a_ring_around_the_plot_does_not_join_walls_that_do_not_close(tmp_path):
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 5000), (0, 0), (8000, 0), (8000, 5000), (7800, 5000), (7800, 200), (200, 200), (200, 5000)], close=True,
+                       dxfattribs={"layer": "WALLS"})
+    for m in (4000, 4200):
+        msp.add_lwpolyline([(-m, -m), (8000 + m, -m), (8000 + m, 5000 + m), (-m, 5000 + m)], close=True, dxfattribs={"layer": "PLOT"})
+    doc.saveas(tmp_path / "plot.dxf")
+    walls = read_dxf(tmp_path / "plot.dxf", **H).buildings[0].floors[0].walls
+    assert len(walls) == 3 and all(0 <= x <= 8000 for w in walls for x in (w.centreline.start[0], w.centreline.end[0]))
 
 
 def test_a_room_name_that_wraps_in_its_column_names_the_room_it_stands_in(tmp_path):

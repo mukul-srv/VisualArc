@@ -183,7 +183,10 @@ class CheckThresholds:
     )
     # Words that may stand beside the word for wall in the name of a layer that holds walls, and how many letters may follow it.
     wall_layer_words: tuple[str, ...] = (
-        "AR", "ARCH", "ARQ", "EXT", "INT", "EXTR", "INTR", "EXTERIOR", "INTERIOR", "OUTER", "INNER", "NEW", "FULL", "MAIN")
+        "AR", "ARCH", "ARQ", "EXT", "INT", "EXTR", "INTR", "EXTERIOR", "INTERIOR", "OUTER", "INNER", "NEW", "FULL", "MAIN",
+        "EXTERNAL", "INTERNAL", "PARTITION", "PARTITIONS", "GF", "FF", "MM", "CM", "AUSSEN", "INNEN",
+        "EXTERIORES", "INTERIORES", "EXTERNA", "EXTERNAS", "EXTERNO", "EXTERNOS", "INTERNA", "INTERNAS", "INTERNO", "INTERNOS",
+        "НАРУЖНЫЕ", "НАРУЖНАЯ", "ВНУТРЕННИЕ", "ВНУТРЕННЯЯ")
     word_ending: int = 2
     letter_ratio: float = 0.7  # width of a letter to its height, to find the middle of a label
     machine_tag_pattern: str = r"^@\w+="  # written by a CAD tool for itself, not for a reader of the plan
