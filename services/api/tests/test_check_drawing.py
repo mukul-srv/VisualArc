@@ -502,6 +502,36 @@ def test_a_door_that_opens_another_way_is_found(read, alter, code):
     assert _near(read(doc, alter=alter), code, 4050, 2450)
 
 
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize("layer", ["A-DOOR", "0"])
+@pytest.mark.parametrize("turn", [120, 180])
+def test_a_door_that_stands_open_past_a_right_angle_is_read(read, turn, layer, mirrored):
+    doc = _hung(_draw(), turn=turn, layer=layer)
+    doc.modelspace().delete_entity(doc.modelspace().query("LWPOLYLINE[layer=='A-DOOR']").first)  # only its arc and leaf
+    if mirrored:
+        for e in doc.modelspace().query("LINE LWPOLYLINE ARC TEXT"):
+            e.transform(Matrix44.scale(-1, 1, 1))
+    p = read(doc)
+    door = next(o for o in _floor(p).openings if o.kind == "door")
+    assert door.swing and p.check.findings == [] and p.check.status == "checked"
+    way = "-x" if door.swing.opens_toward == "+x" else "+x"
+    assert "door_swing_differs" in _codes(read(doc, alter=_swing(opens_toward=way)))
+    assert "door_swing_differs" in _codes(read(doc, alter=_swing(hinge="end" if door.swing.hinge == "start" else "start")))
+
+
+@pytest.mark.parametrize("wide, checks", [(900, True), (600, False)])
+def test_the_hinge_of_a_double_door_is_at_its_wider_leaf(read, wide, checks):
+    doc = _hung(_draw(door=(2000, 3200)), leaf=wide)
+    less, at = 1200 - wide, {"layer": "A-DOOR"}
+    doc.modelspace().add_line((4100, 3200), (4100 + less, 3200), dxfattribs=at)
+    doc.modelspace().add_arc((4100, 3200), less, 270, 0, dxfattribs=at)
+    p = read(doc)
+    door = next(o for o in _floor(p).openings if o.kind == "door")
+    assert door.swing.hinge == "start" and p.check.findings == [] and p.check.status == "checked"
+    assert ("door_swing_differs" in _codes(read(doc, alter=_swing(hinge="end")))) == checks  # equal leaves: either end is right
+    assert read(doc, alter=_with(lambda o: {"swing": None})).check.findings == []
+
+
 @pytest.mark.parametrize("arc", [
     {"turn": 45, "layer": "0"}, {"turn": 60, "layer": "DR"}, {"turn": 110, "layer": "0"}, {"ellipse": True, "layer": "0"},
     {"leaf": 390, "layer": "XYZ"}])

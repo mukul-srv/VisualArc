@@ -95,6 +95,7 @@ class _Seg:
 class _Swing:
     centre: Pt
     ends: tuple[Pt, Pt]
+    mid: Pt  # half way its turn: on the side the door opens to, also when the leaf turns back to the wall
     radius: float
     kind: str | None  # what its layer or block says
     ref: SourceRef
@@ -154,9 +155,10 @@ class _Symbol:
     at: Pt
     refs: tuple[SourceRef, ...]
     swing: bool = False
-    # per place: its hinge along the wall (nan for a double door), the side it opens to
+    # per place: its hinge along the wall (of a double door the wider leaf's, nan if they are alike), the side it opens to
     leaves: tuple[tuple[float, float], ...] = ()
     unsure: bool = False  # in a corner, and nothing says in which of the two walls
+    pair: bool = False  # two leaves
     panel: bool = False  # one thin panel on a layer that says nothing, as wide as a garage door
 
 
@@ -592,13 +594,14 @@ class _Run:
         turn = (e.dxf.end_angle - e.dxf.start_angle if true else math.degrees(e.dxf.end_param - e.dxf.start_param)) % 360
         centre = self.mm(e.ocs().to_wcs(e.dxf.center) if true else e.dxf.center)
         ends = self.mm(e.start_point), self.mm(e.end_point)
+        mid = self.mm(next(iter(e.vertices([e.dxf.start_angle + turn / 2 if true else e.dxf.start_param + math.radians(turn / 2)]))))
         r = math.dist(centre, ends[0])
         (lo, hi), (small, large) = self.s.block_swing_span_deg, self.c.swing_radius_mm
         usual = circular and lo <= turn <= hi and small <= r <= large
         (lo, hi), (small, large) = self.c.loose_swing_span_deg, self.c.loose_swing_radius_mm
         kind = self.role(layer) or d.group_kind.get(group)
         if usual or lo <= turn <= hi and small <= r <= large and kind != "wall":
-            d.swings.append(_Swing(centre, ends, r, kind if kind != "wall" else None, ref, group, not usual))
+            d.swings.append(_Swing(centre, ends, mid, r, kind if kind != "wall" else None, ref, group, not usual))
         self.path(d, e, layer, ref, group, to=d.arcs if usual else None)
 
     def dimension(self, d: _Drawing, e, ref) -> None:
@@ -1096,6 +1099,7 @@ class _Run:
     def swing_symbols(self) -> list[_Symbol]:
         out, used = [], set()
         reads = []
+        self.turned_leaves: set[int] = set()  # the lines of leaves that stand open past a right angle or short of it
         self.d.swings = [s for s in self.d.swings if not s.loose or self.has_leaf(s)]
         for s in self.d.swings:
             self.tick()
@@ -1129,9 +1133,12 @@ class _Run:
                     p, q = pair
                     span = (min(p[1][0], q[1][0]), max(p[1][1], q[1][1]))
                     w = self.walls[p[0]]
-                    sides = [w.to(next(e for e in x.ends if e != y[2]))[1] - w.to(x.centre)[1] for x, y in ((s, p), (other, q))]
+                    sides = [w.to(x.mid)[1] - w.to(x.centre)[1] for x in (s, other)]
+                    wide = max((s, other), key=lambda x: x.radius)
+                    uneven = abs(s.radius - other.radius) > self.c.opening_tol_mm  # else the model may name either end
+                    self.turned_leaves |= {id(g) for x, y in ((s, p), (other, q)) if x.loose for g in self.leaf(x, y[2])}
                     out.append(_Symbol("window" if s.kind == other.kind == "window" and self.pane(p[0], span) else "door", ((p[0], span),), w.at(sum(span) / 2), (s.ref, other.ref), True,
-                                       ((math.nan, sides[0]),) if sides[0] * sides[1] > 0 else ()))
+                                       ((w.to(wide.centre)[0] if uneven else math.nan, sides[0]),) if sides[0] * sides[1] > 0 else (), pair=True))
                     break
             if i in used:
                 continue
@@ -1139,8 +1146,9 @@ class _Run:
             if reads[i]:
                 leaves = []
                 for n, _, end in reads[i]:
-                    free = next(e for e in s.ends if e != end)
-                    leaves.append((self.walls[n].to(s.centre)[0], self.walls[n].to(free)[1] - self.walls[n].to(s.centre)[1]))
+                    leaves.append((self.walls[n].to(s.centre)[0], self.walls[n].to(s.mid)[1] - self.walls[n].to(s.centre)[1]))
+                    if s.loose:
+                        self.turned_leaves |= {id(g) for g in self.leaf(s, end)}
                 out.append(_Symbol("window" if s.kind == "window" and self.pane(*reads[i][0][:2]) else "door", tuple((p[0], p[1]) for p in reads[i]),
                                    self.walls[reads[i][0][0]].at(sum(reads[i][0][1]) / 2), (s.ref,), True, tuple(leaves), len(leaves) > 1))
             elif s.loose and any(math.dist(s.centre, self.walls[n].at(sum(p) / 2)) <= s.radius for n, p, _ in self.openings):
@@ -1162,12 +1170,14 @@ class _Run:
 
     def has_leaf(self, s: _Swing) -> bool:
         """Whether an unusual arc starts at a wall and a leaf that is no wall line runs from its centre to its other end."""
-        gap, reach = self.c.symbol_gap_mm, self.c.swing_reach_ratio * self.t + self.tol
-        if not len(self.wall_tree.query(Point(s.centre), predicate="dwithin", distance=reach)):
-            return False
-        return any(self.role(g.layer) != "wall" and any(
-            math.dist(p, s.centre) <= gap and math.dist(q, e) <= gap for p, q in ((g.a, g.b), (g.b, g.a)) for e in s.ends)
-            for g in self.leaf_lines(s))
+        reach = self.c.swing_reach_ratio * self.t + self.tol
+        return bool(len(self.wall_tree.query(Point(s.centre), predicate="dwithin", distance=reach)) and self.leaf(s))
+
+    def leaf(self, s: _Swing, shut: Pt | None = None) -> list[_Seg]:
+        """The lines from the centre of an arc to an end of it, but not to the end `shut` where the door closes."""
+        gap = self.c.symbol_gap_mm
+        return [g for g in self.leaf_lines(s) if self.role(g.layer) != "wall" and any(
+            math.dist(p, s.centre) <= gap and math.dist(q, e) <= gap for p, q in ((g.a, g.b), (g.b, g.a)) for e in s.ends if e != shut)]
 
     def own_frame(self, s: _Swing, w: _Wall, span: Span) -> bool:
         """Whether the block of a door draws a frame in this wall: lines in it that run past both ends of the leaf."""
@@ -1202,6 +1212,8 @@ class _Run:
         by_kind: dict[str, list[_Seg]] = {}
         inner: list[_Seg] = []
         for s in self.d.segs:
+            if id(s) in self.turned_leaves:
+                continue  # it may lie along the wall beside its door, and is no opening there
             role = self.role(s.layer)
             kind = role if role in ("door", "window", "either") else self.d.group_kind.get(s.group)
             if kind in ("door", "window", "either"):
@@ -1460,7 +1472,7 @@ class _Run:
             if o.kind == "door" and s.leaves and not by & {"kind", "swing"}:
                 hinge, side = s.leaves[s.places.index((w, p))]
                 if o.swing is None:
-                    if not math.isnan(hinge):
+                    if not s.pair:
                         unhung.append((at, s.refs))
                 elif not self.hung_as(o, w, span, hinge, side):
                     self.add("door_swing_differs", "This door opens another way in the drawing than in the model.", at, s.refs)
@@ -1868,8 +1880,9 @@ class _Run:
         out, ink = {r for r in self.slid if r.entity_handle in self.matched}, _grouped((*self.d.segs, *self.d.arcs), lambda s: s.ref)
         for s in self.d.swings:
             if s.ref.entity_handle in self.matched:
-                out |= {s.ref} | {g.ref for g in self.leaf_lines(s) if self.role(g.layer) in ("door", "either")
-                        and _short(MultiPoint([q for x in ink[g.ref] for q in (x.a, x.b)])) <= self.c.leaf_max_mm}
+                own = [*(g for g in self.leaf_lines(s) if self.role(g.layer) in ("door", "either")), *(self.leaf(s) if s.loose else ())]
+                out |= {s.ref} | {g.ref for g in own
+                        if _short(MultiPoint([q for x in ink[g.ref] for q in (x.a, x.b)])) <= self.c.leaf_max_mm}
         return out
 
     def opening_zone(self, w: _Wall, span: Span, kind: str) -> Polygon:
