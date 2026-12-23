@@ -61,7 +61,7 @@ test("it is decor that comes and goes with the roof", () => {
   const root = new THREE.Group();
   const g = buildRoofDecor([at(floor({ house_style: "indian", roofs: [roof("flat")] }), 0, "a")], "a", "#fff")!;
   root.add(g);
-  expect(roofs(root)).toHaveLength(3); // pipes, tank, its stand
+  expect(roofs(root)).toHaveLength(4); // pipes, tank, its lid and outlet, its stand
   setRoofVisible(root, false);
   g.children.forEach((m) => expect([m.visible, m.userData.decor]).toEqual([false, true]));
   const b = new THREE.Box3().setFromObject(g);

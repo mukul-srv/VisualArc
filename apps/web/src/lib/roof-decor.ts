@@ -153,7 +153,7 @@ export function buildRoofDecor(levels: Level[], id: string | null, colour: strin
   if (!level) return null;
   const pipes = pipesOf(levels).get(level)!, water = tankOf(levels);
   const P = (p: Pt, z: number) => new THREE.Vector3(p[0] / 1000, z / 1000, -p[1] / 1000);
-  const metal: THREE.BufferGeometry[] = [], tank: THREE.BufferGeometry[] = [], stand: THREE.BufferGeometry[] = [];
+  const metal: THREE.BufferGeometry[] = [], tank: THREE.BufferGeometry[] = [], stand: THREE.BufferGeometry[] = [], lid: THREE.BufferGeometry[] = [];
   const box = (into: THREE.BufferGeometry[], p: Pt, out: Pt, [w, d, h]: number[], z: number) => { // w along the wall, d out of it
     const c = P(p, z + h / 2);
     into.push(new THREE.BoxGeometry(w / 1000, h / 1000, d / 1000).rotateY(Math.atan2(out[1], out[0]) + Math.PI / 2).translate(c.x, c.y, c.z).toNonIndexed());
@@ -175,7 +175,7 @@ export function buildRoofDecor(levels: Level[], id: string | null, colour: strin
       metal.push(g.translate(c.x, c.y, c.z).toNonIndexed());
       if (i + 2 < path.length) metal.push(new THREE.SphereGeometry(PIPE.r / 1000, 16, 10).translate(q.x, q.y, q.z).toNonIndexed());
     });
-    if (p.inlet === "hopper") box(metal, along(p.at, p.out, -10), p.out, [220, 170, 200], p.z1 - 20);
+    if (p.inlet === "hopper") box(metal, along(p.at, p.out, -38), p.out, [220, 225, 200], p.z1 - 20); // its back is on the wall
     const span = p.z1 - p.z0 - 500, n = Math.max(1, Math.round(span / 1500));
     for (let k = 0; k <= n; k++) { // brackets: a collar and a foot on the wall
       const z = p.z0 + 330 + (span * k) / n, c = P(p.at, z);
@@ -195,8 +195,17 @@ export function buildRoofDecor(levels: Level[], id: string | null, colour: strin
       const z = (body * k) / ribs, w = body / ribs;
       pts.push([r * 0.97, z + w * 0.15], [r, z + w * 0.3], [r, z + w * 0.7], [r * 0.97, z + w * 0.85]);
     }
-    pts.push([r * 0.97, body], [r * 0.86, body + t.h * 0.07], [r * 0.6, body + t.h * 0.13], [r * 0.3, body + t.h * 0.15], [r * 0.3, body + t.h * 0.2], [r * 0.26, body + t.h * 0.22], [0, body + t.h * 0.22]);
-    tank.push(new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000)), 40).translate(c.x, c.y, c.z).toNonIndexed());
+    pts.push([r * 0.97, body], [r * 0.86, body + t.h * 0.07], [r * 0.6, body + t.h * 0.13], [r * 0.3, body + t.h * 0.15], [0, body + t.h * 0.15]);
+    const lathe = (into: THREE.BufferGeometry[], line: [number, number][]) => into.push(new THREE.LatheGeometry(line.map(([x, y]) => new THREE.Vector2(x / 1000, y / 1000)), 40).translate(c.x, c.y, c.z).toNonIndexed());
+    lathe(tank, pts);
+    const top = body + t.h * 0.145;
+    lathe(lid, [[r * 0.33, top], [r * 0.33, top + 55], [r * 0.29, top + 75], [0, top + 80]]);
+    // the outlet: a stub out of the foot of the tank and a drop to the deck
+    const px = r + 70, tube = (len: number) => new THREE.CylinderGeometry(0.025, 0.025, len / 1000, 12);
+    if (t.stand > 200) {
+      const out = P([t.at[0] + px - 60, t.at[1]], foot + 120), drop = P([t.at[0] + px, t.at[1]], t.z + (t.stand + 120) / 2);
+      lid.push(tube(120).rotateZ(Math.PI / 2).translate(out.x, out.y, out.z).toNonIndexed(), tube(t.stand + 170).translate(drop.x, drop.y + 0.025, drop.z).toNonIndexed());
+    }
   }
   const group = new THREE.Group();
   group.name = "staged-roof";
@@ -212,6 +221,7 @@ export function buildRoofDecor(levels: Level[], id: string | null, colour: strin
   };
   make(metal, { color: colour, roughness: 0.45 });
   make(tank, { color: "#eef0ee", roughness: 0.5 });
+  make(lid, { color: "#3b3f42", roughness: 0.55 });
   make(stand, { color: "#cfc9bd", roughness: 0.9 });
   return group.children.length ? group : null;
 }
