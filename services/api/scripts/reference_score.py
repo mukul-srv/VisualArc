@@ -3,11 +3,13 @@
 The answers (`fixtures/local/reference/*.json`, never committed) were read from pictures of the drawings, not from the
 engine's output, so they can say the engine is wrong. An opening is found when a model opening lies on it; its kind and
 width are then compared. A room is found when its point lies in a model room that holds no other room's point. What the
-model has and the answers do not is listed as extra. `--base` is an earlier `--out`: exit 1 if any drawing got worse."""
+model has and the answers do not is listed as extra. `--base` is an earlier `--out`: exit 1 if any drawing got worse.
+A drawing that differs from its answers while its model says "checked" always fails the run."""
 
 import argparse
 import json
 import math
+from collections import Counter
 from pathlib import Path
 
 from shapely.geometry import Point, Polygon
@@ -62,7 +64,9 @@ def score(answer: dict, path: Path) -> dict:
              if "width" not in wanted[n][0] or abs(wanted[n][0]["width"] * k - openings[j][3]) <= WIDTH_MM}
     inside = [[n for n, p in points.items() if r.covers(p)] for r in rooms]
     short = lambda names: sorted(n.split("@")[0] for n in names)
+    checks = [p.check for _, p in built if p.check]
     return {
+        "status": [c.status for c in checks], "findings": Counter(f.code for c in checks for f in c.findings),
         "openings": len(wanted), "found": len(match), "kind": len(kind), "width": len(width),
         "extra": len(openings) - len(match), "room_points": len(points),
         "rooms": sum(len(i) == 1 for i in inside), "extra_rooms": sum(not i for i in inside),
@@ -76,6 +80,10 @@ def score(answer: dict, path: Path) -> dict:
     }
 
 
+def differs(r: dict) -> bool:
+    return any(r[key] for key in ("missing", "wrong_kind", "wrong_width", "extra_at", "missing_rooms", "merged_rooms", "extra_rooms"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("names", nargs="*")
@@ -84,14 +92,17 @@ def main() -> int:
     ap.add_argument("--base", type=Path)
     a = ap.parse_args()
     base = json.loads(a.base.read_text("utf-8")) if a.base else {}
-    out, worse = {}, []
+    out, worse, lies = {}, [], []
     for f in sorted((a.fixtures / "local" / "reference").glob("*.json")):
         if a.names and not any(n in f.stem for n in a.names):
             continue
         answer = json.loads(f.read_text("utf-8"))
         r = out[f.stem] = score(answer, a.fixtures / answer["file"])
         print(f"{f.stem[:40]:40} openings {r['found']}/{r['openings']} kind {r['kind']} width {r['width']} extra {r['extra']}"
-              f" | rooms {r['rooms']}/{r['room_points']} extra {r['extra_rooms']} {r['blocking'] or ''}", flush=True)
+              f" | rooms {r['rooms']}/{r['room_points']} extra {r['extra_rooms']} {r['blocking'] or ''}"
+              f" | {', '.join(r['status']) or 'no check'} {dict(r['findings']) or ''}", flush=True)
+        if differs(r) and "checked" in r["status"]:
+            lies.append(f.stem)
         for key in ("missing", "wrong_kind", "wrong_width", "extra_at", "missing_rooms", "merged_rooms"):
             if r[key]:
                 print(f"    {key}: {r[key]}")
@@ -102,7 +113,9 @@ def main() -> int:
         a.out.write_text(json.dumps(out, indent=1), "utf-8")
     print("total", {key: sum(r[key] for r in out.values()) for key in ("openings", *GOOD[:3], "extra", "room_points", "rooms", "extra_rooms")})
     print("\n".join(["WORSE", *worse]) if worse else "nothing worse" if base else "")
-    return bool(worse)
+    if lies:
+        print("CHECKED BUT DIFFERENT FROM THE ANSWERS", *lies, sep="\n")
+    return bool(worse or lies)
 
 
 if __name__ == "__main__":
