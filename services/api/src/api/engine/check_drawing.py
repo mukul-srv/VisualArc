@@ -2365,8 +2365,10 @@ _METRIC = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\s*$", re.IGNORECASE)
 
 
 def _joined(text: str) -> str:
-    """The text without the separators of thousands."""
-    return _THOUSANDS.sub(lambda m: re.sub(r"\D", "", m[0]), text)
+    """The text without the separators of thousands. Long runs of spaces and digits are cut short (no length has 15
+    digits): the patterns below would try every way to split them, for minutes."""
+    text = _THOUSANDS.sub(lambda m: re.sub(r"\D", "", m[0]), text)
+    return re.sub(r"\d{16,}", lambda m: m[0][:15], re.sub(r"\s{3,}", "  ", text))
 
 
 def _stated(text: str) -> tuple[float, float | None] | None:

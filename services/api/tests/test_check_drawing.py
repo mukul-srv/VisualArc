@@ -1044,6 +1044,13 @@ def test_feet_and_inches_are_not_thousands(text, value):
     assert cd._stated(text) == value
 
 
+@pytest.mark.parametrize("text", [" " * 5000 + "x", "1" + " " * 5000 + "x", "1" * 5000 + "/", "1" * 5000 + "/2\"", "1" * 5000 + " x 3 m", "1 " * 2500])
+def test_a_text_of_endless_spaces_or_digits_is_read_at_once(text):
+    start = time.perf_counter()
+    cd._stated(text), cd._numbers(text)
+    assert time.perf_counter() - start < 1  # 400 spaces took 38 s; 5000 digits are more than int() takes
+
+
 @pytest.mark.parametrize("layer", ["A-CASEMENT", "LIGHTWELL", "SITE-HOUSE", "A-GRID-BLOCK", "PISOTON", "LIGHT-PARTN", "SHEETROCK", "TILED-BLOCKWORK"])
 def test_a_short_harmless_word_is_a_whole_word(read, layer):
     doc = _draw()
