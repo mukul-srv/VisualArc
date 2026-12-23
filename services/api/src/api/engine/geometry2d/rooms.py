@@ -9,13 +9,20 @@ Openings do not split walls, so doors and windows never open a room.
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import combinations, pairwise
 
 from shapely import STRtree, union_all
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 from api.engine.canonical.model import Issue, Point2, SourceRef
-from api.engine.geometry2d.walls import JunctionPiece, PairedWall, _ring, normal
+from api.engine.geometry2d.walls import (
+    JunctionPiece,
+    PairedWall,
+    Segment,
+    _ring,
+    normal,
+)
 from api.engine.settings import CHECK, DEFAULTS, Settings
 
 _OPENING_WORDS = re.compile(r"\b(door|doors|window|windows|sliding|dr|wd)\b", re.IGNORECASE)
@@ -246,6 +253,38 @@ def find_rooms(
             message=f"no label inside {', '.join(unnamed)}; numbered names assumed",
         ))
     return rooms, issues
+
+
+def _longest(shape) -> LineString:
+    """The longest straight run in what two outlines share."""
+    lines = [g for g in getattr(shape, "geoms", [shape]) if g.geom_type == "LineString"]
+    return max((LineString(c) for g in lines for c in pairwise(g.coords)), key=lambda s: s.length, default=LineString())
+
+
+def corridor_edges(closed: Sequence[RoomPiece], edges: Sequence[JunctionPiece], drawn: Sequence[Segment], settings: Settings) -> list[Polygon]:
+    """The virtual edges that cut a corridor in two: as wide as the long space behind them, where a doorway is narrower,
+    with nothing drawn in them. Two rooms that each have a name, and one too small for a room, stay parted."""
+    slack, deep, out = settings.role_face_tolerance_mm, settings.bridged_opening_width_mm[0], []
+    wide = settings.wall_thickness_min_mm / 2
+    rooms = [(r, Polygon(r.polygon, r.holes)) for r in closed]
+    for shape in (Polygon(e.polygon) for e in edges):
+        beside = [(r, p, _longest(p.intersection(shape.exterior))) for r, p in rooms if p.distance(shape) <= slack]
+        for (r, p, a), (other, q, b) in combinations([x for x in beside if x[2].length > settings.wall_thickness_max_mm], 2):
+            x0, y0, x1, y1 = a.union(b).bounds  # one edge can close a second gap round a corner: only the part between the two
+            gap, tall = box(x0, y0, x1, y1), a.bounds[3] - a.bounds[1] > a.bounds[2] - a.bounds[0]
+            # a wall can lean a few mm into the gap; a doorway has more wall than that past each end
+            inner = box(x0 + slack, y0 + wide, x1 - slack, y1 - wide) if tall else box(x0 + wide, y0 + slack, x1 - wide, y1 - slack)
+            if (r.name_from_label and other.name_from_label or min(p.area, q.area) < settings.room_seed_area_m2[0] * 1e6
+                    or gap.buffer(-slack).is_empty or gap.difference(shape).area > slack * gap.length
+                    or any(LineString([s.start, s.end]).intersection(inner).length > slack for s in drawn)):
+                continue
+            long = y1 - y0 if tall else x1 - x0
+            sides = ((box(x1, y0 - wide, x1 + deep, y1 + wide), box(x0 - deep, y0 - wide, x0, y1 + wide)) if tall
+                     else (box(x0 - wide, y1, x1 + wide, y1 + deep), box(x0 - wide, y0 - deep, x1 + wide, y0)))
+            if any(long >= deep and room.area >= settings.room_corridor_ratio * long**2 and abs(room.intersection(side).area - long * deep) <= wide * deep / 2
+                   for room in (p, q) for side in sides):
+                out.append(gap.buffer(-slack))
+    return out
 
 
 def wrongly_closed(found: Sequence[RoomPiece], closed: Sequence[RoomPiece], settings: Settings) -> list[Polygon]:

@@ -3,7 +3,8 @@
 import ezdxf
 
 from api.engine.adapters.dxf.reader import read_dxf
-from api.engine.geometry2d.walls import Segment, pair_walls
+from api.engine.geometry2d.rooms import RoomPiece, corridor_edges
+from api.engine.geometry2d.walls import JunctionPiece, Segment, pair_walls
 from api.engine.perceive.complete import complete
 from api.engine.settings import DEFAULTS
 
@@ -116,3 +117,19 @@ def test_a_closed_room_is_split_only_where_it_holds_a_name_for_each_part(tmp_pat
 def test_an_open_space_that_nothing_names_is_not_closed_beside_closed_rooms(tmp_path):
     rooms, codes = _half_open(tmp_path, ("Living", (1000, 4000)))
     assert [n for n, _ in rooms] == ["Living"] and "room_closed_over_gaps" not in codes
+
+
+def test_a_corridor_that_bends_is_not_cut_where_a_wall_ends_beside_it(tmp_path):
+    room, side = (300, 1300, 6000, 1400), (6000, 1300, 6100, 5700)
+    assert len(_plan(tmp_path, *SHELL[:3], (7700, 1300, 8000, 5700), room, side).rooms) == 2  # the gap is as wide as the hall
+    assert len(_plan(tmp_path, *SHELL[:3], (7700, 1300, 8000, 5700), room, (6000, 1100, 6100, 5700)).rooms) == 3  # a doorway is narrower
+
+
+def test_a_corridor_is_found_when_its_wall_leans_and_one_edge_closes_two_gaps():
+    hall = RoomPiece("a", "Room 1", False, [(0, 0), (3000, 0), (3000, 1050), (0, 1025)], [], 3.1e6, [])
+    lobby = RoomPiece("b", "Room 2", False, [(3200, -4000), (4400, -4000), (4400, 1060), (3200, 1052)], [], 6e6, [])
+    porch = RoomPiece("c", "Room 3", False, [(1000, 1200), (3300, 1200), (3300, 3200), (1000, 3200)], [], 4.6e6, [])
+    edge = JunctionPiece("e", [(3000, 0), (3200, 0), (3200, 1060), (3400, 1060), (3400, 1200), (3000, 1200)], [])
+    assert [c.bounds for c in corridor_edges([hall, lobby, porch], [edge], [], DEFAULTS)] == [(3001, 1, 3199, 1051)]
+    line = Segment("1", "DOORS", (3100, 0), (3100, 1050))
+    assert corridor_edges([hall, lobby, porch], [edge], [line], DEFAULTS) == []  # a drawn leaf or sill keeps them parted
