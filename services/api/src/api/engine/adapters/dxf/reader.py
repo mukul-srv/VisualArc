@@ -19,7 +19,7 @@ from pathlib import Path
 import ezdxf
 from ezdxf import bbox as ezbbox
 from ezdxf import units
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.arcs import (
@@ -1449,11 +1449,16 @@ def read_dxf(
                 gaps = open_passages(edges_, closed_, ps, lines, settings)
         while gaps:  # one that does not fit stays an open edge
             trial_ = [*segments, *(s for _, own, _ in gaps for s in own)], [*markers, *(m for m, _, _ in gaps)]
-            made = {id(o.marker) for o in resolve(*trial_)[1].openings}
-            if all(id(m) in made for m, _, _ in gaps):
+            got_ = [o.marker for o in resolve(*trial_)[1].openings]
+            made = {id(m) for m in got_}
+            fits = [g for g in gaps if id(g[0]) in made]
+            lost_ = [box(*o.marker.rect) for o in read_once.openings if o.marker not in got_]
+            if fits and lost_:  # nor may one take the place of a door or window
+                fits.remove(min(fits, key=lambda g: box(*g[0].rect).distance(lost_[0])))
+            if len(fits) == len(gaps):
                 segments, markers = trial_
                 break
-            gaps = [g for g in gaps if id(g[0]) in made]
+            gaps = fits
         for m, own, across in gaps:
             added |= {s.handle for s in own if across}
             x0, y0, x1, y1 = m.rect
