@@ -7,7 +7,12 @@ from itertools import pairwise
 
 import pytest
 
-from api.engine.geometry2d.walls import Segment, drawn_outlines, pair_walls
+from api.engine.geometry2d.walls import (
+    Segment,
+    _loose_boxes,
+    drawn_outlines,
+    pair_walls,
+)
 from api.engine.settings import DEFAULTS
 
 
@@ -82,3 +87,12 @@ def test_a_square_block_left_with_two_sides_keeps_its_size():
     walls, _ = pair_walls([bottom, right], settings)
     assert [w.rect().bounds for w in walls] == [(0, 0, 300, 300)]
     assert not pair_walls([bottom, right], DEFAULTS)[0]  # two loose lines are no wall
+
+
+def test_a_wall_redrawn_a_hair_off_is_searched_once():
+    # 4 loose lines per copy, 0.04 mm apart: every mix of sides used to be its own rectangle (copies to the 4th power)
+    lines = [replace(s, handle=f"L{k}-{n}") for k in range(5) for n, s in enumerate(
+        _box("", 100 + k * .04, 100 + k * .04, 3100 + k * .04, 300 + k * .04))]
+    assert len(_loose_boxes(lines, DEFAULTS)) == 1
+    found = drawn_outlines(lines)
+    assert len(found) == 20 and len({o for _, o in found}) == 1  # each copy belongs to the one outline

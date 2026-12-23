@@ -1,14 +1,18 @@
 """Single-line walls (read only when the double-line walls leave rooms open) and the unit suggestion."""
 
 import sys
+import time
 from itertools import pairwise
 from pathlib import Path
 
 import ezdxf
 import pytest
+from shapely.geometry import LineString
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.edits import EditsRequest
+from api.engine.geometry2d.singles import _once
+from api.engine.geometry2d.walls import Segment
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -179,3 +183,12 @@ def test_a_wall_of_exactly_the_shortest_length_is_kept_whatever_the_rounding(tmp
         return draw
     assert len(_twice(tmp_path, nook(8999.9999999)).rooms) == 3
     assert len(_twice(tmp_path, nook(8999)).rooms) == 2
+
+
+def test_many_single_lines_are_checked_for_copies_in_good_time():
+    lines = [Segment(str(n), "0", (n % 50 * 1000.0, n // 50 * 1000.0), (n % 50 * 1000.0 + 900, n // 50 * 1000.0))
+             for n in range(3000)]
+    began = time.perf_counter()
+    kept, covers = _once([(s, "h", LineString([s.start, s.end])) for s in [*lines, *lines[:10]]], 1.0)
+    assert time.perf_counter() - began < 5  # every line against every other took half a minute
+    assert len(kept) == 3000 and sum(len(c) for c in covers.values()) == 10

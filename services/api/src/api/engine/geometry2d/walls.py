@@ -167,22 +167,27 @@ def _loose_boxes(lines: list[Segment], settings: Settings) -> list[tuple[set[str
     """Rectangles drawn as four separate lines that share their corners, one wall thickness wide."""
     tol = settings.diagonal_tol_mm
     at = lambda p: (round(p[0] / tol), round(p[1] / tol))
-    ends: dict[tuple, list[tuple[Segment, Point2]]] = {}
+    copies: dict[frozenset, list[Segment]] = {}  # a line redrawn in one place is searched once: the copies multiply
     for s in lines:
-        ends.setdefault(at(s.start), []).append((s, s.end))
-        ends.setdefault(at(s.end), []).append((s, s.start))
-    out = []
-    for a in lines:
-        length = math.dist(a.start, a.end)
-        for (c, p), (d, q) in ((x, y) for x in ends[at(a.start)] for y in ends[at(a.end)]):
-            width = math.dist(a.start, p)
+        copies.setdefault(frozenset((at(s.start), at(s.end))), []).append(s)
+    ends: dict[tuple, list[tuple[frozenset, Point2]]] = {}
+    firsts = {key: min(own, key=lambda s: sorted((s.start, s.end))) for key, own in copies.items()}
+    for key, s in firsts.items():
+        ends.setdefault(at(s.start), []).append((key, s.end))
+        ends.setdefault(at(s.end), []).append((key, s.start))
+    out: dict[frozenset, tuple[set[str], Polygon]] = {}
+    for a, line in firsts.items():
+        length = math.dist(line.start, line.end)
+        for (c, p), (d, q) in ((x, y) for x in ends[at(line.start)] for y in ends[at(line.end)]):
+            width = math.dist(line.start, p)
             if (a in (c, d) or not settings.wall_thickness_min_mm - tol <= width <= min(length, settings.wall_thickness_max_mm) + tol
-                    or abs(math.dist(p, q) - length) > tol or abs(math.dist(a.start, q) - math.hypot(length, width)) > tol
-                    or abs(math.dist(a.end, p) - math.hypot(length, width)) > tol):
+                    or abs(math.dist(p, q) - length) > tol or abs(math.dist(line.start, q) - math.hypot(length, width)) > tol
+                    or abs(math.dist(line.end, p) - math.hypot(length, width)) > tol):
                 continue
-            out += [({s.handle for s in (a, b, c, d)}, Polygon([a.start, a.end, q, p]))
-                    for b, far in ends[at(p)] if at(far) == at(q) and b not in (a, c, d)]
-    return out
+            b = frozenset((at(p), at(q)))
+            if b in copies and b not in (a, c, d) and (sides := frozenset((a, b, c, d))) not in out:
+                out[sides] = {s.handle for side in sides for s in copies[side]}, Polygon([line.start, line.end, q, p])
+    return list(out.values())
 
 
 def drawn_outlines(segments: list[Segment], settings: Settings = DEFAULTS) -> frozenset[tuple[str, str]]:
