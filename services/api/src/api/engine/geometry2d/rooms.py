@@ -19,6 +19,7 @@ from api.engine.geometry2d.walls import JunctionPiece, PairedWall, _ring, normal
 from api.engine.settings import DEFAULTS, Settings
 
 _OPENING_WORDS = re.compile(r"\b(door|doors|window|windows|sliding|dr|wd)\b", re.IGNORECASE)
+_WORD = re.compile(r"[^\W\d_]{3}")  # a name, not a size or an area
 
 
 @dataclass(frozen=True)
@@ -238,3 +239,18 @@ def find_rooms(
             message=f"no label inside {', '.join(unnamed)}; numbered names assumed",
         ))
     return rooms, issues
+
+
+def wrongly_closed(found: Sequence[RoomPiece], closed: Sequence[RoomPiece], settings: Settings) -> list[Polygon]:
+    """Where closing more rooms must not reach, given the rooms the drawn walls close: a room that was changed (split is
+    right only where it holds a name for every part), and a new room that nothing names (a passage, a porch)."""
+    slack, out = settings.role_face_tolerance_mm, []
+    was, now = ([Polygon(r.polygon, r.holes) for r in rs] for rs in (found, closed))
+    for r, p in zip(found, was, strict=True):
+        parts = [q for q in now if q.intersection(p).area > slack * p.length]
+        same = len(parts) == 1 and parts[0].symmetric_difference(p).area <= slack * p.length
+        if not same and not 1 < len(parts) <= sum(bool(_WORD.search(x.text)) for x in r.labels):
+            out.append(p.buffer(-slack))
+    new = [q for r, q in zip(closed, now, strict=True) if not r.name_from_label
+           and all(q.intersection(p).area <= slack * p.length for p in was)]
+    return out + [q.buffer(slack) for q in new]

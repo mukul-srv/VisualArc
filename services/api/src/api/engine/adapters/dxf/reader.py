@@ -98,7 +98,7 @@ from api.engine.geometry2d.openings import (
 from api.engine.geometry2d.role import resolve_roles
 from api.engine.geometry2d.roof_style import flat_roof_label
 from api.engine.geometry2d.roofs import drawn_outline, plan_roofs, wall_outlines
-from api.engine.geometry2d.rooms import Label, find_rooms
+from api.engine.geometry2d.rooms import Label, find_rooms, wrongly_closed
 from api.engine.geometry2d.singles import single_line_walls
 from api.engine.geometry2d.stairs import Arrow, Outline, find_flights
 from api.engine.geometry2d.stairwell import stairwell_holes
@@ -1697,18 +1697,28 @@ def read_dxf(
     steps = [(s.start, s.end) for s in segments if s.step]
     traced_lines = [(s.start, s.end) for s in segments] if inferred_walls else ()
     found, room_issues = find_rooms(paired, outline, labels, settings, traced_lines, steps) if paired else ([], [])
-    if paired and not found and not inferred_walls and settings.close_rooms_when_none:
-        # drawn walls that close no room at all: as for traced walls, join the open ends that nearly meet and close
-        # the room outline over doorways (inferred, reported); kept only when it makes a room
-        fills, virtual, completion_issues = complete(paired, pieces, settings, _drawn_lines(entities, mm, settings))
-        closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines, steps)
-        if closed:
+    if paired and not inferred_walls and settings.close_rooms_when_none:
+        # drawn walls that leave rooms open: as for traced walls, join the open ends that nearly meet and close
+        # the room outline over doorways (inferred, reported); kept only when it makes more rooms and leaves the others
+        drawn, avoid, last = _drawn_lines(entities, mm, settings), [], math.inf
+        while True:
+            fills, virtual, completion_issues = complete(paired, pieces, settings, drawn, avoid)
+            closed = []
+            if not 0 < len(fills) + len(virtual) < last:
+                break
+            last = len(fills) + len(virtual)
+            closed, closed_issues = find_rooms(paired, [*pieces, *fills, *virtual], labels, settings, traced_lines, steps)
+            if not found or not (wrong := wrongly_closed(found, closed, settings)):
+                break
+            avoid += wrong
+        if len(closed) > len(found):
+            before = f"only {len(found)} room(s)" if found else "no room"
             found, room_issues, outline = closed, closed_issues, [*pieces, *fills, *virtual]
             pieces = [*pieces, *fills]
             issues += completion_issues
             issues.append(Issue(
                 code="room_closed_over_gaps", severity="warning",
-                message=f"the drawn walls close no room, so {len(closed)} room(s) were closed by joining wall ends "
+                message=f"the drawn walls close {before}, so {len(closed)} room(s) were closed by joining wall ends "
                 f"within {settings.complete_snap_mm:g} mm and outlining openings of up to "
                 f"{settings.complete_virtual_max_mm:g} mm, or wider where window or door lines span them "
                 "(inferred, not drawn)"))

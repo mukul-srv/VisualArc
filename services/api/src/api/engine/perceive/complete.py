@@ -278,15 +278,18 @@ def _without_alcoves(solid: list[Polygon], virtual: list[JunctionPiece], setting
 
 
 def complete(
-    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings, drawn: Sequence[Segment] = ()
+    walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings, drawn: Sequence[Segment] = (),
+    avoid: Sequence[Polygon] = (),
 ) -> tuple[list[JunctionPiece], list[JunctionPiece], list[Issue]]:
     """(solid fills, virtual room edges, issues) for the open wall ends. The walls keep their measured lengths.
+    Nothing is put where it reaches into `avoid`.
     shortcut: axis-aligned walls only, add rotated frames when traced diagonal plans need it."""
     tol, snap = settings.tolerance_mm, settings.complete_snap_mm
     straight = [w for w in walls if w.start[0] == w.end[0] or w.start[1] == w.end[1]]
     shapes = [w.rect() for w in walls] + [Polygon(j.polygon) for j in pieces]
     tree, added = STRtree(shapes), []
     fills, virtual, joined, closed = [], [], [], []
+    barred = lambda shape: any(a.intersection(shape).area > tol for a in avoid)
     free = free_ends(walls, pieces, settings)
     for w, p in free:
         if w not in straight:
@@ -321,7 +324,7 @@ def complete(
             near = [shapes[i] for i in tree.query(shape)] + [a for a in added if a.intersects(shape)]
             left = shape.difference(unary_union(near))
             for part in getattr(left, "geoms", [left]):
-                if isinstance(part, Polygon) and part.area > tol and not part.interiors:
+                if isinstance(part, Polygon) and part.area > tol and not part.interiors and not barred(part):
                     # "gap": its own id says the fill bridges what was not drawn, unlike a measured corner
                     fills.append(JunctionPiece(f"junction-gap-{len(fills) + 1:03d}", _ring(part), ids))
                     joined.append((w, t))
@@ -338,9 +341,12 @@ def complete(
             virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}", _ring(shape), ids))
             closed.append((w, t))
     kept = _without_alcoves([*shapes, *added], virtual, settings) if virtual else []
+    kept = [v for v in kept if not barred(Polygon(v.polygon))]
     closed = [pair for pair, v in zip(closed, virtual, strict=True) if v in kept]
     virtual = kept
     for shape, w in _closet_fronts(free, [*shapes, *added], settings):
+        if barred(shape):
+            continue
         virtual.append(JunctionPiece(f"virtual-{len(virtual) + 1:03d}", _ring(shape), [w.id]))
         closed.append((w,))
     issues = []
