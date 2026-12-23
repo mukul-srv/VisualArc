@@ -49,7 +49,7 @@ test("a part's height and projection come from its mesh, also on a turned wall",
   expect(facadeSize(plinth)).toEqual({ height: expect.closeTo(0.45, 6) });
 });
 
-test("with a texture source the skin shows render and the plinth stone; null style takes them off; no source changes nothing", () => {
+test("with a texture source the skin shows render and the plinth concrete; null style takes them off; no source changes nothing", () => {
   const set = (id: string) => ({ map: new THREE.Texture(), normalMap: new THREE.Texture(), roughnessMap: new THREE.Texture(), id });
   const used: string[] = [];
   const tex = (def: { id: string }) => (used.push(def.id), set(def.id));
@@ -59,7 +59,7 @@ test("with a texture source the skin shows render and the plinth stone; null sty
   paintFacade(g, "warm");
   expect((skin.material as THREE.MeshStandardMaterial).map).toBeNull();
   paintFacade(g, "warm", tex);
-  expect(new Set(used)).toEqual(new Set(["plaster", "stone"]));
+  expect(new Set(used)).toEqual(new Set(["plaster", "concrete"]));
   expect((skin.material as THREE.MeshStandardMaterial).map).not.toBeNull();
   expect((plinth.material as THREE.MeshStandardMaterial).normalMap).not.toBeNull();
   expect((sill.material as THREE.MeshStandardMaterial).map).toBeNull(); // dressings stay plain

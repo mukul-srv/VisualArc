@@ -16,6 +16,7 @@ export function textureCache(load: (url: string) => THREE.Texture = (u) => new T
     t.name = `${def.id}/${name}`; // tells two finishes apart in the bake's scene key
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(1 / def.tile_m, 1 / def.tile_m);
+    t.anisotropy = 8; // roofs and floors are seen at a low angle: without it their courses turn to moire
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };

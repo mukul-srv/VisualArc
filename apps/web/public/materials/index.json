@@ -16,7 +16,8 @@
       "slab",
       "floor_boundary",
       "column"
-    ]
+    ],
+    "mean": "#b8b8b8"
   },
   {
     "id": "plaster",
@@ -70,11 +71,11 @@
   {
     "id": "roof-tile",
     "label": "Roof tiles",
-    "tile_m": 2.9,
+    "tile_m": 2.4,
     "suits": [
       "roof"
     ],
-    "mean": "#a96d52"
+    "mean": "#b37253"
   },
   {
     "id": "metal",
@@ -155,16 +156,16 @@
     "suits": [
       "roof"
     ],
-    "mean": "#b0b0af"
+    "mean": "#b2b2b2"
   },
   {
     "id": "roof-shingle",
     "label": "Shingles",
-    "tile_m": 2.25,
+    "tile_m": 2.0,
     "suits": [
       "roof"
     ],
-    "mean": "#aeaeae"
+    "mean": "#a6a6a6"
   },
   {
     "id": "roof-metal",

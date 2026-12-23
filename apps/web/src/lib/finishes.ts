@@ -19,21 +19,21 @@ export const STYLES: Record<StyleId, Style> = {
     floor: { living: "wood-floor-oak", dining: "wood-floor-oak", study: "wood-floor-oak", bedroom: "carpet", hall: "marble", kitchen: "travertine", bath: "tile-white", store: "concrete" },
     wall: { material: "plaster", tint: "#f6ecdd", exterior: "#e0cfb8" }, trim: "#f4efe6", ceiling: "#f4f0e8",
     // clay tiles, white-painted fascia, painted-wood soffit, render and stone coping
-    roof: { roof_flat: "#b5ada0", roof_fascia: "#f1ece2", roof_soffit: "#e4dccd", roof_gutter: "#6b7480", roof_gable_wall: "#e0cfb8", roof_parapet: "#e0cfb8", roof_coping: "#d6cfc2", roof_post: "#4d5560", roof_handrail: "#3d444c", roof_baluster: "#6b737c", roof_cabin: "#e0cfb8", roof_cabin_roof: "#d6cdbd", roof_cabin_door: "#7a5a40" },
+    roof: { roof_flat: "#b5ada0", roof_fascia: "#f1ece2", roof_soffit: "#e4dccd", roof_gutter: "#e9e1d4", roof_gable_wall: "#e0cfb8", roof_parapet: "#e0cfb8", roof_coping: "#d6cfc2", roof_post: "#4d5560", roof_handrail: "#3d444c", roof_baluster: "#6b737c", roof_cabin: "#e0cfb8", roof_cabin_roof: "#d6cdbd", roof_cabin_door: "#7a5a40" },
   },
   light: {
     label: "Light",
     floor: { living: "travertine", dining: "travertine", study: "travertine", bedroom: "carpet", hall: "marble", kitchen: "tile-white", bath: "marble", store: "concrete" },
     wall: { material: "plaster", tint: "#ffffff" }, trim: "#ffffff", ceiling: "#fbfbf9",
     // pale zinc sheet
-    roof: { roof_flat: "#c4c1ba", roof_fascia: "#ffffff", roof_soffit: "#f3f1ec", roof_gutter: "#9aa1a8", roof_gable_wall: "#ffffff", roof_parapet: "#ffffff", roof_coping: "#e4e2dc", roof_post: "#9aa1a8", roof_handrail: "#6e757e", roof_baluster: "#b8bec4", roof_cabin: "#ffffff", roof_cabin_roof: "#e2ded5", roof_cabin_door: "#8a7762" },
+    roof: { roof_flat: "#c4c1ba", roof_fascia: "#ffffff", roof_soffit: "#f3f1ec", roof_gutter: "#f2f1ee", roof_gable_wall: "#ffffff", roof_parapet: "#ffffff", roof_coping: "#e4e2dc", roof_post: "#9aa1a8", roof_handrail: "#6e757e", roof_baluster: "#b8bec4", roof_cabin: "#ffffff", roof_cabin_roof: "#e2ded5", roof_cabin_door: "#8a7762" },
   },
   dark: {
     label: "Dark",
     floor: { living: "wood-floor", dining: "wood-floor", study: "wood-floor", bedroom: "wood-floor", hall: "marble", kitchen: "marble", bath: "travertine", store: "concrete" },
     wall: { material: "plaster", tint: "#8d857b" }, trim: "#3b332d", ceiling: "#cdc6bb",
     // charcoal slate, stained-wood fascia
-    roof: { roof_flat: "#6a655e", roof_fascia: "#4a3a2e", roof_soffit: "#6b5a4a", roof_gutter: "#555d66", roof_gable_wall: "#8d857b", roof_parapet: "#8d857b", roof_coping: "#5b5650", roof_post: "#2b2f34", roof_handrail: "#1f2328", roof_baluster: "#3c4148", roof_cabin: "#8d857b", roof_cabin_roof: "#6c655d", roof_cabin_door: "#4a3a2e" },
+    roof: { roof_flat: "#6a655e", roof_fascia: "#4a3a2e", roof_soffit: "#6b5a4a", roof_gutter: "#403731", roof_gable_wall: "#8d857b", roof_parapet: "#8d857b", roof_coping: "#77716a", roof_post: "#2b2f34", roof_handrail: "#1f2328", roof_baluster: "#3c4148", roof_cabin: "#8d857b", roof_cabin_roof: "#6c655d", roof_cabin_door: "#4a3a2e" },
   },
 };
 
@@ -84,14 +84,14 @@ export function paintStaged(root: THREE.Object3D, floorId: string, user: Materia
 
 /** Library sets under the roof's parts (the colour above tints them). The roof itself follows its covering. */
 export const ROOF_FINISH: Partial<Record<RoofMaterial, string>> = {
-  roof_gable_wall: "plaster", roof_parapet: "plaster", roof_cabin: "plaster", roof_coping: "stone", roof_cabin_roof: "concrete",
+  roof_gable_wall: "plaster", roof_parapet: "plaster", roof_cabin: "plaster", roof_coping: "concrete", roof_cabin_roof: "concrete",
 };
 
 /** What the engine says a roof is covered with (house style), as a library set and its true colour per style. */
 export type Covering = "tile" | "shingle" | "metal" | "slate" | "membrane" | "mosaic";
 export const COVERINGS: Record<Covering, { set: string; colour: Record<StyleId, string> }> = {
   tile: { set: "roof-tile", colour: { warm: "#a2573b", light: "#a66b50", dark: "#45474a" } },
-  shingle: { set: "roof-shingle", colour: { warm: "#7a6a5c", light: "#8d8f91", dark: "#46484c" } },
+  shingle: { set: "roof-shingle", colour: { warm: "#6a6259", light: "#85888b", dark: "#46484c" } },
   metal: { set: "roof-metal", colour: { warm: "#8c4a38", light: "#a9b0b6", dark: "#43494f" } },
   slate: { set: "roof-slate", colour: { warm: "#6d6f73", light: "#858a90", dark: "#42464c" } },
   membrane: { set: "roof-membrane", colour: { warm: "#b8b2a7", light: "#c3c2bf", dark: "#86827c" } },
@@ -117,11 +117,15 @@ export function tint(colour: string, mean = "#ffffff"): THREE.Color {
   return c.setRGB(Math.min(1, c.r / m.r), Math.min(1, c.g / m.g), Math.min(1, c.b / m.b));
 }
 
+/** `colour` as it has to be put on a material that shows library set `id` (sets with a known mean keep it true). */
+export const worn = (colour: string, id: string | null | undefined, textured: boolean): THREE.Color =>
+  textured ? tint(colour, LIBRARY.find((d) => d.id === id)?.mean) : new THREE.Color(colour);
+
 /** A covering's set and colour on a material. */
 export function paintCovering(m: THREE.MeshStandardMaterial, covering: Covering, style: StyleId, tex?: (def: MaterialDef) => TextureSet): void {
   const { set, colour } = COVERINGS[covering];
   setLook(m, set, tex);
-  m.color.copy(m.map ? tint(colour[style], LIBRARY.find((d) => d.id === set)?.mean) : new THREE.Color(colour[style]));
+  m.color.copy(worn(colour[style], set, !!m.map));
   if (covering === "metal") m.metalness = GUTTER_METAL; // more goes black without reflections (Low)
 }
 
@@ -152,8 +156,9 @@ export function paintRoof(root: THREE.Object3D, style: StyleId | null, tex?: (de
     }
     const covering = c.userData.covering as Covering | undefined;
     if (covering && m.name === "roof_flat") return paintCovering(m, covering, style, tex);
-    m.color.set(STYLES[style].roof[m.name as keyof Style["roof"]]);
-    setLook(m, m.name === "roof_flat" ? "concrete" : ROOF_FINISH[m.name as RoofMaterial], tex);
+    const set = m.name === "roof_flat" ? "concrete" : ROOF_FINISH[m.name as RoofMaterial];
+    setLook(m, set, tex);
+    m.color.copy(worn(STYLES[style].roof[m.name as keyof Style["roof"]], set, !!m.map));
   });
 }
 
