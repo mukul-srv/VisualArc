@@ -474,6 +474,11 @@ def _swing(**change):
     return _with(lambda o: {"swing": o.swing.model_copy(update=change)})
 
 
+def _unopened(f):
+    """The floor without the openings of its inner wall."""
+    return {"openings": [o for o in f.openings if o.span.start[1] < T]}
+
+
 def _span(lo, hi):
     return _with(lambda o: {"span": o.span.model_copy(update={
         "start": (o.span.start[0], o.span.start[1] + lo), "end": (o.span.end[0], o.span.end[1] + hi)})})
@@ -497,7 +502,7 @@ def test_a_door_that_opens_another_way_is_found(read, alter, code):
     {"turn": 45, "layer": "0"}, {"turn": 60, "layer": "DR"}, {"turn": 110, "layer": "0"}, {"ellipse": True, "layer": "0"},
     {"leaf": 390, "layer": "XYZ"}])
 def test_an_unusual_door_arc_in_a_closed_wall_is_found(read, arc):
-    p = read(_hung(_draw(door=None), **arc))
+    p = read(_hung(_draw(door=None), **arc), alter=_unopened)  # the reader makes a door of it: without that door it is found
     assert _near(p, "symbol_without_opening", 4050, 2450)
 
 
@@ -507,6 +512,8 @@ def test_arcs_without_a_leaf_at_a_wall_are_no_doors(read):
     _hung(doc, turn=60, layer="FURNITURE", leaf=500, x=5000, y0=3000)  # no wall
     p = read(doc)
     assert p.check.findings == [] and p.check.status == "checked"
+    doc = _hung(_draw(), turn=60, leaf=500, x=5000, y0=3000)  # it says it is a door
+    assert read(doc).check.status == "to_check"
 
 
 @pytest.mark.parametrize("turn", [45, 60, 110, None])
@@ -708,7 +715,7 @@ def test_the_middle_line_of_a_wall_is_no_window(read):
     msp.delete_entity(glass)
     for y in (T, H - T):  # a window as long as the wall
         msp.add_line((4000, y), (4100, y), dxfattribs={"layer": "0"})
-    assert _near(read(doc), "symbol_without_opening", 4050, 2500)
+    assert _near(read(doc, alter=_unopened), "symbol_without_opening", 4050, 2500)
 
 
 def test_steps_on_a_wall_layer_are_no_walls_but_a_wall_beside_them_is(read):
@@ -983,3 +990,170 @@ def test_an_ordinary_drawing_is_checked(read, name, turn):
     p = read(_turned(doc, turn))
     assert len(_floor(p).openings) == 2
     assert p.check.findings == [] and p.check.status == "checked"
+
+
+def _written(doc, text):
+    doc.modelspace().add_linear_dim(base=(0, -900), p1=(0, 0), p2=(W, 0), angle=0, text=text, dxfattribs={"layer": "A-ANNO-DIMS"}).render()
+    return doc
+
+
+@pytest.mark.parametrize("gap", [" ", "\u00a0", "\u202f", "'", "’"])
+def test_a_separator_of_thousands_is_read(read, gap):
+    assert "dimension_differs" in _codes(read(_written(_draw(), f"9{gap}000")))
+    assert read(_written(_draw(), f"8{gap}000")).check.status == "checked"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    ("8'100\"", (196, 25.4)), ("26' 3\"", (315, 25.4)), ("26'-3 1/2\"", (315.5, 25.4)), ("100'", (1200, 25.4)), ("9 000 mm", (9000, 1)),
+    ("1 234 567", (1234567, None)), ("12 34", None), ("9 0000", None)])
+def test_feet_and_inches_are_not_thousands(text, value):
+    assert cd._stated(text) == value
+
+
+@pytest.mark.parametrize("layer", ["A-CASEMENT", "LIGHTWELL", "SITE-HOUSE", "A-GRID-BLOCK", "PISOTON", "LIGHT-PARTN", "SHEETROCK", "TILED-BLOCKWORK"])
+def test_a_short_harmless_word_is_a_whole_word(read, layer):
+    doc = _draw()
+    _line(doc, (6500, 200), (6500, 4800), layer)
+    assert read(doc).check.status == "to_check"
+
+
+@pytest.mark.parametrize("layer", ["TITLEBLOCK", "TITLE-BLOCK", "A-FURNITURE", "NOTES", "CAR", "COUNTER", "SECTION", "A-OVHD", "GRID-LINES"])
+def test_a_line_on_a_harmless_layer_is_excused(read, layer):
+    doc = _draw()
+    _line(doc, (4500, 2600), (7000, 2600), layer)
+    assert read(doc).check.status == "checked"
+
+
+@pytest.mark.parametrize(("linetype", "close", "status"), [
+    ("CENTER", True, "to_check"), ("DASHDOT", True, "to_check"), ("CENTER", False, "checked"), ("DASHDOT", False, "checked")])
+def test_a_linetype_excuses_open_lines_only(read, linetype, close, status):
+    doc = _draw()
+    if close:
+        _pline(doc, _box(6000, 2000, 6400, 2400), "0", close=True, linetype=linetype)
+    else:
+        _line(doc, (4500, 2600), (7000, 2600), "0", linetype=linetype)
+        _line(doc, (4100, 4000), (7800, 4000), "0", linetype=linetype)  # from wall to wall
+    assert read(doc).check.status == status
+
+
+@pytest.mark.parametrize(("text", "status"), [
+    ("LEVEL 2 LOUNGE", "to_check"), ("STREET SHOP", "to_check"), ("EQUIPMENT ROOM", "to_check"), ("DINING", "checked"), ("KITCHEN", "to_check"),
+    ("STREET LEVEL", "checked"), ("FLOOR DRAIN", "checked"), ("COFFEE TABLE", "checked")])
+def test_a_second_name_in_a_room(read, text, status):
+    doc = _draw()
+    doc.modelspace().add_text(text, height=150, dxfattribs={"layer": "A-ANNO-TEXT"}).set_placement((1500, 1500))
+    assert read(doc).check.status == status
+
+
+@pytest.mark.parametrize("plan_clear", [True, False])
+def test_a_title_table_in_the_sheet_frame(read, plan_clear):
+    doc = _draw()
+    r = 3000 if plan_clear else 1000  # closer than a sheet is drawn, it may be a building
+    _pline(doc, _box(-r, -4000, 15000, 9000), "0", close=True)
+    _pline(doc, _box(11000, -4000, 15000, -2000), "0", close=True)
+    _line(doc, (11000, -3000), (15000, -3000), "0")
+    assert read(doc).check.status == ("checked" if plan_clear else "to_check")
+
+
+_BUILDING = {  # each looks like a building, whatever its layer says
+    "column": lambda d, l: _pline(d, _box(6500, 2000, 6900, 2400), l, close=True),
+    "free wall": lambda d, l: _pline(d, _box(6500, 1500, 6600, 3500), l, close=True),
+    "short wall": lambda d, l: [_line(d, (x, 3600), (x, 4800), l) for x in (6500, 6600)],
+    "single wall": lambda d, l: _line(d, (6500, 200), (6500, 4800), l),
+    "annex": lambda d, l: _pline(d, _box(8000, 1000, 11000, 4000), l, close=True),
+    "annex 6 m away": lambda d, l: _pline(d, _box(14000, 1000, 17000, 4000), l, close=True),
+    "annex with a door": lambda d, l: [
+        _pline(d, [(10000, 1000), (10000, 0), (13000, 0), (13000, 3000), (10000, 3000), (10000, 1900)], l),
+        _pline(d, [(10200, 1000), (10200, 200), (12800, 200), (12800, 2800), (10200, 2800), (10200, 1900)], l)],
+    "ring": lambda d, l: [_pline(d, _box(-r, -r, W + r, H + r), l, close=True) for r in (1000, 1200)],
+}
+_LIKE_FURNITURE = ("column", "short wall", "single wall")  # a table, a shelf and the edge of a cupboard look the same
+
+
+@pytest.mark.parametrize(("shape", "layer"), [
+    (s, y) for s in _BUILDING for y in ("SITE", "GRID", "NOTES", "A-ANNO-NOTE", "FURNITURE") if y != "FURNITURE" or s not in _LIKE_FURNITURE])
+def test_a_harmless_layer_does_not_excuse_a_building(read, shape, layer):
+    doc = _draw()
+    _BUILDING[shape](doc, layer)
+    assert read(doc).check.status == "to_check"
+
+
+@pytest.mark.parametrize("turn", [0, 30])
+@pytest.mark.parametrize(("layer", "pts"), [
+    ("FURNITURE", _box(5000, 1000, 6600, 3000)),  # a bed
+    ("FURNITURE", _box(6500, 2000, 6900, 2400)),  # a side table
+    ("FURNITURE", _box(5000, 200, 7000, 400)),  # a shelf along a wall
+    ("SITE", _box(9000, 0, 11500, 5000)),  # a parking bay
+    ("SITE", _box(-6000, -5000, 14000, 10000)),  # the plot
+    ("CAR", _box(9000, 0, 10800, 4500)),
+    ("A-AREA", _box(4100, 200, 7800, 4800)),
+])
+def test_a_harmless_shape_stays_excused(read, layer, pts, turn):
+    doc = _draw()
+    _pline(doc, pts, layer, close=True)
+    assert read(_turned(doc, turn)).check.status == "checked"
+
+
+def test_a_table_on_the_sheet_is_no_annex(read):
+    doc = _draw()
+    _pline(doc, _box(-3000, -7000, 20000, 9000), "NOTES", close=True)
+    _pline(doc, _box(15000, -7000, 20000, -3500), "NOTES", close=True)
+    assert read(doc).check.status == "checked"
+
+
+_IN_THE_WAY = {
+    "column": lambda d, l: _pline(d, _box(4400, 2200, 4700, 2500), l, close=True),
+    "round column": lambda d, l: d.modelspace().add_circle((4550, 2400), 150, dxfattribs={"layer": l}),
+    "stub wall": lambda d, l: [_line(d, (4250, y), (4950, y), l) for y in (2400, 2500)],
+    "wall across": lambda d, l: [_line(d, (x, 2000), (x, 2900), l) for x in (4500, 4600)],
+    "pier at the window": lambda d, l: _pline(d, _box(1500, 200, 1800, 450), l, close=True),
+}
+
+
+@pytest.mark.parametrize("layer", ["0", "STRUCT", "A-DOOR"])
+@pytest.mark.parametrize("shape", _IN_THE_WAY)
+def test_a_door_or_window_does_not_excuse_what_blocks_it(read, shape, layer):
+    doc = _draw()
+    _IN_THE_WAY[shape](doc, layer)
+    assert read(doc).check.status == "to_check"
+
+
+@pytest.mark.parametrize("add", [
+    lambda d: _pline(d, _box(4100, 2000, 5000, 2040), "A-DOOR", close=True),
+    lambda d: _pline(d, _box(900, 200, 2600, 400), "A-GLAZ", close=True),
+    lambda d: _pline(d, _box(4100, 2000, 4400, 2900), "A-DOOR", close=True),
+], ids=["leaf", "sill", "step"])
+def test_the_parts_of_a_door_or_window_do_not_block_it(read, add):
+    doc = _draw()
+    add(doc)
+    assert "drawn_not_used" not in _codes(read(doc))
+
+
+def test_the_sweep_of_a_removed_door_does_not_excuse_a_column(read):
+    def check(*columns):
+        doc = _draw()
+        for c in columns:
+            _pline(doc, c, "0", close=True)
+        return read(doc, edits=_ops(read(doc), "remove_opening")).check
+    assert check(_box(4400, 2200, 4700, 2500)).status == "to_check"
+    assert check().status == "checked"
+
+
+@pytest.mark.parametrize(("wider", "found"), [(50, True), (30, True), (5, False)])
+def test_an_opening_is_as_wide_as_the_gap_between_exact_jambs(read, wider, found):
+    def alter(f):
+        door = next(o for o in f.openings if o.kind == "door")
+        y0, (x1, y1) = door.span.start[1], door.span.end
+        new = door.model_copy(update={"span": door.span.model_copy(update={"end": (x1, y1 + math.copysign(wider, y1 - y0))})})
+        return {"openings": [new if o is door else o for o in f.openings]}
+    assert ("opening_edge_differs" in _codes(read(_draw(), alter=alter))) is found
+
+
+def test_the_steps_of_a_built_stair_are_no_arrows(read):
+    doc = _draw()
+    _pline(doc, _box(6500, 200, 7500, 3280), "A-FLOR-STRS", close=True)
+    for n in range(1, 11):
+        _line(doc, (6500, 200 + n * 280), (7500, 200 + n * 280), "A-FLOR-STRS")
+    p = read(doc)
+    assert _floor(p).stairs
+    assert "reader_note" not in _codes(p)
