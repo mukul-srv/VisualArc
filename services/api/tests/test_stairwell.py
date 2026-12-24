@@ -108,9 +108,9 @@ def test_two_floor_terrace_gets_a_stair_on_each_floor_stacked(tmp_path):
     for p, name in ((lo, "L0"), (up, "L3300")):
         issue = next(i for i in p.issues if i.code == "terrace_stair_inferred")
         assert name in issue.message and issue.suggestions[0].kind == "confirm_inferred"
-    # the lower ceiling and the upper slab are open over the stair; the top floor's ceiling is closed
+    # the lower ceiling and the upper slab are open over the stair, and so is the top ceiling that it climbs through to the terrace
     assert len(lo.buildings[0].floors[0].ceilings[0].holes) == 1
-    assert len(fl.slabs[0].holes) == len(fl.boundaries[0].holes) == 1 and not fl.ceilings[0].holes
+    assert len(fl.slabs[0].holes) == len(fl.boundaries[0].holes) == len(fl.ceilings[0].holes) == 1
     assert Polygon(b.polygon).within(Polygon(fl.slabs[0].polygon))
 
 
