@@ -97,8 +97,8 @@ const Row = ({ label, tip, children }: { label: string; tip?: string; children: 
   </label>
 );
 
-/** The one bottom-centre dock: Walk, then View, Furnish, Scene and Tools as small menus that open upward. Only what applies to
- *  the model appears. On a phone it is Walk, View, Scene and "More" (Furnish and Tools). Labels never change; the pressed
+/** The one bottom-centre dock: Walk, then small menus that open upward, Furnish and Tools under "More". Only what applies to
+ *  the model appears. Labels never change; the pressed
  *  state is aria-pressed. While walking the dock shrinks to Exit walk with View and Tools. */
 export function Dock(p: Props) {
   const furnish = !!p.staged || !!p.furnishAs;
