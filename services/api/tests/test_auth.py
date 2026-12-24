@@ -550,6 +550,29 @@ def test_register_over_a_verified_account_looks_like_a_new_one_and_notifies_the_
     assert notices == ["owned@example.com"]
 
 
+@pytest.mark.parametrize(("verify", "status"), [("0", 409), ("1", 202)])
+def test_two_sign_ups_with_one_email_at_the_same_moment(monkeypatch, verify, status):
+    from api import verification
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", verify)
+    sent, email, real = [], f"twin{verify}@example.com", auth._hasher
+    monkeypatch.setattr(verification, "send_code", lambda *a, **k: sent.append(a))
+
+    class Overtaken:  # the other sign-up is stored between our check and our insert
+        def hash(self, pw):
+            with session() as db:
+                db.add(UserRow(id=f"twin{verify}", email=email, password_hash=real.hash("the first password"),
+                               display_name="First"))
+                db.commit()
+            return real.hash(pw)
+
+    monkeypatch.setattr(auth, "_hasher", Overtaken())
+    assert _register(TestClient(app), email).status_code == status
+    assert not sent
+    with session() as db:
+        rows = db.scalars(select(UserRow).where(UserRow.email == email)).all()
+        assert [u.display_name for u in rows] == ["First"]
+
+
 def test_me_reports_stale_consent_and_consent_endpoint_renews_it(client):
     _register(client, "cons@example.com")
     assert client.get(f"{A}/me").json()["consent_current"] is True
