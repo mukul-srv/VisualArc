@@ -14,10 +14,13 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { facadeSize, hasFacade, paintFacade, setFacadeVisible } from "@/lib/facade-paint";
 import { buildFloorFinishes, defaultMaterials, paintRoof, paintStaged, STYLES, userChoseFloor, type StyleId } from "@/lib/finishes";
+import { dressDoors, setDoorLook } from "../lib/door-decor";
+import { buildRoofDecor, type Level } from "../lib/roof-decor";
 import { buildTrim } from "@/lib/trim";
+import { buildCeiling, ceilingY, LAMP_DROP, lampAt } from "@/lib/ceiling";
 import { createBaker, NO_BAKE, selfLight, type Baker, type BakeState, type Light } from "@/lib/bake";
 import { applyCutaway, CUT_M, cutHeight, cutPlane } from "@/lib/cutaway";
-import { buildFurniture, disposeFurniture, floorTop, updateFurniture } from "@/lib/furniture";
+import { buildFurniture, disposeFurniture, floorTop, furnished, updateFurniture } from "@/lib/furniture";
 import { arriving, type FloorIn, type Piece, type Pt, type RoomIn, type RoomType } from "@/lib/furnish";
 import { createChoices, putFurnishAs, withChoices, type FurnishMap } from "@/lib/furnish-as";
 import { FurnishAs, type EmptyRoom } from "@/components/FurnishAs";
@@ -62,7 +65,7 @@ import type { TourFloor } from "@/lib/tour";
 import { SavedViews } from "@/components/SavedViews";
 import { addViewpoint, createViews, deleteViewpoint, type Viewpoint } from "@/lib/viewpoints";
 import { WALK } from "@/lib/walk";
-import { setWalkFill, WALK_FILL } from "@/lib/lighting";
+import { LAMP, setWalkFill, WALK_FILL } from "@/lib/lighting";
 import Link from "next/link";
 import { ProvenanceNote } from "@/components/ProvenanceNote";
 import { ActiveOnly, InspectorPortal, useInShell, useSaveModel, useTabAnchor, useTabCrumbs, useTabElement, useTabMissing, useTabTitle } from "@/components/shell/slots";
@@ -70,7 +73,7 @@ import { LightingPanel } from "@/components/LightingPanel";
 import { createFrameBudget, DEFAULT_QUALITY, QUALITY, startQuality, stepDown, type QualityId } from "@/lib/quality";
 import { applyWarmPalette } from "@/lib/warm-palette";
 import { mountFloor } from "@/lib/mount-floor";
-import { addRelief, setReliefVisible } from "@/lib/relief";
+import { addRelief, OUTLINE_LAYER, setReliefVisible } from "@/lib/relief";
 import { getPlanOverlay } from "@/lib/overlay";
 import { createRig } from "@/lib/rig";
 import { IDLE_RENDER, RenderPanel, type RenderState } from "@/components/RenderPanel";
@@ -175,8 +178,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
   const restyle = useRef<() => void>(() => {});
   const [cutOn, setCutOn] = useState(false); // walls cut at door height so rooms read from above (on once staged furniture arrives; walking shows full height)
   const setCut = useRef<(on: boolean) => void>(() => {});
-  const [surroundOn, setSurroundOn] = useState(false); // lawn, path, wall and trees around the building; off = the clean grid
-  const surroundRef = useRef(false); // survives a reload of the scene
+  const [surroundOn, setSurroundOn] = useState(true); // lawn, path, wall and trees around the building; off = the clean grid
+  const surroundRef = useRef(true); // survives a reload of the scene
   const setSurround = useRef<(on: boolean) => void>(() => {});
   const [facadePresent, setFacadePresent] = useState(false);
   const [facadeOn, setFacadeOn] = useState(true); // plinth, wall finish, sills, lintels, reveals, step and canopy; off = plain walls
@@ -391,6 +394,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const persp = new THREE.PerspectiveCamera(50, el.clientWidth / el.clientHeight, 0.1, 500);
     persp.position.set(10, 8, 10);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+    for (const c of [persp, ortho]) c.layers.enable(OUTLINE_LAYER);
     let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = persp;
     let planBox: THREE.Box3 | null = null;
     let saved3d: { position: THREE.Vector3; target: THREE.Vector3 } | null = null;
@@ -435,7 +439,27 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     // the lights are data (lib/lighting.ts); walk mode adds a fill so the roof underside and ceilings show
     const rig = createRig(scene, renderer); // sky, sun + shadows, reflections, ambient occlusion, user lights
     rig.resize(el.clientWidth, el.clientHeight);
-    const fill = new THREE.AmbientLight(WALK_FILL.color, WALK_FILL.intensity);
+    const fill = new THREE.HemisphereLight(WALK_FILL.sky, WALK_FILL.ground, WALK_FILL.intensity);
+    const lamp = new THREE.PointLight(0xffe9cc, 0, 9, 1); // walking: the light of the room you stand in; linear falloff stands in for the bounce of the walls
+    let lamplit: number | null = null; // 0..1: how far it is on; null before the first step of a walk
+    /** Walking: the lamp glides to the room's ceiling lights, and takes over from the flat fill as it comes on. */
+    const lightRoom = (dt: number) => {
+      const pose = walker.pose;
+      if (!pose) return void (lamplit = null);
+      let to: THREE.Vector3 | null = null, above = 4; // the nearest ceiling overhead, not the one of the storey above it
+      for (const [root, overhead] of ceilings) {
+        if (!root.visible || !overhead.visible) continue;
+        const eye = root.worldToLocal(pose.eye.clone()), at = lampAt(overhead, eye.x, eye.z);
+        if (!at || at[1] + LAMP_DROP <= eye.y || at[1] - eye.y >= above) continue;
+        above = at[1] - eye.y;
+        to = root.localToWorld(new THREE.Vector3(...at));
+      }
+      const on = to ? 1 : 0, ease = Math.min(1, dt * 4);
+      if (to) lamp.position.lerp(to, !lamplit || lamplit < 0.02 ? 1 : ease);
+      lamplit = lamplit === null ? on : lamplit + (on - lamplit) * ease;
+      lamp.intensity = LAMP * lamplit;
+      fill.intensity = WALK_FILL.intensity * (1 - 0.6 * lamplit);
+    };
     let grid = new THREE.GridHelper(20, 20); // 1 cell = 1 m; resized to the model once loaded
     scene.add(grid);
     // the grid follows the theme (the stage behind the canvas is CSS)
@@ -483,6 +507,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const finishes = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged room-floor decals
     const trims = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged skirting and casings
     const dressers = new Map<THREE.Object3D, () => number>(); // per floor: (re)build its style-dependent staging
+    const ceilings = new Map<THREE.Object3D, THREE.Group>(); // per floor: staged cornice, recessed lights, fans
+    const roofDecor = new Map<THREE.Object3D, THREE.Group>(); // per floor: rainwater pipes, water tank
     let ceilingShown = true; // the Ceiling toggle (drawn only while walking)
     // --- baked light (lib/bake.ts): shown in the open-top view and while walking, live light everywhere else
     const view3d = { roof: true, rendering: false };
@@ -527,19 +553,25 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       // staged finishes (walls plaster, room floors by name) only where the user chose nothing; never saved
       const stagedLooks = stagedShown && QUALITY[lightState.current.quality].textures; // Accuracy shows nothing staged
       staging.forEach((g) => (g.visible = stagedLooks));
-      const useDefaults = stagedLooks && staging.size > 0;
+      const useDefaults = stagedLooks; // the building is finished even when no room could be furnished
       roots.forEach((r, id) => {
         const fid = id ?? "unsaved"; // a standalone model has no floor id: it still shows the defaults, it cannot hold choices
         applyMaterials(r, fid, useDefaults ? defaultMaterials(r, fid, map, styleRef.current) : map, cache);
         paintStaged(r, fid, map, useDefaults ? styleRef.current : null);
-        paintRoof(r, useDefaults ? styleRef.current : null, cache.get);
-        paintFacade(r, useDefaults ? styleRef.current : null, cache.get);
+        // the roof and front are finished even when no room could be furnished
+        paintRoof(r, stagedLooks ? styleRef.current : null, cache.get);
+        paintFacade(r, stagedLooks ? styleRef.current : null, cache.get);
+        setDoorLook(r, stagedLooks);
         setFacadeVisible(r, facadeRef.current);
         setCeilingVisible(r, ceilingShown); // a swapped ceiling material needs the depth offset again
         const fin = finishes.get(r);
         if (fin) fin.visible = useDefaults && !userChoseFloor(r, fid, map);
         const trim = trims.get(r);
         if (trim) trim.visible = useDefaults;
+        const carried = roofDecor.get(r);
+        if (carried) carried.visible = useDefaults;
+        const overhead = ceilings.get(r);
+        if (overhead) overhead.visible = useDefaults && ceilingShown;
       });
       if (keep) highlight(keep);
       applyView.current(viewRef.current, false, true); // new materials need the ghost state; the selection stays (a quality step-down lands here too)
@@ -728,6 +760,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       lens();
       applyLighting.current(); // drops the walk fill
       persp.layers.disable(CEILING_LAYER);
+      persp.layers.enable(OUTLINE_LAYER);
       cutting.walk = false;
       cutApply();
       bk.sync();
@@ -756,6 +789,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       bk.sync();
       applyLighting.current(); // adds the walk fill, unless the light is baked
       persp.layers.enable(CEILING_LAYER); // ceilings are drawn only while walking
+      persp.layers.disable(OUTLINE_LAYER);
       controls.enabled = false;
       setWalking(true);
     };
@@ -1021,7 +1055,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       lastSky = day.sky;
       around.light(day.sky, bk.on(), ql);
       setSurround.current(true); // Accuracy hides the surroundings
-      setWalkFill(scene, fill, !!walker.pos && !bk.on()); // inside, down-facing surfaces get no sun or sky
+      for (const l of [fill, lamp]) setWalkFill(scene, l, !!walker.pos && !bk.on()); // inside, down-facing surfaces get no sun or sky
       const wood = LIBRARY.find((d) => d.id === "wood-floor-oak"); // the same oak as the staged room floors, so door thresholds match
       roots.forEach((r) => {
         applyWarmPalette(r, q.textures, wood && cache.get(wood).map);
@@ -1165,6 +1199,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
         setCeiling.current = (on) => {
           ceilingShown = on;
           roots.forEach((r) => setCeilingVisible(r, on));
+          ceilings.forEach((c, r) => (c.visible = on && !!trims.get(r)?.visible)); // set together with the trim
         };
         // staged furniture: rule-based from each floor's canonical rooms and openings; the GLB is untouched
         const tops = new Map([...roots].map(([id, root]) => [id, floorTop(root)]));
@@ -1202,10 +1237,18 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
             fetchCanonical(canonicalUrl(l.url))
               .then((c) => {
                 const floors = c?.buildings?.[0]?.floors;
-                return floors?.length === 1 ? floors[0] : null;
+                return floors?.length === 1 ? { ...floors[0], house_style: c.parameters?.house_style?.value } : null;
               }),
           ]),
         );
+        // the whole building, lowest floor first: a rainwater pipe runs down past every floor under its roof
+        const building: Promise<Level[]> = Promise.all(
+          [...canonical].map(async ([id, own]): Promise<Level | null> => {
+            const floor = await own.catch(() => null);
+            const at = buildingRef.current?.floors.find((x) => x.id === id);
+            return floor?.rooms ? { id, floor, offset: at?.offset ?? { x: 0, y: 0 }, elevation: at?.elevation ?? floor.elevation.value } : null;
+          }),
+        ).then((all) => all.filter((x): x is Level => !!x).sort((a, b) => a.elevation - b.elevation));
         loads.forEach((l) => {
           const root = roots.get(l.id);
           const own = canonical.get(l.id);
@@ -1215,13 +1258,14 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           const levels = buildingRef.current?.floors ?? [];
           const here = levels.find((x) => x.id === l.id);
           const below = here && levels.filter((x) => x.elevation < here.elevation).at(-1);
-          Promise.all([own, below && canonical.get(below.id)])
-            .then(([fl, low]) => {
+          Promise.all([own, below && canonical.get(below.id), building])
+            .then(([fl, low, storeys]) => {
               if (disposed) return;
               if (!fl?.rooms || (below && !low)) return settled(l.id); // stairwell unknown: nothing staged rather than furniture over it
               const stairs = below ? [...(fl.stairs ?? []), ...arriving(low.stairs ?? [], below.offset, here.offset)] : fl.stairs;
               floorData.set(l.id, { ...fl, stairs });
               planned.set(l.id, fl.rooms);
+              dressDoors(root, fl);
               const y0 = tops.get(l.id) ?? 0;
               let drawn: string | null = null; // the choices this floor was last built with
               let round = 0;
@@ -1252,6 +1296,17 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   disposeFurniture(kept);
                   kept = group = null;
                 }
+                // the staged ceiling makes room for the hanging lamps, so it follows every furniture edit
+                const hang = () => {
+                  const hung = ceilings.get(root), under = ceilingY(root);
+                  if (hung) disposeFurniture(hung);
+                  ceilings.delete(root);
+                  if (under === null) return;
+                  const overhead = buildCeiling(floor, under, STYLES[styleRef.current].ceiling, furnished(floor, ops).pieces);
+                  overhead.visible = ceilingShown;
+                  root.add(overhead);
+                  ceilings.set(root, overhead);
+                };
                 const dress = () => {
                   const old = finishes.get(root);
                   if (old) disposeFurniture(old); // the textures stay in the shared cache
@@ -1263,30 +1318,29 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   const trim = buildTrim(floor, y0, STYLES[styleRef.current].trim);
                   root.add(trim.group);
                   trims.set(root, trim.group);
+                  hang();
+                  const bare = roofDecor.get(root), carried = buildRoofDecor(storeys, l.id, STYLES[styleRef.current].roof.roof_gutter ?? "#e9e1d4");
+                  if (bare) disposeFurniture(bare);
+                  roofDecor.delete(root);
+                  if (carried) {
+                    root.add(carried);
+                    roofDecor.set(root, carried);
+                  }
                   return trim.skipped;
                 };
-                if (kept) {
-                  // same rooms: the finishes and trim stand
-                } else if (f.count) {
+                dressers.set(root, dress);
+                if (kept) hang(); // same rooms: the finishes and trim stand
+                else untrimmed = dress();
+                if (!kept && f.count) {
                   group = f.group;
                   group.userData.floorId = l.id;
                   root.add(group);
                   staging.add(group);
-                  dressers.set(root, dress);
-                  untrimmed = dress();
-                  if (!cutting.auto) {
-                    cutting.auto = true; // once per model: staged rooms read from above, so cut by default; a later Off sticks
+                  if (!cutting.auto && ![...roots.values()].some(hasRoof)) {
+                    cutting.auto = true; // once per model: staged rooms without a roof read from above, so cut by default; a later Off sticks
                     cutting.user = true;
                     setCutOn(true);
                   }
-                } else {
-                  untrimmed = 0;
-                  [finishes, trims].forEach((m) => {
-                    const old = m.get(root);
-                    if (old) disposeFurniture(old);
-                    m.delete(root);
-                  });
-                  dressers.delete(root);
                 }
                 const empty = [...f.skipped.map((x) => ({ room: x.room, name: x.name, type: null, fitted: false })), ...f.chosen];
                 counts.set(l.id, { pieces: f.count, skipped: f.skipped.length, limited: f.limited, untrimmed, dropped: f.dropped.length, empty: empty.sort((x, y) => x.room.localeCompare(y.room)) });
@@ -1333,7 +1387,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
     };
     const fps = createFpsMeter();
-    const slowStart = createFrameBudget(); // a sustained slow start steps the preset down once
+    const slowStart = createFrameBudget(); // a sustained slow start steps the preset down, once
+    let drew = false; // the tick before this one drew a frame, so the gap is what that frame cost
     const wakeEvents = ["pointerdown", "pointermove", "wheel", "keydown"] as const;
     wakeEvents.forEach((n) => window.addEventListener(n, wake, { passive: true }));
     controls.addEventListener("change", wake);
@@ -1343,13 +1398,19 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const dt = Math.min(0.05, gap / 1000);
       if (!walker.pos) controls.update(); // settles the damping; a 'change' wakes the loop while it moves
       // on demand: a still scene draws nothing; lastFrame is kept, so the next drawn frame sees the whole gap
-      if (!needsFrame({ now: t, lastInput, walking: !!walker.pos, rendering: view3d.rendering, doorsMoving: doors.some((d) => d.angle !== (d.open ? DOOR.open : 0)) })) return;
+      if (!needsFrame({ now: t, lastInput, walking: !!walker.pos, rendering: view3d.rendering, doorsMoving: doors.some((d) => d.angle !== (d.open ? DOOR.open : 0)) })) {
+        drew = false;
+        return;
+      }
       const rate = fps(t);
       if (rate !== null && fpsEl.current) fpsEl.current.textContent = `${rate} fps`;
-      if (slowStart(gap)) queueMicrotask(() => !disposed && setQuality(stepDown));
+      const steps = drew ? slowStart(gap) : 0;
+      if (steps) queueMicrotask(() => !disposed && setQuality((q) => (steps > 1 ? stepDown(stepDown(q)) : stepDown(q))));
+      drew = true;
       lastFrame = t;
       animateDoors(doors, dt);
       walker.step(dt);
+      lightRoom(dt);
       rig.render(scene, camera, persp);
       placePin();
     };
@@ -1397,6 +1458,10 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       finishes.clear();
       trims.forEach(disposeFurniture);
       trims.clear();
+      ceilings.forEach(disposeFurniture);
+      ceilings.clear();
+      roofDecor.forEach(disposeFurniture);
+      roofDecor.clear();
       dressers.clear();
       setTrimSkipped(0);
       restyle.current = () => {};
@@ -1897,8 +1962,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           }}
           cutOn={cutOn}
           onCut={() => {
-            setCutOn(!cutOn);
-            setCut.current(!cutOn);
+            const back = roofPresent && (cutOn || !roofOn); // leaving Inside always shows the finished house again
+            setCutOn(!cutOn && !back);
+            setCut.current(!cutOn && !back);
+            if (back && !roofOn) {
+              setRoofOn(true);
+              setRoof.current(true);
+            }
           }}
           floorsUi={floorsUi}
           staged={staged}

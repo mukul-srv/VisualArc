@@ -35,6 +35,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 
 from api import verification
 from api.access import claim_invites
@@ -358,15 +359,21 @@ def register(req: RegisterRequest):
             notify = True
         else:
             raise HTTPException(409, "an account with this email already exists")
-        db.commit()
-        db.refresh(user)
+        try:
+            db.commit()
+            db.refresh(user)
+        except IntegrityError:  # another sign-up with this email landed after the check above
+            db.rollback()
+            if not need:
+                raise HTTPException(409, "an account with this email already exists") from None
+            send = False  # that sign-up sends the code
     if need:
         if send:
-            verification.send_code(user.email)
+            verification.send_code(req.email)
         elif notify:
-            verification.send_notice(user.email)
+            verification.send_notice(req.email)
         # one message for every 202, so it cannot tell a new address from a pending one
-        return JSONResponse({"verify": True, "email": user.email,
+        return JSONResponse({"verify": True, "email": req.email,
                              "message": "A code was sent to this email. If you registered recently, use that code or ask for a new one."},
                             status_code=202)
     return _login_response(user, 201)

@@ -338,12 +338,14 @@ def split_upload(upload_id: str, req: SplitRequest, user: CurrentUser):
     jobs, notes, elev = split_plan(upload_id, req, req.floors, user.id)
     # Read every floor first so a blocking floor leaves nothing behind. shortcut: each
     # floor is read twice (check, then generate); share the Project if it gets slow.
-    blocked = {}
+    blocked, style = {}, None  # style: the house style the first floor whose labels tell one gives them all
     for n, (key, freq, scope, why) in enumerate(jobs):
         p = read_project(freq, user.id, floor_id=f"floor-{n}", floor_name=freq.floor_name.strip(),
                          floor_elevation=freq.elevation, elevation_assumed=why, scope=scope)
         if has_blocking(p):
             blocked[key] = [i.model_dump(mode="json") for i in p.issues]
+        told = p.parameters.get("house_style")
+        style = style or (told.value if told and told.source == "inferred" else None)
     if blocked:
         return JSONResponse(
             status_code=409,
@@ -361,7 +363,7 @@ def split_upload(upload_id: str, req: SplitRequest, user: CurrentUser):
             save_conventions(db, pid, req.conventions)
         for key, freq, scope, why in jobs:
             out = add_floor(pid, freq, scope, user.id, why, version=False, db=db,
-                            roof=elev[key] == max(elev.values()))
+                            roof=elev[key] == max(elev.values()), style_hint=style)
             if isinstance(out, JSONResponse):  # cannot happen after the check above
                 raise HTTPException(500, "floor blocked after the pre-check")
             floors.append({"key": key, **out})

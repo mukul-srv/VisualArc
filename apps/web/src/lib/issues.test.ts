@@ -55,3 +55,10 @@ test("every code the server can raise has a catalogue entry", () => {
   expect(codes.length).toBeGreaterThan(100);
   expect(codes.filter((c) => !catalogEntry(c))).toEqual([]);
 });
+
+test("house style, stair room, courtyard and canopy codes have entries; assumptions are info", () => {
+  for (const c of ["roof_style_assumed", "house_style_assumed", "roof_cabin_assumed", "ifc_cabin_proxy", "outdoor_area_inferred", "canopy_assumed"])
+    expect(catalogEntry(c) && levelOf(iss(c)), c).toBe("info");
+  for (const c of ["roof_cabin_skipped", "roof_courtyard_flat", "roof_courtyard_skipped", "facade_sunshade_skipped", "canopy_skipped"])
+    expect(catalogEntry(c) && levelOf(iss(c)), c).toBe("warning");
+});

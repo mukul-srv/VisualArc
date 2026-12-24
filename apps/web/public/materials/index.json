@@ -16,7 +16,8 @@
       "slab",
       "floor_boundary",
       "column"
-    ]
+    ],
+    "mean": "#b8b8b8"
   },
   {
     "id": "plaster",
@@ -70,10 +71,11 @@
   {
     "id": "roof-tile",
     "label": "Roof tiles",
-    "tile_m": 1.5,
+    "tile_m": 2.4,
     "suits": [
       "roof"
-    ]
+    ],
+    "mean": "#b37253"
   },
   {
     "id": "metal",
@@ -146,5 +148,51 @@
       "slab",
       "floor_boundary"
     ]
+  },
+  {
+    "id": "roof-slate",
+    "label": "Slate",
+    "tile_m": 2.4,
+    "suits": [
+      "roof"
+    ],
+    "mean": "#b2b2b2"
+  },
+  {
+    "id": "roof-shingle",
+    "label": "Shingles",
+    "tile_m": 2.0,
+    "suits": [
+      "roof"
+    ],
+    "mean": "#a6a6a6"
+  },
+  {
+    "id": "roof-metal",
+    "label": "Metal roof sheet",
+    "tile_m": 2.0,
+    "suits": [
+      "roof"
+    ],
+    "metalness": 0.3,
+    "mean": "#cacaca"
+  },
+  {
+    "id": "roof-membrane",
+    "label": "Roof membrane",
+    "tile_m": 3,
+    "suits": [
+      "roof"
+    ],
+    "mean": "#c4c3c1"
+  },
+  {
+    "id": "roof-mosaic",
+    "label": "China mosaic",
+    "tile_m": 2.4,
+    "suits": [
+      "roof"
+    ],
+    "mean": "#dad8d5"
   }
 ]

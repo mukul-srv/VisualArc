@@ -117,12 +117,28 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     if (q?.ssao && camera === persp && !ssaoFailed) {
       try {
         if (!composer) {
-          composer = new EffectComposer(renderer);
+          // the composer's own target has no antialiasing: thin edges (copings, gutters, frames) broke into dashes
+          composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
           composer.setPixelRatio(renderer.getPixelRatio());
           composer.setSize(size.w, size.h);
           composer.addPass(new RenderPass(scene3, camera));
           const ao = new GTAOPass(scene3, camera, size.w, size.h);
+          // same reason: a stepped edge in its normals shades as a row of dark dashes (public, but missing from the types)
+          const normals = (ao as unknown as { normalRenderTarget?: THREE.RenderTarget }).normalRenderTarget;
+          if (normals) normals.samples = 4;
           ao.updateGtaoMaterial(AO_TUNING); // contact darkening sized for 2.5 m rooms and furniture
+          // staged ceilings sit it out: a lit cove would come out as dark grain, a fan with a smudge round it
+          const shade = ao.render.bind(ao);
+          ao.render = (...args) => {
+            const hidden: THREE.Object3D[] = [];
+            scene3.traverse((o) => { if (o.userData.noAO && o.visible) hidden.push(o); });
+            hidden.forEach((o) => { o.visible = false; });
+            try {
+              shade(...args);
+            } finally {
+              hidden.forEach((o) => { o.visible = true; });
+            }
+          };
           composer.addPass(ao);
           composer.addPass(new OutputPass());
         }

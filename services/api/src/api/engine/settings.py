@@ -29,6 +29,25 @@ class BuildingPreset:
     stair_run: float = 280.0
     lintel_height: float = 2100.0  # opening head height above the floor
     railing_height: float = 900.0
+    house_style: str = "classic"
+
+
+@dataclass(frozen=True)
+class HouseStyle:
+    """How homes of one building tradition are roofed and shaded. No floor plan shows this, so it is always an
+    assumption the user can change. PROVISIONAL: typical trade values, unverified against any code."""
+
+    roof_type: str | None = None  # None: the building type's
+    roof_pitch: float | None = None  # degrees; None: the building type's
+    covering: str = "tile"  # of a pitched roof: tile | shingle | metal | slate
+    deck: str = "membrane"  # finish of a flat roof: membrane | mosaic
+    overhang_mm: float = 500.0
+    verge_mm: float = 300.0
+    parapet_mm: float = 600.0  # parapet top above a flat roof
+    sunshade_mm: float = 0.0  # depth of the concrete shade over exterior windows (chajja); 0 = none
+    stair_cabin: bool = False  # a drawn stair to the flat roof ends in a covered cabin (mumty)
+    words: tuple[str, ...] = ()  # one of these whole words in a drawn room label tells the style
+    hints: tuple[str, ...] = ()  # words other traditions use too: two different ones tell it
 
 
 @dataclass(frozen=True)
@@ -272,10 +291,11 @@ class CheckThresholds:
         # heights, roofs and looks: no plan shows them, so there is nothing to compare
         "elevation_defaulted", "ceiling_height_defaulted", "ceiling_above_walls", "walls_above_ceiling", "wall_height_defaulted",
         "wall_height_below_standard", "slab_thickness_defaulted", "opening_dimension_defaulted", "opening_detail_skipped",
-        "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed",
+        "railing_height_defaulted", "roof_type_unknown", "roof_type_defaulted", "roof_pitch_defaulted", "roof_style_assumed", "house_style_assumed",
+        "roof_cabin_assumed", "roof_cabin_skipped", "roof_courtyard_flat", "roof_courtyard_skipped", "facade_sunshade_skipped", "canopy_assumed", "canopy_skipped",
         "facade_entrance_inferred", "facade_entrance_no_room", "facade_canopy_skipped", "roof_not_top_floor", "roof_shed_pitch_lowered", "roof_shed_rise_high", "terrace_no_stair",
         # what the check compares itself, on its own evidence
-        "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred",
+        "unmapped_layer", "layers_auto_mapped", "wall_role_inferred", "content_not_reconstructed", "floor_boundary_inferred", "outdoor_area_inferred",
         "floor_boundary_not_inferred", "unpaired_segment", "noise_segments_skipped", "overlapping_wall_lines", "wall_gap_healed",
         "wall_end_caps_consumed", "wall_fragments_merged", "corner_square_inferred", "single_line_walls_used", "polyline_width_ignored",
         "arc_tessellated", "arc_treated_straight", "arc_unpaired", "block_exploded", "block_element_inferred", "block_symbol_recognised",
@@ -329,17 +349,24 @@ class Settings:
     roof_thickness_mm: float = 200.0  # flat roof slab
     roof_overhang_mm: float = 500.0  # eave: the roof edge beyond the wall line (450-600 typical)
     roof_verge_mm: float = 300.0  # verge: the sloped edge over a gable end
-    roof_edge_mm: float = 120.0  # pitched roof sheet thickness = fascia height (100-150 typical)
+    roof_edge_mm: float = 150.0  # pitched roof sheet thickness = fascia height (100-150 typical)
     roof_gable_wall_mm: float = 200.0  # thickness of the wall that rises to a gable or shed high side
+    roof_step_mm: float = 250.0  # a step in the walls up to this (a change of wall thickness) does not break the eave line
     roof_ridge_cap_w_mm: float = 250.0
-    roof_ridge_cap_h_mm: float = 80.0
-    roof_gutter: bool = False  # optional gutter box along the horizontal eaves
+    roof_ridge_cap_h_mm: float = 45.0  # how far a ridge or hip tile stands above the roof face
+    roof_ridge_cap_edge_mm: float = 18.0  # and at its two edges
+    roof_ridge_strip_mm: float = 20.0  # the same for shingle, slate and metal: a folded strip; half of it at the edges
+    roof_gutter: bool = True  # channel along the horizontal eaves
     roof_gutter_w_mm: float = 120.0
     roof_gutter_h_mm: float = 100.0
+    roof_gutter_wall_mm: float = 10.0
+    roof_gutter_facets: int = 8  # across its half-round
+    roof_gutter_drop_mm: float = 15.0  # its rim below the top of the roof edge
     roof_parapet_mm: float = 600.0  # flat roof: parapet top (coping included) above the slab top; 0 = none
     roof_parapet_thickness_mm: float = 150.0
-    roof_coping_mm: float = 40.0
-    roof_coping_overhang_mm: float = 30.0
+    roof_band_mm: float = 75.0  # flat roof: the slab edge stands this far out of the wall face, as a drip course
+    roof_coping_mm: float = 75.0  # precast or stone
+    roof_coping_overhang_mm: float = 50.0
     # Gable only on an outline that fills its minimum rotated rectangle this much and whose long
     # side is at least `roof_gable_aspect` times the short one (a clear ridge axis); else a hip roof.
     roof_rect_fill: float = 0.995
@@ -352,8 +379,7 @@ class Settings:
     roof_shed_pitch_deg: float = 10.0  # shed (mono-pitch) default; a project pitch tuned for gables is far too steep
     roof_shed_max_rise_mm: float = 1500.0  # high-side rise cap for a default shed pitch; a user's pitch above it is only reported
     roof_offset_area_tol: float = 0.01  # an overhang that changes the outline's area by more closed a notch
-    roof_cap_fit_steps: int = 16  # a ridge cap end is pulled in at most this many steps to fit on the roof
-    roof_cap_step_ratio: float = 0.25  # of the cap width per step
+    roof_cap_max_share: float = 0.5  # caps covering more of the roof than this are too big for it: left out
     roof_cap_min_dihedral_deg: float = 5.0  # flatter ridges and hips (facets of a round roof) get no cap
     # Terrace roof (a flat deck with a low parapet kerb, a railing on every open edge, a stair up).
     terrace_parapet_mm: float = 300.0  # kerb: top (coping included) above the deck; the railing stands on it
@@ -399,7 +425,7 @@ class Settings:
     facade_step_side_mm: float = 100.0  # the step is wider than the door by this each side
     facade_canopy_depth_mm: float = 1200.0
     facade_canopy_side_mm: float = 400.0  # the canopy is wider than the door by this each side
-    facade_canopy_thickness_mm: float = 100.0
+    facade_canopy_thickness_mm: float = 150.0
     facade_canopy_gap_mm: float = 100.0  # canopy underside above the door lintel
     facade_canopy_posts: bool = False  # off = cantilever
     facade_post_mm: float = 120.0
@@ -838,6 +864,9 @@ class Settings:
         ("roof_gable_wall", ("#e6e0d4", 0.9)),
         ("roof_parapet", ("#e6e0d4", 0.9)),
         ("roof_coping", ("#c9c4ba", 0.7)),
+        ("roof_cabin", ("#e6e0d4", 0.9)),
+        ("roof_cabin_roof", ("#c9c4ba", 0.8)),
+        ("roof_cabin_door", ("#7a5a3e", 0.7)),
         ("roof_post", ("#4d5560", 0.5)),
         ("roof_handrail", ("#3d444c", 0.5)),
         ("roof_baluster", ("#6b737c", 0.5)),
@@ -853,6 +882,10 @@ class Settings:
         ("facade_reveal", ("#e0d6c4", 0.95)),
         ("facade_step", ("#b9b3a8", 0.9)),
         ("facade_canopy", ("#d9d4ca", 0.8)),
+        ("facade_sunshade", ("#d9d4ca", 0.8)),
+        ("facade_veranda_roof", ("#d9d4ca", 0.8)),
+        ("facade_veranda_post", ("#d9d4ca", 0.8)),
+        ("facade_veranda_flashing", ("#4d5560", 0.5)),
         ("facade_post", ("#d9d4ca", 0.8)),
         ("opening_frame", ("#5b4636", 0.7)),
         ("opening_leaf", ("#a9824f", 0.7)),
@@ -880,10 +913,77 @@ class Settings:
     )
     room_word_min_ratio: float = 0.75  # difflib similarity of the letters read to the word
 
-    # Regional roof style: a drawn room label containing one of these whole words (case-insensitive;
-    # Gulf-style plans) makes the default roof flat with a parapet. Only strong regional words: STORE or
-    # TRAY alone say nothing about the region.
-    flat_roof_label_words: tuple[str, ...] = ("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA")
+    # House styles, in the order their label words are tried (case-insensitive whole words of drawn room labels).
+    # `words` are only strong regional words: STORE or TRAY alone say nothing about the region.
+    house_styles: tuple[tuple[str, HouseStyle], ...] = (
+        ("classic", HouseStyle()),
+        # the wet coast and the Western Ghats: clay tiles on a steep hip with deep eaves
+        ("kerala", HouseStyle("hip", 30.0, "tile", "mosaic", overhang_mm=750.0, verge_mm=600.0, parapet_mm=1050.0, sunshade_mm=600.0,
+                              stair_cabin=True, words=("NADUMUTTAM", "POOMUKHAM"))),
+        # most of India: a used flat roof behind a 1.05 m parapet, white mosaic, shades over the windows
+        ("indian", HouseStyle("flat", None, "tile", "mosaic", parapet_mm=1050.0, sunshade_mm=600.0, stair_cabin=True,
+                              words=("POOJA", "PUJA", "SIT OUT", "SIT-OUT", "SITOUT", "SERVANT", "OTS", "WASH AREA"),
+                              hints=("BED ROOM", "TOILET", "PARKING", "DRAWING", "WASH", "STAIR CASE"))),
+        ("gulf", HouseStyle("flat", None, "tile", "membrane", parapet_mm=900.0,
+                            words=("MAJLIS", "MAJLES", "MAID", "DIWANIYA", "DIWANIA"))),
+        ("european", HouseStyle("gable", 40.0, "tile", "membrane", overhang_mm=400.0, verge_mm=200.0)),
+        ("american", HouseStyle("gable", 27.0, "shingle", "membrane", overhang_mm=400.0, verge_mm=300.0)),
+        ("mediterranean", HouseStyle("hip", 20.0, "tile", "membrane", overhang_mm=300.0, verge_mm=200.0)),
+        ("hill", HouseStyle("gable", 30.0, "metal", "membrane", overhang_mm=600.0, verge_mm=500.0)),
+    )
+    # rooms with one of these labels have no roof: it is open over them, and so is the ceiling
+    open_to_sky_words: tuple[str, ...] = ("OPEN TO SKY", "OPEN TO SKY AREA", "OTS", "COURTYARD", "COURT YARD", "NADUMUTTAM", "INNENHOF", "LICHTHOF")
+    # an area outside the walls that the drawing names and outlines (geometry2d/outdoor.py)
+    outdoor_words: tuple[str, ...] = (
+        "VERANDA", "VERANDAH", "TERRACE", "PATIO", "DECK", "PORCH", "SIT OUT", "SITOUT", "SIT-OUT", "BALCONY", "PERGOLA", "PERGOLATED", "LANAI", "PORTICO",
+        "CAR PORCH", "CARPORT", "POOMUKHAM", "LOGGIA", "TERRASSE", "BALKON", "VARANDA", "TERRAZA", "BALCÓN", "TERRAÇO",
+        "ВЕРАНДА", "ТЕРРАСА", "ТЕРАСА", "БАЛКОН", "КРЫЛЬЦО", "TERAS",
+    )
+    outdoor_work_words: tuple[str, ...] = ("LAUNDRY", "UTILITY", "WASH", "WASH AREA", "DRY BALCONY", "LAVANDERIA", "LAVANDERÍA")  # may be in the open too
+    outdoor_covered_words: tuple[str, ...] = (
+        "COVERED", "ROOFED", "VERANDA", "VERANDAH", "PORCH", "CAR PORCH", "CARPORT", "PORTICO", "LANAI", "POOMUKHAM", "LOGGIA",
+        "SIT OUT", "SITOUT", "SIT-OUT", "VARANDA", "ВЕРАНДА", "ÜBERDACHT", "ÜBERDACHTE", "CUBIERTA",
+    )
+    outdoor_label_chars: int = 40
+    outdoor_line_gap_mm: float = 150.0  # an outline may stop this far from the wall
+    outdoor_reach_mm: float = 12_000.0  # how far from the building its label can be
+    outdoor_board_mm: float = 800.0  # equal lines this close, side by side, are boards or tiles
+    outdoor_boards_min: int = 6
+    outdoor_max_lines: int = 600  # a layer with more lines near the label is a pattern, not an outline
+    outdoor_min_mm2: float = 1.5e6
+    outdoor_max_mm2: float = 1.5e8
+    outdoor_min_width_mm: float = 800.0
+    outdoor_post_min_mm: float = 70.0
+    outdoor_post_max_mm: float = 450.0
+    # the light roof over a covered one (geometry2d/canopy.py): assumed, typical trade values
+    canopy_pitch_deg: float = 12.0  # at most; less where the eaves or the head room need it
+    canopy_sheet_mm: float = 120.0  # a sloped one, with its rafters
+    canopy_slab_mm: float = 120.0  # a flat one
+    canopy_eave_mm: float = 150.0
+    canopy_gap_mm: float = 20.0  # under the eaves of the building
+    canopy_clear_mm: float = 2050.0  # head room under its lowest edge
+    canopy_cantilever_mm: float = 1200.0  # one this shallow needs no posts
+    canopy_post_mm: float = 200.0
+    canopy_flashing_mm: float = 100.0  # metal strip up the wall over its high edge
+    canopy_flashing_t_mm: float = 12.0
+    canopy_beam_mm: float = 180.0  # between posts, under the sheet; shallower where the head room needs it
+    canopy_beam_min_mm: float = 80.0  # a shallower one is left out
+    canopy_pitch_beam_deg: int = 5  # the slope is not lowered below this to fit a beam
+    canopy_span_mm: float = 3500.0  # between posts, at most
+    canopy_wall_mm: float = 500.0  # nearer than this the wall carries it
+    # the cabin over the head of a stair to a flat roof
+    cabin_wall_mm: float = 150.0
+    cabin_height_mm: float = 2300.0  # clear, above the deck
+    cabin_roof_mm: float = 120.0
+    cabin_eave_mm: float = 150.0
+    cabin_door_w_mm: float = 800.0
+    cabin_door_h_mm: float = 2050.0
+    cabin_leaf_mm: float = 40.0
+    cabin_edge_mm: float = 300.0  # a cabin wall this close to the roof edge moves out to it
+    facade_sunshade_mm: float = 100.0  # thickness of a window shade
+
+    def house_style(self, name: str) -> HouseStyle:
+        return dict(self.house_styles)[name]
 
     def preset(self, building_type: str) -> BuildingPreset:
         return dict(self.building_presets)[building_type]

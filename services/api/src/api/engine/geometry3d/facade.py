@@ -10,6 +10,9 @@ Parts (id -> `FacadePart`):
 - `plinth-NNN`: band proud of the outline from the structural base, ground floor only; gaps at exterior doors
   (and the step). `<opening id>-sill` (windows), `-lintel` (windows and doors), `-reveal` (linings of the
   recess made by setting the frame back, see `Facade.insets`): exterior openings only.
+- `<window id>-sunshade`: shade over exterior windows (`Floor.sunshade`), one for windows that touch; named after the first
+- `<balcony id>-canopy`, `-posts`: the light roof over a covered veranda (`Balcony.canopy`) and its assumed posts
+- `<balcony id>-flashing`: the metal strip up the wall over the canopy's high edge, where there is wall for it
 - `<door id>-step`, `-canopy`, `-post`: at the main entrance (the exterior ground-floor door on the longest
   exterior face, ties broken by lowest y, then x), only where nothing else stands in the way.
 What is skipped or chosen by rule goes to `Facade.issues`; nothing is dropped silently.
@@ -22,13 +25,22 @@ from itertools import pairwise
 
 import numpy as np
 import trimesh
-from shapely import union_all
+from shapely import affinity, union_all
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from api.engine.canonical.model import Floor, Issue, Opening, _axis
+from api.engine.canonical.model import (
+    FLAT_ROOFS,
+    Balcony,
+    Column,
+    Floor,
+    Issue,
+    Opening,
+    _axis,
+)
+from api.engine.geometry2d.canopy import canopy_top
 from api.engine.settings import DEFAULTS, Settings
 
 
@@ -273,6 +285,8 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
             out.parts[f"{o.id}-step"] = FacadePart("step", o.id, step)
             canopy_z = zt + s.facade_lintel_height_mm + s.facade_canopy_gap_mm
             depth = s.facade_canopy_depth_mm
+            head = _under_eaves(floor, f.rect(ca, cb, k, k + depth), s) - s.canopy_gap_mm - s.facade_canopy_thickness_mm
+            canopy_z = min(canopy_z, max(head, zt + s.facade_lintel_height_mm))
             slab = f.box(ca, cb, canopy_z, canopy_z + s.facade_canopy_thickness_mm, k, k + depth)
             area = f.rect(ca, cb, k, k + depth)
             if ca < 0 or cb > f.length or not fits(area):
@@ -281,6 +295,8 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
                 why = "an upper floor reaches over the entrance"
             elif canopy_z + s.facade_canopy_thickness_mm > f.top:
                 why = "below the wall top there is no height"
+            elif canopy_z > head:
+                why = "the eaves come too low over the door"
             elif clash := _clash(out.parts, slab, o.id, tol):
                 why = f"it would meet {clash}; no room"
             else:
@@ -297,6 +313,14 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
             out.issues.append(Issue(
                 code="facade_entrance_inferred", severity="warning",
                 message=f"Main entrance chosen by rule: {o.id} on the longest exterior face (not drawn)"))
+
+    for b in floor.balconies:
+        if b.canopy:
+            _veranda(out, b, floor.balconies, floor.columns, finished, s)
+            _flashing(out, floor, b, footprint, finished, s)
+
+    if floor.sunshade:
+        _sunshades(out, floor, ext, footprint, finished, s)
 
     if ground:  # plinth band round the outline; gaps at exterior doors and open passages (wider at the entrance step)
         band = footprint.buffer(s.facade_plinth_proud_mm, join_style="mitre",
@@ -325,6 +349,117 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
     out.parts = dict(sorted(out.parts.items()))
     out.issues.sort(key=lambda i: (i.code, i.message))
     return out
+
+
+def _under_eaves(floor: Floor, area: Polygon, s: Settings) -> float:
+    """The lowest underside of a sloped roof's eaves over `area`; no limit where none hangs over it."""
+    low = math.inf
+    for r in floor.roofs:
+        if r.kind not in FLAT_ROOFS and r.base_elevation and r.pitch:
+            out = r.overhang.value if r.overhang else 0.0
+            if Polygon(r.polygon).buffer(out, join_style="mitre").intersects(area):
+                low = min(low, r.base_elevation.value - out * math.tan(math.radians(r.pitch.value)))
+    return low
+
+
+def _pillars(b: Balcony, columns: list[Column], s: Settings) -> list[Polygon]:
+    """The drawn columns under the canopy as squares or rectangles that a beam can end on."""
+    area, feet = Polygon(b.polygon).buffer(s.outdoor_line_gap_mm), []
+    for x in columns:
+        if x.polygon and len(x.polygon) == 4:
+            feet.append(Polygon(x.polygon))
+        elif x.shape == "circle":
+            (cx, cy), h = x.centre, x.radius.value / math.sqrt(2)
+            feet.append(affinity.rotate(box(cx - h, cy - h, cx + h, cy + h), b.canopy.fall_deg))
+    return [p for p in feet if area.covers(p)]
+
+
+def _veranda(out: Facade, b: Balcony, balconies: list[Balcony], columns: list[Column], finished: float, s: Settings) -> None:
+    c, t = b.canopy, b.canopy.thickness.value
+    sheet = trimesh.creation.extrude_polygon(Polygon(c.polygon), t)
+    sheet.vertices[:, 2] += [finished - t + canopy_top(c, (x, y)) for x, y in sheet.vertices[:, :2]]  # sheared: still closed
+    out.parts[f"{b.id}-canopy"] = FacadePart("veranda_roof", b.id, sheet, {"covering": c.covering})
+    posts = []
+    for p in c.posts:
+        posts.append(trimesh.creation.extrude_polygon(Polygon(p), max(canopy_top(c, q) for q in p) - t))
+        posts[-1].apply_translation((0, 0, finished))
+    under = lambda q: canopy_top(c, q) - t
+    area, own = Polygon(b.polygon), [Polygon(p) for p in c.posts] or _pillars(b, columns, s)
+    # the post on a corner that two areas share belongs to one of them and carries the beams of both
+    shapes = own + [p for x in balconies if x is not b and x.canopy for p in map(Polygon, x.canopy.posts) if p.distance(area) < s.canopy_post_mm]
+    deep = min(s.canopy_beam_mm, min((under(q) for p in own or shapes for q in p.exterior.coords), default=0.0) - s.canopy_clear_mm)
+    for i, p in enumerate(shapes if deep >= s.canopy_beam_min_mm else []):  # a beam from each post to the next in its row
+        for j, q in enumerate(shapes[i + 1 :], i + 1):
+            run = p.union(q).convex_hull
+            if j >= len(own) and not area.covers(run.centroid):
+                continue  # over the area next door
+            if run.area > 1.05 * math.sqrt(p.area) * (p.distance(q) + 2 * math.sqrt(p.area)):
+                continue  # not in one row
+            if any(o is not p and o is not q and o.intersects(run) for o in shapes):
+                continue
+            gap = run.difference(p.union(q))  # nothing when the posts touch or stand in each other
+            for g in getattr(gap, "geoms", [gap]):
+                if isinstance(g, Polygon) and g.area > s.tolerance_mm**2:
+                    beam = trimesh.creation.extrude_polygon(g, deep)
+                    beam.vertices[:, 2] += [finished + under(v) - deep for v in beam.vertices[:, :2]]
+                    posts.append(beam)
+    if posts:
+        out.parts[f"{b.id}-posts"] = FacadePart("veranda_post", b.id, trimesh.util.concatenate(posts))
+
+
+def _flashing(out: Facade, floor: Floor, b: Balcony, footprint, finished: float, s: Settings) -> None:
+    """The metal strip up the wall along the canopy's high edge, where there is wall left under the eaves for it."""
+    c, k = b.canopy, s.facade_skin_mm
+    ring = list(Polygon(c.polygon).exterior.coords)
+    high = max(canopy_top(c, p) for p in ring)
+    edges = [LineString(e) for e in pairwise(ring) if min(canopy_top(c, p) for p in e) > high - s.facade_edge_tol_mm]
+    on_wall = [g for e in edges for g in _lines(e.intersection(footprint.buffer(s.facade_edge_tol_mm)))]
+    strips = []
+    for g in on_wall:
+        left = [g.buffer(d, cap_style="flat").intersection(Polygon(c.polygon)) for d in (k, k + s.canopy_flashing_t_mm)]
+        above = min((r.base_elevation.value - finished - s.canopy_flashing_t_mm for r in floor.roofs
+                     if r.kind not in FLAT_ROOFS and r.base_elevation and Polygon(r.polygon).distance(g) < k + s.canopy_flashing_t_mm),
+                    default=math.inf)
+        tall = min(s.canopy_flashing_mm, above - high)
+        for p in _polys(left[1].difference(left[0])) if tall >= s.canopy_flashing_mm / 3 else []:
+            m = trimesh.creation.extrude_polygon(p, 1.0)
+            m.vertices[:, 2] = [finished + (high + tall if z > 0.5 else canopy_top(c, (x, y))) for x, y, z in m.vertices]
+            strips.append(m)
+    if strips:
+        out.parts[f"{b.id}-flashing"] = FacadePart("veranda_flashing", b.id, trimesh.util.concatenate(strips))
+
+
+def _sunshades(out: Facade, floor: Floor, ext, footprint, finished: float, s: Settings) -> None:
+    """A concrete shade over every exterior window, on top of its lintel; windows whose shades touch share one."""
+    tol, rows = s.facade_edge_tol_mm, {}
+    for o, f in ext:
+        if o.kind == "window":
+            a, b = sorted(f.s_of(p) for p in (o.span.start, o.span.end))
+            z = _aperture(o, finished)[1] + s.facade_lintel_height_mm
+            rows.setdefault((id(f), round(z)), (f, z, []))[2].append(
+                (max(0.0, a - s.facade_lintel_bearing_mm), min(f.length, b + s.facade_lintel_bearing_mm), o.id))
+    blocks = unary_union([footprint.buffer(tol), *(Polygon(b.polygon) for b in floor.balconies)])
+    for f, z, spans in rows.values():
+        runs: list[list] = []
+        for a, b, oid in sorted(spans):
+            if runs and a <= runs[-1][1] + tol:
+                runs[-1][1] = max(runs[-1][1], b)
+            else:
+                runs.append([a, b, oid])
+        for a, b, oid in runs:
+            k, top = s.facade_skin_mm, z + s.facade_sunshade_mm
+            slab = f.box(a, b, z, top, k, floor.sunshade.value)
+            if top > f.top:
+                why = "there is no height under the wall top"
+            elif f.rect(a, b, k, floor.sunshade.value).buffer(-tol).intersects(blocks):
+                why = "there is no room outside"
+            elif hit := _clash(out.parts, slab, oid, tol):
+                why = f"it would meet {hit}"
+            else:
+                out.parts[f"{oid}-sunshade"] = FacadePart("sunshade", oid, slab)
+                continue
+            out.issues.append(Issue(code="facade_sunshade_skipped", severity="warning",
+                                    message=f"{oid}: {why} for a window shade; none built"))
 
 
 def floor_door(floor: Floor, oid: str) -> bool:

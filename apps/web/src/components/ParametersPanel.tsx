@@ -4,7 +4,7 @@ import Icon from "./Icon";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { changeParametersJob, STAGE_LABEL } from "../lib/jobs";
-import { diffParameters, legacyNotice, PARAM_LABEL, ROOF_STYLES } from "../lib/parameters";
+import { diffParameters, HOUSE_STYLES, legacyNotice, PARAM_LABEL, ROOF_STYLES } from "../lib/parameters";
 import { HELP, PARAM_HELP } from "../lib/help";
 import { Hint } from "./Hint";
 import { getParameters, type ProjectParam } from "../lib/projects";
@@ -12,7 +12,7 @@ import type { Issue } from "../lib/api";
 import { IssueList } from "./IssueList";
 import styles from "./dashboard.module.css";
 
-const ESSENTIAL = ["wall_height", "ceiling_height", "roof_type", "roof_pitch"]; // what most people change
+const ESSENTIAL = ["wall_height", "ceiling_height", "house_style", "roof_type", "roof_pitch"]; // what most people change
 const OTHER = (loaded: Record<string, ProjectParam>) => Object.keys(loaded).filter((k) => !ESSENTIAL.includes(k));
 
 export function RoofPicker({ label, value, disabled, onPick }: { label: string; value: string; disabled: boolean; onPick: (v: string) => void }) {
@@ -52,13 +52,17 @@ function ParamTable({ names, loaded, text, setText, onPick, disabled }: {
               <Hint text={PARAM_HELP[k] ?? ""} />
             </th>
             <td>
-              {k === "roof_type" ? (
+              {k === "house_style" ? (
+                <select id={`param-${k}`} value={text[k] ?? ""} disabled={disabled} onChange={(e) => { setText({ ...text, [k]: e.target.value }); onPick(k); }}>
+                  {HOUSE_STYLES.map((s) => <option key={s.value} value={s.value}>{s.name}</option>)}
+                </select>
+              ) : k === "roof_type" ? (
                 <RoofPicker label={PARAM_LABEL[k]} value={text[k]} disabled={disabled} onPick={(v) => { setText({ ...text, [k]: v }); onPick(k); }} />
               ) : (
                 <input id={`param-${k}`} inputMode="decimal" value={text[k] ?? ""} disabled={disabled} onChange={(e) => setText({ ...text, [k]: e.target.value })} />
               )}
             </td>
-            <td title={HELP.provenance}>{loaded[k].source === "user_provided" ? "set by you" : "default"}</td>
+            <td title={HELP.provenance}>{loaded[k].source === "user_provided" ? "set by you" : loaded[k].source === "inferred" ? "from room names" : "default"}</td>
           </tr>
         ))}
       </tbody>
@@ -96,7 +100,7 @@ export function ParametersPanel({ projectId, readOnly, onChanged }: { projectId:
     setLegacy(((r as Record<string, unknown>)._legacy_floors as string[] | undefined) ?? []);
     setLoaded(params);
     setPicked([]);
-    setText(Object.fromEntries(Object.entries(params).map(([k, p]) => [k, String(p.value)])));
+    setText(Object.fromEntries(Object.entries(params).map(([k, p]) => [k, k === "house_style" && p.source !== "user_provided" ? "" : String(p.value)]))); // unset style reads "Automatic"
   }, [projectId]);
   useEffect(() => {
     queueMicrotask(load);

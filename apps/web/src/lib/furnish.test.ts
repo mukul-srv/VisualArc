@@ -388,7 +388,7 @@ test("wall-hung decor is cut with the walls on its own materials; pendants show 
   });
   expect(cut.size).toBe(6);
   expect([...cut].filter((m) => whole.has(m))).toEqual([]);
-  expect(pendants).toBe(4);
+  expect(pendants).toBe(8); // two lamps of a rod, a shade, a rose and a bulb
   expect(bakeItems(new THREE.Group().add(group), new Set()).some((i) => i.mesh.userData.overhead)).toBe(false);
   disposeFurniture(group);
 });

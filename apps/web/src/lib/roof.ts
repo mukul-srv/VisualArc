@@ -9,10 +9,10 @@ const meshesOf = (model: THREE.Object3D, ...types: string[]) => {
   return out;
 };
 
-/** The roof surface and its parts (fascia, soffit, ridge, parapet, coping, gutter, railing): they show and hide
+/** The roof surface and its parts (fascia, soffit, ridge, parapet, coping, gutter, railing) and what it carries (see roof-decor.ts): they show and hide
  *  together, with the outside stair the engine added only to reach a terrace (it would lead nowhere without it). */
 export const roofs = (model: THREE.Object3D) => [
-  ...meshesOf(model, "roof", "roof_part"),
+  ...meshesOf(model, "roof", "roof_part", "roof_decor"),
   ...meshesOf(model, "stair").filter((m) => m.userData.roof_id),
 ];
 export const hasRoof = (model: THREE.Object3D) => roofs(model).length > 0;

@@ -220,8 +220,8 @@ def test_split_creates_project_with_one_generation_per_floor(client):
         ext = np.max([b[1] for b in own], axis=0) - np.min([b[0] for b in own], axis=0)
         top = max(x["elevation"]["value"] for x in m["floors"])
         roofed = fl["floor"]["elevation"]["value"] == top  # only the top floor has a roof: the gable ridge runs along
-        # the long side x, so 300 mm verges at both ends and 500 mm eaves along both sides
-        assert (ext[0], ext[2]) == pytest.approx((w / 1000 + 0.6 * roofed, h / 1000 + 1.0 * roofed), abs=1e-6)  # in m
+        # the long side x, so 300 mm verges at both ends and 500 mm eaves with a 120 mm gutter along both sides
+        assert (ext[0], ext[2]) == pytest.approx((w / 1000 + 0.6 * roofed, h / 1000 + 1.24 * roofed), abs=1e-6)  # in m
 
 
 def test_split_prefix_variant(client):

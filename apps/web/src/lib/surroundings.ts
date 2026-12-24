@@ -10,7 +10,7 @@ import { LIBRARY, type MaterialDef } from "./material-library";
 import { textureCache } from "./materials";
 import { circlesOf, layoutOf, rngOf, seedOf, type Door, type Layout, type PropKind, type Rect, type Species } from "./site";
 import { SITE_STYLE, SKY, TONE } from "./site-look";
-import { bushGeometry, farTreeGeometry, flowerHeadGeometry, flowerLeafGeometry, gateGeometry, lampHeadGeometry, propGeometry, treeGeometry, type Detail } from "./site-meshes";
+import { bushGeometry, farTreeGeometry, flowerHeadGeometry, flowerLeafGeometry, gateGeometry, lampHeadGeometry, leafTexture, propGeometry, treeGeometry, type Detail } from "./site-meshes";
 
 export const WALL_HEIGHT = 1.1; // m: a garden wall a walker cannot step over, low enough to see the garden over
 const PILASTER = { w: 0.42, rise: 0.22, cap: 0.09, gateRise: 0.45 };
@@ -173,9 +173,13 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
     const rnd = rngOf(seedOf(foot) ^ 0x51ed270b);
     const cache = textureCache(load);
     const paints: (() => void)[] = []; // tint rules, run on a theme or style change
-    const lit: THREE.MeshStandardMaterial[] = []; // every standard material, for the baked-light glow
+    const lit: (THREE.MeshStandardMaterial | THREE.MeshLambertMaterial)[] = []; // every lit material, for the baked-light glow
     const std = (tint: () => string, set?: string, opts: THREE.MeshStandardMaterialParameters = {}) => {
-      const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, ...(set ? cache.get(defOf(set)) : {}), ...opts });
+      const { roughness = 1, ...rest } = opts;
+      const maps = set ? cache.get(defOf(set)) : null;
+      if (maps && !detail) maps.map.anisotropy = 2;
+      // Low and touch: matte with the colour picture only; everything here is matte, so it looks the same and draws much faster
+      const m = detail ? new THREE.MeshStandardMaterial({ roughness, metalness: 0, ...maps, ...rest }) : new THREE.MeshLambertMaterial({ ...(maps && { map: maps.map }), ...rest });
       m.userData.tinted = !m.vertexColors;
       lit.push(m);
       paints.push(() => m.color.set(tint()).multiply(new THREE.Color(dark() ? TONE.dark : TONE.light)));
@@ -281,6 +285,7 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
     }
 
     // trees: one instanced mesh per species, a merged trunk and foliage cluster with vertex colours
+    const leafyMat = () => std(() => "#ffffff", undefined, { vertexColors: true, map: leafTexture(), alphaTest: 0.45 });
     const vertexMat = () => std(() => "#ffffff", undefined, { vertexColors: true });
     const tint = new THREE.Color();
     const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number, place: (i: number, d: THREE.Object3D) => void, shadow = true) => {
@@ -302,7 +307,7 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
       for (let i = 0; i < n; i++) im.setColorAt(i, tint.setScalar(lo + (hi - lo) * rnd()));
     };
     const trees = plants.filter((p) => p.kind === "tree");
-    const treeMat = vertexMat();
+    const treeMat = leafyMat();
     for (const sp of ["oak", "pine", "birch"] as Species[]) {
       const list = trees.filter((p) => p.species === sp);
       if (!list.length) continue;
@@ -317,7 +322,7 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
     }
 
     // shrubs and a hedge along the boundary (every second bush on Low)
-    const bushMat = vertexMat();
+    const bushMat = treeMat;
     const shrubs = plants.filter((p) => p.kind === "shrub");
     if (shrubs.length) {
       const im = inst(bushGeometry(detail, 0.62, 0.55), bushMat, shrubs.length, (i, d) => {
@@ -417,11 +422,11 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
     const farG = farTreeGeometry(detail);
     farG.setAttribute("color", new THREE.BufferAttribute(new Float32Array(farG.attributes.position.count * 3), 3));
     const farMat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false });
-    const N = detail ? 44 : 22, Rt = R * 1.18;
+    const N = detail ? 96 : 48, Rt = R * 1.18;
     group.add(inst(farG, farMat, N, (i, d) => {
-      const a = ((i + rnd() * 0.8) / N) * Math.PI * 2, r = Rt * (0.97 + 0.1 * rnd()), s = 6 + 6 * rnd();
+      const a = ((i + rnd() * 0.8) / N) * Math.PI * 2, r = Rt * (0.97 + 0.1 * rnd()), s = 3 + 3 * rnd();
       d.position.set(cx + Math.cos(a) * r, y - 1.2, cz + Math.sin(a) * r);
-      d.scale.set(s * 1.6, s * (0.3 + 0.3 * rnd()), s * 1.6);
+      d.scale.set(s * 1.9, s * (0.55 + 0.45 * rnd()), s * 1.9);
     }, false));
 
     const c = new THREE.Color();

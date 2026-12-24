@@ -16,7 +16,7 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
   const tour = page.getByRole("group", { name: "Room tour" });
   const status = tour.getByRole("status");
 
-  await (await openDock(page, "Tools")).getByRole("button", { name: "Start tour" }).click(); // the menu closes after it
+  await (await openDock(page, "More")).getByRole("button", { name: "Start tour" }).click(); // the menu closes after it
   await expect(exit(page)).toBeVisible();
   await expect(status).toHaveText("Touring");
   await tour.getByRole("button", { name: "Pause tour" }).click();
@@ -43,7 +43,7 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
   await expect(tour).toHaveCount(0);
   await expect(exit(page)).toBeVisible(); // stopping the tour leaves you walking
 
-  await openDock(page, "Tools");
+  await openDock(page, "More");
   await expect(page.getByRole("button", { name: "Start tour" })).toBeVisible(); // offered again
   await page.getByText("Saved views (0)").click();
   await page.getByLabel("View name").fill("Sofa wall"); // its w, a and e must be typed, not walked
@@ -53,7 +53,7 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
 
   await exit(page).click();
   await expect(walk).not.toHaveAttribute("aria-pressed"); // an action, not a toggle (E-5)
-  await openDock(page, "Tools");
+  await openDock(page, "More");
   await page.getByRole("button", { name: "Go to Sofa wall" }).click();
   await expect(exit(page)).toBeVisible();
 
@@ -88,7 +88,7 @@ test("a tour starts, pauses and stops; views are saved, visited and deleted", as
 
   await page.goto(`/viewer?project=${id}`);
   await loaded(page);
-  await openDock(page, "Tools");
+  await openDock(page, "More");
   await page.getByText("Saved views (1)").click();
   await page.getByRole("button", { name: "Delete view Sofa wall" }).click();
   await expect(page.getByText("Saved views (0)")).toBeVisible();

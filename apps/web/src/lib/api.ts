@@ -43,6 +43,7 @@ export type Preset = {
   window_sill: number;
   floor_to_floor: number;
   slab_thickness?: number;
+  house_style?: string;
   roof_type?: string;
   roof_pitch?: number;
   stair_rise?: number;
@@ -63,6 +64,7 @@ export type GenerationParams = {
   door_height?: number;
   window_height?: number;
   window_sill?: number;
+  house_style?: string; // unset: the engine picks
   conventions?: { preset: string; mapping: Record<string, string> }; // default: the project's, else AIA
 };
 

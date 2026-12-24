@@ -30,7 +30,7 @@ const dock = (extra: Partial<Parameters<typeof Dock>[0]> = {}) =>
 // Controls visible at first glance per screen (owner), counted without the bodies of closed folds.
 // Before the simplification: nav 4, project row 5, recent row 4, project toolbar 5, tabs 5, floor list 6
 // (2 floors), upload form 4, conventions panel 1 + one select per unmapped layer, viewer toolbar 4 (now 3), then the
-// viewer dock: Walk plus the View, Furnish, Scene and Tools menus (their items sit one open away).
+// viewer dock: Walk and Inside plus the View, Scene and More menus (their items sit one open away).
 // projectToolbar 3 -> 4: UX spec makes the owner Share action a visible toolbar button (was inside More).
 // Kept as upper bounds so the screens do not grow back; every control still exists, one click away.
 const MAX = { projectRow: 3, recentRow: 3, projectToolbar: 4, projectTabs: 4, uploadForm: 4, conventions: 1, viewerToolbar: 5, floorList: 4 };
@@ -43,7 +43,7 @@ test("first-glance control counts stay low", () => {
     projectTabs: visibleControls(renderToStaticMarkup(<ProjectTabs role="owner" tab="floors" onSelect={() => {}} />)),
     uploadForm: visibleControls(renderToStaticMarkup(<UploadForm pre={{ upload_id: id, needs: [], inventory: { layers: [], entity_counts: {} }, issues: [] } as never} form={EMPTY_FORM} setForm={() => {}} presets={null} rows={[]} setRow={() => {}} projectName="" setProjectName={() => {}} proj={NO_TARGET} setProj={() => {}} errors={[]} disabled={false} onSubmit={() => {}} />)),
     conventions: visibleControls(renderToStaticMarkup(<ConventionsPanel spec={{ preset: "aia", mapping: {} }} setSpec={() => {}} presets={[{ id: "aia", label: "AIA", source: "s", layers: {} }]} roles={["wall", "floor"]} layers={[]} />)),
-    viewerToolbar: visibleControls(dock({ staged: 3, stagedOn: true })),
+    viewerToolbar: visibleControls(dock({ staged: 3, stagedOn: true, onCut: () => {} })),
     floorList: visibleControls(renderToStaticMarkup(<FloorList projectId={id} floors={floors} role="owner" onRename={() => {}} onRemove={() => {}} />)),
   };
   for (const [k, v] of Object.entries(counts)) expect(v, k).toBeLessThanOrEqual(MAX[k as keyof typeof MAX]);
@@ -57,6 +57,13 @@ test("nothing was removed: every moved action is still in the markup, behind its
   for (const t of ["Open in viewer", "Add floor", "Share", "Delete"]) expect(toolbar).toContain(t);
   const viewer = dock();
   for (const t of ["Walk", "Roof", "Top-down", "Measure", "Quality", "Time of day and lights"]) expect(viewer).toContain(t);
+  // a house with a roof opens with it on and has one button that looks inside; without a roof the cut is in the View menu
+  expect(dock({ onCut: () => {}, cutOn: true })).toMatch(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*Inside/);
+  expect(dock({ onCut: () => {}, roofOn: false })).toMatch(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*Inside/); // roof taken off another way
+  expect(dock({ onCut: () => {} })).not.toContain("Cutaway");
+  const open = dock({ onCut: () => {}, roofPresent: false });
+  expect(open).toContain("Cutaway");
+  expect(open).not.toContain("Inside");
   expect(viewer).not.toMatch(/Reset view|Full screen/);
 });
 
@@ -68,7 +75,7 @@ test("tool labels never change; the state is aria-pressed", () => {
   expect(off).toContain('aria-pressed="false"');
   expect(on).not.toMatch(/Exit walk|Roof: o|Perspective/);
   const walking = dock({ walking: true });
-  expect(walking).toContain(">Exit walk<"); // the dock shrinks to Exit walk, View and Tools
+  expect(walking).toContain(">Exit walk<"); // the dock shrinks to Exit walk, View and More
   expect(walking).not.toContain(">Walk<");
 });
 

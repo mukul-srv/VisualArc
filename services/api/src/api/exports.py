@@ -31,7 +31,7 @@ from api.sharing import Principal
 from api.storage import blob_path, put_blob
 
 Format = Literal["obj", "ifc", "csv", "png"]
-EXPORT_VERSION = 1  # bump when an exporter fix must reach files already cached (part of the cache key)
+EXPORT_VERSION = 2  # bump when an exporter fix must reach files already cached (part of the cache key)
 MEDIA = {"obj": "model/obj", "ifc": "application/x-step", "csv": "text/csv; charset=utf-8", "png": "image/png"}
 
 

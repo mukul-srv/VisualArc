@@ -12,6 +12,7 @@ import math
 from dataclasses import dataclass, replace
 
 from shapely.geometry import Polygon
+from shapely.geometry.polygon import orient
 
 from api.engine.canonical.model import FLAT_ROOFS, Issue, Point2, SourceRef
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
@@ -101,6 +102,34 @@ def skeleton_ring(points: list[Point2], eave: float, settings: Settings = DEFAUL
     return ring
 
 
+def straight_eaves(points: list[Point2], step: float, tol: float) -> list[Point2]:
+    """The outline without the steps up to `step` that a change of wall thickness leaves in it: an eave runs
+    straight past those. The smaller of the two corrections is taken (fill the step, or cut it off)."""
+    ring = list(orient(Polygon(points), 1.0).exterior.coords)[:-1]
+    while len(ring) > 4:
+        n, best = len(ring), None
+        for i, b in enumerate(ring):
+            a, c, d = ring[i - 1], ring[(i + 1) % n], ring[(i + 2) % n]
+            sx, sy = c[0] - b[0], c[1] - b[1]
+            ux, uy, vx, vy = b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]
+            size, before, after = math.hypot(sx, sy), math.hypot(ux, uy), math.hypot(vx, vy)
+            if not tol < size <= step or min(before, after) <= tol:
+                continue
+            if abs(ux * sx + uy * sy) > tol * before or abs(vx * sx + vy * sy) > tol * after or ux * vx + uy * vy <= 0:
+                continue  # not a square step between two edges that run the same way
+            poly, out = Polygon(ring), ux * sy - uy * sx < 0  # the edge after the step lies further out
+            first, second = Polygon([a, b, c, (a[0] + sx, a[1] + sy)]), Polygon([c, d, (d[0] - sx, d[1] - sy), b])
+            fill, cut = (first, second) if out else (second, first)
+            g = poly.union(fill) if fill.area <= cut.area else poly.difference(cut)
+            g = g.simplify(tol)
+            if isinstance(g, Polygon) and not g.interiors and len(g.exterior.coords) - 1 < n and (best is None or size < best[0]):
+                best = size, list(orient(g, 1.0).exterior.coords)[:-1]
+        if best is None:
+            break
+        ring = best[1]
+    return ring
+
+
 def _simplified_size(points: list[Point2], settings: Settings) -> int | None:
     """Vertex count of the outline as a shed roof is built on it (simplified when over the skeleton cap);
     None when it is still over the cap."""
@@ -186,6 +215,9 @@ def plan_roofs(
                        else (o.overhang, o.overhang))
         if requested not in FLAT_ROOFS:
             poly = Polygon(o.polygon)
+            if o.source == "walls" and poly.is_valid and poly.area > tol:
+                o = replace(o, polygon=straight_eaves(o.polygon, min(settings.roof_step_mm, eave), tol))
+                poly = Polygon(o.polygon)
             f = oriented_frame(o.polygon) if poly.is_valid and poly.area > tol else None
             if requested not in ("gable", "hip", "shed"):
                 why = ("roof_type_unsupported", f"roof type {requested} is not available yet")

@@ -114,6 +114,8 @@ export const furnitureBar = (page: Page) => page.getByRole("toolbar", { name: "E
 
 /** Click across the 3D view until a piece is selected that `wanted` accepts (no fixture coordinates); returns the page point. */
 export async function selectAPiece(page: Page, wanted: () => Promise<boolean> = async () => true) {
+  const inside = page.getByRole("button", { name: "Inside", exact: true }); // the roof comes off first
+  if ((await inside.count()) && (await inside.getAttribute("aria-pressed")) !== "true") await inside.click();
   const box = (await page.locator("canvas").first().boundingBox())!;
   for (let y = 0.2; y < 0.75; y += 0.05)
     for (let x = 0.2; x < 0.8; x += 0.05) {

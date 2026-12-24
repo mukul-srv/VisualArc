@@ -1,6 +1,7 @@
 """Facade parts (plinth, skin, reveals, sills, lintels, entrance) on synthetic plans, DB-free.
 Expectations come from the Settings values and the plan geometry, not from output."""
 
+import math
 from dataclasses import replace
 from itertools import pairwise
 
@@ -11,6 +12,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from api.engine.adapters.dxf.reader import read_dxf
+from api.engine.canonical.model import Measured, Param, Roof
 from api.engine.exporters.glb import build_meta, build_scene
 from api.engine.geometry3d.extrude import build_meshes, build_opening_parts
 from api.engine.geometry3d.facade import build_facade
@@ -151,6 +153,24 @@ def test_canopy_skipped_and_said_when_it_does_not_fit(tmp_path):
     fa = build_facade(f, True, replace(S, facade_canopy_thickness_mm=5000.0))
     assert not [k for k in fa.parts if k.endswith("-canopy")]
     assert "facade_canopy_skipped" in {i.code for i in fa.issues}
+
+
+@pytest.mark.parametrize("low, there", [(150, True), (320, False)])
+def test_entrance_canopy_stays_under_the_eaves(tmp_path, low, there):
+    f = _floor(_house(tmp_path))
+    (free,) = [v.mesh for v in build_facade(f, True).parts.values() if v.part == "canopy"]
+    top = free.bounds[1][2]
+    eave = top + 100 - low  # the underside of the eaves cuts into the canopy, or leaves no room above the door
+    r = Roof(id="roof-001", kind="hip", requested="hip", polygon=[(0, 0), (8000, 0), (8000, 6000), (0, 6000)], outline_source="walls",
+             overhang=Measured(value=600, source="defaulted"), pitch=Param(value=30, unit="deg", source="defaulted"),
+             base_elevation=Measured(value=eave + 600 * math.tan(math.radians(30)), source="inferred"))
+    fa = build_facade(f.model_copy(update={"roofs": [r]}), True)
+    canopies = [v.mesh for v in fa.parts.values() if v.part == "canopy"]
+    assert bool(canopies) == there
+    if there:
+        assert canopies[0].bounds[1][2] == pytest.approx(eave - S.canopy_gap_mm)
+    else:
+        assert any(i.code == "facade_canopy_skipped" and "eaves" in i.message for i in fa.issues)
 
 
 def test_posts_when_asked(tmp_path):

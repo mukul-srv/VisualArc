@@ -19,7 +19,7 @@ test("share link stays standalone, old project URL redirects, narrow sidebar is 
   await guest.goto(link);
   await expect(guest).toHaveURL(/\/viewer\?/);
   await expect(guest.getByRole("toolbar", { name: "Viewer tools" })).toBeVisible({ timeout: 60_000 });
-  await openDock(guest, "Tools");
+  await openDock(guest, "More");
   await expect(guest.getByRole("button", { name: "Render / screenshot…" })).toBeVisible(); // the same actions, one menu away, without the shell
   await expect(guest.getByRole("navigation", { name: "Activity bar" })).toHaveCount(0);
   await expect(guest.getByRole("complementary", { name: "Explorer" })).toHaveCount(0);

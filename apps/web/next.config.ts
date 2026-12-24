@@ -12,6 +12,7 @@ if (process.env.NODE_ENV === "production" && !DEMO_ONLY && !process.env.NEXT_PUB
   throw new Error("NEXT_PUBLIC_CONTACT_EMAIL is required for a production build. Set it, or NEXT_PUBLIC_DEMO_ONLY=1 for the demo host.");
 
 const nextConfig: NextConfig = {
+  devIndicators: false, // the dev badge covers the Walk button on a phone-sized screen; errors still open their own overlay
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,

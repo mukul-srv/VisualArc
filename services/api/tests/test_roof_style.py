@@ -1,8 +1,8 @@
 from shapely.geometry import Polygon
 
 from api.engine.canonical.model import Area, Room
-from api.engine.geometry2d.roof_style import flat_roof_label
-from api.engine.settings import Settings
+from api.engine.geometry2d.roof_style import house_style_of
+from api.engine.settings import HouseStyle, Settings
 
 
 def _room(name, src="source_extracted"):
@@ -11,19 +11,31 @@ def _room(name, src="source_extracted"):
 
 
 def test_majlis_or_maid_label_matches_case_insensitively():
-    assert flat_roof_label([_room("BED"), _room("Maid Room")])[0] == "Maid Room"
-    assert flat_roof_label([_room("MAJLIS 1")])[0] == "MAJLIS 1"
+    assert house_style_of([_room("BED"), _room("Maid Room")])[:2] == ("gulf", "Maid Room")
+    assert house_style_of([_room("MAJLIS 1")])[:2] == ("gulf", "MAJLIS 1")
 
 
 def test_store_alone_and_default_names_do_not_match():
-    assert flat_roof_label([_room("STORE"), _room("KITCHEN"), _room("TRAY CEILING")]) is None
-    assert flat_roof_label([_room("MAJLIS", "defaulted")]) is None
-    assert flat_roof_label([_room("MAIDEN")]) is None  # whole words only
+    assert house_style_of([_room("STORE"), _room("KITCHEN"), _room("TRAY CEILING")]) is None
+    assert house_style_of([_room("MAJLIS", "defaulted")]) is None
+    assert house_style_of([_room("MAIDEN")]) is None  # whole words only
 
 
 def test_words_are_settings_data():
-    assert flat_roof_label([_room("SALOON")], Settings(flat_roof_label_words=("SALOON",))) is not None
-    assert flat_roof_label([_room("MAJLIS")], Settings(flat_roof_label_words=())) is None
+    mine = Settings(house_styles=(("western", HouseStyle(words=("SALOON",))),))
+    assert house_style_of([_room("SALOON")], mine)[0] == "western"
+    assert house_style_of([_room("MAJLIS")], mine) is None
+
+
+def test_indian_labels_tell_the_style_by_one_strong_word_or_two_hints():
+    assert house_style_of([_room("LIVING"), _room("Pooja")])[:2] == ("indian", "Pooja")
+    assert house_style_of([_room("SIT-OUT")])[0] == "indian"
+    assert house_style_of([_room("TOILET")]) is None and house_style_of([_room("TOILET"), _room("TOILET 2")]) is None
+    name, label, _ = house_style_of([_room("BED ROOM 1"), _room("TOILET")])
+    assert name == "indian" and "BED ROOM 1" in label and "TOILET" in label
+    assert house_style_of([_room("SIT OUT\n3 X 4")])[1] == "SIT OUT 3 X 4"  # a label of two lines reads as one
+    assert house_style_of([_room("BEDROOM"), _room("TOILET")]) is None  # BED ROOM as two words is the hint
+    assert house_style_of([_room("BED ROOM"), _room("TOILET"), _room("MAJLIS")])[0] == "gulf"  # a strong word first
 
 
 def _plan(tmp_path, label, outline=None):

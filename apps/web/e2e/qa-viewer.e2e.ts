@@ -14,7 +14,7 @@ test.describe("exports", () => {
 
   for (const [fmt, ext] of [["OBJ", ".obj"], ["IFC", ".ifc"]] as const) {
     test(`Export ${fmt} downloads a non-empty ${ext} file`, async ({ page }) => {
-      const tools = await openDock(page, "Tools");
+      const tools = await openDock(page, "More");
       const [dl] = await Promise.all([page.waitForEvent("download", SLOW), tools.getByRole("link", { name: `Export ${fmt}` }).click()]);
       expect(dl.suggestedFilename().toLowerCase()).toMatch(new RegExp(`\\${ext}$`));
       expect(await dl.failure()).toBeNull();
@@ -25,7 +25,7 @@ test.describe("exports", () => {
   }
 
   test("Export room areas downloads a table with a row per room", async ({ page }) => {
-    const tools = await openDock(page, "Tools");
+    const tools = await openDock(page, "More");
     const [dl] = await Promise.all([page.waitForEvent("download", SLOW), tools.getByRole("link", { name: "Export room areas" }).click()]);
     expect(dl.suggestedFilename()).toMatch(/\.csv$/);
     const rows = readFileSync((await dl.path())!, "utf8").trim().split(/\r?\n/);
@@ -34,7 +34,7 @@ test.describe("exports", () => {
   });
 
   test("Export GLB is offered next to OBJ and IFC and downloads a glTF file", async ({ page }) => {
-    const tools = await openDock(page, "Tools");
+    const tools = await openDock(page, "More");
     const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 5000 }), tools.getByRole("button", { name: "Export GLB" }).click({ timeout: 5000 })]);
     expect(dl.suggestedFilename().toLowerCase()).toMatch(/\.glb$/);
     expect(readFileSync((await dl.path())!).toString("latin1", 0, 4)).toBe("glTF");
@@ -53,7 +53,7 @@ test.describe("exports", () => {
 test("measure: two clicks on the model show a distance", async ({ page }) => {
   test.setTimeout(240_000);
   await openProject3d(page, `qa-meas-${Date.now()}`);
-  const tools = await openDock(page, "Tools");
+  const tools = await openDock(page, "More");
   const measure = tools.getByRole("button", { name: "Measure", exact: true });
   await measure.click();
   await expect(measure).toHaveAttribute("aria-pressed", "true");

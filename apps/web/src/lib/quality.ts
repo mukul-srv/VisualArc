@@ -26,20 +26,21 @@ export const startQuality = (coarsePointer: boolean, pixelRatio = 1): QualityId 
 /** One preset down the ladder; Accuracy and Low stay (a chosen measuring look is never auto-changed). */
 export const stepDown = (id: QualityId): QualityId => (id === "high" ? "medium" : id === "medium" ? "low" : id);
 
-/** Judges the first `windowMs` of drawn frames: true once, when their smoothed frame time stays above `limitMs`.
- *  Gaps over `idleMs` are idle time on the on-demand loop, not slow frames, and are skipped. */
-export function createFrameBudget(limitMs = 33, windowMs = 3000, idleMs = 250) {
-  let ema = 0;
-  let seen = 0;
+/** Judges the first `windowMs` of drawn frames, once: how many presets to step down (0 = fast enough, 2 = far too slow).
+ *  Pass only gaps between frames drawn back to back. The median ignores a few loading stalls; a gap over `awayMs` is a
+ *  hidden tab, not a slow frame. */
+export function createFrameBudget(limitMs = 33, crawlMs = 100, windowMs = 3000, awayMs = 10_000) {
+  const gaps: number[] = [];
   let elapsed = 0;
   let done = false;
-  return (gapMs: number): boolean => {
-    if (done || gapMs > idleMs) return false;
-    ema = seen++ ? ema * 0.9 + gapMs * 0.1 : gapMs;
+  return (gapMs: number): number => {
+    if (done || gapMs > awayMs) return 0;
+    gaps.push(gapMs);
     elapsed += gapMs;
-    if (elapsed < windowMs) return false;
+    if (elapsed < windowMs || gaps.length < 5) return 0;
     done = true;
-    return ema > limitMs;
+    const median = gaps.sort((a, b) => a - b)[gaps.length >> 1];
+    return median > crawlMs ? 2 : median > limitMs ? 1 : 0;
   };
 }
 

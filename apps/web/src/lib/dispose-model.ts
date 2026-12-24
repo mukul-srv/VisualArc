@@ -7,7 +7,7 @@ export function disposeModel(model: THREE.Object3D): void {
     const m = o as THREE.Mesh;
     m.geometry?.dispose();
     [m.material].flat().forEach((x) => x?.dispose());
-    (m.userData?.originalMaterial as THREE.Material | undefined)?.dispose();
+    for (const kept of ["originalMaterial", "plain", "glazed"]) (m.userData?.[kept] as THREE.Material | undefined)?.dispose(); // swapped out: see finishes and door-decor
     if (m.userData?.relief) [m.material].flat().forEach((x) => (x as THREE.MeshBasicMaterial | undefined)?.map?.dispose());
   });
 }

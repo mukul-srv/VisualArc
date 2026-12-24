@@ -1,12 +1,13 @@
 """Roof meshes, one per part so the viewer can material them (plan space, mm, Z up).
 
-Flat: `surface` (the slab on the wall tops), `parapet` (wall round the edge), `coping` (cap on it).
+Flat: `surface` (the slab), `parapet` (wall round the edge, and its finish down over the slab's edge), `coping` (cap on it).
+Over a stair that comes up through it: `cabin` (walls), `cabin_roof`, `cabin_door`. Courtyards (`Roof.holes`) stay open.
 Terrace: a flat deck whose kerb (`parapet`, `coping`) is open at the doorway and over a stairwell, plus a railing
 on every open edge (`post`, `handrail`, `baluster`, see `railing.py`) and a guard along an inferred outside stair.
 Pitched (gable, hip, shed): a thin sheet, no solid wedge. Its underside passes through the wall tops
 (eaves sit on the walls) and rises at the pitch; the sheet overhangs the outline (eaves, verges)
 along the same planes, so the eave edge hangs below the wall tops. Parts: `surface` (top faces),
-`soffit` (underside), `fascia` (the sheet's edge), `ridge` (cap on ridges and hips), `gutter` (optional),
+`soffit` (underside), `fascia` (the sheet's edge), `ridge` (cap on ridges and hips), `gutter`,
 `gable_wall` (wall under the sheet up to the ridge, or to the high side of a shed). Surface, soffit and
 fascia close one shell; every other part is a closed solid of its own.
 """
@@ -19,7 +20,7 @@ import numpy as np
 import trimesh
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
-from shapely.ops import unary_union
+from shapely.ops import linemerge, unary_union
 from shapely.validation import make_valid
 
 from api.engine.canonical.model import FLAT_ROOFS, Measured, Roof, Stair
@@ -36,7 +37,7 @@ from api.engine.geometry2d.stairs import turned
 from api.engine.geometry3d.railing import railing
 from api.engine.settings import DEFAULTS, Settings
 
-_CONTAIN_TOL = 1e-6  # mm: a point this close outside a face still counts as on it
+_FLAT_TOL = 1e-6  # mm: planes this close at a face's corners are one plane
 
 
 def _solid(vertices, tris) -> trimesh.Trimesh:
@@ -107,7 +108,7 @@ def _is_ridge(fa: np.ndarray, fb: np.ndarray) -> bool:
     """Convex edge (ridge or hip): the plane of face b lies above face a, else a valley."""
     zb = _plane_z(fb)
     diffs = [zb(x, y) - z for x, y, z in fa]
-    return max(diffs, key=abs) > _CONTAIN_TOL  # coplanar facets: float noise is not a ridge
+    return max(diffs, key=abs) > _FLAT_TOL  # coplanar facets: float noise is not a ridge
 
 
 def _sheet(faces: list[np.ndarray], drop: float) -> tuple[dict[str, trimesh.Trimesh], list]:
@@ -141,67 +142,105 @@ def _dihedral_deg(fa: np.ndarray, fb: np.ndarray) -> float:
     return math.degrees(math.acos(min(1.0, float(normals[0] @ normals[1]))))
 
 
-def _reach(face: Polygon, a: np.ndarray, step: np.ndarray) -> float:
-    """Length of the straight run from `a` towards `a + step` that stays on the face."""
-    cut = LineString([a, a + step]).intersection(face)
-    return next((g.length for g in getattr(cut, "geoms", [cut]) if g.distance(Point(a)) <= _CONTAIN_TOL), 0.0)
+def _polys(g) -> list[Polygon]:
+    return [p for p in getattr(g, "geoms", [g]) if isinstance(p, Polygon) and p.area > 1.0]  # 1 mm2: float slivers
 
 
-def _caps(faces: list[np.ndarray], arcs: list, s: Settings, notes: list) -> trimesh.Trimesh | None:
-    """A chevron-section cap along every visible convex arc (ridge, hip): its underside lies on the two roof
-    planes, so it touches the surface and never sinks into it. Where a face is narrower than the cap (the
-    facets of a round outline) the cap tapers to the face, so it meets its neighbours at the shared node."""
-    h, half, plans = s.roof_ridge_cap_h_mm, s.roof_ridge_cap_w_mm / 2, []
-    step = s.roof_ridge_cap_w_mm * s.roof_cap_step_ratio
+def _prism(poly: Polygon, bottom, top) -> trimesh.Trimesh:
+    """Closed solid over a polygon (holes allowed) between two height functions of (x, y)."""
+    m = trimesh.creation.extrude_polygon(orient(poly, 1.0), 1.0)
+    v = np.array(m.vertices)
+    m.vertices = np.column_stack([v[:, :2], [(top if z > 0.5 else bottom)(x, y) for x, y, z in v]])
+    return m
+
+
+def _caps(faces: list[np.ndarray], arcs: list, covering: str | None, s: Settings, notes: list) -> trimesh.Trimesh | None:
+    """Ridge and hip tiles: on each roof face, one band along the face's convex arcs, lying on the face.
+    A band is cut by its own face, so two bands meet in a clean mitre along the arc they share, end flush
+    with the roof edge and never enter a valley."""
+    h, low, half, per_face = s.roof_ridge_cap_h_mm, s.roof_ridge_cap_edge_mm, s.roof_ridge_cap_w_mm / 2, {}
+    if covering in ("shingle", "slate", "metal"):  # a folded strip or sheet, not a round tile
+        h, low = s.roof_ridge_strip_mm, s.roof_ridge_strip_mm / 2
     for p, q, ia, ib in arcs:
         fa, fb = faces[ia], faces[ib]
-        d = q[:2] - p[:2]
-        length = float(np.hypot(*d))
-        if length < s.tolerance_mm or not _is_ridge(fa, fb) or _dihedral_deg(fa, fb) < s.roof_cap_min_dihedral_deg:
+        if math.dist(p[:2], q[:2]) < s.tolerance_mm or not _is_ridge(fa, fb) or _dihedral_deg(fa, fb) < s.roof_cap_min_dihedral_deg:
             continue
-        n = np.array([-d[1], d[0]]) / length  # left, horizontal
-        left, right = (fa, fb) if (fa[:, :2].mean(axis=0) - p[:2]) @ n > 0 else (fb, fa)
-        pl, pr = Polygon(left[:, :2]).buffer(_CONTAIN_TOL), Polygon(right[:, :2]).buffer(_CONTAIN_TOL)
-        # an end on the roof edge (a hip's foot) is pulled in until the cap's sides lie on the roof
-        ends = []
-        for e, sign in ((p, 1), (q, -1)):
-            for k in range(s.roof_cap_fit_steps):
-                x = e + (q - p) / length * sign * k * step
-                if k * step < length and pl.contains(Point(x[:2] + n * half)) and pr.contains(Point(x[:2] - n * half)):
-                    ends.append((x, True))
-                    break
-            else:
-                ends.append((e, False))
-        (a, fit_a), (b, fit_b) = ends
-        plans.append((p, q, a, b, fit_a, fit_b, n, pl, pr, _plane_z(left), _plane_z(right)))
-    if plans and not any(fit_a or fit_b for _, _, _, _, fit_a, fit_b, *_ in plans):  # the cap is too big for this roof
+        for i in (ia, ib):
+            per_face.setdefault(i, []).append(LineString([p[:2], q[:2]]))
+    solids, covered = [], 0.0
+    for i, lines in per_face.items():
+        chain = linemerge(lines) if len(lines) > 1 else lines[0]
+        band = chain.buffer(half, cap_style="flat", join_style="mitre", mitre_limit=s.roof_mitre_limit)
+        z = _plane_z(faces[i])
+        for piece in _polys(band.intersection(Polygon(faces[i][:, :2]))):
+            covered += piece.area
+            solids.append(_prism(piece, z, lambda x, y, z=z, c=chain: z(x, y) + h - (h - low) * min(c.distance(Point(x, y)) / half, 1)))
+    if covered > s.roof_cap_max_share * sum(Polygon(f[:, :2]).area for f in faces):  # the cap is too big for this roof
         notes.append(("roof_ridge_cap_omitted", "every ridge and hip is too short or narrow for the cap; the caps were left out"))
         return None
+    return trimesh.util.concatenate(solids) if solids else None
 
+
+def _sweep(chain: LineString, section: np.ndarray) -> trimesh.Trimesh | None:
+    """A CCW cross-section of (distance to the right of the line, z) carried along the line with mitred corners;
+    None where an edge is too short for the mitres at its ends."""
+    ring, pts = chain.is_ring, np.array(chain.coords)[:, :2]
+    if ring:
+        pts = pts[:-1]
+    n, k = len(pts), len(section)
+    step = np.roll(pts, -1, axis=0) - pts
+    step = (step if ring else step[:-1]) / np.linalg.norm(step if ring else step[:-1], axis=1)[:, None]
+    right = np.column_stack([step[:, 1], -step[:, 0]])
+    before, after = (np.roll(right, 1, axis=0), right) if ring else (np.vstack([right[:1], right]), np.vstack([right, right[-1:]]))
+    turn = 1 + (before * after).sum(axis=1)
+    if turn.min() < 0.2:  # a needle corner
+        return None
+    at = pts[:, None] + ((before + after) / turn[:, None])[:, None] * section[None, :, :1]
+    runs = (np.roll(at, -1, axis=0) - at)[: len(step)]
+    if (np.einsum("ijk,ik->ij", runs, step) < 1.0).any():
+        return None
+    v = np.concatenate([at, np.broadcast_to(section[None, :, 1:], (n, k, 1))], axis=2).reshape(-1, 3)
+    faces = []
+    for i in range(len(step)):
+        a, b = i * k, (i + 1) % n * k
+        for j in range(k):
+            m = (j + 1) % k
+            faces += [(a + j, b + m, b + j), (a + j, a + m, b + m)]
+    if not ring:
+        ends = _triangulate([tuple(q) for q in section])
+        last = (n - 1) * k
+        faces += [t for a, b, c in ends for t in ((a, c, b), (last + a, last + b, last + c))]
+    mesh = trimesh.Trimesh(v, faces, process=False)
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
+def _gutter(free: list, s: Settings) -> trimesh.Trimesh | None:
+    """An open half-round channel along the horizontal eaves, mitred at the corners, just below the roof edge; square
+    round an outline whose edges are too short for that."""
+    w, t, h = s.roof_gutter_w_mm, s.roof_gutter_wall_mm, s.roof_gutter_h_mm
+    mitre = {"join_style": "mitre", "mitre_limit": s.roof_mitre_limit}
+    eaves: dict[float, list] = {}
+    for p, q in free:
+        if abs(p[2] - q[2]) < s.tolerance_mm and math.dist(p[:2], q[:2]) > s.tolerance_mm:
+            eaves.setdefault(round(p[2], 3), []).append(LineString([p[:2], q[:2]]))
     solids = []
-    for p, q, a, b, fit_a, fit_b, n, pl, pr, zl, zr in plans:
-        if (b - a) @ (q - p) <= 0:  # the pulled-in ends crossed: taper from node to node instead
-            a, b, fit_a, fit_b = p, q, False, False
-        sections = [(a, fit_a), (b, fit_b)]
-        if not (fit_a and fit_b):  # a middle section keeps the cap's width where both nodes are pointed
-            sections.insert(1, ((a + b) / 2, False))
-        verts = []
-        for e, fit in sections:
-            wl = half if fit else _reach(pl, e[:2], n * half)
-            wr = half if fit else _reach(pr, e[:2], -n * half)
-            lb, rb = e[:2] + n * wl, e[:2] - n * wr
-            verts += [(*lb, zl(*lb)), (*e[:2], e[2] + h), (*rb, zr(*rb)), tuple(e)]
-        last = len(verts) - 4
-        tris = []
-        for c in range(0, last, 4):
-            tris += [(c + i, c + (i + 1) % 4, c + 4 + (i + 1) % 4) for i in range(4)]
-            tris += [(c + i, c + 4 + (i + 1) % 4, c + 4 + i) for i in range(4)]
-        tris += [(last, last + 1, last + 3), (last + 1, last + 2, last + 3), (3, 1, 0), (3, 2, 1)]  # end caps: Q end with the ring order, P end reversed
-        m = trimesh.Trimesh(np.array(verts, dtype=float), tris, process=True)  # a pointed end merges its corners
-        m.update_faces(m.nondegenerate_faces())
-        if m.volume < 0:
-            m.invert()
-        solids.append(m)
+    for z, lines in eaves.items():
+        merged = linemerge(lines) if len(lines) > 1 else lines[0]
+        for chain in getattr(merged, "geoms", [merged]):
+            top, arc = z - s.roof_gutter_drop_mm, np.linspace(math.pi, 0, s.roof_gutter_facets + 1)
+            bowl = lambda d, a: np.column_stack([w / 2 + (w / 2 - d) * np.cos(a), top - (h - d) * np.sin(a)])  # noqa: B023
+            if (channel := _sweep(chain, np.vstack([bowl(0, arc), bowl(t, arc[::-1])]))) is not None:
+                solids.append(channel)
+                continue
+            if chain.is_ring:
+                strip = Polygon(chain).buffer(w, **mitre).difference(Polygon(chain))
+            else:
+                strip = chain.buffer(-w, cap_style="flat", single_sided=True, **mitre)
+            rim = strip.difference(strip.buffer(-t, **mitre))
+            for g, z0, z1 in ((strip, top - h, top - h + t), (rim, top - h + t, top)):
+                solids += [_prism(p, lambda x, y, z0=z0: z0, lambda x, y, z1=z1: z1) for p in _polys(g)]
     return trimesh.util.concatenate(solids) if solids else None
 
 
@@ -223,7 +262,7 @@ def _between(poly: Polygon, z0: float, top) -> trimesh.Trimesh | None:
 
 
 def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Trimesh]:
-    shape = Polygon(r.polygon)
+    shape = Polygon(r.polygon, r.holes)
     if not shape.is_valid:  # only reachable for a fallback over an invalid outline: keep every lobe
         shape = make_valid(shape)
         notes.append(("roof_outline_repaired", "the roof outline was not a valid polygon; it was repaired and every part kept"))
@@ -234,20 +273,53 @@ def _flat(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh.Tri
     pt, co, ch = s.roof_parapet_thickness_mm, s.roof_coping_overhang_mm, min(s.roof_coping_mm, ph)
     mitre = {"join_style": "mitre", "mitre_limit": s.roof_mitre_limit}
     solids: dict[str, list] = {"surface": [], "parapet": [], "coping": []}
+    band = s.roof_band_mm if r.kind == "flat" else 0.0  # the slab edge shows as a drip course under the parapet
     opening = Polygon(r.deck_opening) if r.deck_opening else Polygon()  # a terrace's stairwell
     gap = Polygon(r.gap) if r.gap else Polygon()  # a terrace's doorway
+    if r.cabin:  # its walls replace the parapet and coping where it stands on the roof edge
+        hut = Polygon(r.cabin.polygon)
+        lip = unary_union([LineString(e).buffer(co + 1, cap_style="flat") for e in _edges(hut.exterior)])
+        gap = unary_union([gap, hut.buffer(s.facade_skin_mm, **mitre), lip.difference(shape)])
     for poly in pieces:
-        ring = poly.difference(poly.buffer(-pt, **mitre)).difference(gap)
+        face = poly.buffer(s.facade_skin_mm, **mitre)  # flush with the finish of the wall below
+        ring = face.difference(poly.buffer(-pt, **mitre)).difference(gap)
         cope = poly.buffer(co, **mitre).difference(poly.buffer(-(pt + co), **mitre)).difference(gap)
-        for name, g, z, h in (("surface", poly.difference(opening), z0, thick), ("parapet", ring, top, ph - ch), ("coping", cope, top + ph - ch, ch)):
+        # hides the edge of the slab
+        collar = (poly.buffer(s.facade_skin_mm + band, **mitre).difference(gap) if band else face).difference(poly)
+        for name, g, z, h in (("surface", poly.difference(opening), z0, thick), ("parapet", collar, z0, thick),
+                              ("parapet", ring, top, ph - ch), ("coping", cope, top + ph - ch, ch)):
             if name != "surface" and ph <= 0:
                 continue
-            for p in getattr(g, "geoms", [g]):
-                if isinstance(p, Polygon) and not p.is_empty and h > 0:
+            for p in _polys(g):
+                if h > 0:
                     m = trimesh.creation.extrude_polygon(orient(p, 1.0), h)
                     m.apply_translation((0, 0, z))
                     solids[name].append(m)
-    return {k: trimesh.util.concatenate(v) for k, v in solids.items() if v}
+    out = {k: trimesh.util.concatenate(v) for k, v in solids.items() if v}
+    return out | _cabin(r, top, s) if r.cabin else out
+
+
+def _cabin(r: Roof, top: float, s: Settings) -> dict[str, trimesh.Trimesh]:
+    c = r.cabin
+    mitre = {"join_style": "mitre", "mitre_limit": s.roof_mitre_limit}
+    walls = Polygon(c.polygon).buffer(s.facade_skin_mm, **mitre).difference(Polygon(c.inside))
+    a, b, b2, a2 = (np.array(p, dtype=float) for p in c.door)  # a-b on the inside face, a2-b2 on the outside
+    deep, h, dh = float(np.linalg.norm(a2 - a)), c.height.value, c.door_height.value
+    across = lambda d0, d1: Polygon([a + (a2 - a) * d0 / deep, b + (b2 - b) * d0 / deep, b + (b2 - b) * d1 / deep, a + (a2 - a) * d1 / deep])
+    doorway = across(-s.facade_skin_mm, deep + 2 * s.facade_skin_mm)
+    leaf = s.cabin_leaf_mm / 2
+
+    def up(shape, z: float, height: float) -> list:
+        out = [trimesh.creation.extrude_polygon(orient(p, 1.0), height) for p in _polys(shape)]
+        for m in out:
+            m.apply_translation((0, 0, z))
+        return out
+
+    return {
+        "cabin": trimesh.util.concatenate(up(walls.difference(doorway), top, dh) + up(walls, top + dh, h - dh)),
+        "cabin_roof": trimesh.util.concatenate(up(Polygon(c.polygon).buffer(s.cabin_eave_mm, **mitre), top + h, c.roof_thickness.value)),
+        "cabin_door": trimesh.util.concatenate(up(across(deep / 2 - leaf, deep / 2 + leaf), top, dh)),
+    }
 
 
 def _edges(line) -> list:
@@ -286,7 +358,7 @@ def _railings(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh
     if rh <= ph:
         notes.append(("terrace_railing_low", f"the railing height {rh:g} mm is not above the kerb ({ph:g} mm); no railing built"))
         return {}
-    deck = Polygon(r.polygon)
+    deck = Polygon(r.polygon, r.holes)
     if not deck.is_valid:
         deck = make_valid(deck)
     gap = Polygon(r.gap) if r.gap else Polygon()
@@ -296,7 +368,8 @@ def _railings(r: Roof, z0: float, s: Settings, notes: list) -> dict[str, trimesh
         if isinstance(g, Polygon) and g.area > s.tolerance_mm:
             inner = g.buffer(-s.roof_parapet_thickness_mm / 2, **mitre)  # centre line of the kerb
             for p in getattr(inner, "geoms", [inner]):
-                runs.append((_edges(p.exterior.difference(gap)), lambda t: top + ph, lambda t: top + rh))
+                for line in (p.exterior, *p.interiors):
+                    runs.append((_edges(line.difference(gap)), lambda t: top + ph, lambda t: top + rh))
     if r.deck_opening:  # round a stairwell, on the deck, just outside the opening
         ring = Polygon(r.deck_opening).buffer(s.terrace_post_mm / 2 + s.tolerance_mm, **mitre).exterior
         runs.append((_edges(ring.difference(gap)), lambda t: top, lambda t: top + rh))
@@ -332,9 +405,9 @@ def _gable(r: Roof, z0: float, tan: float, o: float, v: float, et: float, s: Set
     ]
     arcs = [(np.array(pt(-big_a, 0, zr)), np.array(pt(big_a, 0, zr)), 0, 1)]
     walls = []
-    gt = min(s.roof_gable_wall_mm, f.hl)
+    gt, face = min(s.roof_gable_wall_mm, f.hl), f.hl + min(s.facade_skin_mm, v)  # flush with the finish of the wall below
     for sign in (1, -1):  # the end walls rise to the ridge: a triangle under the sheet
-        vs = [pt(sign * a, b, z) for a in (f.hl, f.hl - gt) for b, z in ((-f.hw, z0), (f.hw, z0), (0, z0 + f.hw * tan))]
+        vs = [pt(sign * a, b, z) for a in (face, f.hl - gt) for b, z in ((-f.hw, z0), (f.hw, z0), (0, z0 + f.hw * tan))]
         walls.append(_solid(vs, [(0, 1, 2), (3, 4, 5), (0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4), (0, 2, 5), (0, 5, 3)]))
     return faces, arcs, walls
 
@@ -423,20 +496,12 @@ def _build(r: Roof, s: Settings, notes: list) -> dict[str, trimesh.Trimesh]:
                                     "parapet_height": Measured(value=s.roof_parapet_mm, source="defaulted")})
         return _flat(flat, z0, s, notes)
     parts, free = _sheet(faces, et)
-    if (ridge := _caps(faces, arcs, s, notes)) is not None:
+    if (ridge := _caps(faces, arcs, r.covering, s, notes)) is not None:
         parts["ridge"] = ridge
     if walls:
         parts["gable_wall"] = trimesh.util.concatenate(walls)
     if s.roof_gutter:
-        boxes = []
-        for p, q in free:
-            if abs(p[2] - q[2]) < s.tolerance_mm:  # horizontal eaves only
-                strip = LineString([p[:2], q[:2]]).buffer(-s.roof_gutter_w_mm, cap_style="flat", single_sided=True)
-                m = trimesh.creation.extrude_polygon(orient(strip, 1.0), s.roof_gutter_h_mm)
-                m.apply_translation((0, 0, p[2] - s.roof_gutter_h_mm))
-                boxes.append(m)
-        if boxes:
-            parts["gutter"] = trimesh.util.concatenate(boxes)
+        parts["gutter"] = _gutter(free, s)
     return {k: m for k, m in parts.items() if m is not None}
 
 

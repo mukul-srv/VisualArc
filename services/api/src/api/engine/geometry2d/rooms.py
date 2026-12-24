@@ -88,6 +88,20 @@ def _where(lab: Label) -> str:
     return f"{lab.text!r} at ({lab.point[0]:g}, {lab.point[1]:g})"
 
 
+def names_opening(x: Label) -> bool:
+    return bool(_OPENING_WORDS.search(x.text))
+
+
+def unplaced(lost: Sequence[Label], settings: Settings) -> Issue:
+    cap = settings.unmapped_ref_cap
+    return Issue(
+        code="room_label_unplaced", severity="warning",
+        message=f"{len(lost)} text label(s) lie in no closed room (open outline, or outside "
+        "the walls): " + "; ".join(_where(x) for x in lost[:cap]) + ("; ..." if len(lost) > cap else ""),
+        sources=[x.ref for x in lost[:cap]],
+    )
+
+
 def free_ends(
     walls: list[PairedWall], pieces: list[JunctionPiece], settings: Settings,
     closing: Sequence[tuple[Point2, Point2]] = (),  # step lines of an edited wall: they close the rest of an end
@@ -325,7 +339,7 @@ def find_rooms(
             "check that wall outlines close",
         ))
 
-    skipped = [x for x in labels if not x.inferred and _OPENING_WORDS.search(x.text)]
+    skipped = [x for x in labels if not x.inferred and names_opening(x)]
     if skipped:
         labels = [x for x in labels if x not in skipped]
         issues.append(Issue(
@@ -342,13 +356,7 @@ def find_rooms(
         elif not lab.inferred:
             lost.append(lab)
     if lost:
-        cap = settings.unmapped_ref_cap
-        issues.append(Issue(
-            code="room_label_unplaced", severity="warning",
-            message=f"{len(lost)} text label(s) lie in no closed room (open outline, or outside "
-            "the walls): " + "; ".join(_where(x) for x in lost[:cap]) + ("; ..." if len(lost) > cap else ""),
-            sources=[x.ref for x in lost[:cap]],
-        ))
+        issues.append(unplaced(lost, settings))
 
     rooms, unnamed = [], []
     word = re.compile(r"(?<!\w)(" + "|".join(map(re.escape, (*settings.room_words, *CHECK.room_words))) + r")(?!\w)", re.IGNORECASE)

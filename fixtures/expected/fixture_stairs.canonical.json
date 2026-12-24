@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.22.0",
+  "schema_version": "0.24.0",
   "id": "fixture_stairs",
   "units": "mm",
   "source_file": "fixture_stairs.dxf",
@@ -517,16 +517,16 @@
                   0.0
                 ],
                 [
-                  0.0,
-                  4400.0
-                ],
-                [
-                  6400.0,
-                  4400.0
-                ],
-                [
                   6400.0,
                   0.0
+                ],
+                [
+                  6400.0,
+                  4400.0
+                ],
+                [
+                  0.0,
+                  4400.0
                 ]
               ],
               "outline_source": "walls",
@@ -548,7 +548,7 @@
                 "source": "defaulted"
               },
               "edge_thickness": {
-                "value": 120.0,
+                "value": 150.0,
                 "unit": "mm",
                 "source": "defaulted"
               },
@@ -565,6 +565,9 @@
                 "unit": "mm",
                 "source": "inferred"
               },
+              "covering": "tile",
+              "holes": [],
+              "cabin": null,
               "type_param": {
                 "value": "gable",
                 "unit": "none",
@@ -627,6 +630,7 @@
               ]
             }
           ],
+          "sunshade": null,
           "plan_offset": null
         }
       ]
@@ -729,6 +733,11 @@
     }
   ],
   "parameters": {
+    "house_style": {
+      "value": "classic",
+      "unit": "none",
+      "source": "defaulted"
+    },
     "wall_height": {
       "value": 3000.0,
       "unit": "mm",

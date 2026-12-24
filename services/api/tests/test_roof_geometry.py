@@ -9,13 +9,19 @@ import numpy as np
 import pytest
 from roofkit import sheet, volume_of_overlap, z_at
 from shapely import affinity
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPoint, Polygon
 
 from api.engine.adapters.dxf.reader import read_dxf
 from api.engine.canonical.model import Measured, Param, Roof
 from api.engine.exporters.ifc import build_ifc
 from api.engine.geometry2d import roofs as roofs_mod
-from api.engine.geometry2d.roofs import Outline, eave_ring, plan_roofs, wall_outlines
+from api.engine.geometry2d.roofs import (
+    Outline,
+    eave_ring,
+    plan_roofs,
+    straight_eaves,
+    wall_outlines,
+)
 from api.engine.geometry2d.skeleton import SkeletonError, straight_skeleton
 from api.engine.geometry3d.roof_parts import _is_ridge, build_roof_parts
 from api.engine.settings import DEFAULTS
@@ -96,9 +102,11 @@ def test_ridge_caps_sit_on_the_roof_and_do_not_sink_into_it():
     r, _ = _roof(L, "hip")
     parts = build_roof_parts(r)
     cap, surf = parts["ridge"], parts["surface"]
-    low = cap.vertices[cap.vertices[:, 2] < cap.bounds[1][2] - DEFAULTS.roof_ridge_cap_h_mm - 1e-6]
-    assert len(low)
-    # a lower cap vertex either lies on the surface or on the ridge line itself (never below it)
+    heights = {round(z - z_at(surf, x, y, up=True), 3) for x, y, z in cap.vertices}
+    # every corner lies on a roof face or above it: one cap height at the ridge, thinner toward the cap's edge
+    low, high = DEFAULTS.roof_ridge_cap_edge_mm, DEFAULTS.roof_ridge_cap_h_mm
+    assert heights >= {0.0, low, high} and all(h == 0.0 or low <= h <= high for h in heights)
+    assert Polygon(eave_ring(L, r.overhang.value)).buffer(1e-3).covers(MultiPoint(cap.vertices[:, :2]))  # ends at the eave
     for x, y, z in {tuple(np.round(v, 6)) for v in cap.vertices}:
         assert z >= z_at(surf, x, y, up=True) - 1e-6
     assert volume_of_overlap(cap, sheet(parts), n=1500) == 0.0
@@ -131,7 +139,7 @@ def test_gable_on_a_rotated_rectangle_has_a_ridge_along_its_long_axis():
     assert z_at(parts["soffit"], cx, cy, up=False) == pytest.approx(BASE + 2000 * TAN30)
     g = parts["gable_wall"]  # a triangle at each end wall, up to the ridge
     assert g.is_watertight and g.bounds[1][2] == pytest.approx(BASE + 2000 * TAN30)
-    assert g.volume == pytest.approx(2 * 0.5 * 4000 * 2000 * TAN30 * DEFAULTS.roof_gable_wall_mm)
+    assert g.volume == pytest.approx(2 * 0.5 * 4000 * 2000 * TAN30 * (DEFAULTS.roof_gable_wall_mm + DEFAULTS.facade_skin_mm))  # its face is flush with the wall finish
 
 
 @pytest.mark.parametrize(("span", "pitch"), [(4000, 15), (4000, 30), (5000, 45), (6400, 22.5)])
@@ -178,11 +186,15 @@ def test_flat_roof_has_a_parapet_and_coping_from_settings():
     parts = build_roof_parts(r)
     top = BASE + r.thickness.value
     assert parts["surface"].bounds[:, 2].tolist() == [BASE, top]
-    assert parts["parapet"].bounds[:, 2].tolist() == [top, top + DEFAULTS.roof_parapet_mm - DEFAULTS.roof_coping_mm]
+    assert parts["parapet"].bounds[:, 2].tolist() == [BASE, top + DEFAULTS.roof_parapet_mm - DEFAULTS.roof_coping_mm]
     assert parts["coping"].bounds[:, 2].tolist() == [top + DEFAULTS.roof_parapet_mm - DEFAULTS.roof_coping_mm, top + DEFAULTS.roof_parapet_mm]
     assert all(m.is_watertight for m in parts.values())
-    t = DEFAULTS.roof_parapet_thickness_mm
-    assert parts["parapet"].volume == pytest.approx((7000 * 4000 - (7000 - 2 * t) * (4000 - 2 * t)) * (DEFAULTS.roof_parapet_mm - DEFAULTS.roof_coping_mm))
+    t, k = DEFAULTS.roof_parapet_thickness_mm, DEFAULTS.facade_skin_mm
+    out, slab, inner = (7000 + 2 * k) * (4000 + 2 * k), 7000 * 4000, (7000 - 2 * t) * (4000 - 2 * t)
+    assert parts["surface"].volume == pytest.approx(slab * r.thickness.value)
+    # the edge of the slab stands out as a band below it
+    band = (7000 + 2 * (k + DEFAULTS.roof_band_mm)) * (4000 + 2 * (k + DEFAULTS.roof_band_mm))
+    assert parts["parapet"].volume == pytest.approx((out - inner) * (DEFAULTS.roof_parapet_mm - DEFAULTS.roof_coping_mm) + (band - slab) * r.thickness.value)
     custom = replace(DEFAULTS, roof_coping_mm=60.0, roof_coping_overhang_mm=50.0)
     assert build_roof_parts(r, custom)["coping"].bounds[:, 2].tolist()[1] - build_roof_parts(r, custom)["coping"].bounds[:, 2].tolist()[0] == 60.0
     flat = r.model_copy(update={"parapet_height": Measured(value=0.0, source="defaulted")})
@@ -191,11 +203,29 @@ def test_flat_roof_has_a_parapet_and_coping_from_settings():
 
 def test_gutter_is_optional_and_follows_the_horizontal_eaves():
     r, _ = _roof(RECT, "gable")
-    assert "gutter" not in build_roof_parts(r)
-    g = build_roof_parts(r, replace(DEFAULTS, roof_gutter=True))["gutter"]
+    assert "gutter" not in build_roof_parts(r, replace(DEFAULTS, roof_gutter=False))
+    g = build_roof_parts(r)["gutter"]
     assert g.is_watertight
     assert g.bounds[0][1] < -500 and g.bounds[1][1] > 4500  # beyond the 500 mm eaves on both long sides
-    assert g.bounds[1][2] == pytest.approx(BASE + ET - 500 * TAN30)  # top at the fascia top
+    assert g.bounds[1][2] == pytest.approx(BASE + ET - 500 * TAN30 - DEFAULTS.roof_gutter_drop_mm)  # its rim just below the roof edge
+    hip = build_roof_parts(_roof(L, "hip")[0])["gutter"]  # all round, mitred at the corners
+    assert hip.is_watertight and hip.volume < 0.35 * 120 * 100 * Polygon(eave_ring(L, 500.0)).length  # a channel, not a box
+
+
+def test_a_gutter_round_short_edges_is_square_and_closed():
+    notched = [(0, 0), (4000, 0), (4000, 60), (4060, 60), (4060, 0), (7000, 0), (7000, 4000), (0, 4000)]
+    from api.engine.geometry3d.roof_parts import _gutter
+
+    ring = [np.array([*p, 0.0]) for p in notched]
+    g = _gutter(list(zip(ring, ring[1:] + ring[:1], strict=True)), DEFAULTS)
+    assert g.is_watertight and g.volume > 0
+
+
+def test_a_strip_covers_the_ridge_of_a_shingle_roof():
+    r, _ = _roof(RECT, "gable")
+    high = {c: build_roof_parts(r.model_copy(update={"covering": c}))["ridge"].bounds[1][2] for c in ("tile", "shingle", "slate", "metal")}
+    assert high["tile"] - high["shingle"] == pytest.approx(DEFAULTS.roof_ridge_cap_h_mm - DEFAULTS.roof_ridge_strip_mm)
+    assert high["shingle"] == high["slate"] == high["metal"]
 
 
 def test_overhangs_and_thickness_come_from_settings():
@@ -232,6 +262,7 @@ def test_hip_roof_exports_to_ifc_with_its_parts():
     assert roof.PredefinedType == "SHED_ROOF" and not [i for i in issues if "roof" in i["code"]]
     items = roof.Representation.Representations[0].Items
     assert len(items) == 2  # the closed sheet (surface, soffit, fascia) and the wall under its high side
+    assert [e.Name for e in f.by_type("IfcBuildingElementProxy") if e.Name.endswith("-gutter")] == ["roof-001-gutter"]  # beside the roof: it must not change the roof's size
 
 
 NOTCH = [(0, 0), (8000, 0), (8000, 6000), (4400, 6000), (4400, 2000), (3600, 2000), (3600, 6000), (0, 6000)]  # 800 wide slot
@@ -413,3 +444,26 @@ def test_wall_pieces_abutting_to_float_noise_give_one_roof_outline_and_coplanar_
     assert len(wall_outlines(pieces)) == 1
     face = np.array([(0, 0, 0), (1000, 0, 0), (1000, 1000, 500), (0, 1000, 500)], dtype=float)
     assert not _is_ridge(face, face + [0, 0, 1e-10])
+
+
+def test_a_change_of_wall_thickness_does_not_break_the_eaves():
+    tol = DEFAULTS.tolerance_mm
+    notched = [(0, 0), (9000, 0), (9000, 365), (8880, 365), (8880, 6000), (0, 6000)]  # a thicker corner pier
+    assert Polygon(straight_eaves(notched, 250, tol)).equals(Polygon([(0, 0), (8880, 0), (8880, 6000), (0, 6000)]))
+    thin = [(0, 0), (9000, 0), (9000, 6000), (8600, 6000), (8600, 5900), (0, 5900)]
+    assert len(straight_eaves(thin, 250, tol)) == 4
+    wings = [(0, 0), (9000, 0), (9000, 6000), (5000, 6000), (5000, 4000), (0, 4000)]
+    assert Polygon(straight_eaves(wings, 250, tol)).equals(Polygon(wings))  # a real wing stays
+    skewed = [(0, 0), (9000, 0), (9000, 6000), (4000, 6200), (0, 6000)]
+    assert Polygon(straight_eaves(skewed, 250, tol)).equals(Polygon(skewed))
+
+
+def test_a_flat_roof_shows_the_edge_of_its_slab():
+    r, _ = _roof(RECT, "flat", None)
+    parts = build_roof_parts(r)
+    parapet = parts["parapet"]
+    assert parapet.is_watertight
+    out = parapet.vertices[:, 0].max() - 7000
+    assert out == pytest.approx(DEFAULTS.facade_skin_mm + DEFAULTS.roof_band_mm)
+    proud = parapet.vertices[parapet.vertices[:, 0] > 7000 + DEFAULTS.facade_skin_mm + 1]
+    assert proud[:, 2].max() <= BASE + 200 + 1e-6  # only the slab, never the parapet

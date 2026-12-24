@@ -18,12 +18,12 @@ export const manifest = async (page: Page, pid: string) => (await page.request.g
 
 /** Furnish two unnamed rooms, as the user would, and look from above. */
 export async function furnish(page: Page) {
-  const panel = await openDock(page, "Furnish");
+  const panel = await openDock(page, "More");
   await panel.getByText(/^Furnish as/).click({ timeout: 60_000 });
   await panel.getByLabel("Furnish Room 1 as").selectOption({ index: 1 });
   await panel.getByLabel("Furnish Room 2 as").selectOption({ index: 2 });
   await expect(panel.getByRole("button", { name: "Furniture", exact: true })).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
-  await closeDock(page, "Furnish");
+  await closeDock(page, "More");
 }
 
 export async function topDown(page: Page) {

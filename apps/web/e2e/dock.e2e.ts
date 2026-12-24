@@ -13,7 +13,7 @@ test.describe("desktop", () => {
     await page.goto("/viewer?model=demo_villa");
     await expect(viewerReady(page)).toBeVisible(SLOW);
     await expect(page.getByTestId("viewer-name")).toHaveText("demo_villa");
-    for (const name of ["Walk", "View", "Scene", "Tools"]) await expect(bar(page).getByRole("button", { name, exact: true })).toBeVisible();
+    for (const name of ["Walk", "View", "Scene", "More"]) await expect(bar(page).getByRole("button", { name, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0); // not the owner of a project
     await expect(page.getByRole("button", { name: "Dark theme" })).toBeVisible();
     await expect(page.getByRole("complementary", { name: "Model sheet" })).toBeHidden();
@@ -48,7 +48,7 @@ test.describe("desktop", () => {
     await page.goto("/viewer?model=demo_villa");
     await expect(viewerReady(page)).toBeVisible(SLOW);
     await openDock(page, "View");
-    const sw = page.getByRole("button", { name: "Cutaway", exact: true });
+    const sw = page.getByRole("button", { name: "Top-down", exact: true });
     await sw.click();
     await expect(sw).toHaveAttribute("aria-pressed", "true");
     await expect(sw).toBeVisible();

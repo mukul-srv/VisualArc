@@ -65,7 +65,12 @@ from api.engine.settings import DEFAULTS
 # is no rectangle). Older files read unchanged.
 # 0.22.0: double doors. Swing gains `second_leaf`: the share of the width taken by a second leaf hung at the other end
 # (`hinge` is then the wider leaf's). Absent = one leaf. Older files read unchanged.
-SCHEMA_VERSION = "0.22.0"
+# 0.23.0: house styles. Roof gains `covering` (what it is covered with, from the house style), `holes` (open to the sky)
+# and `cabin` (the room over a stair that comes up through a flat roof); a flat roof can have `access` and
+# `deck_opening` too. Floor gains `sunshade`. Absent = none. Older files read unchanged.
+# 0.24.0: named outdoor areas. Balcony gains `name` (its label in the drawing) and `covered` (the label says it has a
+# roof) and `canopy` (the light roof over it). Absent = no name, not known to be covered, no roof. Older files read unchanged.
+SCHEMA_VERSION = "0.24.0"
 
 Provenance = Literal["source_extracted", "user_provided", "defaulted", "inferred", "user_modified"]
 Point2 = tuple[float, float]
@@ -238,12 +243,28 @@ class Column(_Model):
         return self
 
 
+class Canopy(_Model):
+    """Light roof over a covered veranda or terrace: a sheet over `polygon` that falls at `pitch` towards `fall_deg` (plan
+    direction, degrees from +x). `top` is its highest point above the finished floor. Assumed: no plan draws it."""
+
+    polygon: list[Point2]
+    top: Measured
+    thickness: Measured
+    pitch: Param
+    fall_deg: float
+    covering: Literal["tile", "shingle", "metal", "slate", "membrane", "mosaic"] | None = None  # None: a plain slab
+    posts: list[list[Point2]] = []  # assumed ones; where the drawing has posts, those are columns
+
+
 class Balcony(_Model):
     """Balcony or terrace: a slab outside the walls with a railing on its free edges.
     The drawing does not say which of the two it is, so no distinction is made."""
 
     id: str
     type: Literal["balcony"] = "balcony"
+    name: str | None = None  # a veranda, terrace or porch that the drawing names
+    covered: bool = False  # its name says that it has a roof
+    canopy: Canopy | None = None
     polygon: list[Point2]
     thickness: Measured | None = None  # slab thickness; None = drawn as a flat surface
     railing_height: Measured | None = None  # None: no railing built (value missing)
@@ -302,6 +323,17 @@ class Ramp(_Model):
     sources: list[SourceRef] = Field(min_length=1)
 
 
+class StairCabin(_Model):
+    """The room over the head of a stair that comes up through a flat roof (mumty). Inferred, never drawn."""
+
+    polygon: list[Point2]  # outside of its walls
+    inside: list[Point2]
+    door: list[Point2]  # the doorway, through one wall
+    door_height: Measured
+    height: Measured  # wall height above the deck
+    roof_thickness: Measured
+
+
 class Roof(_Model):
     """Roof over one building outline. `kind` is what was built, `requested` what the parameters asked
     for (they differ when the outline cannot take it, with an issue). `polygon` is the wall outline (a drawn
@@ -327,6 +359,9 @@ class Roof(_Model):
     ridge_deg: float | None = None  # gable: ridge direction in the plan, degrees from +x
     rise_deg: float | None = None  # shed: plan direction the roof rises towards, degrees from +x
     ridge_height: Measured | None = None  # pitched roofs (inferred)
+    covering: Literal["tile", "shingle", "metal", "slate", "membrane", "mosaic"] | None = None  # assumed (house style)
+    holes: list[list[Point2]] = []  # flat roofs: courtyards, open to the sky
+    cabin: StairCabin | None = None  # flat roofs: over the head of a drawn stair (`access`, `deck_opening`)
     type_param: Param | None = None  # the roof_type parameter with its provenance
     sources: list[SourceRef] = []  # roof-plan outline; empty when taken from the walls
     # terrace only: a flat deck whose kerb carries a railing on every open edge
@@ -453,6 +488,7 @@ class Floor(_Model):
     stairs: list[Stair] = []
     roofs: list[Roof] = []
     ramps: list[Ramp] = []
+    sunshade: Measured | None = None  # depth of the shade over exterior windows; None = none (house style)
     plan_offset: PlanOffset | None = None  # None = plan coordinates are the source's
 
     @property

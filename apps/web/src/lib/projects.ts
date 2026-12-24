@@ -34,7 +34,7 @@ const call = (method: string, path: string, f: Fetch, body?: unknown) =>
 
 // Project parameters (ceiling height, slab thickness, roof...) with provenance; changing them is a job
 // (lib/jobs.ts changeParametersJob) because every floor is regenerated.
-export type ProjectParam = { value: number | string; unit: "mm" | "deg" | "none"; source: "user_provided" | "defaulted" };
+export type ProjectParam = { value: number | string; unit: "mm" | "deg" | "none"; source: "user_provided" | "defaulted" | "inferred" };
 export const getParameters = (pid: string, f: Fetch = fetch) => call("GET", `/projects/${pid}/parameters`, f);
 
 const PAGE = 100; // the API default page size; keep in step with `list_projects`
