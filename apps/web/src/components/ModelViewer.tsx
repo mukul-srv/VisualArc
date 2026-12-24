@@ -1387,7 +1387,8 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       el2.style.translate = `calc(${((pinAt.x + 1) / 2) * el.clientWidth}px - 50%) calc(${((1 - pinAt.y) / 2) * el.clientHeight}px - 50%)`;
     };
     const fps = createFpsMeter();
-    const slowStart = createFrameBudget(); // a sustained slow start steps the preset down once
+    const slowStart = createFrameBudget(); // a sustained slow start steps the preset down, once
+    let drew = false; // the tick before this one drew a frame, so the gap is what that frame cost
     const wakeEvents = ["pointerdown", "pointermove", "wheel", "keydown"] as const;
     wakeEvents.forEach((n) => window.addEventListener(n, wake, { passive: true }));
     controls.addEventListener("change", wake);
@@ -1397,10 +1398,15 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
       const dt = Math.min(0.05, gap / 1000);
       if (!walker.pos) controls.update(); // settles the damping; a 'change' wakes the loop while it moves
       // on demand: a still scene draws nothing; lastFrame is kept, so the next drawn frame sees the whole gap
-      if (!needsFrame({ now: t, lastInput, walking: !!walker.pos, rendering: view3d.rendering, doorsMoving: doors.some((d) => d.angle !== (d.open ? DOOR.open : 0)) })) return;
+      if (!needsFrame({ now: t, lastInput, walking: !!walker.pos, rendering: view3d.rendering, doorsMoving: doors.some((d) => d.angle !== (d.open ? DOOR.open : 0)) })) {
+        drew = false;
+        return;
+      }
       const rate = fps(t);
       if (rate !== null && fpsEl.current) fpsEl.current.textContent = `${rate} fps`;
-      if (slowStart(gap)) queueMicrotask(() => !disposed && setQuality(stepDown));
+      const steps = drew ? slowStart(gap) : 0;
+      if (steps) queueMicrotask(() => !disposed && setQuality((q) => (steps > 1 ? stepDown(stepDown(q)) : stepDown(q))));
+      drew = true;
       lastFrame = t;
       animateDoors(doors, dt);
       walker.step(dt);

@@ -25,7 +25,7 @@ test.describe("exports", () => {
   }
 
   test("Export room areas downloads a table with a row per room", async ({ page }) => {
-    const tools = await openDock(page, "Tools");
+    const tools = await openDock(page, "More");
     const [dl] = await Promise.all([page.waitForEvent("download", SLOW), tools.getByRole("link", { name: "Export room areas" }).click()]);
     expect(dl.suggestedFilename()).toMatch(/\.csv$/);
     const rows = readFileSync((await dl.path())!, "utf8").trim().split(/\r?\n/);

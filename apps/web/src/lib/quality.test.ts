@@ -29,9 +29,13 @@ test("downgrade ladder and frame budget", () => {
   expect([stepDown("high"), stepDown("medium"), stepDown("low"), stepDown("accuracy")]).toEqual(["medium", "low", "low", "accuracy"]);
   const slow = createFrameBudget();
   const hits = Array.from({ length: 200 }, () => slow(40)).filter(Boolean);
-  expect(hits).toHaveLength(1);
+  expect(hits).toEqual([1]);
+  const crawl = createFrameBudget(); // no graphics card: seconds per frame go straight to the lightest look
+  expect(Array.from({ length: 20 }, () => crawl(1500)).filter(Boolean)).toEqual([2]);
+  const loading = createFrameBudget(); // stalls while the model loads do not count against a fast machine
+  expect([2000, 1500, ...Array.from({ length: 400 }, () => 16)].some((g) => loading(g) > 0)).toBe(false);
   const fast = createFrameBudget();
   expect(Array.from({ length: 400 }, () => fast(16)).some(Boolean)).toBe(false);
-  const idle = createFrameBudget(); // long idle gaps do not count
-  expect(Array.from({ length: 50 }, () => idle(2000)).some(Boolean)).toBe(false);
+  const away = createFrameBudget(); // a hidden tab does not count
+  expect(Array.from({ length: 50 }, () => away(60_000)).some(Boolean)).toBe(false);
 });
