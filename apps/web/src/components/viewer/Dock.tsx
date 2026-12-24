@@ -206,7 +206,7 @@ export function Dock(p: Props) {
           </button>
         )}
         {p.roofPresent && p.onCut && !p.walking && ( // the house opens with its roof on: one tap looks in
-          <button type="button" data-dock data-variant="ghost" aria-pressed={p.cutOn} title={HELP.inside} onClick={p.onCut}>
+          <button type="button" data-dock data-variant="ghost" aria-pressed={p.cutOn || !p.roofOn} title={HELP.inside} onClick={p.onCut}>
             <Icon name="roof" />
             <span>Inside</span>
           </button>

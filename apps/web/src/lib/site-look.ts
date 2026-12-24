@@ -16,6 +16,6 @@ export const TONE = { light: "#ffffff", dark: "#7384a2" };
 
 /** Sky, haze and distant trees per UI theme. */
 export const SKY = {
-  light: { top: "#cddbe8", horizon: "#eef1ee", far: "#a9bba0" },
+  light: { top: "#7fadd8", horizon: "#e8eeef", far: "#8fa888" },
   dark: { top: "#12151b", horizon: "#2a2f36", far: "#222c2a" },
 };

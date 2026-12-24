@@ -87,7 +87,7 @@ export function pipesOf(levels: Level[]): Map<Level, Pipe[]> {
             if (meets(l.floor, at) !== "wall" || (l.floor.roofs ?? []).some((q) => q !== r && inside(at, q.polygon))) continue;
             const eave = base - o * Math.tan(((r.pitch?.value ?? 0) * Math.PI) / 180) + (r.edge_thickness?.value ?? 150) - GUTTER.drop - GUTTER.h;
             const inlet = flat(r) ? "hopper" as const : { gutter: o + GUTTER.w / 2 - off, z: eave };
-            const runs: [Level, Pipe][] = [[l, { at, out: n, z0: own, z1: flat(r) ? base + (r.thickness?.value ?? 200) - 60 : eave - 60 - Math.max(0, o + GUTTER.w / 2 - off) * 0.6, shoe: true, inlet }]];
+            const runs: [Level, Pipe][] = [[l, { at, out: n, z0: own, z1: flat(r) ? base + (r.thickness?.value ?? 200) - 60 : eave - 60 - Math.max(0, o + GUTTER.w / 2 - off) * 0.25, shoe: true, inlet }]];
             let ok = true, upper = l;
             for (const low of lower) {
               const p: Pt = [at[0] + l.offset.x - low.offset.x, at[1] + l.offset.y - low.offset.y];

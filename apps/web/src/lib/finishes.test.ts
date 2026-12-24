@@ -140,5 +140,5 @@ test("ridge caps follow the slope's covering, darker", () => {
   paintRoof(g, "light");
   const [a, b] = [ridge, roof].map((m) => (m.material as THREE.MeshStandardMaterial).color);
   expect(a.g).toBeLessThan(b.g);
-  expect(a.g / b.g).toBeCloseTo(0.82, 2);
+  expect(a.g / b.g).toBeCloseTo(0.72, 2);
 });

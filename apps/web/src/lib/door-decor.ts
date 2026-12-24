@@ -147,6 +147,6 @@ export function setDoorLook(root: THREE.Object3D, on: boolean): void {
     if (glazed && (leaf.material === plain || leaf.material === glazed)) {
       leaf.material = on ? glazed : plain;
       leaf.castShadow = !on;
-    }
+    } else if (glazed) leaf.castShadow = true; // the user's own material: a solid door again
   }
 }

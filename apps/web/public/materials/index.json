@@ -189,7 +189,7 @@
   {
     "id": "roof-mosaic",
     "label": "China mosaic",
-    "tile_m": 1.3,
+    "tile_m": 2.4,
     "suits": [
       "roof"
     ],

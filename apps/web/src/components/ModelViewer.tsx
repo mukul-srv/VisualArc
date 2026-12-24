@@ -446,11 +446,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
     const lightRoom = (dt: number) => {
       const pose = walker.pose;
       if (!pose) return void (lamplit = null);
-      let to: THREE.Vector3 | null = null;
+      let to: THREE.Vector3 | null = null, above = 4; // the nearest ceiling overhead, not the one of the storey above it
       for (const [root, overhead] of ceilings) {
         if (!root.visible || !overhead.visible) continue;
         const eye = root.worldToLocal(pose.eye.clone()), at = lampAt(overhead, eye.x, eye.z);
-        if (at && at[1] + LAMP_DROP > eye.y && at[1] - eye.y < 4) to = root.localToWorld(new THREE.Vector3(...at));
+        if (!at || at[1] + LAMP_DROP <= eye.y || at[1] - eye.y >= above) continue;
+        above = at[1] - eye.y;
+        to = root.localToWorld(new THREE.Vector3(...at));
       }
       const on = to ? 1 : 0, ease = Math.min(1, dt * 4);
       if (to) lamp.position.lerp(to, !lamplit || lamplit < 0.02 ? 1 : ease);
@@ -1294,6 +1296,17 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   disposeFurniture(kept);
                   kept = group = null;
                 }
+                // the staged ceiling makes room for the hanging lamps, so it follows every furniture edit
+                const hang = () => {
+                  const hung = ceilings.get(root), under = ceilingY(root);
+                  if (hung) disposeFurniture(hung);
+                  ceilings.delete(root);
+                  if (under === null) return;
+                  const overhead = buildCeiling(floor, under, STYLES[styleRef.current].ceiling, furnished(floor, ops).pieces);
+                  overhead.visible = ceilingShown;
+                  root.add(overhead);
+                  ceilings.set(root, overhead);
+                };
                 const dress = () => {
                   const old = finishes.get(root);
                   if (old) disposeFurniture(old); // the textures stay in the shared cache
@@ -1305,15 +1318,7 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   const trim = buildTrim(floor, y0, STYLES[styleRef.current].trim);
                   root.add(trim.group);
                   trims.set(root, trim.group);
-                  const hung = ceilings.get(root), under = ceilingY(root);
-                  if (hung) disposeFurniture(hung);
-                  ceilings.delete(root);
-                  if (under !== null) {
-                    const overhead = buildCeiling(floor, under, STYLES[styleRef.current].ceiling, furnished(floor, ops).pieces);
-                    overhead.visible = ceilingShown;
-                    root.add(overhead);
-                    ceilings.set(root, overhead);
-                  }
+                  hang();
                   const bare = roofDecor.get(root), carried = buildRoofDecor(storeys, l.id, STYLES[styleRef.current].roof.roof_gutter ?? "#e9e1d4");
                   if (bare) disposeFurniture(bare);
                   roofDecor.delete(root);
@@ -1323,12 +1328,9 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
                   }
                   return trim.skipped;
                 };
-                if (kept) {
-                  // same rooms: the finishes and trim stand
-                } else {
-                  dressers.set(root, dress);
-                  untrimmed = dress();
-                }
+                dressers.set(root, dress);
+                if (kept) hang(); // same rooms: the finishes and trim stand
+                else untrimmed = dress();
                 if (!kept && f.count) {
                   group = f.group;
                   group.userData.floorId = l.id;
@@ -1954,8 +1956,13 @@ export function ModelViewer({ params, active = true, focused = true, embedded = 
           }}
           cutOn={cutOn}
           onCut={() => {
-            setCutOn(!cutOn);
-            setCut.current(!cutOn);
+            const back = roofPresent && (cutOn || !roofOn); // leaving Inside always shows the finished house again
+            setCutOn(!cutOn && !back);
+            setCut.current(!cutOn && !back);
+            if (back && !roofOn) {
+              setRoofOn(true);
+              setRoof.current(true);
+            }
           }}
           floorsUi={floorsUi}
           staged={staged}

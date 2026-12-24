@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { disposeModel } from "./dispose-model";
 import { doorLook, dressDoors, setDoorLook } from "./door-decor";
 import { buildDoors } from "./doors";
 import type { Pt } from "./furnish";
@@ -82,4 +83,17 @@ test("Accuracy shows the plain leaf; a material the user chose stays and the pan
   p.leaf.material = oak;
   setDoorLook(p.root, true);
   expect((p.leaf.children[0] as THREE.Mesh).material).toBe(oak);
+});
+
+test("a glazed door the user gave a solid material casts its shadow again, and unloading frees both swapped looks", () => {
+  const { root, leaf } = model(door(2400), 2400);
+  dressDoors(root, floor(room("Living")));
+  setDoorLook(root, true);
+  expect(leaf.castShadow).toBe(false);
+  const freed = [leaf.userData.plain, leaf.userData.glazed].map((m: THREE.Material) => vi.spyOn(m, "dispose"));
+  leaf.material = new THREE.MeshStandardMaterial();
+  setDoorLook(root, true);
+  expect(leaf.castShadow).toBe(true);
+  disposeModel(root);
+  for (const f of freed) expect(f).toHaveBeenCalled();
 });

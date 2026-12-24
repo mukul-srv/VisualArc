@@ -14,7 +14,7 @@ export const BAKE_VERSION = 3; // 3: room lamps hang under the floor's own ceili
 // Facade parts (`facade_part`: skin, plinth, sills ...) are closed solids and are baked like walls (not open-top). They add
 // meshes to the signature of every model with walls, so a bake made before them has another key and is never reused:
 // no version bump was needed.
-const OPEN_TOP = new Set(["roof", "roof_part", "ceiling"]);
+const OPEN_TOP = new Set(["roof", "roof_part", "roof_decor", "ceiling"]);
 
 export type Light = "day" | "eve" | "live";
 export type BakeState = { enabled: boolean; canBake: boolean; available: boolean; light: Light; busy: string | null; note: string | null };

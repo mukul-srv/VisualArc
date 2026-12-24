@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { FACADE, facadeSize, hasFacade, paintFacade, setFacadeVisible } from "./facade-paint";
+import { FACADE, facadeSize, hasFacade, paintFacade, PORCH_FLOOR, setFacadeVisible } from "./facade-paint";
 
 const part = (p: string) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: "#123456" }));
@@ -65,4 +65,19 @@ test("with a texture source the skin shows render and the plinth concrete; null 
   expect((sill.material as THREE.MeshStandardMaterial).map).toBeNull(); // dressings stay plain
   paintFacade(g, null, tex);
   expect((skin.material as THREE.MeshStandardMaterial).map).toBeNull();
+});
+
+test("a porch floor gets outdoor tile, unless the user chose its material", () => {
+  const floor = (applied?: string) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: "#123456" }));
+    m.userData = { type: "balcony", id: "b", appliedMaterial: applied };
+    return m;
+  };
+  const [own, chosen] = [floor(), floor("marble")];
+  const g = new THREE.Group().add(own, chosen);
+  paintFacade(g, "warm");
+  expect("#" + own.material.color.getHexString()).toBe(PORCH_FLOOR.colour.warm);
+  expect("#" + chosen.material.color.getHexString()).toBe("#123456");
+  paintFacade(g, null);
+  expect("#" + own.material.color.getHexString()).toBe("#123456");
 });

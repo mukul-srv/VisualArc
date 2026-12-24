@@ -97,7 +97,7 @@ export const COVERINGS: Record<Covering, { set: string; colour: Record<StyleId, 
   membrane: { set: "roof-membrane", colour: { warm: "#b8b2a7", light: "#c3c2bf", dark: "#86827c" } },
   mosaic: { set: "roof-mosaic", colour: { warm: "#c2bbac", light: "#c4c2bd", dark: "#bdb9b2" } },
 };
-const RIDGE_SHADE = 0.82; // ridge and hip caps: the roof's own colour, a little darker
+const RIDGE_SHADE = 0.72; // ridge and hip caps: the roof's own colour, a little darker
 
 type TextureSet = Pick<THREE.MeshStandardMaterialParameters, "map" | "normalMap" | "roughnessMap">;
 /** Put a library set on a shared GLB material (UVs are metres, the set carries its own repeat); null takes it off. */

@@ -418,11 +418,11 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
     const farG = farTreeGeometry(detail);
     farG.setAttribute("color", new THREE.BufferAttribute(new Float32Array(farG.attributes.position.count * 3), 3));
     const farMat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false });
-    const N = detail ? 44 : 22, Rt = R * 1.18;
+    const N = detail ? 96 : 48, Rt = R * 1.18;
     group.add(inst(farG, farMat, N, (i, d) => {
-      const a = ((i + rnd() * 0.8) / N) * Math.PI * 2, r = Rt * (0.97 + 0.1 * rnd()), s = 6 + 6 * rnd();
+      const a = ((i + rnd() * 0.8) / N) * Math.PI * 2, r = Rt * (0.97 + 0.1 * rnd()), s = 3 + 3 * rnd();
       d.position.set(cx + Math.cos(a) * r, y - 1.2, cz + Math.sin(a) * r);
-      d.scale.set(s * 1.6, s * (0.3 + 0.3 * rnd()), s * 1.6);
+      d.scale.set(s * 1.9, s * (0.55 + 0.45 * rnd()), s * 1.9);
     }, false));
 
     const c = new THREE.Color();

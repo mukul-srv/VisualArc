@@ -59,6 +59,7 @@ test("nothing was removed: every moved action is still in the markup, behind its
   for (const t of ["Walk", "Roof", "Top-down", "Measure", "Quality", "Time of day and lights"]) expect(viewer).toContain(t);
   // a house with a roof opens with it on and has one button that looks inside; without a roof the cut is in the View menu
   expect(dock({ onCut: () => {}, cutOn: true })).toMatch(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*Inside/);
+  expect(dock({ onCut: () => {}, roofOn: false })).toMatch(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*Inside/); // roof taken off another way
   expect(dock({ onCut: () => {} })).not.toContain("Cutaway");
   const open = dock({ onCut: () => {}, roofPresent: false });
   expect(open).toContain("Cutaway");

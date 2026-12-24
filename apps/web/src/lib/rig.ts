@@ -133,8 +133,11 @@ export function createRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
             const hidden: THREE.Object3D[] = [];
             scene3.traverse((o) => { if (o.userData.noAO && o.visible) hidden.push(o); });
             hidden.forEach((o) => { o.visible = false; });
-            shade(...args);
-            hidden.forEach((o) => { o.visible = true; });
+            try {
+              shade(...args);
+            } finally {
+              hidden.forEach((o) => { o.visible = true; });
+            }
           };
           composer.addPass(ao);
           composer.addPass(new OutputPass());

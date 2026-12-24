@@ -43,21 +43,27 @@ const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const cyl = (rt: number, rb: number, h: number, seg: number) => new THREE.CylinderGeometry(rt, rb, h, seg);
 const ball = (r: number, detail: Detail) => new THREE.IcosahedronGeometry(r, detail);
 
-/** A spray of small leaves, white on nothing (the vertex colours tint it); its first corner is solid, for the trunks. */
+/** Two sprays side by side, white on nothing (the vertex colours tint them): broad leaves, then pine needles. The first corner is solid, for the trunks. */
 export function leafTexture(): THREE.DataTexture {
-  const N = 128, data = new Uint8Array(N * N * 4).fill(255);
-  for (let i = 0; i < N * N; i++) data[i * 4 + 3] = 0;
+  const N = 128, W = 2 * N, data = new Uint8Array(W * N * 4).fill(255);
+  for (let i = 0; i < W * N; i++) data[i * 4 + 3] = 0;
   const rnd = rngOf(11);
-  for (let k = 0; k < 46; k++) {
-    const a = k * 2.39996, d = 52 * Math.sqrt((k + 0.5) / 46), cx = 64 + d * Math.cos(a), cy = 64 + d * Math.sin(a);
-    const turn = a + (rnd() - 0.5) * 1.6, long = 9 + 4 * rnd(), wide = 4 + 1.5 * rnd(), tone = 165 + 90 * rnd();
+  const draw = (x0: number, cx: number, cy: number, turn: number, long: number, wide: number, tone: number) => {
     for (let y = Math.max(0, Math.floor(cy - long)); y < Math.min(N, cy + long); y++) for (let x = Math.max(0, Math.floor(cx - long)); x < Math.min(N, cx + long); x++) {
       const u = ((x - cx) * Math.cos(turn) + (y - cy) * Math.sin(turn)) / long, v = ((y - cy) * Math.cos(turn) - (x - cx) * Math.sin(turn)) / wide;
-      if (Math.abs(v) < 1 - u * u) data.set([tone * (Math.abs(v) < 0.14 ? 1.12 : 1), tone, tone, 255].map((c) => Math.min(255, c)), (y * N + x) * 4);
+      if (Math.abs(v) < 1 - u * u) data.set([tone * (Math.abs(v) < 0.14 ? 1.12 : 1), tone, tone, 255].map((c) => Math.min(255, c)), (y * W + x0 + x) * 4);
     }
+  };
+  for (let k = 0; k < 90; k++) {
+    const a = k * 2.39996, d = 55 * Math.sqrt((k + 0.5) / 90);
+    draw(0, 64 + d * Math.cos(a), 64 + d * Math.sin(a), a + (rnd() - 0.5) * 1.6, 6 + 3 * rnd(), 2.8 + 1.2 * rnd(), 165 + 90 * rnd());
   }
-  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) data.fill(255, (y * N + x) * 4, (y * N + x) * 4 + 4);
-  const t = new THREE.DataTexture(data, N, N);
+  for (let k = 0; k < 170; k++) { // twigs hang down the card, their needles stand off both sides
+    const twig = k % 5, f = Math.floor(k / 5) / 34, side = k % 2 ? 1 : -1;
+    draw(N, 18 + 23 * twig + 5 * Math.sin(f * 5 + twig) + side * 6, 10 + 104 * f, Math.PI / 2 - side * 0.75, 11 + 3 * rnd(), 1.7, 150 + 100 * rnd());
+  }
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 16; x++) data.fill(255, (y * W + x) * 4, (y * W + x) * 4 + 4);
+  const t = new THREE.DataTexture(data, W, N);
   t.colorSpace = THREE.SRGBColorSpace;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -66,7 +72,7 @@ export function leafTexture(): THREE.DataTexture {
   return t;
 }
 
-/** `n` sprays of leaves lying loosely on a ball of radius `r`, or on a cone of that foot and `tall` (spread evenly,
+/** `n` sprays of leaves lying loosely on a ball of radius `r`, or of needles on a cone of that foot and `tall` (spread evenly,
  *  tilted by a fixed pattern): the body under them gives the mass, they break its outline and its smooth shading. */
 function leaves(r: number, n: number, size: number, tall = 0): THREE.BufferGeometry {
   const pos: number[] = [], nor: number[] = [], uv: number[] = [];
@@ -82,7 +88,7 @@ function leaves(r: number, n: number, size: number, tall = 0): THREE.BufferGeome
     const s = size * (0.7 + 0.6 * rnd(i, 5));
     if (tall) c.set(r * (1 - up) * Math.cos(a), tall * (up - 0.5), r * (1 - up) * Math.sin(a));
     else c.copy(out).multiplyScalar(r * (0.95 + 0.12 * rnd(i, 6)));
-    const at = (x: number, y: number) => { uv.push(x + 0.5, y + 0.5); p.copy(c).addScaledVector(u, x * s).addScaledVector(v, y * s); pos.push(p.x, p.y, p.z); nor.push(out.x, out.y, out.z); };
+    const at = (x: number, y: number) => { uv.push((x + 0.5 + (tall ? 1 : 0)) / 2, y + 0.5); p.copy(c).addScaledVector(u, x * s).addScaledVector(v, y * s); pos.push(p.x, p.y, p.z); nor.push(out.x, out.y, out.z); };
     at(-0.5, -0.5); at(0.5, -0.5); at(0.5, 0.5);
     at(-0.5, -0.5); at(0.5, 0.5); at(-0.5, 0.5);
   }
@@ -111,7 +117,7 @@ export function treeGeometry(species: Species, detail: Detail): THREE.BufferGeom
       part(cyl(0.1, 0.17, 1.6, seg), "#5b4533", [0, 0.8, 0]),
       ...cones.map(([r, h, y, c]) => shade(merge([
         part(new THREE.ConeGeometry(r * 0.88, h, seg + 1), c, [0, y + h / 2, 0], [1, 1, 1]),
-        part(leaves(r, detail ? 110 : 30, detail ? 0.5 : 0.8, h), c, [0, y + h / 2, 0]),
+        part(leaves(r, detail ? 150 : 40, detail ? 0.5 : 0.8, h), c, [0, y + h / 2, 0]),
       ]), 0.7, 1.15)),
     ]);
   }
