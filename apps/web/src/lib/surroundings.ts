@@ -173,9 +173,13 @@ export function createSurroundings(scene: THREE.Scene, load: Load = siteLoad) {
     const rnd = rngOf(seedOf(foot) ^ 0x51ed270b);
     const cache = textureCache(load);
     const paints: (() => void)[] = []; // tint rules, run on a theme or style change
-    const lit: THREE.MeshStandardMaterial[] = []; // every standard material, for the baked-light glow
+    const lit: (THREE.MeshStandardMaterial | THREE.MeshLambertMaterial)[] = []; // every lit material, for the baked-light glow
     const std = (tint: () => string, set?: string, opts: THREE.MeshStandardMaterialParameters = {}) => {
-      const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, ...(set ? cache.get(defOf(set)) : {}), ...opts });
+      const { roughness = 1, ...rest } = opts;
+      const maps = set ? cache.get(defOf(set)) : null;
+      if (maps && !detail) maps.map.anisotropy = 2;
+      // Low and touch: matte with the colour picture only; everything here is matte, so it looks the same and draws much faster
+      const m = detail ? new THREE.MeshStandardMaterial({ roughness, metalness: 0, ...maps, ...rest }) : new THREE.MeshLambertMaterial({ ...(maps && { map: maps.map }), ...rest });
       m.userData.tinted = !m.vertexColors;
       lit.push(m);
       paints.push(() => m.color.set(tint()).multiply(new THREE.Color(dark() ? TONE.dark : TONE.light)));
