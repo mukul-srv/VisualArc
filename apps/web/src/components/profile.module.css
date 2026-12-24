@@ -12,6 +12,7 @@
 .sections h2 { align-self: stretch; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
 .sections h2::before { content: counter(section, decimal-leading-zero) / ""; margin-right: 12px; font: 12px var(--mono); color: var(--accent); }
 .sections label { display: flex; flex-direction: column; gap: 4px; align-self: stretch; }
+.sections label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; align-self: start; }
 .sections input { width: 100%; min-height: 44px; }
 .sections > section.end { background: var(--hatch), var(--panel); }
 .msg { grid-column: 1 / -1; }

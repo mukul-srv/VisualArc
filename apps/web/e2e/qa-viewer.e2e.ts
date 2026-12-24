@@ -24,6 +24,15 @@ test.describe("exports", () => {
     });
   }
 
+  test("Export room areas downloads a table with a row per room", async ({ page }) => {
+    const tools = await openDock(page, "Tools");
+    const [dl] = await Promise.all([page.waitForEvent("download", SLOW), tools.getByRole("link", { name: "Export room areas" }).click()]);
+    expect(dl.suggestedFilename()).toMatch(/\.csv$/);
+    const rows = readFileSync((await dl.path())!, "utf8").trim().split(/\r?\n/);
+    expect(rows[0]).toContain("Floor,Room,Area (m²)");
+    expect(rows.length).toBeGreaterThan(1);
+  });
+
   test("Export GLB is offered next to OBJ and IFC and downloads a glTF file", async ({ page }) => {
     const tools = await openDock(page, "More");
     const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 5000 }), tools.getByRole("button", { name: "Export GLB" }).click({ timeout: 5000 })]);

@@ -12,6 +12,7 @@ export const HELP = {
   exportObj: "Download the model as OBJ (metres, Y up, like the GLB).",
   exportIfc: "Download the model as IFC4 (millimetres) with typed elements and provenance properties.",
   exportGlb: "Download the model as GLB (binary glTF, all floors).",
+  exportCsv: "Download a table of every room with its floor and area, for a spreadsheet.",
   provenance: "Where a value comes from: read from your drawing, given by you, or a typical value we used because your drawing did not say.",
   walk: "Walk through the building: move with W A S D or the arrows, turn with Q and R (touch: the on-screen stick); drag to look; click the floor to walk there, or a door to open it.",
   record: "Record up to 20 seconds of the view (orbit or walk) as a video file. It stays on your device; press again to stop early.",

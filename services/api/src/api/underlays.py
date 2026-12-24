@@ -67,9 +67,8 @@ def normalize(data: bytes) -> tuple[bytes, int, int]:
     else:
         # no global Image.MAX_IMAGE_PIXELS: the header check below enforces our limit before any decode
         try:
-            with Image.open(io.BytesIO(data)) as probe:
-                if probe.format not in ("PNG", "JPEG"):
-                    raise ValueError("only PNG, JPEG and PDF files can be used as an underlay")
+            # `formats`: no other Pillow decoder ever sees the upload
+            with Image.open(io.BytesIO(data), formats=("PNG", "JPEG")) as probe:
                 if probe.width * probe.height > s.underlay_max_pixels:
                     raise ValueError(f"the image has {probe.width * probe.height / 1e6:.0f} megapixels, "
                                      f"limit {s.underlay_max_pixels / 1e6:g}")
@@ -83,7 +82,7 @@ def normalize(data: bytes) -> tuple[bytes, int, int]:
         except Image.DecompressionBombError as e:
             raise ValueError("the image has far too many pixels (decompression-bomb guard)") from e
         except (UnidentifiedImageError, OSError) as e:
-            raise ValueError("this file is not a readable PNG, JPEG or PDF image") from e
+            raise ValueError("this file is not a readable PNG, JPEG or PDF image; only those can be used as an underlay") from e
     if max(im.size) > s.underlay_max_side_px:
         im.thumbnail((s.underlay_max_side_px, s.underlay_max_side_px))
     out = io.BytesIO()

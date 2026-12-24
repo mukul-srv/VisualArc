@@ -16,6 +16,12 @@ test("sign-up needs consent; the data downloads and the account deletes from the
   await expect(page).toHaveURL(/\/app$/, { timeout: 90_000 }); // the first visit compiles the route in dev
 
   await page.goto("/app/profile");
+  const mails = page.getByRole("checkbox", { name: "Email me about my homes" });
+  await expect(mails).toBeChecked();
+  await mails.click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await page.reload();
+  await expect(mails).not.toBeChecked(); // the choice is stored with the account
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download my data" }).click();
   expect((await download).suggestedFilename()).toBe("edifeye-my-data.zip");

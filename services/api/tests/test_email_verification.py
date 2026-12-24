@@ -54,7 +54,7 @@ def test_register_waits_for_code_then_verify_logs_in(client, sent):
     r = _register(client)
     assert r.status_code == 202 and r.json()["verify"] is True and r.json()["email"] == "v@verify.example"
     assert client.get(f"{A}/me").json() is None  # no session before the code
-    v = client.post(f"{A}/verify", json={"email": "v@verify.example", "code": _code(sent)})
+    v = client.post(f"{A}/verify", json={"email": "v@verify.example", "password": PW, "code": _code(sent)})
     assert v.status_code == 200 and client.get(f"{A}/me").status_code == 200
     with session() as db:
         assert db.scalar(select(UserRow.email_verified_at).where(UserRow.email == "v@verify.example"))
@@ -65,9 +65,9 @@ def test_wrong_code_and_attempt_cap(client, sent):
     good = _code(sent)
     bad = "000000" if good != "000000" else "111111"
     for _ in range(verification.MAX_ATTEMPTS):
-        assert client.post(f"{A}/verify", json={"email": "w@verify.example", "code": bad}).status_code == 400
+        assert client.post(f"{A}/verify", json={"email": "w@verify.example", "password": PW, "code": bad}).status_code == 400
     # locked: even the right code fails once the cap is hit
-    assert client.post(f"{A}/verify", json={"email": "w@verify.example", "code": good}).status_code == 400
+    assert client.post(f"{A}/verify", json={"email": "w@verify.example", "password": PW, "code": good}).status_code == 400
 
 
 def test_expired_code_rejected(client, sent):
@@ -75,7 +75,7 @@ def test_expired_code_rejected(client, sent):
     with session() as db:
         db.execute(update(EmailCodeRow).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
         db.commit()
-    assert client.post(f"{A}/verify", json={"email": "x@verify.example", "code": _code(sent)}).status_code == 400
+    assert client.post(f"{A}/verify", json={"email": "x@verify.example", "password": PW, "code": _code(sent)}).status_code == 400
 
 
 def test_login_blocked_until_verified_and_resends(client, sent):
@@ -93,23 +93,30 @@ def test_resend_cooldown_and_no_enumeration(client, sent):
     assert len(sent) == 1
 
 
-def test_live_code_blocks_repointing_the_password(client, sent):
-    other = "another long password"
-    _register(client, "a@verify.example")
-    code1 = _code(sent)
-    _expire_cooldown("a@verify.example")
-    assert client.post(f"{A}/register", json={"email": "a@verify.example", "password": other, "consent": True}).status_code == 202
-    assert client.post(f"{A}/verify", json={"email": "a@verify.example", "code": code1}).status_code == 200
+def test_whoever_proves_the_mailbox_sets_the_password(client, sent):
+    strangers = "another long password"
+    email = "a@verify.example"
+    client.post(f"{A}/register", json={"email": email, "password": strangers, "consent": True})
+    code = _code(sent)
+    assert _register(client, email).status_code == 202 and len(sent) == 1  # the live code stands, nothing is re-pointed
+    assert client.post(f"{A}/verify", json={"email": email, "password": "short", "code": code}).status_code == 422
+    assert client.post(f"{A}/verify", json={"email": email, "password": PW, "code": code}).status_code == 200
     client.post(f"{A}/logout")
-    assert client.post(f"{A}/login", json={"email": "a@verify.example", "password": other}).status_code == 401
-    assert client.post(f"{A}/login", json={"email": "a@verify.example", "password": PW}).status_code == 200
+    assert client.post(f"{A}/login", json={"email": email, "password": strangers}).status_code == 401
+    assert client.post(f"{A}/login", json={"email": email, "password": PW}).status_code == 200
+
+
+def test_code_mail_says_what_the_code_does():
+    for purpose, says in (("verify", "finish creating your account"), ("reset", "choose a new password"), ("reauth", "confirm the change")):
+        html = mail.code_email("123456", 10, purpose)[1]
+        assert says in html and ("creating your account" in html) == (purpose == "verify")
 
 
 def test_expired_signup_can_be_retaken_verified_cannot(client, sent):
     _register(client, "e@verify.example")
     _expire_code("e@verify.example")
     assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": "another long password", "consent": True}).status_code == 202
-    client.post(f"{A}/verify", json={"email": "e@verify.example", "code": _code(sent)})
+    client.post(f"{A}/verify", json={"email": "e@verify.example", "password": "another long password", "code": _code(sent)})
     before = len(sent)
     # uniform reply (S7): no 409 that would reveal the account; the owner gets a notice, no code
     assert client.post(f"{A}/register", json={"email": "e@verify.example", "password": PW, "consent": True}).status_code == 202
@@ -181,7 +188,7 @@ def test_resend_does_not_reset_guess_count(client, sent):
     _register(client)
     email = "v@verify.example"
     for _ in range(verification.MAX_ATTEMPTS):
-        client.post(f"{A}/verify", json={"email": email, "code": "000000"})
+        client.post(f"{A}/verify", json={"email": email, "password": PW, "code": "000000"})
     _expire_cooldown(email)
     n = len(sent)
     client.post(f"{A}/resend", json={"email": email})
@@ -220,7 +227,7 @@ def test_oauth_takes_over_unverified_password_account(client, sent, monkeypatch)
 
 def test_oauth_still_refuses_verified_password_account(client, sent, monkeypatch):
     _register(client, "ok@verify.example")
-    client.post(f"{A}/verify", json={"email": "ok@verify.example", "code": _code(sent)})
+    client.post(f"{A}/verify", json={"email": "ok@verify.example", "password": PW, "code": _code(sent)})
     _oauth_profile(monkeypatch, "ok@verify.example", "ok-1")
     r = TestClient(app).get(f"{A}/oauth/google/callback", follow_redirects=False)
     assert r.headers["location"] == "/login?error=email_exists"
@@ -230,7 +237,7 @@ def test_code_sending_and_checking_share_the_per_ip_limit(sent, client, monkeypa
     monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MIN", "3")
     assert _register(client, "lim@verify.example").status_code == 202
     assert client.post(f"{A}/resend", json={"email": "lim@verify.example"}).status_code == 204
-    assert client.post(f"{A}/verify", json={"email": "lim@verify.example", "code": "000000"}).status_code == 400
+    assert client.post(f"{A}/verify", json={"email": "lim@verify.example", "password": PW, "code": "000000"}).status_code == 400
     for path, body in (("resend", {"email": "other@verify.example"}), ("register", {"email": "o@verify.example", "password": PW})):
         assert client.post(f"{A}/{path}", json=body).status_code == 429
 
@@ -263,3 +270,13 @@ def test_reset_mail_says_reset_code(client, sent):
     _register(client, "rs@verify.example")
     client.post(f"{A}/reset/request", json={"email": "rs@verify.example"})
     assert "password reset code" in sent[-1][1] and "verification code" not in sent[-1][1].split("<")[0]
+
+
+def test_a_code_never_changes_the_password_of_a_verified_account(client, sent):
+    _register(client, "done@verify.example")
+    with session() as db:  # verified another way while the code is still live
+        db.execute(update(UserRow).where(UserRow.email == "done@verify.example").values(email_verified_at=datetime.now(UTC)))
+        db.commit()
+    body = {"email": "done@verify.example", "password": "another-long-password", "code": _code(sent)}
+    assert client.post(f"{A}/verify", json=body).status_code == 400
+    assert TestClient(app).post(f"{A}/login", json={"email": "done@verify.example", "password": PW}).status_code == 200

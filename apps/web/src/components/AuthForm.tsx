@@ -52,7 +52,7 @@ export function AuthFormView(props: {
   embedded?: boolean; // inside the landing pop-up: no page frame, and the other form is a tab switch
   onSwitch?: () => void;
   pendingEmail?: string | null; // set: a code was emailed; show the code step instead of the credentials
-  onVerify?: (code: string) => void;
+  onVerify?: (code: string, password: string) => void;
   onResend?: () => void;
   notice?: string;
   resetStage?: "ask" | "code" | null; // forgot-password steps replace the credentials; "code" follows the emailed code
@@ -114,7 +114,7 @@ export function AuthFormView(props: {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              onVerify?.(code.trim());
+              onVerify?.(code.trim(), v.password);
             }}
           >
             <label>
@@ -240,10 +240,10 @@ export function useAuthForm(mode: "login" | "register", next: string, onDone: (n
     setPendingEmail(email);
   }
 
-  async function verify(code: string) {
+  async function verify(code: string, password: string) {
     if (!pendingEmail) return;
     setBusy(true);
-    const r = await verifyEmail(pendingEmail, code);
+    const r = await verifyEmail(pendingEmail, code, password);
     setBusy(false);
     if (r.ok) return onDone(next);
     setErrors([r.message]);

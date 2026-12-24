@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 
+from api import notify
 from api.access import MAX_COLLABORATORS, Who, owned
 from api.auth import (
     CurrentUser,
@@ -120,7 +121,11 @@ def put_access(pid: str, req: GrantRequest, user: CurrentUser):
                    if target else
                    ProjectInviteRow(project_id=pid, email=req.email, role=req.role, can_comment=can))
         db.flush()
-        return _view(db, pid)
+        view = _view(db, pid)
+        wanted = target is None or target.notify_email
+    if kept is None:
+        notify.invited(user, req.email, pid, wanted)
+    return view
 
 
 @router.delete("/projects/{pid}/access")

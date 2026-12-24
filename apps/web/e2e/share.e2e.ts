@@ -41,5 +41,15 @@ test("share: create, copy and revoke the link from the viewer's Share popover an
   await expect(shared.getByRole("button", { name: "Walk" })).toBeVisible(SLOW);
   await expect(shared.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
   await expect(shared.getByRole("button", { name: "Dark theme" })).toBeVisible();
+
+  // a chat app that reads the link gets a picture of this home, until the link is revoked
+  const html = await (await guest.request.get(url, { headers: { "User-Agent": "facebookexternalhit/1.1" } })).text();
+  const image = /property="og:image" content="([^"]+)"/.exec(html)![1].replaceAll("&amp;", "&");
+  expect(html).toMatch(/name="robots" content="noindex/);
+  const picture = new URL(image).pathname + new URL(image).search;
+  const got = await guest.request.get(picture);
+  expect([got.status(), got.headers()["content-type"]]).toEqual([200, "image/png"]);
+  expect((await page.request.delete(`/api/v1/projects/${id}/link`)).status()).toBe(204);
+  expect((await guest.request.get(picture)).status()).toBe(404);
   await guest.close();
 });
