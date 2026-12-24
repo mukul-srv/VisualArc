@@ -1,179 +1,225 @@
-# Edifeye: Architectural Plan-to-3D Reconstruction and Verification Engine
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset=".github/readme/banner-eve-still.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/banner-day-still.svg">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/banner-eve.svg">
+  <img src=".github/readme/banner-day.svg" width="100%" alt="Edifeye. See your home before it's built. The sample villa's floor plan draws itself, then its walls rise.">
+</picture>
 
-Turns a restricted, documented subset of 2D DXF floor plans into measurable 3D geometry
-(GLB) and a verification report, keeping every dimension traceable to its source drawing
-entity or user input. Nothing is guessed: unsupported or ambiguous input is reported, and
-every value carries its provenance (`source_extracted`, `user_provided`, `defaulted`,
-`inferred`).
+<br>
 
-Pipeline: **DXF -> inventory/interpretation -> canonical model (JSON, with provenance)
--> 3D geometry -> GLB + metadata + report -> browser viewer**.
+Edifeye reads a 2D floor plan and builds a measurable 3D home you can walk through. When it is unsure, it says so.
 
-Status: local app (CLI, API, accounts, web workspace and viewer; DXF, DWG, IFC, PDF and
-picture input). Not deployed. Limits below are provisional.
+[Quick start](#quick-start) · [What it reads](#what-it-reads) · [Reference](#reference) · [Limits](#limits)
 
-## Features
-- **Issues:** each issue links to its source drawing entities in the issue list.
-- **Viewer:** orbit, orthographic plan view, first-person walk mode, point-to-point measure
-  tool with snapping, metadata panel.
-- **Walls:** role `exterior` or `interior` from layers `A-WALL-EXTR` / `A-WALL-INTR`, else
-  inferred (provenance kept).
-- **Ceiling:** ceiling height input and ceiling element (shown in walk mode).
-- **Materials:** per element and per wall role.
-- **Projects:** several floors per project with a floor selector (`/viewer?project=<id>`).
-- **Multi-floor DXF:** a consolidated DXF is split into floors; each floor gets a name,
-  elevation and offset you confirm before generation (blocks until confirmed).
-- **Input validation:** non-finite numbers are rejected with HTTP 422.
+## How it works
 
-## Requirements
-- Python 3.12 + [uv](https://docs.astral.sh/uv/)
-- Node 24 + npm (the web tests also call `uv`, so install both)
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset=".github/readme/pipeline-eve-still.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/pipeline-day-still.svg">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/pipeline-eve.svg">
+  <img src=".github/readme/pipeline-day.svg" width="100%" alt="Five steps: drawing, read, model, build, walk.">
+</picture>
 
-## Setup and tests
-```bash
-docker compose up -d                             # Postgres (API tests need it)
-cd services/api && uv sync && uv run pytest      # API + engine tests
-cd apps/web && npm ci && npm test                # web tests (builds fixtures via the API CLI, starts a real API)
-cd apps/web && npm run lint && npm run build     # type-check, lint, production build
-```
+<br>
 
-## Static demo (Vercel)
-The online demo is the web app alone: landing page plus the viewer on one committed sample
-(`apps/web/public/models/demo_villa.glb`, an engine build of the Apache-2.0 sample villa; see
-`fixtures/LICENCES.md`). No API, accounts or uploads. To deploy on Vercel
-(Hobby plan: non-commercial use only):
-1. Import the repository and set **Root Directory** to `apps/web`.
-2. Set the environment variable `NEXT_PUBLIC_DEMO_ONLY=1` before the first build.
-3. Deploy. `/app`, `/login`, `/register` and the old `/new`, `/profile`, `/projects/*` paths redirect to `/`.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/landing/sections/workspace-eve.webp">
+  <img src="apps/web/public/landing/sections/workspace-day.webp" width="100%" alt="The workspace with the sample villa open in 3D.">
+</picture>
 
-Rebuild the sample after an engine change by building the villa ground-floor DXF named in
-`fixtures/LICENCES.md` with `uv run api build` (from `services/api`) and copying the GLB over
-`demo_villa.glb`.
+<sub>The sample villa in the workspace. Furniture is staged for display.</sub>
 
-## Supported drawing convention (summary)
-A restricted convention; everything else is listed as an issue.
-- **Units:** from the DXF `$INSUNITS` header (mm, cm, m, in, ft). If missing, pass `--units`;
-  a header/`--units` conflict or an unsupported unit blocks generation.
-- **Walls:** layer `A-WALL`, straight `LINE`s or straight `LWPOLYLINE`s. A wall is two
-  parallel horizontal/vertical face lines 50-600 mm apart; the overlap is its length.
-  Corners/T-junctions are filled automatically. Duplicate or ambiguous lines block.
-- **Floors:** layer `A-FLOR`, one closed straight `LWPOLYLINE` per room.
-- **Openings:** a gap in the wall lines plus a closed rectangular `LWPOLYLINE` marker
-  filling it, on `A-DOOR` (door) or `A-GLAZ` (window). A marker that does not fit is built at its
-  best reading, marked `inferred` and named in a warning. Heights come from flags or
-  provisional defaults (door 2100 mm, sill 0; window 1200 mm, sill 900), always flagged.
-- **Wall height** is never in the DXF: supply `--wall-height` (mm). Layer names are
-  case-insensitive. One plan per generation; a DXF with several floors is split (see Features).
+## Every size has a source
 
-## Command line
-```bash
-cd services/api
-uv run api inspect  ../../fixtures/input/fixture_a.dxf                       # DXF inventory (JSON)
-uv run api interpret ../../fixtures/input/fixture_a.dxf --wall-height 3000   # canonical model JSON
-uv run api build ../../fixtures/input/fixture_openings.dxf --wall-height 3000 --out ../../out
-```
-`build` writes `<stem>.canonical.json`, `<stem>.report.md` (always, even when blocked) and,
-if nothing blocks, `<stem>.glb` and `<stem>.meta.json`.
-Options: `--units {mm,cm,m,in,ft}`, `--door-height`, `--window-height`, `--window-sill`
-(mm), `--max-mb`, and for `build` `--expected <canonical.json>` (adds an
-expected-vs-generated table to the report).
-Exit codes: `0` ok, `1` blocking issues, `2` usage error, `3` rejected input (not a DXF,
-corrupt, or over a limit).
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset=".github/readme/provenance-eve-still.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/provenance-day-still.svg">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/provenance-eve.svg">
+  <img src=".github/readme/provenance-day.svg" width="100%" alt="69 values in the sample villa: 12 from the plan, 12 set by you, 23 typical values, 22 worked out.">
+</picture>
 
-## Browser workflow
-```bash
-# terminal 0 (once): docker compose up -d && cd services/api && uv run alembic upgrade head
-# terminal 1
-cd services/api && uv run uvicorn api.main:app --reload     # http://127.0.0.1:8000
-# terminal 2
-cd apps/web && npm run dev                                  # http://localhost:3000
-```
-Open http://localhost:3000, sign in and open the workspace, choose a DXF, review the preflight issues (blocking vs
-warnings), enter wall height (and units if the DXF has none), then Generate. The viewer
-opens at `/viewer?generation=<id>`: orbit with the mouse, **click** a wall, junction, floor
-or opening to see its dimensions, provenance and source entities.
-Press **Walk** for first-person mode: WASD/arrows to move, drag to look, Esc to exit. You
-collide with the real wall meshes, so doors (sill 0) can be walked through and windows
-(sill 0.9 m) cannot.
+Click a wall, door or floor to see where its size came from. Anything Edifeye could not read is listed as an issue.
 
-To view a locally built GLB instead:
-```bash
-cd services/api
-uv run api build ../../fixtures/input/fixture_b.dxf --wall-height 3000 --out ../../apps/web/public/models
-# then open http://localhost:3000/viewer?model=fixture_b   (default model: fixture_a)
-```
-`apps/web/public/models/` is git-ignored. The stem may contain only `A-Z a-z 0-9 _ -`.
+## What it reads
 
-### Accounts and login
-All `/api/v1` endpoints except `/api/v1/auth/*` need a session cookie (`POST /api/v1/auth/register`
-or `/login`); `/health` is public. The web app proxies `/api/*` to the API (Next rewrite,
-target `NEXT_PUBLIC_API_URL`) so the cookie is first-party. Pages: `/login`, `/register`, `/profile`.
-Run `uv run alembic upgrade head` after pulling (migration 0002).
-
-OAuth is optional. Register an app and export the credentials before starting the API:
-- GitHub: Settings > Developer settings > OAuth Apps > New. Callback URL
-  `http://localhost:3000/api/v1/auth/oauth/github/callback`. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`.
-- Google: Cloud Console > APIs & Services > Credentials > OAuth client ID (Web). Authorised redirect URI
-  `http://localhost:3000/api/v1/auth/oauth/google/callback`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
-A provider without credentials returns 503 and its login button is hidden. Other settings:
-`WEB_BASE_URL` (default `http://localhost:3000`), `AUTH_COOKIE_SECURE=true` behind HTTPS,
-`SESSION_SECRET` (required unless verification is off and no OAuth provider is set), `AUTH_RATE_LIMIT_PER_MIN` (default 10).
-
-Configuration: `API_DATA_DIR` (API storage, default a temp folder), `API_CORS_ORIGINS`
-(comma-separated, default the local web origins), `NEXT_PUBLIC_API_URL` (web, default
-`http://127.0.0.1:8000`; now the target of the `/api/*` rewrite).
-
-## API
-| Method and path | Purpose |
+| Input | What to expect |
 |---|---|
-| `GET /health`, `GET /health/live` | readiness (DB and data dir; 503 on failure), liveness |
-| `POST /api/v1/uploads` | body = raw DXF (`application/octet-stream`); returns `upload_id`, inventory, issues, `needs` (`wall_height`, `units`). 413 over size, 422 invalid or over a limit |
-| `POST /api/v1/uploads/{id}/split` | confirm floors of a consolidated DXF; 201 with one project and one generation per floor, 409 if any floor blocks |
-| `POST /api/v1/projects`, `POST /api/v1/jobs/projects/{pid}/floors`, `GET /api/v1/projects/{pid}` | multi-floor projects |
-| `POST /api/v1/jobs/generations` | JSON `{upload_id, wall_height, units?, door_height?, window_height?, window_sill?}`; 202 with a job id, poll `GET /api/v1/jobs/{id}`; the job result has artifact URLs, a blocked job carries structured issues |
-| `GET /api/v1/generations/{id}/artifacts/{glb,meta,canonical,report}` | download artifacts |
-| `GET /api/v1/projects/{pid}/export/{obj,ifc}`, `GET /api/v1/generations/{id}/export/{obj,ifc}` | OBJ (metres, Y up, as the GLB) or IFC4 (mm; typed elements per storey, provenance property sets; unmappable elements become proxies with a recorded issue); viewer role or share link |
-| `POST /api/v1/uploads` (IFC body), `POST /api/v1/uploads/{id}/ifc` | an IFC upload is detected by its header; the second call makes a project with a floor per storey (unsupported entities are reported as issues) |
+| **DXF** | Reads best |
+| **DWG** | Converted to DXF first; check the result |
+| **PDF** | Vector only; you confirm the scale |
+| **IFC** | Imported as a model |
+| **Picture or scan** | Walls are suggested; you confirm each one |
 
-## Deploy
-Set: `DATABASE_URL`, `SESSION_SECRET`, `AUTH_COOKIE_SECURE=true`, `API_CORS_ORIGINS` (the public web origin), `API_DATA_DIR` (persistent volume), `REQUIRE_EMAIL_VERIFICATION` (leave unset = on), `TRUSTED_PROXY_HOPS` (number of reverse proxies in front of the API), SMTP (`SMTP_HOST/PORT/USER/PASSWORD/FROM`) and OAuth (`GITHUB_*`, `GOOGLE_*`, `WEB_BASE_URL`) as needed.
-Run ONE uvicorn worker (`--workers 1`): jobs, bakes and rate limits live in process memory.
-Without SMTP, verification codes are printed to the API log: production must set SMTP.
-Back up the database and `API_DATA_DIR` together: rows point at files in the data dir.
+On 18 test drawings (8 DXF, 4 DWG, 3 PDF, 3 pictures), 15 built in full and 3 were not read. Measured 14 December 2026.
 
-## Limits (provisional)
-Enforced before interpretation (CLI exit 3, API 422): **600** wall-layer segments,
-**120** opening markers, **5,000** total entities, **5 MiB** file size. They come from a
-benchmark on synthetic, regular fixtures only (not representative drawings, not a hosted
-server): interpretation time grows roughly with the cube of the wall count, so larger
-drawings are rejected rather than left to run for minutes. Evidence, method and known
-performance debt: `benchmarks/t21-benchmark-report.md`. Re-run with
-`cd services/api && uv run python ../../scripts/benchmark.py` (runs above the limits on purpose).
+## Quick start
 
-Operator limits (env, per user unless noted; defaults in `.env.example`): 3 queued or running
-jobs, 100 stored uploads, 200 project versions kept, 60 edits, 30 uploads and 20 exports per
-minute, 10 sign-in attempts per minute per client. Bake uploads are capped at 32 MiB.
+You need [Docker](https://www.docker.com/), Python 3.12 with [uv](https://docs.astral.sh/uv/), and Node 24.
 
-## Known limitations
-- Unsupported entities (see the drawing convention above) are reported and skipped; a model
-  can generate with such walls missing, so check the warnings.
-- No drafting tolerance: lines that are off by a fraction of a millimetre are not paired.
-- Floor detection in one DXF is heuristic (layer prefix, else spatial gap). Files without a
-  `$INSUNITS` header show no split table until units are given; generation then blocks.
-- API storage is local disk with no expiry. Jobs and bakes run in in-process thread pools, so
-  run one uvicorn worker (`--workers 1`; the Docker CMD does this). Not built for public hosting.
-- Walk mode probes at fixed heights: a window with a sill below 0.3 m and a head above 1.6 m
-  behaves like a door; no stairs or multi-floor navigation.
-- The viewer has Playwright e2e tests in CI (smoke subset on PRs; full suite on the `e2e`
-  label and weekly), but rendering quality is still checked by eye.
+```bash
+cp -n .env.example .env
+echo "REQUIRE_EMAIL_VERIFICATION=0" >> .env      # local only: sign up without an emailed code
+docker compose up -d                             # PostgreSQL
 
-## Fixtures
-Self-generated, see `fixtures/LICENCES.md`. `fixture_a` (two rooms), `fixture_b` (L-shaped
-room), `fixture_c` (Fixture A drawn with closed polylines and lower-case layers),
-`fixture_d` (nine copies of the openings fixture, for scale), `fixture_openings` (three
-rooms, seven doors/windows). Regenerate with `scripts/make_fixture_*.py`.
+cd services/api
+uv sync
+uv run alembic upgrade head
+uv run uvicorn api.main:app --reload             # http://127.0.0.1:8000
+```
 
-## Repository layout
-- `services/api/` Python (FastAPI, ezdxf, shapely, trimesh): `src/api/engine/` (adapters, canonical model, geometry2d, geometry3d, exporters), `cli.py`, API modules, tests.
-- `apps/web/` Next.js + Three.js viewer and upload UI (no parsing or geometry rules).
-- `fixtures/` input DXFs and expected outputs; `scripts/` fixture generators and the benchmark; `benchmarks/` benchmark report and raw results.
+In a second terminal:
+
+```bash
+cd apps/web
+npm ci
+npm run dev                                      # http://localhost:3000
+```
+
+Create an account, then drop in `fixtures/input/fixture_openings.dxf`. To look around without an account, open `/demo`.
+
+## How it is built
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset=".github/readme/system-eve-still.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/system-day-still.svg">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/system-eve.svg">
+  <img src=".github/readme/system-day.svg" width="100%" alt="The web app calls the API. The API runs the engine and stores its data in PostgreSQL and a data folder.">
+</picture>
+
+| Folder | Contents |
+|---|---|
+| `services/api` | Engine, API and command line |
+| `apps/web` | Website, workspace and 3D viewer |
+| `fixtures` | Sample drawings, expected results and [licences](fixtures/LICENCES.md) |
+| `scripts` | Fixture generators, benchmark and the art on this page |
+| `benchmarks` | [Benchmark report](benchmarks/t21-benchmark-report.md) and raw results |
+
+## Reference
+
+<details>
+<summary><b>Drawing convention</b></summary>
+<br>
+
+Drawings that follow this convention read best. Layer names ignore case and can be changed per project.
+
+| Part | Layer | Drawn as |
+|---|---|---|
+| Walls | `A-WALL`, `A-WALL-EXTR`, `A-WALL-INTR` | Two parallel lines 50 to 600 mm apart, at any angle or curved |
+| Floors | `A-FLOR` | One closed outline per room |
+| Doors, windows | `A-DOOR`, `A-GLAZ` | A gap in the wall with a closed rectangle filling it |
+| Columns, balconies | `A-COLS`, `A-BALC` | Closed outlines; columns can be circles |
+| Stairs, ramps | `A-FLOR-STRS`, `A-FLOR-RAMP` | A rectangle with an arrow |
+| Roofs | `A-ROOF` | The eaves outline |
+
+- **Other layers:** walls can still be worked out. They are marked `inferred`, and unclear lines are left out and reported.
+- **Curves:** built as short straight pieces.
+- **Units:** read from the file (mm, cm, m, in, ft). If they are missing, you set them.
+- **Heights:** a flat plan has none. You give the wall height (and, on the command line, the ceiling height); doors and windows get typical values, marked `defaulted`.
+- **Several floors in one file:** split into floors that you confirm before building.
+
+In the model, each value is marked `source_extracted`, `user_provided`, `defaulted` or `inferred`.
+
+</details>
+
+<details>
+<summary><b>Command line</b></summary>
+<br>
+
+```bash
+cd services/api
+uv run api inspect   ../../fixtures/input/fixture_a.dxf                                             # what the file contains
+uv run api interpret ../../fixtures/input/fixture_a.dxf --wall-height 3000 --ceiling-height 2700     # the model, as JSON
+uv run api build     ../../fixtures/input/fixture_openings.dxf --wall-height 3000 --ceiling-height 2700 --out ../../out
+```
+
+`build` writes `<name>.canonical.json` and `<name>.report.md`, even when blocked. If nothing blocks, it also writes `<name>.glb` and `<name>.meta.json`.
+
+| Option | Use |
+|---|---|
+| `--units` | `mm`, `cm`, `m`, `in` or `ft` |
+| `--wall-height`, `--ceiling-height`, `--door-height`, `--window-height`, `--window-sill` | Heights in mm |
+| `--max-mb` | File size limit |
+| `--expected <canonical.json>` | `build` only: compare the result with an expected model |
+
+Exit codes: `0` done, `1` blocking issues, `2` wrong usage, `3` file rejected.
+
+To view a local build, use `--out ../../apps/web/public/models` and open `/viewer?model=<name>`.
+
+</details>
+
+<details>
+<summary><b>API</b></summary>
+<br>
+
+Projects, uploads and jobs need a session cookie; shared projects also open by link.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/v1/uploads` | Send a drawing as the raw body; returns its contents, issues and what is still needed |
+| `POST /api/v1/uploads/{id}/split`, `/pdf`, `/ifc` | Confirm floors, convert a PDF page, import an IFC model |
+| `POST /api/v1/jobs/generations` | Start a build; returns a job id |
+| `GET /api/v1/jobs/{id}` | Job progress and result |
+| `GET /api/v1/generations/{id}/artifacts/{glb,meta,canonical,report}` | Download a result |
+| `GET /api/v1/projects/{id}/export/{obj,ifc,csv,png}` | Export a project; `csv` is the room schedule |
+| `GET /health`, `GET /health/live` | Ready, alive |
+
+</details>
+
+<details>
+<summary><b>Tests</b></summary>
+<br>
+
+```bash
+docker compose up -d                                    # the API tests need PostgreSQL
+(cd services/api && uv run pytest)
+(cd apps/web && npm test && npm run lint && npm run build)
+```
+
+The web tests also call `uv`. Browser tests run with `npm run e2e`.
+
+</details>
+
+<details>
+<summary><b>Settings and sign-in</b></summary>
+<br>
+
+The settings are listed in [`.env.example`](.env.example). The API reads `.env` from the repository root.
+
+- **Email codes:** on by default and need `SESSION_SECRET`. Without `SMTP_HOST`, codes are written to the API log.
+- **GitHub and Google:** optional. Set the provider's id, secret and `SESSION_SECRET`. The callback is `http://localhost:3000/api/v1/auth/oauth/<github or google>/callback`.
+- **DWG files:** need LibreDWG (`DWG2DXF_PATH`) or ODA File Converter (`ODA_CONVERTER_PATH`). The API Docker image includes LibreDWG.
+
+</details>
+
+<details>
+<summary><b>Deploy</b></summary>
+<br>
+
+**Demo only (Vercel).** Set the root directory to `apps/web` and `NEXT_PUBLIC_DEMO_ONLY=1` before the first build. It serves the landing page and the sample villa, with no API, accounts or uploads. Vercel's Hobby plan is for non-commercial use only.
+
+**Full app.** Set `ENV=production`; the API then refuses to start while a required secret, email or proxy setting is missing.
+
+- Set `DATABASE_URL`, `SESSION_SECRET`, `AUTH_COOKIE_SECURE=true`, `TRUSTED_PROXY_HOPS`, `API_CORS_ORIGINS`, `WEB_BASE_URL` and the `SMTP_*` values.
+- Put `API_DATA_DIR` on a persistent volume, and back it up together with the database.
+- Run one uvicorn worker. Jobs and rate limits live in its memory.
+
+</details>
+
+## Limits
+
+| What | Limit |
+|---|---|
+| **File size** | DXF 5 MiB · DWG 20 MiB · PDF 50 MiB · IFC 50 MiB · picture 15 MiB |
+| **Drawing** | 600 wall lines · 120 doors and windows · 20,000 lines and shapes |
+| **IFC model** | 2,000 elements |
+| **Per user** | 3 jobs at once · 100 stored uploads · 200 versions per project |
+| **Per user, per minute** | 60 edits · 30 uploads · 20 exports |
+| **Sign-in** | 10 attempts per minute per client |
+
+Larger drawings are refused. A model can still build with unsupported parts missing, so read its warnings.
+
+## Status and licence
+
+A portfolio project; the full app is not deployed. The model is not a survey, so check sizes on site before you build.
+
+The source is public to read, but all rights are reserved: see [LICENSE](LICENSE). The sample villa is by LV Design Studio (Apache-2.0). Third-party work is listed in [fixtures/LICENCES.md](fixtures/LICENCES.md).
