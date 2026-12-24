@@ -127,6 +127,15 @@ def test_a_given_roof_type_beats_the_style(tmp_path):
     assert _roof(p).kind == "hip" and "roof_style_assumed" not in codes(p)
 
 
+def test_a_stair_that_ends_at_the_courtyard_does_not_reach_the_terrace(tmp_path):
+    p = _read(_plan(tmp_path, [("OPEN TO SKY", 7000, 3300)], court=(6000, 2500, 9000, 4500),
+                    stair=((1800, 3000, 5800, 4000), ((1800, 3500), (5800, 3500)))), roof_type="terrace")
+    r = _roof(p)
+    if r.gap:
+        assert not any(Polygon(h).intersects(Polygon(r.gap)) for h in r.holes)
+    assert r.holes and not r.deck_opening
+
+
 @pytest.mark.parametrize("params", [{"house_style": "indian"}, {"roof_type": "hip"}])
 def test_courtyard_is_open_through_roof_and_ceiling(tmp_path, params):
     p = _read(_plan(tmp_path, [("OPEN TO SKY", 6500, 6500)], court=COURT), **params)

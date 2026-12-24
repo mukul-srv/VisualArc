@@ -758,7 +758,9 @@ def effective_parameters(manifest: dict) -> dict:
     first = manifest.get("params", {}).get(floors[0]["id"], {}) if floors else {}
     preset = DEFAULTS.preset(first.get("building_type", {}).get("value") or "residential")
     told = _hint(floors)
-    style = DEFAULTS.house_style(manifest.get("parameters", {}).get("house_style") or told or preset.house_style)
+    own = first.get("house_style", {})
+    given = manifest.get("parameters", {}).get("house_style") or (own.get("value") if own.get("source") == "user_provided" else None)
+    style = DEFAULTS.house_style(given or told or preset.house_style)
     assumed = {"roof_type": style.roof_type, "roof_pitch": style.roof_pitch, "house_style": told}
     out = {}
     for name, unit in PARAMS.items():

@@ -316,7 +316,7 @@ def _build_facade(floor: Floor, ground: bool, s: Settings, above: tuple[Floor, .
 
     for b in floor.balconies:
         if b.canopy:
-            _veranda(out, b, floor.columns, finished, s)
+            _veranda(out, b, floor.balconies, floor.columns, finished, s)
             _flashing(out, floor, b, footprint, finished, s)
 
     if floor.sunshade:
@@ -374,7 +374,7 @@ def _pillars(b: Balcony, columns: list[Column], s: Settings) -> list[Polygon]:
     return [p for p in feet if area.covers(p)]
 
 
-def _veranda(out: Facade, b: Balcony, columns: list[Column], finished: float, s: Settings) -> None:
+def _veranda(out: Facade, b: Balcony, balconies: list[Balcony], columns: list[Column], finished: float, s: Settings) -> None:
     c, t = b.canopy, b.canopy.thickness.value
     sheet = trimesh.creation.extrude_polygon(Polygon(c.polygon), t)
     sheet.vertices[:, 2] += [finished - t + canopy_top(c, (x, y)) for x, y in sheet.vertices[:, :2]]  # sheared: still closed
@@ -384,18 +384,25 @@ def _veranda(out: Facade, b: Balcony, columns: list[Column], finished: float, s:
         posts.append(trimesh.creation.extrude_polygon(Polygon(p), max(canopy_top(c, q) for q in p) - t))
         posts[-1].apply_translation((0, 0, finished))
     under = lambda q: canopy_top(c, q) - t
-    shapes = [Polygon(p) for p in c.posts] or _pillars(b, columns, s)
-    deep = min(s.canopy_beam_mm, min((under(q) for p in shapes for q in p.exterior.coords), default=0.0) - s.canopy_clear_mm)
+    area, own = Polygon(b.polygon), [Polygon(p) for p in c.posts] or _pillars(b, columns, s)
+    # the post on a corner that two areas share belongs to one of them and carries the beams of both
+    shapes = own + [p for x in balconies if x is not b and x.canopy for p in map(Polygon, x.canopy.posts) if p.distance(area) < s.canopy_post_mm]
+    deep = min(s.canopy_beam_mm, min((under(q) for p in own or shapes for q in p.exterior.coords), default=0.0) - s.canopy_clear_mm)
     for i, p in enumerate(shapes if deep >= s.canopy_beam_min_mm else []):  # a beam from each post to the next in its row
-        for q in shapes[i + 1 :]:
+        for j, q in enumerate(shapes[i + 1 :], i + 1):
             run = p.union(q).convex_hull
+            if j >= len(own) and not area.covers(run.centroid):
+                continue  # over the area next door
             if run.area > 1.05 * math.sqrt(p.area) * (p.distance(q) + 2 * math.sqrt(p.area)):
                 continue  # not in one row
             if any(o is not p and o is not q and o.intersects(run) for o in shapes):
                 continue
-            beam = trimesh.creation.extrude_polygon(run.difference(p.union(q)), deep)
-            beam.vertices[:, 2] += [finished + under(v) - deep for v in beam.vertices[:, :2]]
-            posts.append(beam)
+            gap = run.difference(p.union(q))  # nothing when the posts touch or stand in each other
+            for g in getattr(gap, "geoms", [gap]):
+                if isinstance(g, Polygon) and g.area > s.tolerance_mm**2:
+                    beam = trimesh.creation.extrude_polygon(g, deep)
+                    beam.vertices[:, 2] += [finished + under(v) - deep for v in beam.vertices[:, :2]]
+                    posts.append(beam)
     if posts:
         out.parts[f"{b.id}-posts"] = FacadePart("veranda_post", b.id, trimesh.util.concatenate(posts))
 

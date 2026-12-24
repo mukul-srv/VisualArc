@@ -2287,7 +2287,7 @@ def read_dxf(
         issues = [i for i in issues if i.code != "room_label_unplaced"] + ([unplaced(lost, settings)] if lost else [])
         issues.append(Issue(
             code="outdoor_area_inferred", severity="warning",
-            message="outdoor area(s) built from their name and the lines round them: " + ", ".join(p.name for p in outdoor)
+            message="outdoor area(s) built from their name and the lines round them: " + ", ".join(dict.fromkeys(p.name for p in outdoor))
             + "; no railing is drawn, so none is built",
             sources=[p.label for p in outdoor]))
     floor_polys = [Polygon(b.polygon) for b in boundaries]

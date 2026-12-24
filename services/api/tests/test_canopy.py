@@ -1,13 +1,15 @@
 """The light roof over a covered veranda: under the eaves, over the heads, closed, and never over an open terrace."""
 
 import pytest
-from shapely.geometry import Point, Polygon
-from test_check_drawing import _draw, _floor, read  # noqa: F401 - `read` is a fixture
+import trimesh
+from shapely.geometry import Point, Polygon, box
+from shapely.ops import unary_union
+from test_check_drawing import H, W, _draw, _floor, read  # noqa: F401 - `read` is a fixture
 from test_outdoor import OPEN, _lines, _named, _square
 
 from api.engine.check import check_glb
 from api.engine.exporters.glb import build_scene, export_glb
-from api.engine.geometry2d.canopy import canopy_top
+from api.engine.geometry2d.canopy import _own_side, canopy_top
 from api.engine.geometry3d.facade import build_facade
 from api.engine.settings import DEFAULTS
 
@@ -92,6 +94,43 @@ def test_a_beam_joins_the_drawn_posts(read):  # noqa: F811
     assert beam.bounds[0][2] - f.finished_level_mm >= DEFAULTS.canopy_clear_mm - 1e-6
 
 
+@pytest.mark.parametrize("squares", [((100, 400), (200, 200)), ((100, 300), (400, 300)), ((100, 300), (300, 300))])
+def test_drawn_posts_that_touch_or_nest_still_build(read, squares):  # noqa: F811
+    doc = _veranda(pts=[(0, 0), (0, -1600), (5000, -1600), (5000, 0)])
+    for x, side in squares:
+        _square(doc, x, -1500, side, "A-COLS")
+    p = read(doc, params={"house_style": "indian"})
+    assert not check_glb(p, export_glb(build_scene(p)))
+
+
+@pytest.mark.parametrize(("text", "covered"), [("VERANDA", True), ("OPEN TERRACE", False)])
+def test_one_that_runs_round_the_house_leaves_the_house_out(read, text, covered):  # noqa: F811
+    m = 1500
+    ring = [(-m, -m), (W + m, -m), (W + m, H + m), (-m, H + m)]
+    p = read(_named(_lines(_draw(), [*ring, ring[0]]), text, (1500, -800)))
+    f, house = _floor(p), box(0, 0, W, H)
+    pieces = [Polygon(b.polygon) for b in f.balconies]
+    assert len(pieces) == 4 and {b.name for b in f.balconies} == {text}
+    assert unary_union(pieces).area == pytest.approx(Polygon(ring).area - house.area, rel=0.01)
+    assert sum(q.area for q in pieces) == pytest.approx(unary_union(pieces).area, rel=1e-3)
+    assert p.check.status == "checked"
+    sheets = [Polygon(b.canopy.polygon) for b in f.balconies if b.canopy]
+    assert len(sheets) == (4 if covered else 0)
+    assert all(q.intersection(house).area < 1 for q in sheets)
+    assert sum(q.area for q in sheets) == pytest.approx(unary_union(sheets).area, rel=1e-3)
+    posts = [Polygon(q) for b in f.balconies if b.canopy for q in b.canopy.posts]
+    assert all(a.distance(b) > DEFAULTS.canopy_post_mm for n, a in enumerate(posts) for b in posts[:n])
+    if covered:
+        assert all(any(q.distance(Point(c)) < DEFAULTS.canopy_post_mm for q in posts) for c in ring)
+        assert all(len(q.exterior.coords) == 5 for q in sheets)  # each side is a plain mitred strip
+        eaves = Polygon(ring).buffer(DEFAULTS.canopy_eave_mm, join_style="mitre")
+        assert unary_union(sheets).symmetric_difference(eaves.difference(house)).area < 0.001 * eaves.area
+        beams = trimesh.util.concatenate([x.mesh for k, x in build_facade(f, True).parts.items() if k.endswith("-posts")])
+        assert beams.is_watertight
+    assert all(f"{text}, {text}" not in i.message for i in p.issues if i.code in ("canopy_assumed", "outdoor_area_inferred"))
+    assert not check_glb(p, export_glb(build_scene(p)))
+
+
 def test_an_open_terrace_gets_no_roof(read):  # noqa: F811
     p = read(_veranda("OPEN TERRACE"))
     assert _floor(p).balconies[0].canopy is None
@@ -116,3 +155,8 @@ def test_in_a_corner_it_leans_on_the_longer_wall(read):  # noqa: F811
     c = f.balconies[0].canopy
     assert c.fall_deg == 180
     assert not any(Point(q).distance(Polygon([(0, 0), (8000, 0), (8000, 5000), (0, 5000)])) == 0 for post in c.posts for q in post)
+
+
+def test_a_sheet_that_shares_no_edge_is_left_as_it_is():
+    area = box(0, 0, 3000, 2000)
+    assert _own_side(area, area, unary_union([area, box(9000, 0, 9500, 500)]), DEFAULTS).equals(area)

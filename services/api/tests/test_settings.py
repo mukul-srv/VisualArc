@@ -192,7 +192,7 @@ def test_defaults_match_document_08():
         "cabin_door_h_mm": 2050.0,
         "cabin_leaf_mm": 40.0,
         "cabin_edge_mm": 300.0,
-        "facade_sunshade_mm": 75.0,
+        "facade_sunshade_mm": 100.0,
         "roof_shed_pitch_deg": 10.0,
         "roof_shed_max_rise_mm": 1500.0,
         "roof_offset_area_tol": 0.01,

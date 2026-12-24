@@ -9,7 +9,7 @@ from itertools import pairwise
 from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
-from shapely.ops import unary_union
+from shapely.ops import linemerge, split, unary_union
 
 from api.engine.canonical.model import (
     Balcony,
@@ -61,14 +61,29 @@ def _posts(area: Polygon, body, s: Settings) -> list[Polygon]:
     return out
 
 
+def _own_side(sheet, area: Polygon, whole: Polygon, s: Settings):
+    """`sheet` over `area`, up to the lines on which `area` meets the rest of `whole` and no further out than its eaves."""
+    sheet = max(_parts(sheet.intersection(whole.buffer(s.canopy_eave_mm, join_style="mitre"))), key=lambda p: p.intersection(area).area)
+    met = area.exterior.intersection(whole.difference(area).boundary)
+    met = linemerge([g for g in getattr(met, "geoms", [met]) if isinstance(g, LineString) and not g.is_empty])
+    for g in getattr(met, "geoms", [met]):
+        pts = list(g.coords)
+        ends = [(b[0] + (b[0] - a[0]) * k, b[1] + (b[1] - a[1]) * k) for a, b in ((pts[1], pts[0]), (pts[-2], pts[-1]))
+                for k in [2 * s.canopy_eave_mm / math.dist(a, b)]]
+        sheet = max(split(sheet, LineString([ends[0], *pts, ends[1]])).geoms, key=lambda p: p.intersection(area).area)
+    return sheet
+
+
 def _canopy(area: Polygon, body, roofs: list[tuple[object, float, float]], top: float, sloped: bool, covering: str | None,
-            s: Settings) -> Canopy | None:
-    """`roofs`: (outline, eaves, tangent of the pitch) of the pitched roofs that hang over this floor's walls."""
+            s: Settings, whole: Polygon) -> Canopy | None:
+    """`whole`: `area` with the covered areas that it meets. `roofs`: (outline, eaves, tangent of the pitch) of the pitched roofs that hang over this floor's walls."""
     sheet = max(_parts(area.buffer(s.canopy_eave_mm, join_style="mitre").difference(body)
                        .buffer(-s.canopy_eave_mm / 2, join_style="mitre").buffer(s.canopy_eave_mm / 2, join_style="mitre")
                        .difference(body)), key=lambda p: p.intersection(area).area, default=None)
     if sheet is None:
         return None
+    if whole is not area:
+        sheet = _own_side(sheet, area, whole, s)
     sheet = Polygon(sheet.exterior).simplify(s.tolerance_mm)
     pts = [tuple(p) for p in sheet.exterior.coords[:-1]]
     thick = s.canopy_sheet_mm if sloped else s.canopy_slab_mm
@@ -103,12 +118,16 @@ def plan_canopies(balconies: list[Balcony], columns: list[Column], roofs: list[R
     over = [(Polygon(r.polygon), r.overhang.value, math.tan(math.radians(r.pitch.value))) for r in roofs
             if r.pitch and r.overhang]
     out, made, missed = [], [], []
+    covers = {b.id: Polygon(b.polygon) for b in balconies if b.covered and not any(  # open, or the eaves cover it
+        o.buffer(e, join_style="mitre").covers(Polygon(b.polygon).buffer(-s.tolerance_mm)) for o, e, _ in over)}
     for b in balconies:
-        area = Polygon(b.polygon)
-        if not b.covered or any(o.buffer(e, join_style="mitre").covers(area.buffer(-s.tolerance_mm)) for o, e, _ in over):
-            out.append(b)  # open, or the eaves cover it
+        if b.id not in covers:
+            out.append(b)
             continue
-        c = _canopy(area, body, over, top, sloped, covering, s)
+        area = covers[b.id]
+        whole = max(_parts(unary_union(list(covers.values()))), key=lambda p: p.intersection(area).area)
+        whole = whole if whole.area > area.area + s.tolerance_mm**2 else area
+        c = _canopy(area, body, over, top, sloped, covering, s, whole)
         if c is None:
             missed.append(b)
             out.append(b)
@@ -122,7 +141,8 @@ def plan_canopies(balconies: list[Balcony], columns: list[Column], roofs: list[R
                 columns = [*columns[:n], columns[n].model_copy(update={"height": Measured(value=round(z, 3), source="inferred")}),
                            *columns[n + 1:]]
         if not held and max(body.distance(Point(p)) for p in b.polygon) > s.canopy_cantilever_mm:
-            c = c.model_copy(update={"posts": [[tuple(q) for q in p.exterior.coords[:-1]] for p in _posts(area, body, s)]})
+            c = c.model_copy(update={"posts": [[tuple(q) for q in p.exterior.coords[:-1]] for p in _posts(whole, body, s)
+                                               if max(covers, key=lambda k: covers[k].intersection(p).area) == b.id]})
         out.append(b.model_copy(update={"canopy": c}))
         made.append((b, bool(c.posts)))
     issues = []
@@ -130,11 +150,11 @@ def plan_canopies(balconies: list[Balcony], columns: list[Column], roofs: list[R
         posts = [b.name for b, assumed in made if assumed]
         issues.append(Issue(
             code="canopy_assumed", severity="warning", sources=[b.sources[0] for b, _ in made],
-            message="a light roof is built over " + ", ".join(b.name for b, _ in made) + "; its height and slope are assumed"
-            + (f", and so are the posts of {', '.join(posts)}" if posts else "")))
+            message="a light roof is built over " + ", ".join(dict.fromkeys(b.name for b, _ in made)) + "; its height and slope are assumed"
+            + (f", and so are the posts of {', '.join(dict.fromkeys(posts))}" if posts else "")))
     if missed:
         issues.append(Issue(
             code="canopy_skipped", severity="warning", sources=[b.sources[0] for b in missed],
-            message="no roof is built over " + ", ".join(b.name for b in missed)
+            message="no roof is built over " + ", ".join(dict.fromkeys(b.name for b in missed))
             + f": it would leave less than {s.canopy_clear_mm:g} mm to walk under"))
     return out, columns, issues

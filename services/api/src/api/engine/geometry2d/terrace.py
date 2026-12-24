@@ -226,7 +226,7 @@ def plan_terrace(
     top = deck_top(roof, settings)
     if top is None:
         return TerracePlan(None, None, None, None, [])
-    deck = Polygon(roof.polygon)
+    deck = Polygon(roof.polygon, roof.holes)
     st, opening, gap, issues = _drawn(roof, stairs, deck, top, z_floor, settings)
     if st is not None:
         return TerracePlan(st, "drawn", opening, gap, issues)

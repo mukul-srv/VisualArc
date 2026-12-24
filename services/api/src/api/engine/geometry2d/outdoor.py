@@ -95,6 +95,34 @@ def _parts(g) -> list[Polygon]:
     return [p for p in getattr(g, "geoms", [g]) if isinstance(p, Polygon) and not p.is_empty]
 
 
+def _inside(p: Polygon, solid) -> list[Polygon]:
+    """The parts of the building that stand inside the outline of `p`."""
+    return [h for h in _parts(solid) if Polygon(p.exterior).covers(h)]
+
+
+def _round_the_house(p: Polygon, solid, s: Settings) -> list[Polygon]:
+    """`p`, cut where it runs round the building: from the building's corners, so that each side is a piece of its own."""
+    house = _inside(p, solid)
+    if not house:
+        return [p]
+    cuts = []
+    for h in house:
+        corners = list(h.minimum_rotated_rectangle.exterior.coords)[:-1]
+        for n, c in enumerate(corners):
+            (ux, uy), (vx, vy) = (((c[0] - o[0]) / math.dist(c, o), (c[1] - o[1]) / math.dist(c, o))
+                                  for o in (corners[n - 1], corners[(n + 1) % 4]))
+            x, y = min(h.exterior.coords, key=lambda q: math.dist(q, c))
+            dx, dy = ux + vx, uy + vy
+            end = c[0] + dx * p.length, c[1] + dy * p.length
+            hit = p.exterior.intersection(LineString([c, end]))
+            if not hit.is_empty:  # at the outline's own corner, where that is what the cut comes to
+                corner = min(p.exterior.coords, key=lambda q: hit.distance(Point(q)))
+                end = corner if hit.distance(Point(corner)) <= s.outdoor_line_gap_mm else end
+            cuts.append(LineString([(x - dx, y - dy), (x, y), c, end]))
+    return [q for q in polygonize(unary_union([p.boundary, *cuts]))
+            if p.covers(q.representative_point()) and q.area > s.outdoor_line_gap_mm**2]
+
+
 def find_outdoor(labels: list[Label], layers: dict[str, DrawnLayer], solids: list[Polygon], taken: list[Polygon],
                  s: Settings = DEFAULTS) -> tuple[list[OutdoorPiece], list[tuple[SourceRef, list[Point2]]]]:
     """`solids`: walls and rooms of the building; `taken`: areas that are built already (balconies, columns).
@@ -118,7 +146,8 @@ def find_outdoor(labels: list[Label], layers: dict[str, DrawnLayer], solids: lis
         fits = []
         for layer in layers.values():
             for p, refs in _faces(layer, solid, near, s):
-                p = Polygon(p.exterior).simplify(s.tolerance_mm).difference(built)
+                p = Polygon(p.exterior).simplify(s.tolerance_mm)
+                p = p.difference(unary_union([built, *_inside(p, solid)]))
                 if (isinstance(p, Polygon) and p.covers(at) and s.outdoor_min_mm2 <= p.area <= s.outdoor_max_mm2
                         and not p.buffer(-s.outdoor_min_width_mm / 2).is_empty
                         and p.buffer(s.outdoor_line_gap_mm).intersection(solid.boundary).length >= s.outdoor_min_width_mm):
@@ -127,7 +156,7 @@ def find_outdoor(labels: list[Label], layers: dict[str, DrawnLayer], solids: lis
         if fits:
             _, _, _, p, refs, layer = min(fits, key=lambda f: f[:3])
             posts += [(ref, q) for ref, q in _posts(layer, solid, s) if p.buffer(s.outdoor_line_gap_mm).covers(q)]
-            found.append(OutdoorPiece(" ".join(x.text.split()), [tuple(c) for c in p.exterior.coords[:-1]],
-                                      _says(s.outdoor_covered_words, x.text), x.ref, refs))
+            found += [OutdoorPiece(" ".join(x.text.split()), [tuple(c) for c in q.exterior.coords[:-1]],
+                                   _says(s.outdoor_covered_words, x.text), x.ref, refs) for q in _round_the_house(p, solid, s)]
     alone = [(ref, q) for n, (ref, q) in enumerate(posts) if not any(q.intersects(y) for _, y in posts[:n]) and not built.intersects(q)]
     return found, [(ref, [tuple(c) for c in q.exterior.coords[:-1]]) for ref, q in alone]

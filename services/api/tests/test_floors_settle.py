@@ -97,6 +97,14 @@ def test_a_split_that_names_the_upper_floor_first_builds_the_lowest_first(monkey
     assert [f["name"] for f in c.get(f"{P}/{r.json()['project_id']}").json()["floors"]] == ["First", "Ground"]
 
 
+def test_a_house_style_given_with_the_first_floor_sets_the_roof_shown():
+    given = {"house_style": {"value": "indian", "source": "user_provided"}}
+    shown = projects.effective_parameters({"floors": [{"id": "f", "name": "F", "elevation": {"value": 0}, "request": {}}], "params": {"f": given}})
+    style = projects.DEFAULTS.house_style("indian")
+    assert (shown["house_style"]["value"], shown["roof_type"]["value"]) == ("indian", style.roof_type)
+    assert style.roof_type != "gable"
+
+
 def test_the_house_style_told_on_one_floor_reaches_the_others(house, tmp_path):
     c, pid, _ = house
 

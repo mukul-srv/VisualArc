@@ -1768,17 +1768,19 @@ class _Run:
 
     def outdoor(self) -> None:
         """A named area outside the walls: its name is written on it, and lines of the drawing or the building close it."""
+        areas: dict[tuple, list] = {}  # one that runs round the building is built in pieces: they are one area
         for b in self.floor.balconies:
-            if not b.name:
-                continue
-            p, gap = Polygon(b.polygon), self.s.outdoor_line_gap_mm
+            if b.name:
+                areas.setdefault((b.name, b.sources[0].model_dump_json()), []).append(b)
+        for b, *more in areas.values():
+            p, gap = unary_union([Polygon(x.polygon) for x in (b, *more)]), self.s.outdoor_line_gap_mm
             refs = list(b.sources)
             if not any(" ".join(t.text.split()) == b.name and any(p.covers(Point(q)) for q in (t.mid, t.at)) for t in self.d.texts):
                 self.add("built_not_drawn", f"\"{b.name}\" is built, but its name is not written there in the drawing.", p.centroid.coords[0], refs)
-            near = p.exterior.buffer(gap)
+            near = p.boundary.buffer(gap)
             drawn = unary_union([self.body.buffer(gap), *(x.buffer(self.tol + 1) for s in self.d.segs
                                                          if s.a != s.b and (x := LineString([s.a, s.b])).intersects(near))])
-            bare = p.exterior.difference(drawn)
+            bare = p.boundary.difference(drawn)
             if bare.length > gap:
                 self.add("built_not_drawn", f"{bare.length / 1000:.2f} m of the edge of \"{b.name}\" is not in the drawing.",
                          bare.representative_point().coords[0], refs)
